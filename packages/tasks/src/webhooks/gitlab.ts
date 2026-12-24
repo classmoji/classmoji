@@ -19,8 +19,9 @@ import { scopeGitlabId } from '@classmoji/utils';
  * (gitlab.com) and `gitlab-classmoji` for gitlab.classmoji.io. A school's
  * Gitlab admin can read the tokens on its projects, so an endpoint accepts
  * only events about projects of its own Gitlab (`instanceForEndpoint`): one
- * Gitlab can't speak for another. A Gitlab with no endpoint registers no
- * hooks; its pushes are picked up by the poll (`gitlab-poll-pushes`).
+ * Gitlab can't speak for another. Every other Gitlab (a school's own)
+ * delivers to the web app's receiver at its own URL, which stores the
+ * delivery; `handleGitlabInstanceEvent` then handles it for that instance.
  *
  * Two events matter, each handled by the same task its Github counterpart uses:
  *  - Push Hook: a push to a student project's default branch is a REPO-mode
@@ -86,6 +87,38 @@ export async function instanceForEndpoint(
   // A pending instance has no classrooms; nothing from it is trusted.
   if (!found || found.pending) return undefined;
   return found.id ?? undefined;
+}
+
+/**
+ * One delivery the web app's receiver accepted for the Gitlab `instanceId`
+ * (it checked the token or signature of that Gitlab). Returns false when the
+ * event is not about a project of that Gitlab: its credentials speak for no
+ * other.
+ */
+export async function handleGitlabInstanceEvent(
+  instanceId: string,
+  event: string | null | undefined,
+  body: unknown,
+  receivedAt: Date = new Date()
+): Promise<boolean> {
+  const svc = ClassmojiService.gitlabInstance;
+  const webUrl = (body as { project?: { web_url?: string } } | null)?.project?.web_url;
+  let host: string | null = null;
+  try {
+    host = webUrl ? svc.normalizeHost(new URL(webUrl).origin) : null;
+  } catch {
+    host = null;
+  }
+  const found = host ? await svc.findByHost(host) : null;
+  // A pending instance has no classrooms; nothing from it is trusted. Nor is
+  // a delivery stored before its Gitlab was disabled.
+  if (!found || found.pending || found.disabled || found.id !== instanceId) return false;
+  if (event === 'Push Hook') {
+    await handlePush(body as GitLabPushPayload, instanceId, receivedAt);
+  } else if (event === 'Issue Hook') {
+    await handleIssue(body as GitLabIssuePayload, instanceId);
+  }
+  return true;
 }
 
 /** A deleted branch reports an all-zero `after`. */

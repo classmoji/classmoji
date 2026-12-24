@@ -548,18 +548,21 @@ export const createRepositoryTask = task({
       // those never count as a submission. Best-effort: a missing hook only
       // means pushes aren't tracked, which recordExistingPush later backfills.
       if (classroom.git_organization.provider === 'GITLAB') {
-        const url = await ClassmojiService.gitlabInstance.webhookUrl(
-          classroom.git_organization.gitlab_instance_id
-        );
-        const secret = ClassmojiService.gitlabInstance.webhookSecret(
+        const hook = await ClassmojiService.gitlabInstance.webhookTarget(
           classroom.git_organization.gitlab_instance_id
         );
         const namespace = repoNamespace(classroom);
-        if (url && secret && namespace) {
+        if (hook && namespace) {
           try {
             await (
               getGitProvider(classroom.git_organization) as GitLabProvider
-            ).ensureProjectPushHook(namespace, normalizedPayload.repoName, url, secret);
+            ).ensureProjectPushHook(
+              namespace,
+              normalizedPayload.repoName,
+              hook.url,
+              hook.token,
+              hook.signingToken
+            );
           } catch (error: unknown) {
             logger.warn('Could not add the Gitlab push webhook', {
               repoName: normalizedPayload.repoName,
@@ -567,9 +570,12 @@ export const createRepositoryTask = task({
             });
           }
         } else {
-          logger.warn('GITLAB_WEBHOOK_URL/SECRET not set: pushes to this project are not tracked', {
-            repoName: normalizedPayload.repoName,
-          });
+          logger.warn(
+            'No webhook address for this Gitlab: pushes to this project are not tracked',
+            {
+              repoName: normalizedPayload.repoName,
+            }
+          );
         }
       }
 

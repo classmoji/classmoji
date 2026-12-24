@@ -87,7 +87,7 @@ vi.mock('@classmoji/services', () => ({
       GitRepoOwnerConflictError: mocks.OwnerConflict,
     },
     // No Gitlab push webhook configured: the hook step only logs.
-    gitlabInstance: { webhookUrl: () => null, webhookSecret: () => null },
+    gitlabInstance: { webhookTarget: async () => null },
     // The team's stored id finds its own Github team, on its slug.
     teamAdmin: {
       checkProviderTeam: async (_p: unknown, _org: unknown, team: { slug: string }) => ({

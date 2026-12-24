@@ -32,7 +32,7 @@ export interface GenerateWorkflowOptions {
   triggerUrl?: string | null; // where results are POSTed (the web app's /api/autograde, or Trigger's task endpoint)
   triggerToken?: string | null; // Trigger token, only when posting straight to Trigger
   classroomSlug?: string | null; // included in the payload + resolves the repo
-  hmacToken?: string | null; // this repo's callback token (signAutogradeRepoToken)
+  hmacToken?: string | null; // this repo's report token (autogradeReport.reportTokenFor)
 }
 
 /** YAML double-quoted scalar (JSON string is a valid YAML scalar). */

@@ -37,6 +37,12 @@
  *             delivery to `handler`, imported from `handlerIn` (a module of
  *             `src/webhooks`), whose events (`events:`) are classified below.
  *             Every `webhook({` task is of this kind, and no other task is.
+ *   stored  — a `task({` of `src/workflows/inboundEvents.ts`: the run for a
+ *             delivery the web app's receiver verified and stored
+ *             (`inbound_events`; see `ROUTE_STARTERS`). As a `webhook` task, it
+ *             writes nothing and starts nothing itself: it reads the row and
+ *             hands it to `handler`, imported from `handlerIn`, which acts on
+ *             the same events (`events:`) as the hosted endpoints' handler.
  *
  * Webhook events are read from the handler modules in `src/webhooks`: the
  * handler map keys of github.ts (and `push`), the events gitlab.ts compares
@@ -54,10 +60,15 @@
  * handlers (runs that do nothing) fails here.
  *
  * Autograding results come in through no webhook: a student repo's CI posts
- * to the web app (`ROUTE_STARTERS`), whose route starts the ingest task (or,
- * where AUTOGRADE_CALLBACK_URL is unset, straight to Trigger.dev's API). The
- * route is read the way a handler module is: the tasks it starts are listed,
- * and it writes no system row.
+ * to the web app (`ROUTE_STARTERS`), whose route stores the report and starts
+ * `ingest_autograde_report` for it (or, where AUTOGRADE_CALLBACK_URL is unset,
+ * the CI posts straight to Trigger.dev's API, which starts
+ * `ingest_autograde_result`). A school's own Gitlab delivers its project hooks
+ * to the web app too, at a route that stores the delivery and starts
+ * `webhook-gitlab-instance`. A route is read the way a handler module is: the
+ * tasks it starts are listed, and it writes no system row. A stored delivery
+ * whose run the route could not start is started by `inbound-events-dispatch`
+ * (`STORED_DELIVERY_TASKS`).
  *
  * A check of the text, not of a run; the rows themselves are pinned by the
  * tasks' and services' own tests.
@@ -82,7 +93,8 @@ type TaskEntry =
   | { kind: 'service'; fn: string; fnIn: string }
   | { kind: 'task'; task: string }
   | { kind: 'exempt'; reason: string }
-  | { kind: 'webhook'; handler: string; handlerIn: string; events: string };
+  | { kind: 'webhook'; handler: string; handlerIn: string; events: string }
+  | { kind: 'stored'; handler: string; handlerIn: string; events: string };
 
 const SERVICES = 'packages/services/src/classmoji';
 
@@ -114,6 +126,14 @@ const TASKS: Record<string, TaskEntry> = {
   'webhook-gitlab-classmoji': webhook('gitlab', 'handleGitlabEvent'),
   'webhook-stripe': webhook('stripe', 'handleStripeEvent'),
   'webhook-resend': webhook('resend', 'handleResendEvent'),
+  // A school's own Gitlab: the web app's receiver stored the delivery
+  // (`ROUTE_STARTERS`); the run hands it to the handler for that instance.
+  'webhook-gitlab-instance': {
+    kind: 'stored',
+    handler: 'handleGitlabInstanceEvent',
+    handlerIn: `${WEBHOOK_HANDLERS}/gitlab.ts`,
+    events: 'gitlab',
+  },
 
   // ── What the webhook handlers start: no person in Classmoji acting ──
   // A row per submission whose time the push FIRST set (with `late`); a push
@@ -158,8 +178,12 @@ const TASKS: Record<string, TaskEntry> = {
     `${SERVICES}/gitOrganization.service.ts`
   ),
   'collab-external': system(),
-  // Started for a CI job: by the web app's api.autograde route (`ROUTE_STARTERS`),
-  // or by the job itself through Trigger.dev's API where no callback URL is set.
+  // Started for a CI job. `_report`: by the web app's api.autograde route
+  // (`ROUTE_STARTERS`), for a report it stored. `_result`: by the job itself
+  // through Trigger.dev's API, from a workflow written with no callback URL.
+  ingest_autograde_report: exempt(
+    'advisory results only, never a grade: each ingest is its own autograding_results row (repo, commit, run, time)'
+  ),
   ingest_autograde_result: exempt(
     'advisory results only, never a grade: each ingest is its own autograding_results row (repo, commit, run, time)'
   ),
@@ -185,6 +209,9 @@ const TASKS: Record<string, TaskEntry> = {
     'deletes whole sandbox classrooms, with their audit rows; each deletion writes a platform_audit_logs row'
   ),
   'cleanup-expired-notifications': exempt('deletes notices past their expiry'),
+  'inbound-events-dispatch': exempt(
+    'starts the run of a stored delivery the web app could not start (`STORED_DELIVERY_TASKS`), and drops old handed-over rows: the runs it starts are classified themselves'
+  ),
   'gitlab-repair-webhooks-nightly': exempt('rewrites webhooks on Gitlab only'),
   'reconcile-custom-domain-certs': exempt(
     'certificates at the host only; no classroom row changes'
@@ -352,8 +379,17 @@ const WEBHOOK_MODULES = ['collabExternal', 'github', 'gitlab', 'resend', 'stripe
  */
 const ROUTE_STARTERS: Record<string, string[]> = {
   // A student repo's CI (Github Actions, Gitlab CI) reporting its results.
-  'apps/webapp/app/routes/api.autograde/route.ts': ['ingest_autograde_result'],
+  'apps/webapp/app/routes/api.autograde/route.ts': ['ingest_autograde_report'],
+  // A school's own Gitlab delivering a project hook.
+  'apps/webapp/app/routes/api.webhooks.gitlab.$webhookId/route.ts': ['webhook-gitlab-instance'],
 };
+
+/**
+ * The tasks that run a delivery the web app stored (`inbound_events`), each
+ * started by its route above with the row's id. `inbound-events-dispatch`
+ * starts the same ones, and no other, for rows whose run was never started.
+ */
+const STORED_DELIVERY_TASKS = ['ingest_autograde_report', 'webhook-gitlab-instance'];
 
 const read = (file: string) => stripComments(readFileSync(file, 'utf8'));
 
@@ -606,6 +642,34 @@ describe('Trigger.dev tasks: who writes the audit rows of their changes', () => 
           expect(triggered(text), `${id} starts tasks only through its handler`).toEqual([]);
           break;
         }
+        case 'stored': {
+          expect(task.opener, `${id} is no hosted endpoint's run`).toBe('task');
+          expect(task.file).toBe(join(WORKFLOWS, 'inboundEvents.ts'));
+          // It runs a stored row, and only one a receiver stored for it.
+          expect(calls(text, 'inboundEvent.findById'), `${id} reads the stored delivery`).toBe(
+            true
+          );
+          expect(calls(text, entry.handler), `${id} must call ${entry.handler}`).toBe(true);
+          const handlerFile = resolve(REPO_ROOT, entry.handlerIn);
+          expect(handlerFile).toBe(join(WEBHOOKS, `${entry.events}.ts`));
+          expect(importedFrom(task.file, task.source, entry.handler), entry.handler).toBe(
+            handlerFile
+          );
+          expect(
+            new RegExp(`export async function ${entry.handler}\\(`).test(read(handlerFile)),
+            `${entry.handlerIn} must export ${entry.handler}`
+          ).toBe(true);
+          // The run only routes: the handler's events say what is started.
+          expect(writesSystem, `${id} writes no row itself`).toBe(false);
+          expect(calls(text, 'parseAuditActor'), `${id} has no actor`).toBe(false);
+          expect(triggered(text), `${id} starts tasks only through its handler`).toEqual([]);
+          // A route stores the delivery and starts this run.
+          expect(
+            Object.values(ROUTE_STARTERS).some(started => started.includes(id)),
+            `${id} is started by a route of ROUTE_STARTERS`
+          ).toBe(true);
+          break;
+        }
       }
     });
   }
@@ -713,6 +777,38 @@ function handlerMap(source: string, name: string): Map<string, string> {
 
 const handlerModule = (name: string) => read(join(WEBHOOKS, `${name}.ts`));
 
+/** The functions of gitlab.ts that take a delivery: a hosted endpoint's, and a stored one's. */
+const GITLAB_HANDLERS = ['handleGitlabEvent', 'handleGitlabInstanceEvent'];
+
+/** The `X-Gitlab-Event` values `text` compares the header with, each with the function it awaits. */
+const hookBranches = (text: string): Array<[string, string]> =>
+  [...text.matchAll(/event === '([^']+)'\)\s*\{\s*await\s+([\w$]+)\(/g)].map(m => [m[1], m[2]]);
+
+/**
+ * The events gitlab.ts acts on, each with the function it is sent to. Every
+ * comparison in the module belongs to one of `GITLAB_HANDLERS`, and they all
+ * send an event to the same function.
+ */
+function gitlabHooks(gitlab: string): Map<string, string> {
+  const hooks = new Map<string, string>();
+  let compared = 0;
+  for (const name of GITLAB_HANDLERS) {
+    const handler = topLevelDeclaration(gitlab, name);
+    if (!handler) throw new Error(`gitlab.ts: no ${name}`);
+    for (const [event, fn] of hookBranches(handler)) {
+      compared += 1;
+      if (hooks.has(event) && hooks.get(event) !== fn) {
+        throw new Error(`gitlab.ts: ${event} is sent to ${hooks.get(event)} and to ${fn}`);
+      }
+      hooks.set(event, fn);
+    }
+  }
+  if (compared !== hookBranches(gitlab).length) {
+    throw new Error('gitlab.ts compares the event outside the handlers this test reads');
+  }
+  return hooks;
+}
+
 function webhookEvents(): Map<string, string> {
   const events = new Map<string, string>();
   const github = handlerModule('github');
@@ -723,8 +819,10 @@ function webhookEvents(): Map<string, string> {
   expect(github).toMatch(/event === 'push'[\s\S]{0,80}handlePush\(/);
   events.set('github:push', withLocalCallees(github, 'handlePush()'));
 
+  // Both Gitlab handlers (a hosted endpoint's, and a stored delivery's) send
+  // an event to the same function: read once per event, checked below.
   const gitlab = handlerModule('gitlab');
-  for (const [, event, fn] of gitlab.matchAll(/event === '([^']+)'\)\s*\{\s*await\s+([\w$]+)\(/g)) {
+  for (const [event, fn] of gitlabHooks(gitlab)) {
     events.set(`gitlab:${event}`, withLocalCallees(gitlab, `${fn}()`));
   }
 
@@ -778,6 +876,10 @@ describe('webhook events: the tasks they start', () => {
       Object.values(TASKS).flatMap(entry => (entry.kind === 'webhook' ? [entry.events] : []))
     );
     expect([...providers].sort()).toEqual([...served].sort());
+    // A stored delivery's run serves a provider that has a hosted endpoint too.
+    for (const entry of Object.values(TASKS)) {
+      if (entry.kind === 'stored') expect(served.has(entry.events), entry.events).toBe(true);
+    }
   });
 
   it('classifies every event, and names none that does not exist', () => {
@@ -881,10 +983,19 @@ describe('webhook filters: exactly the events the handlers act on', () => {
       ...new Set([...handleIssue.matchAll(/\baction [!=]== '([^']+)'/g)].map(m => m[1])),
     ].sort();
     expect(issueActions).toEqual(['close', 'reopen']);
-    const hooks = [...gitlab.matchAll(/event === '([^']+)'\)\s*\{\s*await\s+[\w$]+\(/g)]
-      .map(m => m[1])
-      .sort();
+    const hooks = [...gitlabHooks(gitlab).keys()].sort();
     expect(hooks).toEqual(['Issue Hook', 'Push Hook']);
+    // A hosted endpoint's handler and a stored delivery's act on the same events.
+    for (const name of GITLAB_HANDLERS) {
+      const handler = topLevelDeclaration(gitlab, name);
+      expect(
+        handler &&
+          hookBranches(handler)
+            .map(([event]) => event)
+            .sort(),
+        name
+      ).toEqual(hooks);
+    }
 
     for (const id of ['webhook-gitlab', 'webhook-gitlab-classmoji']) {
       const clauses = filterClauses(
@@ -896,6 +1007,21 @@ describe('webhook filters: exactly the events the handlers act on', () => {
       expect(clauses.get('Push Hook'), id).toBeNull();
       expect([...(clauses.get('Issue Hook') ?? [])].sort(), id).toEqual(issueActions);
     }
+
+    // The web app's receiver has no filter expression: its `isRead` stores the
+    // same events, and the same two issue actions.
+    const receiver = read(
+      resolve(REPO_ROOT, 'apps/webapp/app/routes/api.webhooks.gitlab.$webhookId/route.ts')
+    );
+    const isRead = topLevelDeclaration(receiver, 'isRead');
+    if (!isRead) throw new Error('the Gitlab receiver route: no isRead');
+    expect(
+      [...new Set([...isRead.matchAll(/event [!=]== '([^']+)'/g)].map(m => m[1]))].sort()
+    ).toEqual(hooks);
+    expect(
+      [...new Set([...isRead.matchAll(/\baction === '([^']+)'/g)].map(m => m[1]))].sort()
+    ).toEqual(issueActions);
+    expect(receiver).toMatch(/!isRead\(event, body\)\) \{\s*return json\(\{ ignored: true \}/);
   });
 
   it('reads a filter strictly (a self-test of the reader)', () => {
@@ -933,22 +1059,62 @@ describe('web app routes that start tasks for no person', () => {
     });
   }
 
-  it('ingest_autograde_result is started by that route, and by no webhook event or worker code', () => {
+  /** The ids `id`'s task and handler sources trigger, by the file that does. */
+  const workerStarters = (id: string): string[] =>
+    [
+      ...new Map(tasks.map(task => [task.file, task.source])),
+      ...WEBHOOK_MODULES.map((name): [string, string] => [name, handlerModule(name)]),
+    ]
+      .filter(([, source]) => triggered(source).includes(id))
+      .map(([file]) => file);
+
+  it('ingest_autograde_result is started by no route, webhook event or worker code: only by a CI job, through the API', () => {
     const starters = Object.entries(ROUTE_STARTERS)
       .filter(([, started]) => started.includes('ingest_autograde_result'))
       .map(([route]) => route);
-    expect(starters).toEqual(['apps/webapp/app/routes/api.autograde/route.ts']);
-    // No webhook event starts it, and no task or handler module triggers it.
+    expect(starters).toEqual([]);
     const fromEvents = Object.entries(EVENTS).filter(
       ([, entry]) => entry.kind === 'tasks' && entry.tasks.includes('ingest_autograde_result')
     );
     expect(fromEvents).toEqual([]);
-    const sources = [
-      ...new Set(tasks.map(task => task.source)),
-      ...WEBHOOK_MODULES.map(handlerModule),
-    ];
-    for (const source of sources) {
-      expect(triggered(source)).not.toContain('ingest_autograde_result');
+    expect(workerStarters('ingest_autograde_result')).toEqual([]);
+  });
+
+  it('each stored-delivery task is started by exactly one route, by no webhook event, and in the worker only by inbound-events-dispatch', () => {
+    const dispatcher = byId.get('inbound-events-dispatch');
+    if (!dispatcher) throw new Error('inbound-events-dispatch is not read');
+    for (const id of STORED_DELIVERY_TASKS) {
+      const starters = Object.entries(ROUTE_STARTERS).filter(([, started]) => started.includes(id));
+      expect(starters.length, `${id} has one route`).toBe(1);
+      const fromEvents = Object.entries(EVENTS).filter(
+        ([, entry]) => entry.kind === 'tasks' && entry.tasks.includes(id)
+      );
+      expect(fromEvents, id).toEqual([]);
+      // The dispatcher picks the task by the row's source and starts it
+      // through a local name: read its handle there.
+      const handle = byId.get(id)?.exportName;
+      expect(handle, `${id} is exported`).toBeTruthy();
+      expect(new RegExp(`\\?\\s*${handle}\\b`).test(dispatcher.block), `${id} is dispatched`).toBe(
+        true
+      );
+      // No other task or handler module triggers it by its handle or its id.
+      expect(workerStarters(id), id).toEqual([]);
+    }
+    // Every task a route starts for a stored delivery is listed, and the
+    // dispatcher starts nothing else: its one trigger is on the picked task.
+    expect(Object.values(ROUTE_STARTERS).flat().sort()).toEqual([...STORED_DELIVERY_TASKS].sort());
+    expect(triggered(dispatcher.block)).toEqual(['unknown:target']);
+    const picked = /const target =([\s\S]*?);/.exec(dispatcher.block)?.[1] ?? '';
+    const handles = [...picked.matchAll(/\?\s*([\w$]+Task)\b/g)].map(m => m[1]);
+    expect(handles.map(name => tasks.find(t => t.exportName === name)?.id).sort()).toEqual(
+      [...STORED_DELIVERY_TASKS].sort()
+    );
+    // Each route and the dispatcher use one key for one row's run.
+    expect(dispatcher.block).toMatch(/idempotencyKeys\.create\(inboundEventRunKey\(row\.id\)/);
+    for (const [route] of Object.entries(ROUTE_STARTERS)) {
+      expect(read(resolve(REPO_ROOT, route)), route).toMatch(
+        /idempotencyKey: Tasks\.inboundEventRunKey\(id\)/
+      );
     }
   });
 });

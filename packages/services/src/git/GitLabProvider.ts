@@ -723,7 +723,8 @@ export class GitLabProvider extends GitProvider {
     group: string,
     project: string,
     url: string,
-    secret: string
+    secret: string,
+    signingToken: string | null = null
   ): Promise<'created' | 'updated'> {
     const base = `/api/v4/projects/${encodeURIComponent(`${group}/${project}`)}/hooks`;
     const hooks = (await this.api(base)) as Array<{
@@ -742,6 +743,9 @@ export class GitLabProvider extends GitProvider {
       push_events: true,
       issues_events: true,
       enable_ssl_verification: true,
+      // Gitlab 19.1 and later sign each delivery with it; older ones ignore
+      // the field and keep sending only the token.
+      ...(signingToken ? { signing_token: signingToken } : {}),
     };
 
     if (ours.length === 0) {
@@ -754,6 +758,21 @@ export class GitLabProvider extends GitProvider {
       await this.api(`${base}/${duplicate.id}`, { method: 'DELETE' });
     }
     return 'updated';
+  }
+
+  /**
+   * Whether this Gitlab signs webhook deliveries with a hook's signing token
+   * (generally available from 19.1). False when the version can't be read.
+   */
+  async signsWebhooks(): Promise<boolean> {
+    try {
+      const { version } = (await this.api('/api/v4/version')) as { version?: string };
+      const [major, minor] = (version ?? '').split('.').map(part => Number.parseInt(part, 10));
+      if (!Number.isFinite(major) || !Number.isFinite(minor)) return false;
+      return major > 19 || (major === 19 && minor >= 1);
+    } catch {
+      return false;
+    }
   }
 
   /**

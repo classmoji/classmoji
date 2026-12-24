@@ -1,5 +1,6 @@
+import { randomUUID } from 'node:crypto';
 import Tasks from '@classmoji/tasks';
-import { verifyAutogradeCallbackToken } from '@classmoji/services/autograde-token';
+import { ClassmojiService } from '@classmoji/services';
 import {
   AUTOGRADE_MAX_REPORTS_PER_WINDOW,
   AUTOGRADE_REPORT_WINDOW_MS,
@@ -22,13 +23,23 @@ import type { Route } from './+types/route';
  *
  * The workflow Classmoji commits to a student repo posts here
  * (AUTOGRADE_CALLBACK_URL) instead of straight to Trigger.dev, so it carries no
- * Trigger.dev credential: only its own repo's callback token, checked here
- * before anything runs. A request without a valid token for the repo it names
- * starts nothing, and each repo gets a small budget, so a student can't turn
- * their own workflow into a flood.
+ * Trigger.dev credential: only its own repo's report token.
  *
- * Results stay advisory (a student can edit their own workflow); the ingest
- * task checks the token again.
+ * The token says which repository reports. A `cmag_…` token is looked up by
+ * its hash, and the classroom and repo named in the body are not read; a
+ * workflow written before those carries an HMAC of its classroom and repo
+ * path, accepted until the repo has a `cmag_` one. A request without a valid
+ * token starts nothing.
+ *
+ * In order: read the body (capped), check its shape, resolve the token, hold
+ * the repo to its budget and store the report (one step, under a lock per
+ * repo; a second post while one is being stored is answered 429 and the
+ * workflow tries again), start the task, and answer 202. The budget counts the repo's stored
+ * reports in the database, so it is the same on every machine. 202 means "stored": if the task cannot be started
+ * now, `inbound-events-dispatch` starts it from the row. A second post of the
+ * same attempt of a run is stored once.
+ *
+ * Results stay advisory (a student can edit their own workflow).
  *
  * No session and no Origin check: the caller is a CI job, not a browser, and
  * no cookie is read. The repo's token in the body is the whole gate.
@@ -45,38 +56,13 @@ interface AutogradeBody {
     sha?: unknown;
     run_id?: unknown;
     run_attempt?: unknown;
-    actor?: unknown;
     token?: unknown;
     results?: unknown;
   };
 }
 
 export const MAX_BODY_BYTES = 256 * 1024;
-const WINDOW_MS = AUTOGRADE_REPORT_WINDOW_MS;
 export const MAX_PER_WINDOW = AUTOGRADE_MAX_REPORTS_PER_WINDOW;
-
-// In memory, so per machine: it keeps one machine from starting runs without
-// end. The budget that holds across machines is the ingest task's, which
-// counts the repo's saved reports in the database.
-const recent = new Map<string, number[]>();
-
-/** Whether this repo may report again now (sliding one-minute window). */
-function withinBudget(repo: string, now = Date.now()): boolean {
-  const times = (recent.get(repo) ?? []).filter(t => now - t < WINDOW_MS);
-  if (times.length >= MAX_PER_WINDOW) {
-    recent.set(repo, times);
-    return false;
-  }
-  times.push(now);
-  recent.set(repo, times);
-  if (recent.size > 10_000) recent.clear();
-  return true;
-}
-
-/** For tests: forget every repo's budget. */
-export function resetAutogradeBudgets(): void {
-  recent.clear();
-}
 
 /**
  * The body as text, or null once it passes `max` bytes. A declared length over
@@ -97,9 +83,6 @@ async function readCappedText(request: Request, max: number): Promise<string | n
 
 /** Reported once per process (one object): every CI run would repeat it. */
 const SECRET_NOT_SET = new Error('AUTOGRADE_CALLBACK_SECRET is not set');
-
-const str = (value: unknown): string | undefined =>
-  typeof value === 'string' || typeof value === 'number' ? String(value) : undefined;
 
 function json(body: unknown, status: number, headers: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(body), {
@@ -130,23 +113,13 @@ export const action = async ({ request }: Route.ActionArgs) => {
   }
 
   const payload = body && typeof body === 'object' ? body.payload : undefined;
-  const classroomSlug = typeof payload?.classroomSlug === 'string' ? payload.classroomSlug : '';
-  const repo = typeof payload?.repo === 'string' ? payload.repo : '';
-  const sha = typeof payload?.sha === 'string' ? payload.sha : '';
+  const sha = payload?.sha;
   const results = payload?.results;
-  if (
-    !classroomSlug ||
-    !repo ||
-    !sha ||
-    !results ||
-    typeof results !== 'object' ||
-    Array.isArray(results)
-  ) {
+  if (!payload || typeof payload !== 'object' || !sha || !results) {
     return json({ error: 'missing fields' }, 400);
   }
-
-  const runId = runNumber(payload?.run_id);
-  const runAttempt = runNumber(payload?.run_attempt);
+  const runId = runNumber(payload.run_id);
+  const runAttempt = runNumber(payload.run_attempt);
   if (
     !isCommitSha(sha) ||
     runId === undefined ||
@@ -156,34 +129,41 @@ export const action = async ({ request }: Route.ActionArgs) => {
     return json({ error: 'invalid fields' }, 400);
   }
 
-  const token = typeof payload?.token === 'string' ? payload.token : null;
-  if (!verifyAutogradeCallbackToken(classroomSlug, token, { repoPath: repo })) {
-    return json({ error: 'invalid token' }, 401);
-  }
+  const reporter = await ClassmojiService.autogradeReport.resolveReporter({
+    token: payload.token,
+    classroomSlug: payload.classroomSlug,
+    repo: payload.repo,
+  });
+  if (!reporter) return json({ error: 'invalid token' }, 401);
+  const { gitRepoId } = reporter;
 
-  if (!withinBudget(repo.toLowerCase())) {
+  const accepted = await ClassmojiService.inboundEvent.accept(
+    {
+      source: 'autograde',
+      scopeId: gitRepoId,
+      // The workflow retries its post when the answer is lost: the same
+      // attempt of a run is stored once. A workflow from before attempts were
+      // sent has nothing to tell two reports apart by.
+      dedupKey: runId && runAttempt ? `${sha.toLowerCase()}:${runId}:${runAttempt}` : randomUUID(),
+      payload: { sha, run_id: runId, run_attempt: runAttempt, results },
+    },
+    { max: MAX_PER_WINDOW, since: new Date(Date.now() - AUTOGRADE_REPORT_WINDOW_MS), strict: true }
+  );
+  if (accepted.limited) {
     return json({ error: 'too many reports; try again in a minute' }, 429, { 'Retry-After': '60' });
   }
+  const { id, duplicate } = accepted;
+  if (duplicate) return json({ accepted: true }, 202);
 
-  await Tasks.ingestAutogradeResultTask.trigger(
-    {
-      classroomSlug,
-      repo,
-      sha,
-      run_id: runId ?? undefined,
-      run_attempt: runAttempt ?? undefined,
-      actor: str(payload?.actor),
-      token: token ?? undefined,
-      results,
-    },
-    // The workflow retries its post when the answer is lost: the same attempt
-    // of a run starts one ingest run, not two.
-    runId && runAttempt
-      ? {
-          idempotencyKey: `autograde:${repo.toLowerCase()}:${sha}:${runId}:${runAttempt}`,
-          idempotencyKeyTTL: '1h',
-        }
-      : undefined
-  );
+  try {
+    await Tasks.ingestAutogradeReportTask.trigger(
+      { eventId: id },
+      { idempotencyKey: Tasks.inboundEventRunKey(id), idempotencyKeyTTL: '24h' }
+    );
+    await ClassmojiService.inboundEvent.markDispatched(id);
+  } catch (error: unknown) {
+    // Stored, so not lost: the dispatch task starts the run.
+    reportError(error, { surface: 'autograde.dispatch', tags: { inbound_event_id: id } });
+  }
   return json({ accepted: true }, 202);
 };

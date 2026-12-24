@@ -43,7 +43,7 @@ export function isAutogradeResults(value: unknown): value is AutogradeResults {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const entries = Object.entries(value);
   if (entries.length > AUTOGRADE_MAX_RESULTS) return false;
-  return entries.every(([id, entry]) => {
+  return entries.every(([, entry]) => {
     if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return false;
     const { name, result } = entry as { name?: unknown; result?: unknown };
     return (

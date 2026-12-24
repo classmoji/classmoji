@@ -88,4 +88,131 @@ describe('GitLabProvider.ensureProjectPushHook', () => {
     const deleted = c.filter(x => x.method === 'DELETE').map(x => x.url.split('/hooks/')[1]);
     expect(deleted.sort()).toEqual(['1', '5']);
   });
+
+  const SIGNING_TOKEN = `whsec_${Buffer.alloc(32, 7).toString('base64')}`;
+
+  it('sends the signing token as `signing_token` when creating a hook with one', async () => {
+    const fetchMock = mockHooks([]);
+    await expect(
+      provider().ensureProjectPushHook('cs/c1', 'hw1-alice', URL_NOW, 's3', SIGNING_TOKEN)
+    ).resolves.toBe('created');
+    const post = calls(fetchMock).find(c => c.method === 'POST');
+    expect(post?.body).toMatchObject({ url: URL_NOW, token: 's3', signing_token: SIGNING_TOKEN });
+  });
+
+  it('re-sets the signing token on an existing hook (one created before hooks signed)', async () => {
+    const fetchMock = mockHooks([{ id: 7, url: URL_NOW }]);
+    await expect(
+      provider().ensureProjectPushHook('cs/c1', 'hw1-alice', URL_NOW, 's3', SIGNING_TOKEN)
+    ).resolves.toBe('updated');
+    const put = calls(fetchMock).find(c => c.method === 'PUT');
+    expect(put?.url).toContain('/hooks/7');
+    expect(put?.body).toMatchObject({ token: 's3', signing_token: SIGNING_TOKEN });
+  });
+
+  it.each([
+    ['none is given', undefined],
+    ['it is null (a Trigger.dev endpoint, which checks the token only)', null],
+    ['it is empty', ''],
+  ])('sends no `signing_token` field at all when %s', async (_label, signingToken) => {
+    for (const existing of [[], [{ id: 7, url: URL_NOW }]]) {
+      const fetchMock = mockHooks(existing);
+      await provider().ensureProjectPushHook(
+        'cs/c1',
+        'hw1-alice',
+        URL_NOW,
+        's3',
+        ...(signingToken === undefined ? [] : [signingToken])
+      );
+      const write = calls(fetchMock).find(c => c.method === 'POST' || c.method === 'PUT');
+      expect(write?.body).toMatchObject({ url: URL_NOW, token: 's3' });
+      // Not even as null: Gitlab would take that for "clear it".
+      expect(Object.keys(write?.body ?? {})).not.toContain('signing_token');
+    }
+  });
+
+  it('never sends the signing token as the token, or the token as the signing token', async () => {
+    const fetchMock = mockHooks([]);
+    await provider().ensureProjectPushHook('cs/c1', 'hw1-alice', URL_NOW, 's3', SIGNING_TOKEN);
+    const post = calls(fetchMock).find(c => c.method === 'POST');
+    expect(post?.body.token).toBe('s3');
+    expect(post?.body.signing_token).toBe(SIGNING_TOKEN);
+  });
+});
+
+describe('GitLabProvider.signsWebhooks', () => {
+  const provider = () => new GitLabProvider('1', 'g', 'tok', 'https://gitlab.school.edu');
+
+  /** fetch mock: the version endpoint answers `body` with `status`. */
+  function mockVersion(body: unknown, status = 200) {
+    const fetchMock = vi.fn(async (_url: string, _init?: { method?: string }) => res(status, body));
+    vi.stubGlobal('fetch', fetchMock);
+    return fetchMock;
+  }
+
+  it('asks the instance for its version', async () => {
+    const fetchMock = mockVersion({ version: '19.1.0-ee', revision: 'abc' });
+    await provider().signsWebhooks();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(String(url)).toBe('https://gitlab.school.edu/api/v4/version');
+    expect(init?.method ?? 'GET').toBe('GET');
+  });
+
+  it.each([
+    ['19.1.0-ee', true],
+    ['19.1.0', true],
+    ['19.1', true],
+    ['19.2.3-ee', true],
+    ['19.10.0', true],
+    ['20.0', true],
+    ['20.0.0-pre', true],
+    ['21.4.1', true],
+    ['19.0', false],
+    ['19.0.5-ee', false],
+    ['18.11', false],
+    ['18.11.2-ee', false],
+    ['17.4.0', false],
+    ['9.19.1', false],
+    ['1.19.1', false],
+  ])('version %s: %s', async (version, signs) => {
+    mockVersion({ version });
+    await expect(provider().signsWebhooks()).resolves.toBe(signs);
+  });
+
+  it.each([
+    ['garbage', 'garbage'],
+    ['an empty version', ''],
+    ['a major with no minor', '19'],
+    ['a minor that is not a number', '19.x'],
+    ['a major that is not a number', 'v19.1'],
+    ['a version that is a number', 19.1],
+    ['a null version', null],
+  ])('is false for %s', async (_label, version) => {
+    mockVersion({ version });
+    await expect(provider().signsWebhooks()).resolves.toBe(false);
+  });
+
+  it('is false when the answer has no version', async () => {
+    mockVersion({});
+    await expect(provider().signsWebhooks()).resolves.toBe(false);
+  });
+
+  it.each([[401], [403], [404], [500]])(
+    'is false, not a throw, when the request fails with %i',
+    async status => {
+      mockVersion({ message: 'nope' }, status);
+      await expect(provider().signsWebhooks()).resolves.toBe(false);
+    }
+  );
+
+  it('is false, not a throw, when the instance cannot be reached', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        throw new TypeError('fetch failed');
+      })
+    );
+    await expect(provider().signsWebhooks()).resolves.toBe(false);
+  });
 });

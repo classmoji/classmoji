@@ -168,6 +168,8 @@ const LOADERS: Record<string, Entry> = {
     'none:the classroom’s media library (files)',
   'api.site.availability#loader': 'none:whether a site name is free',
   'api.unsplash#loader': 'none:an image search',
+  'api.webhooks.gitlab.$webhookId#loader':
+    "none:answers 405; the route only takes a Gitlab's webhook deliveries",
 };
 
 /**

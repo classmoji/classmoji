@@ -1,18 +1,55 @@
-import { createHmac, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 
-// Server-only. The generated workflow reports autograding results back to
-// Classmoji (by triggering the ingest task via Trigger.dev's REST API); the
-// token it sends proves the report is for THAT repository. It does NOT make
-// the reported results tamper-proof (a student can edit the workflow in their
-// own repo), which is why autograding results stay advisory (no grade
-// mapping).
+// Server-only. A student repo's CI reports autograding results back to
+// Classmoji (to the web app's /api/autograde, or by triggering the ingest task
+// through Trigger.dev's REST API); the token it sends proves the report is for
+// THAT repository. It does NOT make the reported results tamper-proof (a
+// student can edit the workflow in their own repo), which is why autograding
+// results stay advisory (no grade mapping).
 //
-// The token is per repository (classroom slug + the repo's full path), and
-// lives in that repo's workflow file, which its student can read. So a student
-// can at most post results for their own repo, never a classmate's. The older
-// per-classroom token let anyone holding it report for every repo in the
-// class; it is still accepted from Github repos provisioned before the change
-// until their workflow is re-provisioned (see verifyAutogradeCallbackToken).
+// The token is per repository and lives in that repo's workflow file, which
+// its student can read (and in the payload of the run that commits the file).
+// So a student can at most post results for their own repo, never a
+// classmate's.
+//
+// Three kinds exist, newest first:
+//  - `cmag_…`: derived from the repo's id and a random salt on its row
+//    (`git_repos.autograde_token_salt`), so writing the workflow again gives
+//    the same token, and a new salt revokes it. Only its SHA-256 is stored
+//    (`git_repos.autograde_token_hash`) and the repository is looked up FROM
+//    the token;
+//  - an HMAC of the classroom slug and repo path. It cannot be revoked, so it
+//    is accepted only until the repo has a `cmag_` one;
+//  - the per-classroom token of old Github workflows, which let anyone
+//    holding it report for every repo in the class (see
+//    verifyAutogradeCallbackToken).
+// `ClassmojiService.autogradeReport.resolveReporter` applies the first two.
+
+const REPORT_TOKEN_PREFIX = 'cmag_';
+
+/** The report token of a repo with this salt, and the hash to store for it. */
+export function autogradeReportToken(
+  gitRepoId: string,
+  salt: string
+): { token: string; hash: string } {
+  const mac = createHmac('sha256', secret()).update(`report:${gitRepoId}:${salt}`);
+  const token = `${REPORT_TOKEN_PREFIX}${mac.digest('base64url')}`;
+  return { token, hash: hashAutogradeReportToken(token) };
+}
+
+/** A random token and its hash: for a workflow whose repo Classmoji has no row for. */
+export function mintAutogradeReportToken(): { token: string; hash: string } {
+  const token = `${REPORT_TOKEN_PREFIX}${randomBytes(32).toString('base64url')}`;
+  return { token, hash: hashAutogradeReportToken(token) };
+}
+
+/** What `git_repos.autograde_token_hash` holds for a token. */
+export function hashAutogradeReportToken(token: string): string {
+  return createHash('sha256').update(token).digest('hex');
+}
+
+export const isAutogradeReportToken = (token: unknown): token is string =>
+  typeof token === 'string' && /^cmag_[A-Za-z0-9_-]{43}$/.test(token);
 
 function secret(): string {
   const value = process.env.AUTOGRADE_CALLBACK_SECRET;

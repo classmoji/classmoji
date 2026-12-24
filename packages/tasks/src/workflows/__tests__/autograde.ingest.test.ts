@@ -1,8 +1,14 @@
 /**
  * Who the ingest task believes: a result is recorded only with the repo's own
- * token. The old per-classroom token (Github workflows provisioned before
- * per-repo tokens) is accepted only while AUTOGRADE_LEGACY_TOKENS_UNTIL is in
- * the future, since anyone who read it could report for every repo in the class.
+ * token. A random token (`cmag_…`) names its repo by its stored hash, whatever
+ * the report says; the older HMAC token names the classroom and repo path it
+ * was made from, and stops working once the repo has a random one. The old
+ * per-classroom token (Github workflows provisioned before per-repo tokens) is
+ * accepted only while AUTOGRADE_LEGACY_TOKENS_UNTIL is in the future, since
+ * anyone who read it could report for every repo in the class.
+ *
+ * `ClassmojiService.autogradeReport` (who reports, and saving) runs for real
+ * over a faked database; only the write of the result row is a mock.
  *
  * And how often: the workflow retries its post, so a second report of the
  * same attempt of a run is a repeat and records nothing; and a repo's reports
@@ -14,6 +20,7 @@ const mocks = vi.hoisted(() => ({
   recordResult: vi.fn(),
   classroomFindUnique: vi.fn(),
   gitRepoFindFirst: vi.fn(),
+  gitRepoFindUnique: vi.fn(),
   repositoryFindMany: vi.fn(),
   resultFindFirst: vi.fn(),
   resultCount: vi.fn(),
@@ -27,17 +34,23 @@ vi.mock('@trigger.dev/sdk', () => ({
 vi.mock('@classmoji/database', () => ({
   default: () => ({
     classroom: { findUnique: mocks.classroomFindUnique },
-    gitRepo: { findFirst: mocks.gitRepoFindFirst },
+    gitRepo: { findFirst: mocks.gitRepoFindFirst, findUnique: mocks.gitRepoFindUnique },
     repository: { findMany: mocks.repositoryFindMany },
     autogradingResult: { findFirst: mocks.resultFindFirst, count: mocks.resultCount },
   }),
+}));
+vi.mock('../../../../services/src/classmoji/autogradingResult.service.ts', () => ({
+  recordResult: mocks.recordResult,
 }));
 vi.mock('@classmoji/services', async () => {
   const tokens = await vi.importActual<Record<string, unknown>>(
     '../../../../services/src/autograding/callbackToken.ts'
   );
+  const autogradeReport = await vi.importActual<Record<string, unknown>>(
+    '../../../../services/src/classmoji/autogradeReport.service.ts'
+  );
   return {
-    ClassmojiService: { autogradingResult: { recordResult: mocks.recordResult } },
+    ClassmojiService: { autogradeReport },
     getGitProvider: vi.fn(),
     generateClassroomWorkflow: vi.fn(),
     generateGitlabCi: vi.fn(),
@@ -46,8 +59,12 @@ vi.mock('@classmoji/services', async () => {
 });
 
 const { ingestAutogradeResultTask } = await import('../autograde.ts');
-const { signAutogradeRepoToken, signAutogradeCallbackToken } =
-  await import('../../../../services/src/autograding/callbackToken.ts');
+const {
+  signAutogradeRepoToken,
+  signAutogradeCallbackToken,
+  mintAutogradeReportToken,
+  hashAutogradeReportToken,
+} = await import('../../../../services/src/autograding/callbackToken.ts');
 
 const run = (payload: Record<string, unknown>) =>
   (ingestAutogradeResultTask as unknown as { run: (p: unknown) => Promise<unknown> }).run(payload);
@@ -73,7 +90,9 @@ beforeEach(() => {
     id: 'class-1',
     git_organization: { provider: 'GITHUB' },
   });
-  mocks.gitRepoFindFirst.mockResolvedValue({ id: 'repo-1' });
+  // The repo has no random token yet: its HMAC token still speaks for it.
+  mocks.gitRepoFindFirst.mockResolvedValue({ id: 'repo-1', autograde_token_hash: null });
+  mocks.gitRepoFindUnique.mockResolvedValue(null);
   mocks.repositoryFindMany.mockResolvedValue([]);
   mocks.resultFindFirst.mockResolvedValue(null);
   mocks.resultCount.mockResolvedValue(0);
@@ -87,6 +106,114 @@ describe('ingest_autograde_result', () => {
     const out = await run(payload('org/hw1-a', signAutogradeRepoToken('c1', 'org/hw1-a')));
     expect(out).toMatchObject({ ok: true, passedTests: 1 });
     expect(mocks.recordResult).toHaveBeenCalledTimes(1);
+    // The repo is the one the token was made for: its name, in that classroom.
+    expect(mocks.gitRepoFindFirst).toHaveBeenCalledExactlyOnceWith({
+      where: { name: 'hw1-a', classroom: { slug: 'c1' } },
+      select: { id: true, autograde_token_hash: true },
+    });
+    // No classroom is read: the legacy token is not even considered.
+    expect(mocks.classroomFindUnique).not.toHaveBeenCalled();
+  });
+
+  it("refuses the repo's HMAC token once the repo has a random one", async () => {
+    mocks.gitRepoFindFirst.mockResolvedValue({
+      id: 'repo-1',
+      autograde_token_hash: 'a'.repeat(64),
+    });
+
+    const out = await run(payload('org/hw1-a', signAutogradeRepoToken('c1', 'org/hw1-a')));
+
+    expect(out).toEqual({ ok: false, reason: 'invalid_token' });
+    expect(mocks.recordResult).not.toHaveBeenCalled();
+    expect(mocks.resultFindFirst).not.toHaveBeenCalled();
+    expect(mocks.resultCount).not.toHaveBeenCalled();
+  });
+
+  it('records a result carrying a random token for the repo that token belongs to, whatever the report names', async () => {
+    const { token, hash } = mintAutogradeReportToken();
+    mocks.gitRepoFindUnique.mockImplementation(
+      async ({ where }: { where: { autograde_token_hash: string } }) =>
+        where.autograde_token_hash === hash ? { id: 'repo-9' } : null
+    );
+
+    // The body claims a classmate's repo in another classroom.
+    const out = await run(
+      payload('other-org/hw1-b', token, { classroomSlug: 'c2', run_id: '900', run_attempt: '1' })
+    );
+
+    expect(out).toEqual({ ok: true, totalTests: 1, passedTests: 1 });
+    expect(mocks.gitRepoFindUnique).toHaveBeenCalledExactlyOnceWith({
+      where: { autograde_token_hash: hashAutogradeReportToken(token) },
+      select: { id: true },
+    });
+    expect(mocks.recordResult).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ gitRepoId: 'repo-9' })
+    );
+    // Neither the named repo nor the named classroom is looked up.
+    expect(mocks.gitRepoFindFirst).not.toHaveBeenCalled();
+    expect(mocks.classroomFindUnique).not.toHaveBeenCalled();
+    // The token itself is never part of a query: only its hash.
+    expect(JSON.stringify(mocks.gitRepoFindUnique.mock.calls)).not.toContain(token);
+  });
+
+  it('records a random-token report that names no classroom and no repo at all', async () => {
+    const { token } = mintAutogradeReportToken();
+    mocks.gitRepoFindUnique.mockResolvedValue({ id: 'repo-9' });
+
+    const out = await run({ sha: 'abc1234', token, results: { t: { name: 't', result: pass } } });
+
+    expect(out).toMatchObject({ ok: true, passedTests: 1 });
+    expect(mocks.recordResult).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ gitRepoId: 'repo-9' })
+    );
+  });
+
+  it('refuses a random token no repo holds, even for a real repo while the legacy window is open', async () => {
+    process.env.AUTOGRADE_LEGACY_TOKENS_UNTIL = new Date(Date.now() + 86_400_000).toISOString();
+
+    const out = await run(payload('org/hw1-a', mintAutogradeReportToken().token));
+
+    expect(out).toEqual({ ok: false, reason: 'invalid_token' });
+    expect(mocks.recordResult).not.toHaveBeenCalled();
+    // The repo the report names is never read on the strength of that token.
+    expect(mocks.gitRepoFindFirst).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['no token', undefined],
+    ['an empty token', ''],
+    ['a token that is an object', { length: 64 }],
+    ['a token that is an array', ['cmag_x']],
+    ['a token that is a number', 42],
+  ])('refuses %s without throwing, legacy window open or not', async (_label, token) => {
+    const report = { ...own(), token };
+    expect(await run(report)).toEqual({ ok: false, reason: 'invalid_token' });
+    process.env.AUTOGRADE_LEGACY_TOKENS_UNTIL = new Date(Date.now() + 86_400_000).toISOString();
+    expect(await run(report)).toEqual({ ok: false, reason: 'invalid_token' });
+    expect(mocks.recordResult).not.toHaveBeenCalled();
+    expect(mocks.gitRepoFindFirst).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['a classroom slug that is an object', { classroomSlug: { slug: 'c1' } }],
+    ['no classroom slug', { classroomSlug: undefined }],
+    ['a repo that is an array', { repo: ['org/hw1-a'] }],
+    ['no repo', { repo: undefined }],
+  ])("refuses the repo's HMAC token with %s, without throwing", async (_label, extra) => {
+    expect(await run(own(extra))).toEqual({ ok: false, reason: 'invalid_token' });
+    expect(mocks.recordResult).not.toHaveBeenCalled();
+    expect(mocks.gitRepoFindFirst).not.toHaveBeenCalled();
+  });
+
+  it('refuses the old class token with a classroom slug that is not a string, reading no classroom', async () => {
+    process.env.AUTOGRADE_LEGACY_TOKENS_UNTIL = new Date(Date.now() + 86_400_000).toISOString();
+
+    const out = await run(
+      payload('org/hw1-b', signAutogradeCallbackToken('c1'), { classroomSlug: ['c1'] })
+    );
+
+    expect(out).toEqual({ ok: false, reason: 'invalid_token' });
+    expect(mocks.classroomFindUnique).not.toHaveBeenCalled();
   });
 
   it("refuses a classmate's token", async () => {
@@ -114,6 +241,18 @@ describe('ingest_autograde_result', () => {
     expect(await run(payload('org/hw1-b', signAutogradeCallbackToken('c1')))).toMatchObject({
       ok: true,
     });
+    expect(mocks.classroomFindUnique).toHaveBeenCalledWith({
+      where: { slug: 'c1' },
+      select: { id: true, git_organization: { select: { provider: true } } },
+    });
+    // That token names no repo: the report does, within the classroom.
+    expect(mocks.gitRepoFindFirst).toHaveBeenCalledExactlyOnceWith({
+      where: { name: 'hw1-b', classroom_id: 'class-1' },
+      select: { id: true, autograde_token_hash: true },
+    });
+    expect(mocks.recordResult).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ gitRepoId: 'repo-1' })
+    );
     mocks.classroomFindUnique.mockResolvedValue({
       id: 'class-1',
       git_organization: { provider: 'GITLAB' },
@@ -124,6 +263,75 @@ describe('ingest_autograde_result', () => {
       reason: 'invalid_token',
     });
   });
+
+  it('refuses the old class token for a repo that has a report token of its own, window open or not', async () => {
+    process.env.AUTOGRADE_LEGACY_TOKENS_UNTIL = new Date(Date.now() + 86_400_000).toISOString();
+    // Its workflow was rewritten: the stored hash is of the token that file holds.
+    mocks.gitRepoFindFirst.mockResolvedValue({
+      id: 'repo-1',
+      autograde_token_hash: hashAutogradeReportToken(mintAutogradeReportToken().token),
+    });
+
+    expect(await run(payload('org/hw1-b', signAutogradeCallbackToken('c1')))).toEqual({
+      ok: false,
+      reason: 'invalid_token',
+    });
+    expect(mocks.recordResult).not.toHaveBeenCalled();
+    // Refused before the repeat check and the budget are read.
+    expect(mocks.resultFindFirst).not.toHaveBeenCalled();
+    expect(mocks.resultCount).not.toHaveBeenCalled();
+
+    // A classmate's repo that still has none is accepted with the same token.
+    mocks.gitRepoFindFirst.mockResolvedValue({ id: 'repo-2', autograde_token_hash: null });
+    expect(await run(payload('org/hw1-c', signAutogradeCallbackToken('c1')))).toMatchObject({
+      ok: true,
+    });
+    expect(mocks.recordResult).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ gitRepoId: 'repo-2' })
+    );
+  });
+
+  it('refuses the old class token for a classroom that does not exist', async () => {
+    process.env.AUTOGRADE_LEGACY_TOKENS_UNTIL = new Date(Date.now() + 86_400_000).toISOString();
+    mocks.classroomFindUnique.mockResolvedValue(null);
+
+    expect(await run(payload('org/hw1-b', signAutogradeCallbackToken('c1')))).toEqual({
+      ok: false,
+      reason: 'invalid_token',
+    });
+  });
+
+  it.each([
+    ['a repo Classmoji does not know', 'org/hw1-zzz'],
+    ['no repo', undefined],
+    ['a repo that is not a string', { name: 'hw1-b' }],
+  ])('answers the old class token naming %s with repo_not_found', async (_label, repo) => {
+    process.env.AUTOGRADE_LEGACY_TOKENS_UNTIL = new Date(Date.now() + 86_400_000).toISOString();
+    mocks.gitRepoFindFirst.mockResolvedValue(null);
+
+    const out = await run({ ...payload('x', signAutogradeCallbackToken('c1')), repo });
+
+    expect(out).toEqual({ ok: false, reason: 'repo_not_found' });
+    expect(mocks.resultFindFirst).not.toHaveBeenCalled();
+    expect(mocks.resultCount).not.toHaveBeenCalled();
+    expect(mocks.recordResult).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['no sha', { sha: undefined }],
+    ['an empty sha', { sha: '' }],
+    ['no results', { results: undefined }],
+  ])('answers a rightly signed report with %s with missing_fields', async (_label, extra) => {
+    expect(await run(own(extra))).toEqual({ ok: false, reason: 'missing_fields' });
+    expect(mocks.recordResult).not.toHaveBeenCalled();
+  });
+
+  it('checks the token before the fields: a report with neither is an invalid token', async () => {
+    expect(await run({ classroomSlug: 'c1', repo: 'org/hw1-a' })).toEqual({
+      ok: false,
+      reason: 'invalid_token',
+    });
+  });
 });
 
 describe('ingest_autograde_result: a report posted twice', () => {
@@ -131,10 +339,14 @@ describe('ingest_autograde_result: a report posted twice', () => {
     const out = await run(own({ run_id: '900', run_attempt: '1' }));
 
     expect(out).toEqual({ ok: true, totalTests: 1, passedTests: 1 });
-    expect(mocks.resultFindFirst).toHaveBeenCalledExactlyOnceWith({
-      where: { git_repo_id: 'repo-1', commit_sha: 'abc1234', run_id: '900', run_attempt: '1' },
-      select: { id: true },
-    });
+    // Asked before the budget, and again by the save: always the same attempt.
+    expect(mocks.resultFindFirst).toHaveBeenCalled();
+    for (const [args] of mocks.resultFindFirst.mock.calls) {
+      expect(args).toEqual({
+        where: { git_repo_id: 'repo-1', commit_sha: 'abc1234', run_id: '900', run_attempt: '1' },
+        select: { id: true },
+      });
+    }
     expect(mocks.recordResult).toHaveBeenCalledExactlyOnceWith({
       gitRepoId: 'repo-1',
       commitSha: 'abc1234',
@@ -213,20 +425,38 @@ describe('ingest_autograde_result: a report posted twice', () => {
     const out = await run(own({ run_id: 1234567890123, run_attempt: 2 }));
 
     expect(out).toMatchObject({ ok: true });
-    expect(mocks.resultFindFirst).toHaveBeenCalledExactlyOnceWith({
-      where: {
-        git_repo_id: 'repo-1',
-        commit_sha: 'abc1234',
-        run_id: '1234567890123',
-        run_attempt: '2',
-      },
-      select: { id: true },
-    });
+    expect(mocks.resultFindFirst).toHaveBeenCalled();
+    for (const [args] of mocks.resultFindFirst.mock.calls) {
+      expect(args).toEqual({
+        where: {
+          git_repo_id: 'repo-1',
+          commit_sha: 'abc1234',
+          run_id: '1234567890123',
+          run_attempt: '2',
+        },
+        select: { id: true },
+      });
+    }
     const [recorded] = mocks.recordResult.mock.calls[0] as [
       { runId: unknown; runAttempt: unknown },
     ];
     expect(recorded.runId).toBe('1234567890123');
     expect(recorded.runAttempt).toBe('2');
+  });
+
+  it('answers a repeat when two deliveries of one attempt race past the check (the unique index kept the first)', async () => {
+    mocks.recordResult.mockRejectedValue(Object.assign(new Error('unique'), { code: 'P2002' }));
+
+    expect(await run(own({ run_id: '900', run_attempt: '1' }))).toEqual({
+      ok: true,
+      repeat: true,
+    });
+  });
+
+  it('fails the run on any other error of the write, so it is tried again', async () => {
+    mocks.recordResult.mockRejectedValue(Object.assign(new Error('down'), { code: 'P1001' }));
+
+    await expect(run(own({ run_id: '900', run_attempt: '1' }))).rejects.toThrow('down');
   });
 });
 
@@ -291,9 +521,10 @@ describe("ingest_autograde_result: a repo's report budget", () => {
   it('does not count, or look for a repeat, for a repo Classmoji does not know', async () => {
     mocks.gitRepoFindFirst.mockResolvedValue(null);
 
+    // A rightly signed HMAC token speaks for no repo when there is no row.
     expect(await run(own({ run_id: '900', run_attempt: '1' }))).toEqual({
       ok: false,
-      reason: 'repo_not_found',
+      reason: 'invalid_token',
     });
     expect(mocks.resultFindFirst).not.toHaveBeenCalled();
     expect(mocks.resultCount).not.toHaveBeenCalled();

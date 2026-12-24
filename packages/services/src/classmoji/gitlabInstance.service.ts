@@ -822,16 +822,17 @@ export function updateCredentials(
 // ─── Webhooks ────────────────────────────────────────────────────────────────
 
 /**
- * Project hooks deliver to Trigger.dev hosted webhook endpoints
+ * Two Gitlabs deliver project hooks to Trigger.dev hosted webhook endpoints
  * (packages/tasks/src/workflows/webhooks.ts). An endpoint checks ONE secret,
- * so each Gitlab that sends hooks has its own endpoint, and its own token:
+ * so each has its own endpoint, and its own token:
  *
  *  - `gitlab`: the default instance (gitlab.com), at GITLAB_WEBHOOK_URL;
  *  - `gitlab-classmoji`: gitlab.classmoji.io, at GITLAB_CLASSMOJI_WEBHOOK_URL.
  *
- * Any other Gitlab has no endpoint: its projects get no hook, and its pushes
- * are recorded by the poll (`gitlab-poll-pushes`). Giving a Gitlab hooks means
- * declaring an endpoint for it there and naming it here.
+ * Every other Gitlab (a school's own) delivers to the web app, at a URL of
+ * its own (`/api/webhooks/gitlab/<webhook_id>`), so approving one needs no
+ * code and no deploy. The receiver checks the delivery against that Gitlab's
+ * token, or its signature where the server signs (see `webhookTarget`).
  */
 export const GITLAB_WEBHOOK_ENDPOINT = 'gitlab';
 export const GITLAB_CLASSMOJI_WEBHOOK_ENDPOINT = 'gitlab-classmoji';
@@ -870,21 +871,161 @@ export function webhookSecret(instanceId: string | null | undefined): string | n
 
 const envUrl = (name: string): string | null => process.env[name]?.replace(/\/+$/, '') || null;
 
+/** The web app's receiver for one Gitlab: `id` is its `webhook_id`. */
+export const GITLAB_RECEIVER_PATH = '/api/webhooks/gitlab';
+
+/** What a project hook of an instance is created with. */
+export interface WebhookTarget {
+  url: string;
+  /** Sent by Gitlab as `X-Gitlab-Token`. */
+  token: string;
+  /**
+   * The `whsec_` key Gitlab 19.1 and later sign each delivery with; older
+   * servers ignore it. Null for a Trigger.dev endpoint, which checks the
+   * token only.
+   */
+  signingToken: string | null;
+}
+
+/** A new signing key in the form Gitlab takes: `whsec_` + base64 of 32 bytes. */
+const newSigningToken = (): string => `whsec_${randomBytes(32).toString('base64')}`;
+
 /**
- * Where an instance's project hooks deliver: its endpoint's URL. Null when
- * that URL isn't configured, or the instance has no endpoint (see above).
+ * The web app receiver's address and signing key for an instance, made on
+ * first use. The id in the URL is random and not a secret: it only says which
+ * Gitlab's credentials a delivery is checked against.
  */
-export async function webhookUrl(instanceId: string | null | undefined): Promise<string | null> {
-  if (!instanceId) return envUrl('GITLAB_WEBHOOK_URL');
+async function receiverFor(
+  instanceId: string
+): Promise<{ webhookId: string; signingToken: string } | null> {
+  const select = { webhook_id: true, webhook_signing_token: true } as const;
+  let row = await getPrisma().gitLabInstance.findUnique({ where: { id: instanceId }, select });
+  if (!row) return null;
+  if (!row.webhook_id || !row.webhook_signing_token) {
+    // Only where still unset, so two callers at once end with the same pair.
+    await getPrisma().gitLabInstance.updateMany({
+      where: { id: instanceId, webhook_id: null },
+      data: {
+        webhook_id: randomBytes(16).toString('hex'),
+        webhook_signing_token: encryptSecret(newSigningToken()),
+      },
+    });
+    row = await getPrisma().gitLabInstance.findUnique({ where: { id: instanceId }, select });
+  }
+  if (!row?.webhook_id || !row.webhook_signing_token) return null;
+  return { webhookId: row.webhook_id, signingToken: decryptSecret(row.webhook_signing_token) };
+}
+
+/**
+ * Where an instance's project hooks deliver, and with what. The default
+ * instance and gitlab.classmoji.io deliver to their Trigger.dev endpoints;
+ * every other Gitlab delivers to the web app's receiver at its own URL
+ * (`WEBAPP_URL/api/webhooks/gitlab/<webhook_id>`). Null when the URL or
+ * GITLAB_WEBHOOK_SECRET isn't configured.
+ */
+export async function webhookTarget(
+  instanceId: string | null | undefined
+): Promise<WebhookTarget | null> {
+  const token = webhookSecret(instanceId);
+  if (!token) return null;
+  if (!instanceId) {
+    const url = envUrl('GITLAB_WEBHOOK_URL');
+    return url ? { url, token, signingToken: null } : null;
+  }
   let host: string | null;
   try {
     host = normalizeHost(await hostFor(instanceId));
   } catch {
     return null;
   }
-  return host !== null && host === webhookEndpointHost(GITLAB_CLASSMOJI_WEBHOOK_ENDPOINT)
-    ? envUrl('GITLAB_CLASSMOJI_WEBHOOK_URL')
-    : null;
+  // A row for the default instance's own host is not a separate Gitlab: its
+  // events are the default endpoint's, under the default instance.
+  if (host === null || host === defaultHost()) return null;
+  if (host === webhookEndpointHost(GITLAB_CLASSMOJI_WEBHOOK_ENDPOINT)) {
+    const url = envUrl('GITLAB_CLASSMOJI_WEBHOOK_URL');
+    return url ? { url, token, signingToken: null } : null;
+  }
+  const base = envUrl('WEBAPP_URL');
+  if (!base) return null;
+  const receiver = await receiverFor(instanceId);
+  if (!receiver) return null;
+  return {
+    url: `${base}${GITLAB_RECEIVER_PATH}/${receiver.webhookId}`,
+    token,
+    signingToken: receiver.signingToken,
+  };
+}
+
+/** Where an instance's project hooks deliver; null when not configured. */
+export async function webhookUrl(instanceId: string | null | undefined): Promise<string | null> {
+  return (await webhookTarget(instanceId))?.url ?? null;
+}
+
+/** What the web app's receiver checks a delivery to `webhookId` against. */
+export interface WebhookReceiver {
+  instanceId: string;
+  /** Normalized origin of the Gitlab: a delivery must be about its projects. */
+  host: string;
+  token: string;
+  signingToken: string;
+  /** Every hook of this Gitlab signs: a delivery without a signature is refused. */
+  signaturesRequired: boolean;
+  /** It has delivered with a valid signature before. */
+  signedDeliverySeen: boolean;
+}
+
+/** The approved, enabled Gitlab whose receiver URL carries `webhookId`. */
+export async function findWebhookReceiver(webhookId: string): Promise<WebhookReceiver | null> {
+  if (!/^[0-9a-f]{32}$/.test(webhookId)) return null;
+  const row = await getPrisma().gitLabInstance.findUnique({
+    where: { webhook_id: webhookId },
+    select: {
+      id: true,
+      host: true,
+      approved_at: true,
+      disabled_at: true,
+      webhook_signing_token: true,
+      webhook_signed_delivery_at: true,
+      webhook_signatures_required_at: true,
+    },
+  });
+  if (!row || !row.approved_at || row.disabled_at || !row.webhook_signing_token) return null;
+  const token = webhookSecret(row.id);
+  const host = normalizeHost(row.host);
+  if (!token || !host) return null;
+  return {
+    instanceId: row.id,
+    host,
+    token,
+    signingToken: decryptSecret(row.webhook_signing_token),
+    signaturesRequired: row.webhook_signatures_required_at !== null,
+    signedDeliverySeen: row.webhook_signed_delivery_at !== null,
+  };
+}
+
+/** This Gitlab delivered with a valid signature: it signs. */
+export async function noteSignedDelivery(instanceId: string): Promise<void> {
+  await getPrisma().gitLabInstance.updateMany({
+    where: { id: instanceId, webhook_signed_delivery_at: null },
+    data: { webhook_signed_delivery_at: new Date() },
+  });
+}
+
+/**
+ * From now on, refuse this Gitlab's deliveries that carry no valid signature.
+ * Only once every one of its project hooks holds the signing token (the
+ * repair task does this after rewriting them on a Gitlab that signs).
+ */
+export async function requireWebhookSignatures(instanceId: string): Promise<void> {
+  await getPrisma().gitLabInstance.updateMany({
+    where: {
+      id: instanceId,
+      webhook_signatures_required_at: null,
+      // Its version says it signs; a delivery that did is the proof.
+      webhook_signed_delivery_at: { not: null },
+    },
+    data: { webhook_signatures_required_at: new Date() },
+  });
 }
 
 // ─── Health ──────────────────────────────────────────────────────────────────
@@ -929,14 +1070,15 @@ export async function checkHealth(instanceId: string): Promise<InstanceHealth> {
     return health;
   }
 
-  // A Gitlab with no webhook endpoint has no hooks to check: its pushes are
-  // polled (see "Webhooks" above).
   const url = await webhookUrl(instanceId);
   if (!url) {
-    // ...unless it has an endpoint whose URL this environment does not know.
-    if (normalizeHost(row.host) === webhookEndpointHost(GITLAB_CLASSMOJI_WEBHOOK_ENDPOINT)) {
-      health.error = 'GITLAB_CLASSMOJI_WEBHOOK_URL is not set';
-    }
+    // No address for this Gitlab's hooks in this environment: say which
+    // variable is missing.
+    health.error = !process.env.GITLAB_WEBHOOK_SECRET
+      ? 'GITLAB_WEBHOOK_SECRET is not set'
+      : normalizeHost(row.host) === webhookEndpointHost(GITLAB_CLASSMOJI_WEBHOOK_ENDPOINT)
+        ? 'GITLAB_CLASSMOJI_WEBHOOK_URL is not set'
+        : 'WEBAPP_URL is not set';
     return health;
   }
 

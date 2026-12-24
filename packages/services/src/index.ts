@@ -655,6 +655,10 @@ export {
   signAutogradeCallbackToken,
   signAutogradeRepoToken,
   verifyAutogradeCallbackToken,
+  mintAutogradeReportToken,
+  autogradeReportToken,
+  hashAutogradeReportToken,
+  isAutogradeReportToken,
 } from './autograding/callbackToken.ts';
 
 // Example-classroom cleanup (server-only; touches Prisma)
