@@ -102,6 +102,7 @@ const NOT_READERS = [
   'remove',
   'removeById',
   'createMany',
+  'clearLaunchEnrolment',
 ];
 
 const READS: Record<string, RegExp> = {

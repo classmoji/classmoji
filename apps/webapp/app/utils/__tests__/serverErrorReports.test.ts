@@ -31,7 +31,7 @@ vi.mock('@classmoji/services', () => ({
       create: (...a: unknown[]) => mocks.auditCreate(...a),
       record: (...a: unknown[]) => mocks.auditCreate(...a),
     },
-    classroomMembership: { updateById: vi.fn() },
+    classroomMembership: { updateById: vi.fn(), clearLaunchEnrolment: vi.fn() },
     user: { currentGithubLogin: (...a: unknown[]) => mocks.currentGithubLogin(...a) },
     classroom: { findById: (...a: unknown[]) => mocks.classroomFindById(...a) },
     gitlabInstance: { defaultHost: () => 'https://gitlab.com' },

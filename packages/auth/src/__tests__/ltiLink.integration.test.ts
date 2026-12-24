@@ -1405,71 +1405,268 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
       expect(await db.session.count({ where: { token } })).toBe(0);
     });
 
-    it('knows a learner only a launch enrolled from one Classmoji’s git step ran for', async () => {
-      const { classroomMembership, audit } = (await import('@classmoji/services')).ClassmojiService;
-      const alone = (userId: string) =>
-        classroomMembership.enrolledByLaunchAlone(classroom.id, userId);
-      const linked = async (pending: boolean) => {
-        const user = await account();
-        const sub = learner();
-        const account_id = await h.userKey(install.platform, sub);
-        await db.account.create({
-          data: { user_id: user.id, provider_id: 'lti-linked', account_id },
+    describe('who only a launch enrolled', () => {
+      let members: Awaited<
+        typeof import('@classmoji/services')
+      >['ClassmojiService']['classroomMembership'];
+      beforeAll(async () => {
+        members = (await import('@classmoji/services')).ClassmojiService.classroomMembership;
+      });
+
+      const alone = (userId: string) => members.enrolledByLaunchAlone(classroom.id, userId);
+      const row = (userId: string) =>
+        db.classroomMembership.findFirstOrThrow({
+          where: { classroom_id: classroom.id, user_id: userId, role: 'STUDENT' },
         });
-        if (pending) {
-          await db.classroomMembership.create({
-            data: { classroom_id: classroom.id, user_id: user.id, role: 'STUDENT' },
+      const add = (classroomId: string, userId: string, has_accepted_invite: boolean) =>
+        db.classroomMembership.create({
+          data: {
+            classroom_id: classroomId,
+            user_id: userId,
+            role: 'STUDENT',
+            has_accepted_invite,
+          },
+        });
+      const leave = (userId: string) =>
+        db.classroomMembership.deleteMany({
+          where: { classroom_id: classroom.id, user_id: userId },
+        });
+      /** Another class, of the same git organization unless `elsewhere`. */
+      const otherClass = async ({ elsewhere = false } = {}) => {
+        const other = await h.createClassroom(owner.id);
+        if (!elsewhere) {
+          const { git_org_id } = await db.classroom.findUniqueOrThrow({
+            where: { id: classroom.id },
+          });
+          await db.classroom.update({
+            where: { id: other.id },
+            data: { git_org_id, content_namespace: other.slug, content_repo: other.slug },
           });
         }
-        expect(await alone(user.id)).toBe(false);
-        const jar = new Jar();
-        const response = await h.launch(jar, install, { sub });
-        if (where(response).startsWith('/lti/join')) {
-          const state = new URL(where(response), WEBAPP).searchParams.get('state');
-          await h.postJson(jar, '/lti/join', { state, choice: 'join' });
-        }
-        const row = await db.classroomMembership.findFirstOrThrow({
-          where: { classroom_id: classroom.id, user_id: user.id },
-        });
-        expect(row.has_accepted_invite).toBe(true);
-        return { userId: user.id, membershipId: row.id };
+        return other;
       };
-      // Enrolled by the launch, and a pending student it accepted.
-      const joined = await linked(false);
-      const accepted = await linked(true);
-      expect(await alone(joined.userId)).toBe(true);
-      expect(await alone(accepted.userId)).toBe(true);
+      /** An account whose LMS login is linked, and its launch into the class (Join pressed when asked). */
+      const person = async () => {
+        const user = await account();
+        const sub = learner();
+        const key = await h.userKey(install.platform, sub);
+        await db.account.create({
+          data: { user_id: user.id, provider_id: 'lti-linked', account_id: key },
+        });
+        const launch = async () => {
+          const jar = new Jar();
+          const response = await h.launch(jar, install, { sub });
+          if (where(response).startsWith('/lti/join')) {
+            const state = new URL(where(response), WEBAPP).searchParams.get('state');
+            await h.postJson(jar, '/lti/join', { state, choice: 'join' });
+          }
+          expect((await row(user.id)).has_accepted_invite).toBe(true);
+        };
+        return { id: user.id, sub, launch };
+      };
 
-      // What `joinGitOrganization` records once it did something on Github.
-      await audit.record({
-        user_id: accepted.userId,
-        classroom_id: classroom.id,
-        role: 'STUDENT',
-        action: 'UPDATE',
-        resource_type: 'CLASSROOM_MEMBERSHIP',
-        resource_id: accepted.userId,
-        data: {
-          tool: 'select-organization',
-          membership_id: accepted.membershipId,
-          outcome: 'invited',
-          provider: 'GITHUB',
-        },
+      it('a launch that makes the membership, and one that accepts a pending one', async () => {
+        const joined = await person();
+        expect(await alone(joined.id)).toBe(false);
+        await joined.launch();
+        expect(await alone(joined.id)).toBe(true);
+        // Launched again: the same membership.
+        await joined.launch();
+        expect(await alone(joined.id)).toBe(true);
+
+        const pending = await person();
+        await add(classroom.id, pending.id, false);
+        expect(await alone(pending.id)).toBe(false);
+        await pending.launch();
+        expect(await alone(pending.id)).toBe(true);
       });
-      expect(await alone(accepted.userId)).toBe(false);
-      expect(await alone(joined.userId)).toBe(true);
 
-      // Removed, then added back some other way: the launch's row is an earlier membership's.
-      await db.classroomMembership.delete({ where: { id: joined.membershipId } });
-      expect(await alone(joined.userId)).toBe(false);
-      await db.classroomMembership.create({
-        data: {
-          classroom_id: classroom.id,
-          user_id: joined.userId,
+      it('not someone already in the class who then launches', async () => {
+        const member = await person();
+        await add(classroom.id, member.id, true);
+        await member.launch();
+        expect(await alone(member.id)).toBe(false);
+      });
+
+      /** What a git step that did something, and `member_added`, end with. */
+      const joinedGit = async (classroomId: string, userId: string) => {
+        const { git_org_id } = await db.classroom.findUniqueOrThrow({ where: { id: classroomId } });
+        await members.clearLaunchEnrolment(git_org_id, userId);
+      };
+      const accept = (id: string) =>
+        db.classroomMembership.update({ where: { id }, data: { has_accepted_invite: true } });
+
+      it('not once their git step ran, in this class or another of its organization', async () => {
+        const here = await person();
+        await here.launch();
+        await joinedGit(classroom.id, here.id);
+        // A step taken again, and a launch after it, change nothing.
+        await joinedGit(classroom.id, here.id);
+        await here.launch();
+        expect(await alone(here.id)).toBe(false);
+
+        // Kept when they leave the class the step was for.
+        const later = await person();
+        await later.launch();
+        const other = await otherClass();
+        const membership = await add(other.id, later.id, true);
+        await joinedGit(other.id, later.id);
+        await db.classroomMembership.delete({ where: { id: membership.id } });
+        expect(await alone(later.id)).toBe(false);
+      });
+
+      it('not someone invited to the organization who launches before accepting on the git host', async () => {
+        const same = await person();
+        const pending = await add(classroom.id, same.id, false);
+        await joinedGit(classroom.id, same.id); // invited
+        await same.launch();
+        expect(await alone(same.id)).toBe(true);
+        await accept(pending.id);
+        await joinedGit(classroom.id, same.id); // member_added
+        expect(await alone(same.id)).toBe(false);
+
+        // Invited through another class, which they leave first.
+        const across = await person();
+        const other = await otherClass();
+        const invited = await add(other.id, across.id, false);
+        await joinedGit(other.id, across.id);
+        await across.launch();
+        await accept(invited.id);
+        await joinedGit(other.id, across.id);
+        await db.classroomMembership.delete({ where: { id: invited.id } });
+        expect(await alone(across.id)).toBe(false);
+      });
+
+      it('not someone who joined another class of the organization some other way, as staff included', async () => {
+        for (const role of ['STUDENT', 'ASSISTANT'] as const) {
+          const joined = await person();
+          await db.classroomMembership.create({
+            data: {
+              classroom_id: (await otherClass()).id,
+              user_id: joined.id,
+              role,
+              has_accepted_invite: true,
+            },
+          });
+          if (role === 'STUDENT') await joined.launch();
+          else {
+            // Staff powers: the Join, then their own session.
+            await ltiLaunch.openLaunch(await h.claimsFor(install, { sub: joined.sub }), {
+              linkId: link.id,
+              test: false,
+              token: randomBytes(24).toString('base64url'),
+              ip: null,
+              userAgent: null,
+              joined: true,
+              staffJoin: true,
+            });
+          }
+          expect((await row(joined.id)).has_accepted_invite).toBe(true);
+          expect(await alone(joined.id)).toBe(false);
+        }
+      });
+
+      it('still them with a class of the organization a launch joined, one pending, one left, or one elsewhere', async () => {
+        const student = await person();
+        const launched = await add((await otherClass()).id, student.id, true);
+        await db.classroomMembership.update({
+          where: { id: launched.id },
+          data: { enrolled_by_launch: true },
+        });
+        await add((await otherClass()).id, student.id, false);
+        const left = await add((await otherClass()).id, student.id, true);
+        await db.classroomMembership.delete({ where: { id: left.id } });
+        const elsewhere = await otherClass({ elsewhere: true });
+        await add(elsewhere.id, student.id, true);
+        await student.launch();
+        expect(await alone(student.id)).toBe(true);
+
+        // A step in the other organization, or someone else's here.
+        await joinedGit(elsewhere.id, student.id);
+        const classmate = await person();
+        await classmate.launch();
+        await joinedGit(classroom.id, classmate.id);
+        expect(await alone(student.id)).toBe(true);
+        expect(await alone(classmate.id)).toBe(false);
+      });
+
+      it('a launch and a git step at once: whichever is second sees the first', async () => {
+        const { lockOrganizationUser } = await import('@classmoji/services/lti-locks');
+        const { git_org_id } = await db.classroom.findUniqueOrThrow({
+          where: { id: classroom.id },
+        });
+        const pause = () => new Promise(resolve => setTimeout(resolve, 300));
+
+        // The step holds the lock: the launch waits, then reads what it accepted.
+        const behind = await person();
+        const pending = await add((await otherClass()).id, behind.id, false);
+        let opened: Promise<void> | undefined;
+        await db.$transaction(async tx => {
+          await lockOrganizationUser(tx, git_org_id, behind.id);
+          opened = behind.launch();
+          await pause();
+          expect(await tx.classroomMembership.count({ where: { user_id: behind.id } })).toBe(1);
+          await tx.classroomMembership.update({
+            where: { id: pending.id },
+            data: { has_accepted_invite: true },
+          });
+        });
+        await opened;
+        expect(await alone(behind.id)).toBe(false);
+
+        // The launch holds it, its row not committed: the step waits, then clears it.
+        const ahead = await person();
+        let cleared: Promise<void> | undefined;
+        await db.$transaction(async tx => {
+          await lockOrganizationUser(tx, git_org_id, ahead.id);
+          await tx.classroomMembership.create({
+            data: {
+              classroom_id: classroom.id,
+              user_id: ahead.id,
+              role: 'STUDENT',
+              has_accepted_invite: true,
+              enrolled_by_launch: true,
+            },
+          });
+          cleared = members.clearLaunchEnrolment(git_org_id, ahead.id);
+          await pause();
+        });
+        await cleared;
+        expect(await alone(ahead.id)).toBe(false);
+      });
+
+      it('removed and added back: by a launch again, or some other way', async () => {
+        const back = await person();
+        await back.launch();
+        await leave(back.id);
+        expect(await alone(back.id)).toBe(false);
+        await back.launch();
+        expect(await alone(back.id)).toBe(true);
+
+        await leave(back.id);
+        await add(classroom.id, back.id, true);
+        expect(await alone(back.id)).toBe(false);
+        await back.launch();
+        expect(await alone(back.id)).toBe(false);
+      });
+
+      it('not a roster add, an upsert or a staff member’s own rows', async () => {
+        const added = await person();
+        await members.upsert(classroom.id, added.id, {
           role: 'STUDENT',
           has_accepted_invite: true,
-        },
+        });
+        expect(await alone(added.id)).toBe(false);
+        // The same call on a membership a launch made leaves it a launch's.
+        const launched = await person();
+        await launched.launch();
+        await members.upsert(classroom.id, launched.id, {
+          role: 'STUDENT',
+          has_accepted_invite: true,
+        });
+        expect(await alone(launched.id)).toBe(true);
+        expect(await alone(owner.id)).toBe(false);
       });
-      expect(await alone(joined.userId)).toBe(false);
     });
 
     it('accepting a staff invitation ends the person’s launch session at its next read', async () => {

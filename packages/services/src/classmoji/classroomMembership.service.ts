@@ -7,6 +7,7 @@ import getPrisma, {
   whereGitUsername,
 } from '@classmoji/database';
 import { withLogin, withLogins } from '@classmoji/utils';
+import { reportError } from '@classmoji/utils/error-report';
 import { findClassroomGitProvider, findClassroomGitScope } from './classroomGitProvider.ts';
 import * as planOwnerService from './planOwner.service.ts';
 import {
@@ -17,6 +18,7 @@ import {
 } from './audit.service.ts';
 import { auditSender } from './auditLabel.ts';
 import { queueTeamSync } from './ltiGradeQueue.ts';
+import { lockOrganizationUser } from './ltiLocks.ts';
 import type { Prisma, Role } from '@classmoji/database/client';
 
 interface ClassroomMembershipUpsertData {
@@ -553,52 +555,44 @@ export const acceptPendingInvite = async (
   return accepted;
 };
 
-/** The tools of the rows an LMS launch writes when it enrols a student (./ltiLaunch.service.ts). */
-const LAUNCH_ENROL_TOOLS = ['lti:launch', 'lti:link', 'lti:join'];
-/** What the git step records when it did something (`joinGitOrganization`, the webapp). */
-const GIT_STEP_OUTCOMES = ['joined', 'added_to_team', 'invited'];
+/**
+ * This person joined a class's git organization through Classmoji or on the
+ * git host itself (the webapp's `joinGitOrganization` did something, or the
+ * activation ran), so none of their memberships in it is a launch's doing
+ * alone. Called after the change it follows is written, under the lock a
+ * launch decides its flag under. Never throws: a failure is reported, and the
+ * join stands.
+ */
+export const clearLaunchEnrolment = async (gitOrgId: string, userId: string): Promise<void> => {
+  try {
+    await getPrisma().$transaction(async tx => {
+      await lockOrganizationUser(tx, gitOrgId, userId);
+      await tx.classroomMembership.updateMany({
+        where: { user_id: userId, enrolled_by_launch: true, classroom: { git_org_id: gitOrgId } },
+        data: { enrolled_by_launch: false },
+      });
+    });
+  } catch (error) {
+    reportError(error, { surface: 'membership.launch_flag', tags: { git_org_id: gitOrgId } });
+  }
+};
 
 /**
  * Whether an LMS launch alone made or accepted this person's STUDENT
  * membership: `has_accepted_invite` then says nothing about the class's git
  * organization, since Classmoji never invited them there or added them to it.
- * Read from the audit rows those two steps write, so it is false for any other
- * way of joining: the launch's row, no older than the membership, and no git
- * step of theirs in any class of that organization.
  */
 export const enrolledByLaunchAlone = async (
   classroomId: string,
   userId: string
 ): Promise<boolean> => {
-  const prisma = getPrisma();
-  const membership = await prisma.classroomMembership.findUnique({
+  const membership = await getPrisma().classroomMembership.findUnique({
     where: {
       classroom_id_user_id_role: { classroom_id: classroomId, user_id: userId, role: 'STUDENT' },
     },
-    select: { created_at: true, classroom: { select: { git_org_id: true } } },
+    select: { enrolled_by_launch: true },
   });
-  if (!membership) return false;
-  const rows = { user_id: userId, resource_type: 'CLASSROOM_MEMBERSHIP', resource_id: userId };
-  const launched = await prisma.auditLog.findFirst({
-    where: {
-      ...rows,
-      classroom_id: classroomId,
-      action: { in: ['CREATE', 'UPDATE'] },
-      timestamp: { gte: membership.created_at },
-      OR: LAUNCH_ENROL_TOOLS.map(tool => ({ data: { path: ['tool'], equals: tool } })),
-    },
-    select: { id: true },
-  });
-  if (!launched) return false;
-  const gitStep = await prisma.auditLog.findFirst({
-    where: {
-      ...rows,
-      classroom: { git_org_id: membership.classroom.git_org_id },
-      OR: GIT_STEP_OUTCOMES.map(outcome => ({ data: { path: ['outcome'], equals: outcome } })),
-    },
-    select: { id: true },
-  });
-  return !gitStep;
+  return membership?.enrolled_by_launch ?? false;
 };
 
 /**

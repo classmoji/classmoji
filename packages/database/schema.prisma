@@ -1150,6 +1150,10 @@ model ClassroomMembership {
   /// Canvas's test student): it gets repositories and shows in the gradebook,
   /// but never counts as a real student (stats, roster, teams, emails).
   is_test_student     Boolean   @default(false)
+  /// Only an LMS launch joined them: `has_accepted_invite` then says nothing
+  /// about the class's git organization. Cleared once a git step or Github's
+  /// `member_added` joins them there (`clearLaunchEnrolment`).
+  enrolled_by_launch  Boolean   @default(false)
   created_at          DateTime  @default(now())
   updated_at          DateTime  @default(now()) @updatedAt
 

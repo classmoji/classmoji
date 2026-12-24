@@ -36,6 +36,7 @@ const mocks = vi.hoisted(() => ({
   findMembershipsByUserId: vi.fn(),
   updateMembershipById: vi.fn(),
   acceptPendingInvite: vi.fn(),
+  clearLaunchEnrolment: vi.fn(),
   findGitOrgByProviderId: vi.fn(),
   findByGitAccountId: vi.fn(),
   findRepositoriesByClassroomSlug: vi.fn(),
@@ -66,6 +67,7 @@ vi.mock('@classmoji/services', () => ({
       findByUserId: (...a: unknown[]) => mocks.findMembershipsByUserId(...a),
       updateById: (...a: unknown[]) => mocks.updateMembershipById(...a),
       acceptPendingInvite: (...a: unknown[]) => mocks.acceptPendingInvite(...a),
+      clearLaunchEnrolment: (...a: unknown[]) => mocks.clearLaunchEnrolment(...a),
       findStudentsWithGitLogin: (...a: unknown[]) => mocks.findStudentsWithGitLogin(...a),
     },
     repository: {
@@ -593,6 +595,23 @@ describe('the invite acceptance a webhook makes', () => {
     // The flag is still written as before, after the recorded acceptance.
     expect(mocks.updateMembershipById).toHaveBeenCalledWith('m-1', { has_accepted_invite: true });
     expect(order).toEqual(['accept', 'update']);
+  });
+
+  it('both runs end a launch’s claim to have joined them, once each class is accepted or already was', async () => {
+    const order: string[] = [];
+    // Accepted already, by the launch.
+    mocks.acceptPendingInvite.mockResolvedValue({ accepted: false });
+    mocks.updateMembershipById.mockImplementation(async () => {
+      order.push('update');
+    });
+    mocks.clearLaunchEnrolment.mockImplementation(async () => {
+      order.push('clear');
+    });
+    await runMemberAdded(memberAdded);
+    expect(mocks.clearLaunchEnrolment).toHaveBeenCalledExactlyOnceWith(GIT_ORG_ID, 'user-1');
+    await run();
+    expect(mocks.clearLaunchEnrolment).toHaveBeenCalledTimes(2);
+    expect(order).toEqual(['update', 'clear', 'update', 'clear']);
   });
 
   it("member_added accepts a co-owner's membership like any other", async () => {

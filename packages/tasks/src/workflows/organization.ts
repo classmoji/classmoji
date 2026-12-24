@@ -159,6 +159,10 @@ async function activateMembership(
       if ((error as { code?: unknown })?.code !== 'P2025') throw error;
       continue;
     }
+    // Accepted already or not: they are in the organization now, so a removal
+    // treats them as any other student. After the accept, which a launch at
+    // this moment reads.
+    await ClassmojiService.classroomMembership.clearLaunchEnrolment(gitOrganizationId, user.id);
 
     // Only students get assignment repos. The class creator's test student
     // ("Student view") gets its repos from the normal create/release flow; joining

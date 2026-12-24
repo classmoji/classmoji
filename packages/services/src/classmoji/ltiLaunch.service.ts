@@ -43,7 +43,7 @@ import {
 } from './ltiClaims.ts';
 import { queueGradeSync, type GradeSyncScope } from './ltiGradeQueue.ts';
 import { isBlocked } from './ltiBlock.service.ts';
-import { lockClassroomUser, lockClassroomUserKey } from './ltiLocks.ts';
+import { lockClassroomUser, lockClassroomUserKey, lockOrganizationUser } from './ltiLocks.ts';
 import {
   classmojiAccountsReady,
   classTakesLti,
@@ -1984,12 +1984,26 @@ async function enrolOnce(
         });
       }
 
+      const gitOrgId = link.classroom.git_org_id;
+      await lockOrganizationUser(tx, gitOrgId, userId);
       const existing = await tx.classroomMembership.findFirst({
         where: { classroom_id: classroomId, user_id: userId, role: 'STUDENT' },
         select: { id: true, has_accepted_invite: true },
       });
       let membershipId: string | null = null;
       let acceptedNow = false;
+      // The launch alone joins them, unless they already joined a class of
+      // this git organization some other way (`enrolledByLaunchAlone`).
+      const launchAlone = async () =>
+        !(await tx.classroomMembership.findFirst({
+          where: {
+            user_id: userId,
+            has_accepted_invite: true,
+            enrolled_by_launch: false,
+            classroom: { git_org_id: gitOrgId },
+          },
+          select: { id: true },
+        }));
       if (!existing) {
         const created = await tx.classroomMembership.create({
           data: {
@@ -1997,6 +2011,7 @@ async function enrolOnce(
             user_id: userId,
             role: 'STUDENT',
             has_accepted_invite: true,
+            enrolled_by_launch: await launchAlone(),
             is_test_student: test,
           },
           select: { id: true },
@@ -2005,7 +2020,7 @@ async function enrolOnce(
       } else if (!existing.has_accepted_invite) {
         await tx.classroomMembership.update({
           where: { id: existing.id },
-          data: { has_accepted_invite: true },
+          data: { has_accepted_invite: true, enrolled_by_launch: await launchAlone() },
         });
         acceptedNow = true;
       }

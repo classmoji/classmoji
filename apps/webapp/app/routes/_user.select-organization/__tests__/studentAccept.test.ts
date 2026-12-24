@@ -23,6 +23,7 @@ const mocks = vi.hoisted(() => ({
   membershipLookup: vi.fn(),
   membershipFindMany: vi.fn(),
   acceptPendingInvite: vi.fn(),
+  clearLaunchEnrolment: vi.fn(),
   recordRefusal: vi.fn(),
   auditRecord: vi.fn(),
   addClassroomAuditLog: vi.fn(),
@@ -77,6 +78,7 @@ vi.mock('@classmoji/services', () => ({
         throw new Error('this accept must not write unconditionally');
       }),
       acceptPendingInvite: (...a: unknown[]) => mocks.acceptPendingInvite(...a),
+      clearLaunchEnrolment: (...a: unknown[]) => mocks.clearLaunchEnrolment(...a),
     },
     audit: { record: (...a: unknown[]) => mocks.auditRecord(...a) },
   },
@@ -203,6 +205,7 @@ describe('Accept as a student who needs no git account', () => {
       },
       { scope: { userId: 'user-1', classroomId: 'class-n' } }
     );
+    expect(mocks.clearLaunchEnrolment).toHaveBeenCalledExactlyOnceWith('org-n', 'user-1');
   });
 
   it('an accepted membership changes nothing and writes no row', async () => {
@@ -217,6 +220,7 @@ describe('Accept as a student who needs no git account', () => {
     mocks.acceptPendingInvite.mockResolvedValue({ accepted: false });
     expect(await accept()).toMatchObject({ success: "You're already in this class." });
     expect(mocks.auditRecord).not.toHaveBeenCalled();
+    expect(mocks.clearLaunchEnrolment).not.toHaveBeenCalled();
   });
 
   it('is refused under View as, writing nothing', async () => {

@@ -19,6 +19,16 @@ export async function lockClassroomUser(tx: Tx, classroomId: string, userId: str
 }
 
 /**
+ * Locks (git organization, user) until the caller's transaction ends: a
+ * launch's decision that it alone joined them, and the clearing of it
+ * (`clearLaunchEnrolment`). A launch takes it after the user and key locks.
+ */
+export async function lockOrganizationUser(tx: Tx, gitOrgId: string, userId: string) {
+  const key = `lti-org-user:${gitOrgId}:${userId}`;
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${key}))`;
+}
+
+/**
  * Locks a course link's LMS roster until the caller's transaction ends: the
  * course sync's roster write, a staff match and an undo's roster clear, so
  * none writes over another. After the user and key locks when taken together.
