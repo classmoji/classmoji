@@ -211,21 +211,24 @@ const AdminNewTeam = ({ loaderData }: Route.ComponentProps) => {
             />
           </Form.Item>
 
-          <div>
-            <p className="font-medium pb-2">Team visibility</p>
+          {/* A team in a class with no git accounts is a Classmoji row only,
+              and nothing reads the choice: it is not asked. */}
+          {!localOnly && (
+            <div>
+              <p className="font-medium pb-2">Team visibility</p>
 
-            <Radio.Group
-              value={visibility}
-              onChange={e => setVisibility(e.target.value)}
-              className="flex flex-col gap-2"
-            >
-              <Radio value="secret">Secret - can only be seen by its members.</Radio>
-              <Radio value="closed">
-                Visible - can be seen by every member of this{' '}
-                {localOnly ? 'classroom' : web.terms.org}.
-              </Radio>
-            </Radio.Group>
-          </div>
+              <Radio.Group
+                value={visibility}
+                onChange={e => setVisibility(e.target.value)}
+                className="flex flex-col gap-2"
+              >
+                <Radio value="secret">Secret - can only be seen by its members.</Radio>
+                <Radio value="closed">
+                  Visible - can be seen by every member of this {web.terms.org}.
+                </Radio>
+              </Radio.Group>
+            </div>
+          )}
         </Form>
       </Modal>
     </>
