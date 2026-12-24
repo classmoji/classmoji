@@ -4,6 +4,8 @@ import { useRole } from '~/hooks';
 
 import Emoji from '../../ui/display/Emoji';
 import EmojiGradeOptions, { type GraderRepositoryAssignment } from './EmojiGradeOptions';
+import OpenRegradeTooltip from './OpenRegradeTooltip';
+import { byScoreDesc } from './gradeDisplay';
 
 interface Grade {
   id?: string;
@@ -20,6 +22,13 @@ interface EmojisDisplayProps {
   repositoryAssignment?: GraderRepositoryAssignment;
   /** The classroom's emoji → numeric-grade scale; also sorts badges highest-first. */
   emojiMappings?: Record<string, unknown>;
+  /**
+   * True while this submission's latest regrade request is still open
+   * (`IN_REVIEW`): every badge's click-to-open re-grade popover is replaced
+   * with a red, danger-styled tooltip explaining the grade can change only
+   * through that regrade's own staged Approve/Deny — no popover opens.
+   */
+  regradeOpen?: boolean;
 }
 
 const EmojisDisplay = ({
@@ -27,6 +36,7 @@ const EmojisDisplay = ({
   showGraderTooltip = true,
   repositoryAssignment,
   emojiMappings,
+  regradeOpen = false,
 }: EmojisDisplayProps) => {
   const { role } = useRole();
   // Keyed by id, not position — sorting below can move a grade out from under an open popover.
@@ -38,18 +48,14 @@ const EmojisDisplay = ({
   }
 
   // Without a scale to sort by, keep the server's own order.
-  const sortedGrades = emojiMappings
-    ? [...grades].sort(
-        (a, b) => Number(emojiMappings[b.emoji] ?? 0) - Number(emojiMappings[a.emoji] ?? 0)
-      )
-    : grades;
+  const sortedGrades = emojiMappings ? [...grades].sort(byScoreDesc(emojiMappings)) : grades;
 
   return (
-    <div className="flex gap-1 flex-wrap items-center">
+    <div className="flex gap-0.5 flex-wrap items-center">
       {sortedGrades.map((grade: Grade, index: number) => {
         const key = grade.id ?? grade.emoji;
         const emoji = (
-          <div className="p-0.5 transition-transform duration-200 hover:scale-110">
+          <div className="p-px transition-transform duration-200 hover:scale-110">
             <Emoji emoji={grade.emoji} fontSize={18} className="block" />
           </div>
         );
@@ -74,6 +80,13 @@ const EmojisDisplay = ({
             <div key={key} className="contents">
               {badge}
             </div>
+          );
+        }
+        if (regradeOpen) {
+          return (
+            <OpenRegradeTooltip key={key} testId="emoji-grade-open-regrade-tooltip">
+              {badge}
+            </OpenRegradeTooltip>
           );
         }
         return (

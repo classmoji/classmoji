@@ -22,6 +22,7 @@ const mocks = vi.hoisted(() => ({
   findScaleByClassroomId: vi.fn(),
   lateness: vi.fn(),
   isLaunchOnlyUser: vi.fn(),
+  idsWithFeedbackForStaff: vi.fn(),
 }));
 
 vi.mock('@classmoji/services/launch-only', () => ({
@@ -62,6 +63,9 @@ vi.mock('@classmoji/services', () => ({
     entitlement: { quizzesVisibleOrThrow: (...a: unknown[]) => mocks.quizzesVisibleOrThrow(...a) },
     emojiMapping: {
       findScaleByClassroomId: (...a: unknown[]) => mocks.findScaleByClassroomId(...a),
+    },
+    submissionFeedback: {
+      idsWithFeedbackForStaff: (...a: unknown[]) => mocks.idsWithFeedbackForStaff(...a),
     },
   },
 }));
@@ -145,6 +149,7 @@ beforeEach(() => {
   mocks.quizzesVisibleOrThrow.mockResolvedValue(true);
   mocks.findScaleByClassroomId.mockResolvedValue(SCALE);
   mocks.lateness.mockResolvedValue(new Map());
+  mocks.idsWithFeedbackForStaff.mockResolvedValue(new Set());
 });
 
 describe('list_regrade_requests with quiz requests', () => {
@@ -189,6 +194,35 @@ describe('list_regrade_requests with quiz requests', () => {
       if (key !== 'attempt_number') expect(typeof value, key).not.toBe('number');
       expect(key).not.toMatch(/percentage|score/);
     }
+  });
+
+  it("states a submission-target row's feedback_set, the same rule as the grading-queue resource", async () => {
+    mocks.findMany.mockResolvedValue([
+      {
+        ...repoRequest,
+        git_repo_assignment: {
+          ...repoRequest.git_repo_assignment,
+          assignment: { title: 'Lab 1', feedback_place: 'IN_APP' },
+        },
+      },
+    ]);
+    mocks.idsWithFeedbackForStaff.mockResolvedValue(new Set(['gra-1']));
+
+    const rows = (await regradeQueueResource.handler(VARS, ctx('TEACHER'), URI)) as Rows;
+
+    expect(mocks.idsWithFeedbackForStaff).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ classroomId: 'class-1', gitRepoAssignmentIds: ['gra-1'] })
+    );
+    expect(rows.requests[0]).toMatchObject({ submission: { id: 'gra-1', feedback_set: true } });
+  });
+
+  it('states feedback_set:false when the assignment keeps its feedback elsewhere, asking nothing', async () => {
+    mocks.findMany.mockResolvedValue([repoRequest]);
+
+    const rows = (await regradeQueueResource.handler(VARS, ctx('TEACHER'), URI)) as Rows;
+
+    expect(mocks.idsWithFeedbackForStaff).not.toHaveBeenCalled();
+    expect(rows.requests[0]).toMatchObject({ submission: { id: 'gra-1', feedback_set: false } });
   });
 
   it('leaves quiz requests out where the classroom shows no quizzes', async () => {

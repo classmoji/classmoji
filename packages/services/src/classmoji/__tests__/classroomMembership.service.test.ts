@@ -185,7 +185,7 @@ describe('remove', () => {
     expect(ownerDeletes).toHaveLength(1);
   });
 
-  it("removing an owner also removes their assistant role and test student, never a real STUDENT row", async () => {
+  it('removing an owner also removes their assistant role and test student, never a real STUDENT row', async () => {
     findFirstMock.mockResolvedValue({ id: 'm1', role: 'OWNER' });
     countMock.mockResolvedValue(2);
     deleteManyMock.mockResolvedValue({ count: 1 });
@@ -297,8 +297,20 @@ describe('plan-owner hand-off', () => {
 
     expect(createManyMock).toHaveBeenCalledWith({
       data: [
-        { classroom_id: 'c1', user_id: 'u1', role: 'ASSISTANT', has_accepted_invite: true, is_test_student: false },
-        { classroom_id: 'c1', user_id: 'u1', role: 'STUDENT', has_accepted_invite: true, is_test_student: true },
+        {
+          classroom_id: 'c1',
+          user_id: 'u1',
+          role: 'ASSISTANT',
+          has_accepted_invite: true,
+          is_test_student: false,
+        },
+        {
+          classroom_id: 'c1',
+          user_id: 'u1',
+          role: 'STUDENT',
+          has_accepted_invite: true,
+          is_test_student: true,
+        },
       ],
       skipDuplicates: true,
     });

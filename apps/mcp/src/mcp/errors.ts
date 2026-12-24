@@ -43,6 +43,9 @@ export type ToolErrorKind =
  *   self                 — an act a person may not take on their own record
  *   impersonating        — refused while a platform admin views as the user
  *   not_allowed          — a service refusal whose cause the tool cannot tell
+ *   open_regrade         — grade_add/grade_remove/grade_remove_all refused: the
+ *                          submission has an open regrade request, resolved
+ *                          only through regrade_resolve's final_grades
  */
 export const REFUSAL_REASONS = [
   'role',
@@ -54,6 +57,7 @@ export const REFUSAL_REASONS = [
   'not_owner',
   'other_classroom',
   'self',
+  'open_regrade',
   'impersonating',
   'not_allowed',
 ] as const;

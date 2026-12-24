@@ -63,6 +63,7 @@ import {
   feedbackSetIds,
   loadGradingQueueData,
   queueRow,
+  regradeSummaries,
   leaderboardResource,
   submissionResource,
   regradeQueueResource,
@@ -272,8 +273,11 @@ export const getSubmissionTool = mirrorResourceTool({
     'is_extra_credit and module_title; team_members on a team submission; submitted_commit ' +
     "(push mode: the student's newest commit by closed_at, else by the deadline plus " +
     'extension_hours); autograding (the run on that commit, else the latest by that time; ' +
-    'advisory, never a grade); open_regrade_request (resolve it with regrade_resolve) or ' +
-    'null; feedback_place, feedback_url (the issue, ISSUE place) and feedback ({text, ' +
+    'advisory, never a grade); regrade (compact {id, status} or null, the same signal ' +
+    'list_submissions carries); regrade_request (the latest request, whatever its status: ' +
+    '{id, status, student_comment, grader_comment, resolved_by_name, resolved_at, ' +
+    'previous_grade, created_at}, or null for none; an IN_REVIEW one resolves with ' +
+    'regrade_resolve); feedback_place, feedback_url (the issue, ISSUE place) and feedback ({text, ' +
     'author, updated_at} or null; IN_APP place only, null on your own submission until ' +
     'released; write it with submission_feedback_update). Teaching team only. ' +
     '`submission_id` comes from list_submissions; it is also the id that grade_add, ' +
@@ -651,6 +655,9 @@ export const listSubmissionsTool: ToolDefinition<ListSubmissionsArgs> = {
     'is_late_override). is_late includes unsubmitted rows past that time, unlike the dashboard ' +
     'late count, which counts submitted work only. ' +
     'feedback_set: it has an in-app feedback text (read it with get_submission). ' +
+    "regrade: the submission's latest regrade request as {id, status} (IN_REVIEW/APPROVED/" +
+    'DENIED), or null for none (read the comment/reply with get_submission or ' +
+    'list_regrade_requests). ' +
     'Optional filters: repository_id, assignment_id, grader_id, status (OPEN|CLOSED). ' +
     'The returned `id` is the submission id that grade_add, grade_remove, grader_assign, ' +
     'submission_late_override and submission_feedback_update consume. Teaching team only.',
@@ -709,15 +716,19 @@ export const listSubmissionsTool: ToolDefinition<ListSubmissionsArgs> = {
       LIST_SUBMISSIONS_LIMIT_MAX
     );
     const page = filtered.slice(0, limit);
-    // One read for the page returned: which rows have a feedback text.
-    const feedbackIds = await feedbackSetIds(ctx, page);
+    // One read for the page returned: which rows have a feedback text, and
+    // each row's latest regrade request (any status), if it has one.
+    const [feedbackIds, regrades] = await Promise.all([
+      feedbackSetIds(ctx, page),
+      regradeSummaries(page),
+    ]);
 
     return ok({
       count: page.length,
       total_matched: filtered.length,
       truncated: filtered.length > page.length,
       emoji_scale,
-      submissions: page.map(s => queueRow(s, git, feedbackIds)),
+      submissions: page.map(s => queueRow(s, git, feedbackIds, regrades)),
     });
   },
 };

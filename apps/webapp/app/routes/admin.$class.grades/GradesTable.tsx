@@ -80,12 +80,9 @@ export interface GradebookTeam {
   member_ids: string[];
 }
 
-/** Open regrade requests by where they show: ids only. */
+/** Open repo-assignment regrade requests: submission id → request id. */
 export interface GradebookOpenRegrades {
-  /** Submission id → request id. */
   submissions: Record<string, string>;
-  /** Quiz assignment id → student id → request id. */
-  quizzes: Record<string, Record<string, string>>;
 }
 
 interface Membership {
@@ -351,7 +348,7 @@ const MISSING_TINT = 'bg-red-50 dark:bg-red-950/30';
 // Stable defaults, so a missing prop does not defeat the memoized grid.
 const NO_MODULES: GradebookModule[] = [];
 const NO_ACTIVITY: GradebookActivity = { quiz: {}, form: {} };
-const NO_REGRADES: GradebookOpenRegrades = { submissions: {}, quizzes: {} };
+const NO_REGRADES: GradebookOpenRegrades = { submissions: {} };
 const NO_TEAMS: GradebookTeam[] = [];
 const PAGE_SIZE = 50;
 
@@ -678,32 +675,15 @@ const GradesTable = (props: GradesTableProps) => {
       const href = assignment.quiz_id ? `${base}/quizzes/${assignment.quiz_id}` : null;
       const { body, tint } = renderQuizCell(student, assignment);
       const cls = `flex items-center gap-2 min-h-9 -m-2 p-2 rounded-md ${tint}`;
-      // An open quiz request resolves in its own modal on the requests page.
-      const requestId = openRegrades.quizzes[assignment.id]?.[student.id];
-      const regrade = requestId ? (
-        <Link
-          to={`${base}/regrade-requests?resolve=${encodeURIComponent(requestId)}`}
-          className="hover:underline underline-offset-2"
-          data-testid="gradebook-quiz-regrade"
-        >
-          <Pill hue="indigo">Regrade</Pill>
-        </Link>
-      ) : null;
-      const cell = href ? (
+      // An open quiz regrade is resolved from the per-assignment page, the
+      // grading queue, or the Regrade/Resubmit Requests tab — never a
+      // fourth place in the gradebook, so the cell says nothing about it.
+      return href ? (
         <Link to={href} className={`${cls} text-ink-1 hover:ring-1 hover:ring-line`}>
           {body}
         </Link>
       ) : (
         <div className={cls}>{body}</div>
-      );
-      // Two sibling links, never one inside the other.
-      return regrade ? (
-        <div className="flex items-center justify-between gap-2">
-          {cell}
-          {regrade}
-        </div>
-      ) : (
-        cell
       );
     }
     if (assignment.type === 'FORM') {
@@ -723,8 +703,11 @@ const GradesTable = (props: GradesTableProps) => {
     if (!sub) {
       body = <span className="text-ink-4">–</span>;
     } else if (isGraded(sub)) {
+      // Read-only: the student's current grade, regraded or not — no
+      // regrade marker here. An open regrade is why EmojiGrader below is
+      // disabled, with its own tooltip explaining it.
       const numeric = calculateAssignmentGrade(sub, emojiMappings, settings);
-      const grade =
+      body =
         display === 'emoji' ? (
           <span className="inline-flex items-center gap-0.5" data-testid="gradebook-cell-emoji">
             {(sub.grades ?? []).map((g, i) => (
@@ -736,14 +719,6 @@ const GradesTable = (props: GradesTableProps) => {
             {numeric === null ? '–' : Math.round(numeric * 10) / 10}
           </span>
         );
-      body = regradeOpen ? (
-        <span className="inline-flex items-center gap-1.5">
-          <Pill hue="indigo">Regrade ·</Pill>
-          {grade}
-        </span>
-      ) : (
-        grade
-      );
       if (isLate(sub)) tint = LATE_TINT;
       if (sub.is_late_override)
         body = (
@@ -752,8 +727,6 @@ const GradesTable = (props: GradesTableProps) => {
             <Pill hue="orchid">Waived</Pill>
           </span>
         );
-    } else if (regradeOpen) {
-      body = <Pill hue="indigo">Regrade</Pill>;
     } else if (isSubmitted(sub)) {
       body = (
         <Pill hue={isLate(sub) ? 'amber' : 'indigo'}>
@@ -785,6 +758,7 @@ const GradesTable = (props: GradesTableProps) => {
             repository: { name: hit.repo.name ?? null },
           }}
           emojiMappings={emojiMappings as Record<string, unknown>}
+          disabled={regradeOpen}
         />
       ) : null;
 

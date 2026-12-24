@@ -230,7 +230,7 @@ describe('assignment instructions loader — resolving the page', () => {
     );
   });
 
-  it("resolves to null — never substituting a different page — when the pick is still a draft", async () => {
+  it('resolves to null — never substituting a different page — when the pick is still a draft', async () => {
     mocks.findFirstLinkedByAssignmentIds.mockResolvedValue({
       'a-1': { id: 'p-spec', title: 'Lab 1 spec', is_draft: true },
     });
@@ -263,7 +263,13 @@ describe('assignment instructions loader — resolving the page', () => {
 
   it('never looks up a page for a SCHEDULED row: nothing shows but the notice', async () => {
     mocks.listForStudent.mockResolvedValue([
-      { assignmentId: 'a-1', status: 'SCHEDULED', opensAt: '2026-11-01T00:00:00.000Z', teamHref: null, deadline: null },
+      {
+        assignmentId: 'a-1',
+        status: 'SCHEDULED',
+        opensAt: '2026-11-01T00:00:00.000Z',
+        teamHref: null,
+        deadline: null,
+      },
     ]);
 
     const payload = await loadOk();
@@ -349,7 +355,7 @@ describe('assignment instructions loader — the other linked pages and decks', 
     expect(payload.slideDecks).toEqual([]);
   });
 
-  it("lists every published page when the pick is a draft — nothing is excluded, since nothing is shown as primary", async () => {
+  it('lists every published page when the pick is a draft — nothing is excluded, since nothing is shown as primary', async () => {
     mocks.findFirstLinkedByAssignmentIds.mockResolvedValue({
       'a-1': { id: 'p-draft-pin', title: 'Draft pin', is_draft: true },
     });
@@ -378,7 +384,13 @@ describe('assignment instructions loader — the other linked pages and decks', 
 
   it('never looks it up for a SCHEDULED row', async () => {
     mocks.listForStudent.mockResolvedValue([
-      { assignmentId: 'a-1', status: 'SCHEDULED', opensAt: '2026-11-01T00:00:00.000Z', teamHref: null, deadline: null },
+      {
+        assignmentId: 'a-1',
+        status: 'SCHEDULED',
+        opensAt: '2026-11-01T00:00:00.000Z',
+        teamHref: null,
+        deadline: null,
+      },
     ]);
 
     const payload = await loadOk();

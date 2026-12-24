@@ -88,6 +88,7 @@ const LOADERS: Record<string, Entry> = {
   'admin.$class.assignments_.$id.assign-graders#loader': MODAL,
   'admin.$class.submissions.$id#loader': 'view:web:submission.view',
   'api.repos.$id.analytics#loader': 'view:web:submission.analytics',
+  'api.submission-panel.$class.$submissionId#loader': 'view:web:grading.submission_detail',
   'admin.$class.regrade-requests#loader': 'view:web:regrade_requests.view',
   'assistant.$class_.regrade-requests#loader': 'view:web:regrade_requests.view',
   'admin.$class.repos_.$title#loader': 'view:web:repository.submissions',

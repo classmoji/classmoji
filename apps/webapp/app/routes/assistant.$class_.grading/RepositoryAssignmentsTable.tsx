@@ -3,7 +3,7 @@ import { useGitWeb } from '~/hooks/useGitWeb';
 import { useLocation, useParams, useNavigate } from 'react-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
-import { useGlobalFetcher, useProportionalTableContainer } from '~/hooks';
+import { useFadingRows, useGlobalFetcher, fadeRowStyle, useProportionalTableContainer } from '~/hooks';
 import type { ColumnsType } from 'antd/es/table';
 import { proportionalColumnWidths, proportionalTableMinWidth } from '~/utils/proportionalColumns';
 import { ActionTypes } from '~/constants';
@@ -18,6 +18,8 @@ import {
   IconChevronDown,
   IconChevronRight,
   IconBrandGithub,
+  IconCircleDot,
+  IconExternalLink,
   IconAlertTriangle,
   IconUserCircle,
 } from '@tabler/icons-react';
@@ -27,10 +29,6 @@ import { GitlabLogo } from '~/components/ui/display/GitlabLogo';
 import { CenteredCell } from '~/components/ui/display/CenteredCell';
 import TableActionButtons from '~/components/ui/buttons/TableActionButtons';
 import { withNavFrom } from '~/utils/navFrom';
-import {
-  IssueFeedbackIcon,
-  SubmissionFeedbackButton,
-} from '~/components/features/assignments/SubmissionFeedback';
 import { CourseworkStatusPill } from '~/components/features/assignments/CourseworkTags';
 import type { StaffFeedbackView } from '~/utils/submissionFeedback';
 import {
@@ -40,17 +38,12 @@ import {
   type EligibleStudent,
 } from '~/components/features/analytics';
 import dayjs from 'dayjs';
-import { applyLatePenalty, calculateNumericGrade, gradeToEmoji } from '@classmoji/utils';
 import useStore from '~/store';
-import {
-  EmojiGrader,
-  SearchInput,
-  SegmentedControl,
-  UserThumbnailView,
-  PageTitle,
-} from '~/components';
-import GradeBadges from '~/components/features/grading/GradeBadges';
-import { CountedEmoji, LateChip, LateWaivedChip } from '~/components/features/quiz/QuizGradeEmoji';
+import { SearchInput, SegmentedControl, UserThumbnailView, PageTitle, TextLink } from '~/components';
+import SubmissionGradeCell from '~/components/features/grading/SubmissionGradeCell';
+import SubmissionFeedbackCell from '~/components/features/grading/SubmissionFeedbackCell';
+import type { RegradeSummary } from '@classmoji/services';
+import { LateChip, LateWaivedChip } from '~/components/features/quiz/QuizGradeEmoji';
 import { LateShieldButton } from '~/components/ui/buttons/LateOverrideButton';
 import GradingStatsRow, { type ClassGradeSummary } from './GradingStatsRow';
 import GradingStatsDrawer from './GradingStatsDrawer';
@@ -127,6 +120,8 @@ interface RepoAssignment {
     fetched_at: string | Date;
   } | null;
   staff_feedback?: StaffFeedbackView | null;
+  /** The submission's latest regrade request, open or already resolved, if any. */
+  regrade?: RegradeSummary | null;
 }
 
 interface GradingProgressItem {
@@ -183,7 +178,7 @@ const TAB_ORDER: { key: TabKey; label: string }[] = [
 /** What each tab actually filters on, shown above its first group. */
 const tabDescriptions: Record<TabKey, string> = {
   overview:
-    "Submitted work that's still ungraded, plus anything ungraded past its grading deadline.",
+    "Submitted work that's still ungraded, anything ungraded past its grading deadline, plus any open regrade request.",
   submitted: "Everything students have turned in, whether or not it's graded yet.",
   ungraded: 'Everything with no grade yet — submitted or not.',
   graded: 'Work that already has a grade.',
@@ -239,27 +234,23 @@ const emptyStates: Record<TabKey, EmptyState> = {
 /** "See distribution" (the grade popover trigger)'s own "text, not a box" style. */
 const smallTextActionClass =
   'text-xs font-medium text-ink-1 hover:underline underline-offset-2 cursor-pointer';
-// A row dropped by the active tab's filter lingers then fades, instead of
-// vanishing the instant the data refetches.
-const FADE_LINGER_MS = 1000;
-const FADE_DURATION_MS = 800;
-
-type GradingColumnKey = 'student' | 'repository' | 'issue' | 'status' | 'grades' | 'graders';
+type GradingColumnKey = 'student' | 'repository' | 'status' | 'grades' | 'feedback' | 'graders';
 
 /** Each column's rough weight — bigger content need, bigger share. Same
  * weights as SubmissionsTable's (the per-assignment grading page), minus its
  * Delete column, which this read-mostly queue doesn't have: Student is the
  * sticky first column and the anchor against every small/content column
- * (~2x Grades, Issue, Status, Graders), but sits just under Repository on
- * purpose — repo names run longer than people's names. Shared across every
- * group's own `<Table>` (one per assignment) — computed once here, not per
- * group; see `proportionalColumnWidths`. */
+ * (~2x Grades, Feedback, Status, Graders), but sits just under Repository on
+ * purpose — repo names run longer than people's names. The issue number,
+ * when there is one, rides inside the Repository cell instead of its own
+ * column. Shared across every group's own `<Table>` (one per assignment) —
+ * computed once here, not per group; see `proportionalColumnWidths`. */
 const GRADING_COLUMN_WEIGHTS: Record<GradingColumnKey, number> = {
   student: 1.8,
   repository: 2.0,
-  issue: 0.65,
   status: 1.2,
   grades: 0.8,
+  feedback: 0.65,
   graders: 1.2,
 };
 const GRADING_COLUMN_WIDTHS = proportionalColumnWidths<GradingColumnKey>(GRADING_COLUMN_WEIGHTS);
@@ -267,9 +258,9 @@ const GRADING_COLUMN_WIDTHS = proportionalColumnWidths<GradingColumnKey>(GRADING
 const GRADING_COLUMN_MINS: Partial<Record<GradingColumnKey, number>> = {
   student: 140,
   repository: 160,
-  issue: 70,
   status: 125,
   grades: 90,
+  feedback: 70,
   graders: 130,
 };
 const GRADING_TABLE_MIN_WIDTH = proportionalTableMinWidth(
@@ -384,22 +375,6 @@ const RepositoryAssignmentsTable = ({
   const [showMyAssignments, setShowMyAssignments] = useState(() => role !== 'OWNER');
   const [active, setActive] = useState<TabKey>('overview');
   const [query, setQuery] = useState('');
-  // Rows mid-fade: still rendered via onRow style below, see FADE_LINGER_MS.
-  const [fadingIds, setFadingIds] = useState<Set<string>>(new Set());
-  const prevFilteredRef = useRef<RepoAssignment[] | null>(null);
-  const prevFilteredIdsRef = useRef<Set<string> | null>(null);
-  const prevTabContextRef = useRef<{
-    active: TabKey;
-    showMyAssignments: boolean;
-    query: string;
-  } | null>(null);
-  const fadeTimeoutsRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
-  useEffect(
-    () => () => {
-      for (const t of fadeTimeoutsRef.current.values()) clearTimeout(t);
-    },
-    []
-  );
   const params = useParams();
   const classSlug = params.class as string | undefined;
   // Served under /assistant and /teacher; links stay under the same prefix.
@@ -591,65 +566,17 @@ const RepositoryAssignmentsTable = ({
     }
   }, [active, queried]);
 
-  // Marks a dropped row as fading synchronously during render, not in an effect — an effect commits one frame too late and the row flashes gone first. Switching tabs or filters resets the baseline instead of fading.
-  if (prevFilteredRef.current !== filtered) {
-    prevFilteredRef.current = filtered;
-    const currentIds = new Set(filtered.map(r => r.id));
-    const tabContext = { active, showMyAssignments, query };
-    const prevContext = prevTabContextRef.current;
-    const contextChanged =
-      !prevContext ||
-      prevContext.active !== tabContext.active ||
-      prevContext.showMyAssignments !== tabContext.showMyAssignments ||
-      prevContext.query !== tabContext.query;
-    prevTabContextRef.current = tabContext;
-
-    if (contextChanged) {
-      for (const t of fadeTimeoutsRef.current.values()) clearTimeout(t);
-      fadeTimeoutsRef.current.clear();
-      if (fadingIds.size > 0) setFadingIds(new Set());
-      prevFilteredIdsRef.current = currentIds;
-    } else {
-      const prevIds = prevFilteredIdsRef.current;
-      if (prevIds) {
-        const dropped = [...prevIds].filter(
-          id => !currentIds.has(id) && !fadeTimeoutsRef.current.has(id)
-        );
-        if (dropped.length > 0) {
-          setFadingIds(prev => {
-            const next = new Set(prev);
-            for (const id of dropped) next.add(id);
-            return next;
-          });
-        }
-      }
-      // Keeps still-fading ids too, or a completed fade would look "dropped" again and fade a second time.
-      prevFilteredIdsRef.current = new Set([...currentIds, ...fadeTimeoutsRef.current.keys()]);
-    }
-  }
-
-  useEffect(() => {
-    for (const id of fadingIds) {
-      if (fadeTimeoutsRef.current.has(id)) continue;
-      const timeout = setTimeout(() => {
-        setFadingIds(prev => {
-          const next = new Set(prev);
-          next.delete(id);
-          return next;
-        });
-        fadeTimeoutsRef.current.delete(id);
-        prevFilteredIdsRef.current?.delete(id);
-      }, FADE_LINGER_MS + FADE_DURATION_MS);
-      fadeTimeoutsRef.current.set(id, timeout);
-    }
-  }, [fadingIds]);
-
-  // Filtered from `queried`, not appended after `filtered`, so a fading row keeps its original index — moving it would remount its DOM node and kill the CSS transition.
-  const displayedRows = useMemo(() => {
-    if (fadingIds.size === 0) return filtered;
-    const filteredIds = new Set(filtered.map(r => r.id));
-    return queried.filter(r => filteredIds.has(r.id) || fadingIds.has(r.id));
-  }, [filtered, fadingIds, queried]);
+  // A row dropped by the active tab's filter lingers then fades, instead of
+  // vanishing the instant the data refetches. Switching tabs, the "My
+  // assigned only" toggle or the search box resets the baseline instead of
+  // fading — folded into one composite key since the hook compares its
+  // filter context by reference equality.
+  const { displayedRows, fadingIds } = useFadingRows(
+    queried,
+    filtered,
+    `${active}|${showMyAssignments}|${query}`,
+    r => r.id
+  );
 
   // Grouped by assignment in first-seen order (the service's own order).
   const groups = useMemo(() => {
@@ -708,21 +635,48 @@ const RepositoryAssignmentsTable = ({
           cacheEntry?.status === 'ready' && cacheEntry.data.snapshot
             ? hasAnomalies(cacheEntry.data.snapshot, cacheEntry.data.deadline)
             : false;
+        const issueNumber = record.provider_issue_number;
+        // Same inline fold as the per-assignment roster's own Repo column
+        // (SubmissionsTable): the issue number sits beside the repo name,
+        // not in a column of its own.
         const main = (
-          // Opens the actual repo, not the repository template.
-          <a
-            href={web.repo(record.git_repo.name)}
-            target="_blank"
-            rel="noreferrer"
-            className="flex items-center gap-1.5 min-w-0 max-w-full text-ink-1 hover:underline underline-offset-2"
-          >
-            {web.isGitLab ? (
-              <GitlabLogo size={14} className="shrink-0" />
-            ) : (
-              <IconBrandGithub size={14} className="shrink-0 text-ink-0" />
+          <div className="flex items-center gap-1 min-w-0">
+            <TextLink
+              href={web.repo(record.git_repo.name)}
+              target="_blank"
+              rel="noreferrer"
+              important
+              className="inline-flex items-center gap-1.5 min-w-0"
+            >
+              {web.isGitLab ? (
+                <GitlabLogo size={14} />
+              ) : (
+                <IconBrandGithub size={14} className="shrink-0 text-ink-0" />
+              )}
+              <span className="truncate">{record.git_repo.name}</span>
+            </TextLink>
+            {issueNumber != null && (
+              <span className="inline-flex shrink-0 items-center gap-1">
+                <span className="text-ink-3">·</span>
+                <IconCircleDot
+                  size={13}
+                  strokeWidth={2.5}
+                  className="shrink-0 text-ink-1"
+                  aria-hidden
+                />
+                <TextLink
+                  href={web.issue(record.git_repo.name, issueNumber)}
+                  target="_blank"
+                  rel="noreferrer"
+                  important
+                  className="inline-flex items-center gap-1 tabular-nums"
+                >
+                  #{issueNumber}
+                  <IconExternalLink size={12} className="shrink-0 text-ink-4" aria-hidden />
+                </TextLink>
+              </span>
             )}
-            <span className="truncate">{record.git_repo.name}</span>
-          </a>
+          </div>
         );
         const extra = classSlug && (
           <div className="flex items-center gap-1.5">
@@ -756,28 +710,6 @@ const RepositoryAssignmentsTable = ({
           </div>
         );
       },
-    },
-    {
-      title: 'Issue',
-      key: 'issue',
-      render: (_: unknown, record: RepoAssignment) => (
-        <CenteredCell
-          main={
-            record.provider_issue_number == null ? (
-              <span className="text-ink-3">—</span>
-            ) : (
-              <a
-                href={web.issue(record.git_repo.name, record.provider_issue_number)}
-                target="_blank"
-                rel="noreferrer"
-                className="text-ink-1 hover:underline underline-offset-2 tabular-nums"
-              >
-                #{record.provider_issue_number}
-              </a>
-            )
-          }
-        />
-      ),
     },
     {
       // Same submitted/not submitted pill a student sees on their own
@@ -849,81 +781,45 @@ const RepositoryAssignmentsTable = ({
     {
       title: 'Grade',
       key: 'grades',
-      dataIndex: ['grades'],
-      render: (grades: GradeEntry[], record: RepoAssignment) => {
-        const grader = {
-          id: record.id,
-          assignment_id: record.assignment_id,
-          studentId: record.git_repo.student_id ?? undefined,
-          grades: record.grades,
-          repository: record.git_repo,
-        };
-        const isGraded = Boolean(grades && grades.length > 0);
-        const hasLateHours = (record.num_late_hours ?? 0) > 0;
-        const isExcused = Boolean(record.is_late_override);
-        // Counts against the grade only while not waived — same condition the Late column's shield button reads.
-        const finalGrade =
-          hasLateHours && !isExcused && isGraded
-            ? applyLatePenalty(
-                calculateNumericGrade(
-                  grades.map(g => g.emoji),
-                  emojiMappings as Record<string, number>
-                ),
-                {
-                  id: record.id,
-                  num_late_hours: record.num_late_hours,
-                  is_late_override: record.is_late_override,
-                  assignment: { weight: 0 },
-                },
-                { late_penalty_points_per_hour: latePenaltyPointsPerHour }
-              )
-            : null;
-        const countedEmoji =
-          finalGrade !== null
-            ? gradeToEmoji(finalGrade, emojiMappings as Record<string, number>)
-            : null;
+      render: (_: unknown, record: RepoAssignment) => {
         const owner = resolveOwner(record.git_repo);
         const name = owner?.name || owner?.login || record.git_repo.name;
-        // Same In Classmoji/on-the-issue split as the per-assignment roster's
-        // Grade column: an icon only, beside the grade, no second column.
-        const feedback =
-          record.assignment.feedback_place === 'IN_APP' && record.staff_feedback ? (
-            <SubmissionFeedbackButton
-              submissionId={record.id}
-              name={name}
-              feedback={record.staff_feedback}
-              editable={canWriteFeedback}
-            />
-          ) : record.assignment.feedback_place === 'ISSUE' &&
-            record.provider_issue_number != null ? (
-            <IssueFeedbackIcon
-              href={web.issue(record.git_repo.name, record.provider_issue_number)}
-              ariaLabel={`Feedback on ${web.terms.issue} #${record.provider_issue_number}`}
-            />
-          ) : null;
-        // Graded: the badges themselves are the re-grade trigger.
-        const main = (
-          <div className="flex items-center gap-1">
-            <div className="flex items-center gap-1.5">
-              {!isGraded ? (
-                <EmojiGrader
-                  repositoryAssignment={grader}
-                  emojiMappings={emojiMappings as Record<string, unknown>}
-                />
-              ) : (
-                <GradeBadges
-                  grades={grades}
-                  emojiMappings={emojiMappings as Record<string, unknown>}
-                  showGraderTooltip={false}
-                  repositoryAssignment={grader}
-                />
-              )}
-              {countedEmoji && <CountedEmoji emoji={countedEmoji} size={18} arrowSize={12} />}
-            </div>
-            {feedback && <span className="inline-flex shrink-0">{feedback}</span>}
-          </div>
+        return (
+          <SubmissionGradeCell
+            submission={record}
+            repositoryAssignment={{
+              id: record.id,
+              assignment_id: record.assignment_id,
+              studentId: record.git_repo.student_id ?? undefined,
+              grades: record.grades,
+              repository: record.git_repo,
+            }}
+            name={name}
+            assignmentTitle={record.assignment.title}
+            emojiMappings={emojiMappings as Record<string, unknown>}
+            latePenaltyPointsPerHour={latePenaltyPointsPerHour}
+          />
         );
-        return <CenteredCell main={main} />;
+      },
+    },
+    {
+      title: 'Feedback',
+      key: 'feedback',
+      render: (_: unknown, record: RepoAssignment) => {
+        const owner = resolveOwner(record.git_repo);
+        const name = owner?.name || owner?.login || record.git_repo.name;
+        return (
+          <SubmissionFeedbackCell
+            submissionId={record.id}
+            name={name}
+            feedbackPlace={record.assignment.feedback_place}
+            staffFeedback={record.staff_feedback}
+            providerIssueNumber={record.provider_issue_number}
+            issueHref={web.issue(record.git_repo.name, record.provider_issue_number ?? 0)}
+            issueTerm={web.terms.issue}
+            editable={canWriteFeedback}
+          />
+        );
       },
     },
     {
@@ -1222,17 +1118,7 @@ const RepositoryAssignmentsTable = ({
                       columns={groupColumns}
                       dataSource={group.rows}
                       expandableConfig={expandableConfig}
-                      onRow={record =>
-                        fadingIds.has(record.id)
-                          ? {
-                              style: {
-                                opacity: 0,
-                                transition: `opacity ${FADE_DURATION_MS}ms ease`,
-                                transitionDelay: `${FADE_LINGER_MS}ms`,
-                              },
-                            }
-                          : {}
-                      }
+                      onRow={record => (fadingIds.has(record.id) ? { style: fadeRowStyle(true) } : {})}
                     />
                   )}
                 </div>

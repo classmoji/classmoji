@@ -6,6 +6,8 @@
  *   - a grade added to a REPO submission, as the grading page, the gradebook
  *     and MCP `grade_add` add it (each calls
  *     `HelperService.addGradeToGitRepoAssignment`);
+ *   - a repository regrade request resolved with new grades (`resolveRepo`,
+ *     as the drawer and MCP `regrade_resolve` resolve it);
  *   - a quiz attempt's score adjusted (`adjust`);
  *   - a quiz regrade request resolved with a new score (`resolveQuiz`);
  *   - a quiz late penalty waived (`setQuizLateWaiver`).
@@ -350,6 +352,45 @@ describe.skipIf(!RUN)('every grade-changing path posts the new score (real datab
     const synced = await syncQueued();
     expect(synced.pairs).toEqual([{ assignmentId, userId: student }]);
     expect({ canvas: synced.canvas, coursera: synced.coursera }).toEqual(both(80));
+  });
+
+  it('a regrade request resolved with new grades posts the new score; one that leaves them posts nothing', async () => {
+    const student = await user('repo-regrade', 'STUDENT');
+    const { assignmentId, submissionId } = await repoSubmission(student);
+    await targets(student, assignmentId, 50);
+    await db.assignmentGrade.create({
+      data: { git_repo_assignment_id: submissionId, grader_id: teacher, emoji: '😐' },
+    });
+    const ask = () =>
+      db.regradeRequest.create({
+        data: {
+          classroom_id: classroomId,
+          git_repo_assignment_id: submissionId,
+          student_id: student,
+          student_comment: 'Please look again.',
+          previous_grade: ['😐'],
+        },
+      });
+    const denied = await ask();
+    await regradeRequest.resolveRepo({
+      id: denied.id,
+      status: 'DENIED',
+      resolvedById: teacher,
+      tool: 'test',
+    });
+    expect(trigger.calls).toEqual([]);
+
+    const approved = await ask();
+    await regradeRequest.resolveRepo({
+      id: approved.id,
+      status: 'APPROVED',
+      resolvedById: teacher,
+      tool: 'test',
+      finalGrades: ['🔥'],
+    });
+    const synced = await syncQueued();
+    expect(synced.pairs).toEqual([{ assignmentId, userId: student }]);
+    expect({ canvas: synced.canvas, coursera: synced.coursera }).toEqual(both(100));
   });
 
   // ─── A quiz score ──────────────────────────────────────────────────────────

@@ -49,6 +49,7 @@ const SITES: Record<string, Entry> = {
     callers: [
       'packages/services/src/helper/index.ts#addGradeToGitRepoAssignment',
       'packages/services/src/helper/index.ts#removeGradeFromGitRepoAssignment',
+      `${S}/regradeRequest.service.ts#resolveRepo`,
     ],
   },
 
@@ -296,6 +297,24 @@ describe('LMS grade passback: every grade-changing write queues it, or says why 
     expect(unclassified, 'classify these writes in SITES').toEqual([]);
     const unknown = Object.keys(SITES).filter(key => !sites.has(key));
     expect(unknown, 'these SITES entries name no write').toEqual([]);
+  });
+
+  it('knows every function that changes a grade inside a transaction', () => {
+    const helper = 'packages/services/src/helper/index.ts';
+    // Each with the function that queues once that transaction has committed.
+    const known: Record<string, string> = {
+      [`${helper}#addGradeInTransaction`]: `${helper}#addGradeToGitRepoAssignment`,
+      [`${helper}#removeGradeFromGitRepoAssignment`]: `${helper}#removeGradeFromGitRepoAssignment`,
+      [`${helper}#applyRegradeResolutionGrades`]: `${S}/regradeRequest.service.ts#resolveRepo`,
+    };
+    const writers = [...functions.values()]
+      .filter(fn => /\bassignmentGrade\.addGrade\(|\bremoveGradeRowInScope\(/.test(fn.body))
+      .map(fn => fn.key)
+      .filter(key => key !== `${helper}#removeGradeRowInScope`);
+    expect(writers.sort()).toEqual(Object.keys(known).sort());
+    for (const queuer of Object.values(known)) {
+      expect(queues(queuer), `${queuer} must call a queue function`).toBe(true);
+    }
   });
 
   for (const [key, entry] of Object.entries(SITES)) {

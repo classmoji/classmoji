@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   requireClassroomAdmin: vi.fn(),
   requestImpersonator: vi.fn(),
   auditRecord: vi.fn(),
+  refusalRecord: vi.fn(),
   submissionFindById: vi.fn(),
   assignmentFindById: vi.fn(),
   classroomFindById: vi.fn(),
@@ -50,8 +51,20 @@ vi.mock('@trigger.dev/sdk', () => ({
   auth: { createPublicToken: async () => 'token' },
   tasks: { trigger: (...a: unknown[]) => mocks.tasksTrigger(...a) },
 }));
+vi.mock('@classmoji/services/audit', () => ({
+  record: (...a: unknown[]) => mocks.refusalRecord(...a),
+  recordNonMemberRefusal: vi.fn(),
+  withImpersonator: (data: object, by: string | null | undefined) =>
+    by ? { ...data, impersonated_by: by } : data,
+}));
 vi.mock('@classmoji/services', () => ({
   AssignGradersError: class AssignGradersError extends Error {},
+  OpenRegradeGradingRefusedError: class OpenRegradeGradingRefusedError extends Error {
+    constructor() {
+      super('This submission has an open regrade request.');
+      this.name = 'OpenRegradeGradingRefusedError';
+    }
+  },
   ClassmojiService: {
     audit: { record: (...a: unknown[]) => mocks.auditRecord(...a) },
     gitRepoAssignment: {
@@ -199,6 +212,48 @@ describe('api.gitRepoAssignment.$class: each grading intent passes its actor', (
         impersonatedBy: null,
       },
     });
+  });
+
+  it('addGrade: an open regrade request is refused (400) and audited as open_regrade', async () => {
+    const { OpenRegradeGradingRefusedError } = await import('@classmoji/services');
+    mocks.addGrade.mockRejectedValue(new OpenRegradeGradingRefusedError());
+
+    const result = (await post('addGrade', {
+      gitRepoAssignment: { id: 'gra-1' },
+      grade: '🟢',
+    })) as { data?: { error?: string }; init?: { status?: number } };
+    expect(result.init?.status).toBe(400);
+    expect(result.data?.error).toBe('This submission has an open regrade request.');
+    expect(mocks.refusalRecord).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        user_id: 'ta-1',
+        classroom_id: 'class-1',
+        role: 'ASSISTANT',
+        action: 'ACCESS_DENIED',
+        data: expect.objectContaining({ tool: 'web:api.gitRepoAssignment', reason: 'open_regrade' }),
+      })
+    );
+  });
+
+  it('removeGrade: an open regrade request is refused (400) and audited as open_regrade', async () => {
+    const { OpenRegradeGradingRefusedError } = await import('@classmoji/services');
+    mocks.removeGrade.mockRejectedValue(new OpenRegradeGradingRefusedError());
+
+    const result = (await post('removeGrade', {
+      gitRepoAssignment: { id: 'gra-1' },
+      grade: { id: 'g-1', emoji: '🔴' },
+    })) as { data?: { error?: string }; init?: { status?: number } };
+    expect(result.init?.status).toBe(400);
+    expect(result.data?.error).toBe('This submission has an open regrade request.');
+    expect(mocks.refusalRecord).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        user_id: 'ta-1',
+        classroom_id: 'class-1',
+        role: 'ASSISTANT',
+        action: 'ACCESS_DENIED',
+        data: expect.objectContaining({ tool: 'web:api.gitRepoAssignment', reason: 'open_regrade' }),
+      })
+    );
   });
 
   it('updateLateOverride: through the per-submission service function', async () => {

@@ -15,6 +15,7 @@
 import { ClassmojiService } from '@classmoji/services';
 import { addClassroomAuditLog } from '~/utils/helpers';
 import { quizAttemptGrade, type QuizEmojiScale } from '@classmoji/utils';
+import { staffFeedbackView } from '~/utils/submissionFeedback';
 
 type ServiceRow = Awaited<ReturnType<typeof ClassmojiService.regradeRequest.findMany>>[number];
 
@@ -129,24 +130,45 @@ export const loadStaffRegradeRows = async ({
     resourceType: 'REGRADE_REQUEST',
     metadata: { tool: viewer.tool, request_count: rows.length },
   });
-  const lateness = await ClassmojiService.regradeRequest.openQuizRequestLateness(
-    classroomId,
-    rows,
-    scale
-  );
+  const [lateness, feedbackReads] = await Promise.all([
+    ClassmojiService.regradeRequest.openQuizRequestLateness(classroomId, rows, scale),
+    // The repo rows' in-app feedback (where it goes In Classmoji), for the
+    // same Feedback cell the per-assignment roster and the grading queue
+    // show — this read is covered by the VIEW row above, same as the
+    // lateness read beside it.
+    ClassmojiService.submissionFeedback.findManyForStaff({
+      classroomId,
+      gitRepoAssignmentIds: rows.flatMap(row =>
+        row.git_repo_assignment ? [row.git_repo_assignment.id] : []
+      ),
+      viewerId: viewer.userId,
+    }),
+  ]);
   return rows.map(row => {
     const projected = projectRow(row, scale);
     const late = lateness.get(row.id);
-    return projected.quiz && late
-      ? {
-          ...projected,
-          quiz: {
-            ...projected.quiz,
-            lateHours: late.lateHours,
-            countedEmoji: late.countedEmoji,
-            ...(late.lateWaived ? { lateWaived: true } : {}),
-          },
-        }
-      : projected;
+    const withLateness =
+      projected.quiz && late
+        ? {
+            ...projected,
+            quiz: {
+              ...projected.quiz,
+              lateHours: late.lateHours,
+              countedEmoji: late.countedEmoji,
+              ...(late.lateWaived ? { lateWaived: true } : {}),
+            },
+          }
+        : projected;
+    if (!withLateness.git_repo_assignment) return withLateness;
+    return {
+      ...withLateness,
+      git_repo_assignment: {
+        ...withLateness.git_repo_assignment,
+        staff_feedback: staffFeedbackView(
+          withLateness.git_repo_assignment.assignment.feedback_place,
+          feedbackReads.get(withLateness.git_repo_assignment.id)
+        ),
+      },
+    };
   });
 };

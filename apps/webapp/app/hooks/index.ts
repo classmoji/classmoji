@@ -17,3 +17,4 @@ export type { DropTarget } from './useDragReorder';
 export { useContainerBelowWidth } from './useContainerBelowWidth';
 export { useStickyColumnShadow } from './useStickyColumnShadow';
 export { useProportionalTable, useProportionalTableContainer } from './useProportionalTable';
+export { useFadingRows, fadeRowStyle, FADE_LINGER_MS, FADE_DURATION_MS } from './useFadingRows';

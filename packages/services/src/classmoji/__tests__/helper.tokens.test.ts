@@ -11,7 +11,7 @@ const assignToStudentMock = vi.fn();
 const lockLedgersMock = vi.fn();
 const lockSubmissionMock = vi.fn();
 const findEmojiMappingsMock = vi.fn();
-const findOpenRegradeMock = vi.fn();
+const findLatestRegradeMock = vi.fn();
 const findByAssignmentIdMock = vi.fn();
 const doesGradeExistMock = vi.fn();
 const addGradeMock = vi.fn();
@@ -26,7 +26,7 @@ vi.mock('../index.ts', () => ({
       findByAssignmentId: (...args: unknown[]) => findByAssignmentIdMock(...args),
     },
     regradeRequest: {
-      findOpenByAssignmentId: (...args: unknown[]) => findOpenRegradeMock(...args),
+      findLatestByGitRepoAssignmentId: (...args: unknown[]) => findLatestRegradeMock(...args),
     },
     token: {
       assignToStudent: (...args: unknown[]) => assignToStudentMock(...args),
@@ -83,7 +83,7 @@ beforeEach(() => {
     lockLedgersMock,
     lockSubmissionMock,
     findEmojiMappingsMock,
-    findOpenRegradeMock,
+    findLatestRegradeMock,
     findByAssignmentIdMock,
     doesGradeExistMock,
     addGradeMock,
@@ -99,7 +99,7 @@ beforeEach(() => {
     id: `tx-${data.studentId}`,
   }));
   findEmojiMappingsMock.mockResolvedValue([{ emoji: '✅', extra_tokens: 5 }]);
-  findOpenRegradeMock.mockResolvedValue(null);
+  findLatestRegradeMock.mockResolvedValue(null);
   findByAssignmentIdMock.mockResolvedValue([]);
   doesGradeExistMock.mockResolvedValue(false);
   addGradeMock.mockResolvedValue({ id: 'grade-1' });

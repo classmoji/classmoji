@@ -15,6 +15,8 @@ interface GradeBadgesProps {
   showGraderTooltip?: boolean;
   /** See EmojisDisplay — given, each badge becomes its own re-grade trigger. */
   repositoryAssignment?: GraderRepositoryAssignment;
+  /** See EmojisDisplay — true while this submission's latest regrade request is still open. */
+  regradeOpen?: boolean;
 }
 
 /**
@@ -27,12 +29,14 @@ const GradeBadges = ({
   emojiMappings,
   showGraderTooltip,
   repositoryAssignment,
+  regradeOpen,
 }: GradeBadgesProps) => (
   <EmojisDisplay
     grades={grades ?? []}
     showGraderTooltip={showGraderTooltip}
     repositoryAssignment={repositoryAssignment}
     emojiMappings={emojiMappings}
+    regradeOpen={regradeOpen}
   />
 );
 

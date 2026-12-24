@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   findManyForDisplay: vi.fn(),
   lateness: vi.fn(),
   audit: vi.fn(),
+  findManyForStaff: vi.fn(),
 }));
 
 vi.mock('@classmoji/services', () => ({
@@ -21,6 +22,9 @@ vi.mock('@classmoji/services', () => ({
     regradeRequest: {
       findManyForDisplay: (...a: unknown[]) => mocks.findManyForDisplay(...a),
       openQuizRequestLateness: (...a: unknown[]) => mocks.lateness(...a),
+    },
+    submissionFeedback: {
+      findManyForStaff: (...a: unknown[]) => mocks.findManyForStaff(...a),
     },
   },
 }));
@@ -58,6 +62,7 @@ const quizRow = (over: Record<string, unknown> = {}) => ({
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.lateness.mockResolvedValue(new Map());
+  mocks.findManyForStaff.mockResolvedValue(new Map());
 });
 
 describe('regrade request rows', () => {

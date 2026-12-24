@@ -60,7 +60,14 @@ afterEach(() => {
   container.remove();
 });
 
-const mount = async (props: { viewerGradesOnly?: boolean; disabled?: boolean } = {}) => {
+const mount = async (
+  props: {
+    viewerGradesOnly?: boolean;
+    disabled?: boolean;
+    staged?: string[];
+    onStage?: (emoji: string, selected: boolean) => void;
+  } = {}
+) => {
   await act(async () => {
     root.render(
       <EmojiGradeOptions
@@ -110,6 +117,33 @@ describe('EmojiGradeOptions', () => {
   it('sends nothing while disabled', async () => {
     await mount({ viewerGradesOnly: true, disabled: true });
     await click('meh');
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it('with onStage given, reports an add instead of submitting, and reads selection off staged', async () => {
+    const onStage = vi.fn();
+    await mount({ staged: [], onStage });
+    // staged overrides `counted` entirely: "ok" is a real grade of `me`'s,
+    // but staged says nothing is picked.
+    expect(option('ok').dataset.selected).toBe('false');
+
+    await click('meh');
+    expect(onStage).toHaveBeenCalledWith('meh', true);
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it('reports a remove on a second click of an already-staged option, and allows several at once', async () => {
+    const onStage = vi.fn();
+    await mount({ staged: ['meh', 'star'], onStage });
+    expect(option('meh').dataset.selected).toBe('true');
+    expect(option('star').dataset.selected).toBe('true');
+
+    await click('meh');
+    expect(onStage).toHaveBeenCalledWith('meh', false);
+    expect(submit).not.toHaveBeenCalled();
+
+    await click('ok');
+    expect(onStage).toHaveBeenCalledWith('ok', true);
     expect(submit).not.toHaveBeenCalled();
   });
 });
