@@ -3675,20 +3675,27 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
       const pair = { assignmentId: asg, userId: a };
       const refusedBy = (refused: string) =>
         vi.fn(async () => ({ posted: false as const, refused, status: 422 }));
+      const lineItemExists = vi.fn(async () => true);
       const stored = () => db.ltiGradeTarget.findUniqueOrThrow({ where: { id: t.id } });
       const shown = async () =>
         (
           await gb.gradeSyncStatus({ classroomId: c.classroomId, viewer: viewer('TEACHER') })
         ).rows.find(r => r.id === t.id)!;
 
-      await passback.syncGradePair(pair, { post: refusedBy('unpublished') as never });
+      await passback.syncGradePair(pair, {
+        post: refusedBy('unpublished') as never,
+        lineItemExists,
+      });
       expect(await stored()).toMatchObject({ refused_reason: 'unpublished' });
       expect(await shown()).toMatchObject({ refused_reason: 'unpublished' });
       expect(await shown()).toHaveProperty('refused_at', expect.any(Date));
 
       // Another 422 is a plain refusal: the reason goes.
       await db.ltiGradeTarget.update({ where: { id: t.id }, data: { refused_at: null } });
-      await passback.syncGradePair(pair, { post: refusedBy('http_error') as never });
+      await passback.syncGradePair(pair, {
+        post: refusedBy('http_error') as never,
+        lineItemExists,
+      });
       expect(await stored()).toMatchObject({ refused_reason: null });
       expect((await stored()).refused_at).not.toBeNull();
 
@@ -3705,6 +3712,57 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
         refused_at: null,
         refused_score: null,
       });
+    });
+
+    // Canvas answers a score for a deleted assignment's line item with the
+    // same 422 as an unpublished one's; only a read of the item tells them apart.
+    it.each([
+      ['deleted: marked gone, sent nothing more', true],
+      ['there: unpublished, and not gone', false],
+    ])('a 422 saying unpublished whose line item is %s', async (_label, removed) => {
+      const { c, a, asg, t } = await columnSetup();
+      const lms = lmsFor();
+      if (!removed) {
+        lms.items.push({ id: t.lineitem_url, resourceId: asg, tag: 'classmoji' });
+      }
+      const real = fakeLms(c, lms);
+      const seams: typeof real = {
+        ...real,
+        send: async (url, pinned, init) =>
+          url.pathname.endsWith('/scores')
+            ? {
+                status: 422,
+                headers: {},
+                chunks: (async function* () {
+                  yield JSON.stringify({
+                    errors: {
+                      type: 'unprocessable_entity',
+                      message: 'This assignment is still unpublished',
+                    },
+                  });
+                })(),
+                destroy() {},
+              }
+            : real.send(url, pinned, init),
+      };
+      const pair = { assignmentId: asg, userId: a };
+      expect(await passback.syncGradePair(pair, { agsSeams: seams as never })).toEqual([
+        { targetId: t.id, result: 'refused', reason: 'unpublished', status: 422 },
+      ]);
+      // One read of that line item, and nothing else changed there.
+      expect(lms.itemReads).toEqual([t.lineitem_url]);
+      expect(lms.posts).toEqual([]);
+      const column = await db.ltiGradeColumn.findUniqueOrThrow({ where: { id: t.column_id! } });
+      const target = await db.ltiGradeTarget.findUniqueOrThrow({ where: { id: t.id } });
+      expect(column.gone_at !== null).toBe(removed);
+      expect(target.refused_reason).toBe(removed ? null : 'unpublished');
+      const post = vi.fn(async () => ({ posted: true as const }));
+      expect(await passback.syncGradePair(pair, { post: post as never })).toEqual([
+        removed
+          ? { targetId: t.id, result: 'skipped', reason: 'column_gone' }
+          : { targetId: t.id, result: 'posted' },
+      ]);
+      expect(post).toHaveBeenCalledTimes(removed ? 0 : 1);
     });
 
     it('unmatched: once the student launches as another LMS user, neither run sends to the old one', async () => {

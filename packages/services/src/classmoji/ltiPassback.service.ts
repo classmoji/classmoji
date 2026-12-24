@@ -33,7 +33,7 @@
  * recorded as a system audit row. A score the LMS refused as such (a 4xx
  * other than 401 and 403, `refusesScore`) is stored on the target for staff
  * to see, and the daily reconcile run sends it again; an auth or permission
- * answer is not stored. A 404 whose line item a read answers 404 too means
+ * answer is not stored. A 404 or 422 whose line item a read answers 404 means
  * the LMS removed it, and nothing is sent to it: a column is marked gone
  * (`column_gone`) until a course sync finds it again or staff have it made
  * again; a launch target's refusal is stored as `gone` (`line_item_gone`)
@@ -119,7 +119,7 @@ export interface PassbackDeps {
   /** The page's BlockNote blocks (`pageBlocks`): null when it has none; a failed read rejects. */
   loadBlocks?: (page: PageWithContentRepo) => Promise<unknown>;
   post?: typeof postScore;
-  /** Whether a target's line item is in the LMS (`lineItemExists`), read after a 404. */
+  /** Whether a target's line item is in the LMS (`lineItemExists`), read after a 404 or 422. */
   lineItemExists?: typeof lineItemExists;
   agsSeams?: AgsFetchSeams;
 }
@@ -509,7 +509,7 @@ const closedBy = (target: TargetWithLink, closed: Map<string, SkipReason>): Skip
 
 /**
  * Whether the LMS removed the target's line item: a read of it answers 404.
- * Asked after a send answered 404, with the read-only line-item scope. A read
+ * Asked after a send answered 404 or 422, with the read-only line-item scope. A read
  * that fails otherwise (a token refused for a scope the install was not
  * granted included) answers false, so nothing is marked and the next send
  * asks again.
@@ -727,11 +727,13 @@ export async function syncGradePair(
       throw error;
     }
     if (!outcome.posted) {
-      // A 404 means the line item or the course (Canvas answers a score for
-      // an unknown user with 422): the line item is gone once a read of it
-      // answers 404 too. A column is marked gone; a launch target keeps the
-      // refusal as `gone`.
-      const gone = outcome.status === 404 && (await lineItemGone(target, deps, computed.at));
+      // A 404 or a 422 may mean the line item is gone (Canvas answers a score
+      // for a deleted assignment with the 422 of an unpublished one, and for
+      // an unknown user with a 422 too): it is once a read of it answers 404.
+      // A column is marked gone; a launch target keeps the refusal as `gone`.
+      const gone =
+        (outcome.status === 404 || outcome.status === 422) &&
+        (await lineItemGone(target, deps, computed.at));
       if (gone && target.column_id) await markColumnGone(target, db, computed.at);
       // The LMS refused this score for this user (an auditor, a gone line
       // item): stored for staff to see; the reconcile run sends it again
@@ -748,12 +750,13 @@ export async function syncGradePair(
             refused_at: computed.at,
             // Why, when it is one the screen shows: a removed line item (a
             // column's shows on the column instead), or the reason the LMS named.
-            refused_reason:
-              gone && !target.column_id
-                ? 'gone'
-                : outcome.refused === 'unpublished'
-                  ? 'unpublished'
-                  : null,
+            refused_reason: gone
+              ? target.column_id
+                ? null
+                : 'gone'
+              : outcome.refused === 'unpublished'
+                ? 'unpublished'
+                : null,
           },
         });
       }

@@ -2806,6 +2806,21 @@ describe.skipIf(!RUN)('LMS grade passback (real database)', async () => {
         ]);
       });
 
+      it('a 422 is read the same way: gone when the read says so, whatever the 422 named', async () => {
+        const a = await student('rc-item-422', [r.classroomId]);
+        const lab = await gradedLab(r, a);
+        const t = await target(a, lab, { linkId: r.linkId });
+        post = vi.fn(async (_args: PostArgs) => ({
+          posted: false as const,
+          refused: 'unpublished',
+          status: 422,
+        })) as never;
+        lineItemExists = vi.fn(async (_args: ReadArgs) => false);
+        await run({ assignmentId: lab.assignmentId, userId: a });
+        expect(lineItemExists).toHaveBeenCalledTimes(1);
+        expect(await refusal(t.id)).toMatchObject({ refused_score: 80, refused_reason: 'gone' });
+      });
+
       it('a read that finds the line item is not gone: kept as a refusal, sent again the next day', async () => {
         const { t } = await refused404('rc-item-there');
         expect(await refusal(t.id)).toMatchObject({ refused_score: 80, refused_reason: null });
