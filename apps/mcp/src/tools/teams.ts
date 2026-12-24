@@ -174,7 +174,7 @@ async function resolveTeamInClassroom(ref: string, ctx: ToolContext): Promise<Te
   const teams = (await ClassmojiService.team.findByClassroomId(
     classroom.classroomId
   )) as TeamRecord[];
-  const team = teams.find(t => t.slug === ref || t.id === ref);
+  const team = teams.find(t => t.id === ref) ?? teams.find(t => t.slug === ref);
   if (!team) throw scopedNotFound('Team');
   return team;
 }

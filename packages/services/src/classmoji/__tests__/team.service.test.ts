@@ -1021,7 +1021,7 @@ describe('teamAdmin.deleteTeam', () => {
 
     expect(teamFindFirst.mock.calls[0][0].where).toEqual({
       classroom_id: 'class-1',
-      OR: [{ slug: 'blue-team' }, { id: 'blue-team' }],
+      id: 'blue-team',
     });
   });
 

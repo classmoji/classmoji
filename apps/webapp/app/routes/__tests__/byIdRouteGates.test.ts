@@ -69,6 +69,7 @@ vi.mock('@classmoji/services', async () => {
   const actualAudit = await vi.importActual<object>('@classmoji/services/audit');
   return {
     ClassmojiService: {
+      team: { findBySlugAndClassroomId: async () => null },
       classroom: {
         findBySlug: (...a: unknown[]) => mocks.findBySlug(...a),
         getClassroomForUI: (c: unknown) => c,
