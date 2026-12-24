@@ -30,6 +30,7 @@ import { auditActor } from '~/utils/auditActor.server';
 import { recordView } from '~/utils/viewAudit.server';
 import { canMutate } from '~/utils/mutationRefusal.server';
 import { navFromItem } from '~/utils/navFrom';
+import { signedOutAnswer, unlessSignedOut } from '~/utils/sessionEnded';
 import {
   HANDIN_REFUSALS as REFUSALS,
   HANDIN_SESSION_ENDED,
@@ -164,10 +165,14 @@ const handingIn = new Set<string>();
  */
 export const action = async ({ params, request }: Route.ActionArgs) => {
   const classSlug = params.class!;
-  const gate = await requireStudentAccess(request, classSlug, {
-    resourceType: 'STUDENT_ASSIGNMENTS',
-    action: 'hand_in',
-  });
+  const gate = await unlessSignedOut(
+    requireStudentAccess(request, classSlug, {
+      resourceType: 'STUDENT_ASSIGNMENTS',
+      action: 'hand_in',
+    })
+  );
+  // Answered as data, so the page keeps the notes and the chosen files.
+  if (!gate) return signedOutAnswer(HANDIN_SESSION_ENDED);
   const { userId, classroom, membership } = gate;
   const caller = {
     userId,

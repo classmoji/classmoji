@@ -1,11 +1,13 @@
 import { Modal, Alert, Input, Form, Select } from 'antd';
 import { useEffect, useState } from 'react';
-import { useLocation, useNavigate, useParams } from 'react-router';
+import { useFetcher, useLocation, useNavigate, useParams } from 'react-router';
+import { useCallout } from '@classmoji/ui-components';
 
 import { tasks } from '@trigger.dev/sdk';
 
 import type { Route } from './+types/route';
-import { useDisclosure, useGlobalFetcher } from '~/hooks';
+import { useDisclosure } from '~/hooks';
+import { signedOutAnswer, unlessSignedOut } from '~/utils/sessionEnded';
 import { ClassmojiService } from '@classmoji/services';
 import {
   requireStudentAccess,
@@ -35,7 +37,9 @@ const NewRegradeRequest = ({ loaderData }: Route.ComponentProps) => {
   const { show, close, visible } = useDisclosure();
   const [assignment, setAssignment] = useState(null);
   const [comment, setComment] = useState('');
-  const { fetcher } = useGlobalFetcher();
+  const fetcher = useFetcher<{ success?: string; error?: string }>();
+  const callout = useCallout();
+  const busy = fetcher.state !== 'idle';
   const navigate = useNavigate();
   const { class: classSlug } = useParams();
   const { state } = useLocation();
@@ -50,8 +54,17 @@ const NewRegradeRequest = ({ loaderData }: Route.ComponentProps) => {
     }
   }, [state]);
 
+  // Leaves only once the request is in: a refused one keeps the comment here.
+  useEffect(() => {
+    if (fetcher.state !== 'idle' || !fetcher.data?.success) return;
+    callout.show({ variant: 'success', title: fetcher.data.success, autoDismissMs: 2000 });
+    close();
+    navigate(`/student/${classSlug}/regrade-requests`);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fetcher.state, fetcher.data]);
+
   const handleSubmit = () => {
-    fetcher!.submit(
+    fetcher.submit(
       {
         student_comment: comment,
         git_repo_assignment_id: assignment,
@@ -62,9 +75,6 @@ const NewRegradeRequest = ({ loaderData }: Route.ComponentProps) => {
         encType: 'application/json',
       }
     );
-
-    close();
-    navigate(`/student/${classSlug}/regrade-requests`);
   };
 
   return (
@@ -80,7 +90,9 @@ const NewRegradeRequest = ({ loaderData }: Route.ComponentProps) => {
       destroyOnHidden
       okButtonProps={{
         disabled: !comment || !assignment,
+        loading: busy,
       }}
+      cancelButtonProps={{ disabled: busy }}
     >
       <Alert title="Explain your regrade/resubmit request below." type="info" showIcon banner />
 
@@ -107,16 +119,21 @@ const NewRegradeRequest = ({ loaderData }: Route.ComponentProps) => {
         <Form.Item label="Comment" name="comment" required>
           <Input.TextArea rows={8} value={comment} onChange={e => setComment(e.target.value)} />
         </Form.Item>
+        {!busy && fetcher.data?.error && <Alert title={fetcher.data.error} type="error" showIcon />}
       </Form>
     </Modal>
   );
 };
 
 export const action = async ({ request, params }: Route.ActionArgs) => {
-  const gate = await requireStudentAccess(request, params.class!, {
-    resourceType: 'REGRADE_REQUEST',
-    action: 'submit_regrade_request',
-  });
+  const gate = await unlessSignedOut(
+    requireStudentAccess(request, params.class!, {
+      resourceType: 'REGRADE_REQUEST',
+      action: 'submit_regrade_request',
+    })
+  );
+  // Answered as data, so the form keeps the comment.
+  if (!gate) return signedOutAnswer();
   const { userId, classroom, membership } = gate;
   await recordMutationRefusal(
     request,

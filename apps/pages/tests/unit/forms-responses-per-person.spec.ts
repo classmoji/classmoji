@@ -600,6 +600,20 @@ export const suggestDomain = () => null;
     });
   });
 
+  test('a save or submit after the session ended is answered as data, and writes nothing', async () => {
+    fakes.loaded = { view: 'signin', loginUrl: 'http://localhost/login' };
+    for (const answer of [
+      await autosave(1),
+      await post({ intent: 'submit', answers: { [FIELD.id]: 'x' }, revisionId: REVISION }),
+    ]) {
+      expect(answer).toMatchObject({
+        data: { state: 'error', message: expect.stringContaining('Your session has ended.') },
+        init: { status: 401 },
+      });
+    }
+    expect(fakes.upserts).toHaveLength(0);
+  });
+
   test('a save the service declines (a submit landed first) is skipped, not saved', async () => {
     fakes.loaded = loadedMany();
     fakes.upsertResult = 'DRAFT_DECLINED';

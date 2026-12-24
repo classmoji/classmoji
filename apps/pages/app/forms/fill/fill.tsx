@@ -389,6 +389,9 @@ type ActionResult =
    */
   | { state: 'team-changed'; answers: Record<string, unknown> };
 
+/** A classroom form posted by nobody signed in (its session ended). */
+const SESSION_ENDED = 'Your session has ended. Copy your answers, then open the form again.';
+
 /** The submission envelope, before anything in it is believed. */
 interface SubmissionBody {
   answers?: Record<string, unknown>;
@@ -662,6 +665,12 @@ export const action = async ({
   // whatever the page believed when it rendered.
   if (loaded.view === 'classroom-fill') {
     return classroomWrite(loaded, body);
+  }
+
+  // The member's session ended while they filled the form in. A returned 401
+  // reloads nothing, so the page keeps the answers and says why.
+  if (loaded.view === 'signin') {
+    return data({ state: 'error', message: SESSION_ENDED } satisfies ActionResult, { status: 401 });
   }
 
   if (loaded.view !== 'fill') {
@@ -1411,7 +1420,9 @@ function ClassroomFill({ data }: { data: ClassroomFillData }) {
       ? 'Saving…'
       : autosave.data?.state === 'draft-saved'
         ? 'Draft saved'
-        : null;
+        : autosave.data?.state === 'error'
+          ? `Not saved. ${autosave.data.message}`
+          : null;
 
   /**
    * What the open form is prefilled from. A form "Submit another response"
