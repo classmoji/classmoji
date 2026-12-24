@@ -175,15 +175,18 @@ describe.skipIf(!RUN)('account merge requests (integration)', () => {
     signedIn.cached = signedIn.stored = who;
   };
   const get = (path: string) => new Request(`${ORIGIN}${path}`);
+  const STATE_COOKIE = '__Host-classmoji.merge_state';
   const start = async (returnTo: 'settings' | 'picker' = 'settings') => {
     const started = await startGithubMergeProof(get('/api/account-merge'), returnTo);
     if (!('url' in started)) throw new Error('not started');
     return new URL(started.url);
   };
-  const answer = (state: string, code: string | null = 'code') =>
+  /** The browser that started holds the state in a host-only cookie; `held` is what this one holds. */
+  const answer = (state: string, code: string | null = 'code', held: string | null = state) =>
     finishGithubMergeProof(
-      get(
-        `/api/auth/callback/github?state=${encodeURIComponent(state)}${code ? `&code=${code}` : '&error=access_denied'}`
+      new Request(
+        `${ORIGIN}/api/auth/callback/github?state=${encodeURIComponent(state)}${code ? `&code=${code}` : '&error=access_denied'}`,
+        { headers: held === null ? {} : { cookie: `other=1; ${STATE_COOKIE}=${held}` } }
       )
     );
   const location = (response: Response | null) => response?.headers.get('location');
@@ -273,6 +276,38 @@ describe.skipIf(!RUN)('account merge requests (integration)', () => {
     // The session that started it still can.
     signIn(me);
     expect(location(await answer(state))).toBe('/settings/connections?merge=ready');
+  });
+
+  it('takes an answer only in the browser that started it', async () => {
+    const me = await person('me');
+    const old = await withGithub('old');
+    signIn(me);
+    const fetch = githubAnswering({ code: old.github });
+    vi.stubGlobal('fetch', fetch);
+
+    const started = await startGithubMergeProof(get('/api/account-merge'), 'settings');
+    if (!('url' in started)) throw new Error('not started');
+    const state = new URL(started.url).searchParams.get('state')!;
+    expect(started.cookie).toBe(
+      `${STATE_COOKIE}=${state}; Path=/; Max-Age=600; HttpOnly; SameSite=Lax; Secure`
+    );
+
+    // The same session's cookie in a browser that did not start it: no state
+    // cookie, or one for another sign-in.
+    for (const held of [null, 'cmerge.another', `${state}x`]) {
+      const refused = await answer(state, 'code', held);
+      expect(location(refused)).toBe('/settings/connections?merge=expired');
+    }
+    expect(fetch).not.toHaveBeenCalled();
+    expect(await previewGithubMerge(get('/api/account-merge'))).toEqual({
+      status: 'refused',
+      reason: 'no_proof',
+    });
+
+    // The state was not spent by them, and the cookie is cleared once it is.
+    const taken = await answer(state);
+    expect(location(taken)).toBe('/settings/connections?merge=ready');
+    expect(taken?.headers.get('set-cookie')).toContain(`${STATE_COOKIE}=; Path=/; Max-Age=0`);
   });
 
   it('keeps no proof when Github names no account or the person cancels', async () => {

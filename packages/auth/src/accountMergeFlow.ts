@@ -17,6 +17,7 @@ import { reportError } from '@classmoji/utils/error-report';
 import {
   MERGE_RETURN_PATHS,
   MERGE_STATE_PREFIX,
+  MERGE_STATE_TTL_MS,
   type MergePreview,
   type MergeRefusal,
   type MergeReturnTo,
@@ -33,19 +34,15 @@ import {
 import { AUTH_BASE_PATH } from './oauthHttp.ts';
 import {
   PLATFORM_ADMIN_USER_IDS,
-  auth,
   clearTokenCache,
-  getAuthSession,
   isViewingAsAnotherUser,
+  readOpenSession,
   recordViewAs,
   roleIncludesAdmin,
 } from './server.ts';
 
-export type { MergePreview, MergeRefusal, MergeReturnTo };
-export { isMergeReturnTo } from './accountMerge.ts';
-
-export const MERGE_VIEWING_AS_MESSAGE =
-  "Merging accounts isn't available while viewing as another user.";
+export type { MergePreview };
+export { MERGE_RETURN_PATHS, isMergeReturnTo } from './accountMerge.ts';
 
 /** Which accounts are platform admins: never merged away. */
 const mergeRules = (): MergeRules => ({
@@ -58,6 +55,30 @@ const GITHUB_CALLBACK_PATH = `${AUTH_BASE_PATH}/callback/github`;
 const githubRedirectUri = () =>
   `${(process.env.WEBAPP_URL ?? '').replace(/\/$/, '')}${GITHUB_CALLBACK_PATH}`;
 
+/**
+ * The browser that began a Github sign-in holds its state in a cookie only
+ * this host can set (`__Host-`: no Domain, so no other classmoji.io host can
+ * write or shadow it). Github's answer counts only in that browser, whatever
+ * session cookie arrives with it.
+ */
+const secureHost = () => (process.env.WEBAPP_URL ?? '').startsWith('https://');
+const stateCookieName = () =>
+  secureHost() ? '__Host-classmoji.merge_state' : 'classmoji.merge_state';
+const stateCookie = (value: string, maxAgeSeconds: number) =>
+  `${stateCookieName()}=${value}; Path=/; Max-Age=${maxAgeSeconds}; HttpOnly; SameSite=Lax${
+    secureHost() ? '; Secure' : ''
+  }`;
+/** True when every copy of the state cookie the request carries is `state`. */
+function holdsStateCookie(request: Request, state: string): boolean {
+  const name = stateCookieName();
+  const values = (request.headers.get('cookie') ?? '')
+    .split(';')
+    .map(part => part.trim())
+    .filter(part => part.startsWith(`${name}=`))
+    .map(part => part.slice(name.length + 1));
+  return values.length > 0 && values.every(value => value === state);
+}
+
 type OwnSession = { sessionId: string; userId: string } | { refused: 'signed_out' | 'viewing_as' };
 
 /**
@@ -65,34 +86,19 @@ type OwnSession = { sessionId: string; userId: string } | { refused: 'signed_out
  * session lives on there), never a "View as" session.
  */
 async function ownSession(request: Request): Promise<OwnSession> {
-  if (await isViewingAsAnotherUser(request.headers)) {
-    return { refused: 'viewing_as' };
-  }
-  const stored = await auth.api.getSession({
-    headers: request.headers,
-    query: { disableRefresh: true, disableCookieCache: true },
-  });
-  if (stored) {
-    return { sessionId: String(stored.session.id), userId: String(stored.user.id) };
-  }
-  if (process.env.NODE_ENV === 'development') {
-    // test-login's cookie is unsigned, so better-auth finds no session for it.
-    const dev = await getAuthSession(request);
-    const row = (
-      dev?.session as { session?: { id?: unknown; impersonatedBy?: unknown } } | undefined
-    )?.session;
-    if (dev?.userId && typeof row?.id === 'string' && !row.impersonatedBy) {
-      return { sessionId: row.id, userId: dev.userId };
-    }
-  }
-  return { refused: 'signed_out' };
+  // Either read saying "View as" is enough to refuse.
+  if (await isViewingAsAnotherUser(request.headers)) return { refused: 'viewing_as' };
+  const open = await readOpenSession(request);
+  if (!open?.sessionId) return { refused: 'signed_out' };
+  if (open.viewAs) return { refused: 'viewing_as' };
+  return { sessionId: open.sessionId, userId: open.userId };
 }
 
 /** Where to send the person to sign in to Github, for a proof bound to this session. */
 export async function startGithubMergeProof(
   request: Request,
   returnTo: MergeReturnTo
-): Promise<{ url: string } | { refused: 'signed_out' | 'viewing_as' }> {
+): Promise<{ url: string; cookie: string } | { refused: 'signed_out' | 'viewing_as' }> {
   const own = await ownSession(request);
   if ('refused' in own) return own;
   const state = await beginMergeProof(getPrisma(), { ...own, returnTo });
@@ -102,11 +108,12 @@ export async function startGithubMergeProof(
       redirectUri: githubRedirectUri(),
       state,
     }),
+    cookie: stateCookie(state, Math.ceil(MERGE_STATE_TTL_MS / 1000)),
   };
 }
 
 /** What Github's answer came to, as `?merge=` on the page the person returns to. */
-export type MergeProofOutcome = 'ready' | 'expired' | 'cancelled' | 'failed';
+type MergeProofOutcome = 'ready' | 'expired' | 'cancelled' | 'failed';
 
 const backTo = (returnTo: MergeReturnTo, outcome: MergeProofOutcome) =>
   new Response(null, {
@@ -114,6 +121,8 @@ const backTo = (returnTo: MergeReturnTo, outcome: MergeProofOutcome) =>
     headers: {
       location: `${MERGE_RETURN_PATHS[returnTo]}?merge=${outcome}`,
       'cache-control': 'no-store',
+      // The state is spent either way.
+      'set-cookie': stateCookie('', 0),
     },
   });
 
@@ -122,8 +131,8 @@ const backTo = (returnTo: MergeReturnTo, outcome: MergeProofOutcome) =>
  * other request (better-auth's own sign-ins and connects, which never carry
  * our state prefix).
  *
- * The state must be the one this request's session started: taken once,
- * before Github is asked anything. Then Github is asked which account the
+ * The state must be the one this browser and this request's session started:
+ * taken once, before Github is asked anything. Then Github is asked which account the
  * code is for, and that account goes on the proof.
  */
 export async function finishGithubMergeProof(request: Request): Promise<Response | null> {
@@ -132,6 +141,7 @@ export async function finishGithubMergeProof(request: Request): Promise<Response
   const state = url.searchParams.get('state');
   if (!state?.startsWith(MERGE_STATE_PREFIX)) return null;
 
+  if (!holdsStateCookie(request, state)) return backTo('settings', 'expired');
   const own = await ownSession(request);
   if ('refused' in own) return backTo('settings', 'expired');
   const prisma = getPrisma();

@@ -456,18 +456,55 @@ export async function isSessionOpen(
   request: Request,
   userId: string,
 ): Promise<boolean> {
+  const open = await readOpenSession(request);
+  if (!open) return false;
+  // test-login's session (development) is taken as it is.
+  return open.userId === userId && (open.dev || !open.viewAs);
+}
+
+/**
+ * The request's session as its row has it, never the cookie cache: whose it
+ * is, its id, and whether it is a "View as" session. Null when the row is
+ * gone. For isSessionOpen, and for a change that must name the session.
+ */
+export async function readOpenSession(request: Request): Promise<{
+  userId: string;
+  sessionId: string | null;
+  viewAs: boolean;
+  dev: boolean;
+} | null> {
   const stored = await auth.api.getSession({
     headers: request.headers,
     query: { disableRefresh: true, disableCookieCache: true },
   });
-  if (!stored && process.env.NODE_ENV === "development") {
-    // test-login's cookie is unsigned, so better-auth finds no session for it.
-    return (await getAuthSession(request))?.userId === userId;
+  if (stored) {
+    return {
+      userId: String(stored.user.id),
+      sessionId: String(stored.session.id),
+      viewAs: Boolean(
+        (stored.session as { impersonatedBy?: unknown }).impersonatedBy,
+      ),
+      dev: false,
+    };
   }
-  return (
-    stored?.user.id === userId &&
-    !(stored.session as { impersonatedBy?: unknown }).impersonatedBy
-  );
+  if (process.env.NODE_ENV === "development") {
+    // test-login's cookie is unsigned, so better-auth finds no session for it.
+    const dev = await getAuthSession(request);
+    const row = (
+      dev?.session as
+        | { session?: { id?: unknown; impersonatedBy?: unknown } }
+        | undefined
+    )?.session;
+    if (dev?.userId) {
+      return {
+        userId: dev.userId,
+        sessionId: typeof row?.id === "string" ? row.id : null,
+        viewAs: Boolean(row?.impersonatedBy),
+        dev: true,
+      };
+    }
+  }
+  return null;
 }
 
 /**
@@ -892,6 +929,7 @@ function setCache(
 export function clearTokenCache(userId: string | null = null): void {
   if (userId) {
     tokenCache.delete(`token:${userId}`);
+    tokenCache.delete(`username:${userId}`);
     // Also clear any session-based cache entries for this user
     for (const [key, value] of tokenCache.entries()) {
       if (

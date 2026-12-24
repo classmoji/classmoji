@@ -1,6 +1,7 @@
 import { data, redirect } from 'react-router';
 
 import {
+  MERGE_RETURN_PATHS,
   confirmGithubMerge,
   isMergeReturnTo,
   previewGithubMerge,
@@ -8,10 +9,10 @@ import {
 } from '@classmoji/auth/account-merge';
 import { requireAuth } from '@classmoji/auth/server';
 import { allowAccountMergeAttempt } from '~/utils/accountMergeRate.server';
+import { checkOrigin } from '~/utils/originCheck.server';
 import type { Route } from './+types/route';
 
-/** Where each page the merge is offered on lives. */
-const RETURN_PATHS = { settings: '/settings/connections', picker: '/select-organization' } as const;
+const NO_STORE = { 'Cache-Control': 'no-store' } as const;
 
 /**
  * Merging an empty old account that holds the person's Github account into
@@ -24,15 +25,27 @@ const RETURN_PATHS = { settings: '/settings/connections', picker: '/select-organ
  * GET: what a confirm would do, for the dialog. Nothing changes.
  */
 export const loader = async ({ request }: Route.LoaderArgs) => {
-  await requireAuth(request);
-  return data(await previewGithubMerge(request), { headers: { 'cache-control': 'no-store' } });
+  const { userId } = await requireAuth(request);
+  if (!allowAccountMergeAttempt(userId, Date.now(), 'preview')) {
+    return data(
+      { status: 'refused' as const, reason: 'slow' as const },
+      { status: 429, headers: NO_STORE }
+    );
+  }
+  return data(await previewGithubMerge(request), { headers: NO_STORE });
 };
+
+/** The preview names the other account: never cached (a fetcher's `.data` request reads this). */
+export const headers = () => NO_STORE;
 
 /**
  * POST `start` (a page form): sends the person to sign in to Github, the
  * answer bound to this session. POST `confirm` (a fetch): the merge.
  */
 export const action = async ({ request }: Route.ActionArgs) => {
+  // Only this app's own pages post here: another site, a sibling classmoji.io
+  // host included, cannot start or confirm a merge with the person's cookie.
+  if (!checkOrigin(request).ok) return data({ error: 'Forbidden' }, { status: 403 });
   const { userId } = await requireAuth(request);
   const form = await request.formData();
   const intent = form.get('intent');
@@ -40,11 +53,11 @@ export const action = async ({ request }: Route.ActionArgs) => {
   if (intent === 'start') {
     const from = form.get('from');
     const returnTo = isMergeReturnTo(from) ? from : 'settings';
-    const back = (code: string) => redirect(`${RETURN_PATHS[returnTo]}?merge=${code}`);
+    const back = (code: string) => redirect(`${MERGE_RETURN_PATHS[returnTo]}?merge=${code}`);
     if (!allowAccountMergeAttempt(userId)) return back('slow');
     const started = await startGithubMergeProof(request, returnTo);
     if ('refused' in started) return back(started.refused);
-    return redirect(started.url);
+    return redirect(started.url, { headers: { 'Set-Cookie': started.cookie } });
   }
 
   if (intent === 'confirm') {

@@ -20,7 +20,7 @@ export const connectGithub = async (callbackURL: string): Promise<string | null>
  * `connect=github`. Gitlab's refusals carry the same error codes, and only a
  * Github account on another Classmoji account gets the merge offer.
  */
-export const githubConnectErrorUrl = (callbackURL: string): string =>
+const githubConnectErrorUrl = (callbackURL: string): string =>
   `${callbackURL}${callbackURL.includes('?') ? '&' : '?'}connect=github`;
 
 /** Whether the page was reached from a failed Github connect with this error code. */

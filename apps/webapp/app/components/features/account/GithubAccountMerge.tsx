@@ -3,15 +3,15 @@ import { useFetcher, useRevalidator, useSearchParams } from 'react-router';
 import { Modal, Button as AntdButton } from 'antd';
 import { Button, useCallout } from '@classmoji/ui-components';
 
-import type { MergePreview } from '@classmoji/auth/account-merge';
+import type { MergeConfirmResult, MergePreview } from '@classmoji/auth/account-merge';
 import { InlineNotice } from '~/components';
 import { SUPPORT_EMAIL } from '~/components/features/support/SupportModal';
 
 /** better-auth's answer when the Github account is on another Classmoji account. */
 export const GITHUB_ON_ANOTHER_ACCOUNT = 'account_already_linked_to_different_user';
 
-type Preview = MergePreview | { status: 'refused'; reason: 'signed_out' | 'viewing_as' };
-type Confirmed = { merged: true; github: string | null } | { merged: false; reason: string };
+type Preview = MergePreview | { status: 'refused'; reason: 'signed_out' | 'viewing_as' | 'slow' };
+type Confirmed = MergeConfirmResult | { merged: false; reason: 'slow' };
 
 const SUPPORT = (
   <>
@@ -272,5 +272,3 @@ export const GithubAccountMerge = ({
     </InlineNotice>
   );
 };
-
-export default GithubAccountMerge;

@@ -25,12 +25,13 @@ vi.mock('@classmoji/auth/account-merge', () => ({
   previewGithubMerge: (...a: unknown[]) => mocks.preview(...a),
   confirmGithubMerge: (...a: unknown[]) => mocks.confirm(...a),
   isMergeReturnTo: (value: unknown) => value === 'settings' || value === 'picker',
+  MERGE_RETURN_PATHS: { settings: '/settings/connections', picker: '/select-organization' },
 }));
 vi.mock('~/utils/accountMergeRate.server', () => ({
   allowAccountMergeAttempt: (...a: unknown[]) => mocks.allow(...a),
 }));
 
-const { loader, action } = await import('../route');
+const { loader, action, headers } = await import('../route');
 const { ACCOUNT_MERGE_RATE_LIMIT, allowAccountMergeAttempt } = await vi.importActual<
   typeof import('~/utils/accountMergeRate.server')
 >('~/utils/accountMergeRate.server');
@@ -59,12 +60,25 @@ beforeEach(() => {
 });
 
 describe('GET /api/account-merge', () => {
+  it('is never cached: the preview names the other account', () => {
+    expect(headers()).toEqual({ 'Cache-Control': 'no-store' });
+  });
+
   it('answers a signed-in person with what a confirm would do', async () => {
     mocks.preview.mockResolvedValue({ status: 'refused', reason: 'no_proof' });
     const request = new Request('https://app.test/api/account-merge?user=someone-else');
     const result = await loader({ request, params: {}, context: {} } as never);
     expect(answerOf(result).data).toEqual({ status: 'refused', reason: 'no_proof' });
     expect(mocks.preview).toHaveBeenCalledWith(request);
+  });
+
+  it('answers nothing past its own limit', async () => {
+    mocks.allow.mockReturnValue(false);
+    const request = new Request('https://app.test/api/account-merge');
+    const result = await loader({ request, params: {}, context: {} } as never);
+    expect(answerOf(result)).toEqual({ status: 429, data: { status: 'refused', reason: 'slow' } });
+    expect(mocks.allow).toHaveBeenCalledWith('me', expect.any(Number), 'preview');
+    expect(mocks.preview).not.toHaveBeenCalled();
   });
 
   it('answers nobody else', async () => {
@@ -77,16 +91,53 @@ describe('GET /api/account-merge', () => {
   });
 });
 
+describe('a POST from another site', () => {
+  it.each([
+    ['another site', { origin: 'https://evil.test' }],
+    ['a sibling classmoji.io host', { origin: 'https://someone.app.test' }],
+    ['a sandboxed frame', { origin: 'null' }],
+    ['a cross-site fetch with no Origin', { 'sec-fetch-site': 'cross-site' }],
+  ])('is refused before anything is read: %s', async (_name, headers) => {
+    for (const intent of ['start', 'confirm']) {
+      const request = new Request('https://app.test/api/account-merge', {
+        method: 'POST',
+        headers,
+        body: new URLSearchParams({ intent }),
+      });
+      const result = await settle(action({ request, params: {}, context: {} } as unknown as Args));
+      expect(answerOf(result).status).toBe(403);
+    }
+    expect(mocks.requireAuth).not.toHaveBeenCalled();
+    expect(mocks.start).not.toHaveBeenCalled();
+    expect(mocks.confirm).not.toHaveBeenCalled();
+  });
+
+  it("takes the app's own pages", async () => {
+    mocks.confirm.mockResolvedValue({ merged: false, reason: 'no_proof' });
+    const request = new Request('https://app.test/api/account-merge', {
+      method: 'POST',
+      headers: { origin: 'https://app.test' },
+      body: new URLSearchParams({ intent: 'confirm' }),
+    });
+    const result = await settle(action({ request, params: {}, context: {} } as unknown as Args));
+    expect(answerOf(result).status).toBe(409);
+  });
+});
+
 describe('POST start', () => {
   it('sends the person to Github, and back to the page they started on', async () => {
     mocks.start.mockResolvedValue({
       url: 'https://github.com/login/oauth/authorize?state=cmerge.x',
+      cookie: 'state-cookie=cmerge.x; Path=/',
     });
     const { request, args } = post({ intent: 'start', from: 'picker' });
-    expect(answerOf(await settle(action(args)))).toEqual({
+    const result = await settle(action(args));
+    expect(answerOf(result)).toEqual({
       status: 302,
       location: 'https://github.com/login/oauth/authorize?state=cmerge.x',
     });
+    // The browser that starts holds the state.
+    expect((result as Response).headers.get('set-cookie')).toBe('state-cookie=cmerge.x; Path=/');
     expect(mocks.start).toHaveBeenCalledWith(request, 'picker');
   });
 
@@ -178,5 +229,7 @@ describe('the limit', () => {
     const oneMore = t0 + 3_600_000 / perHour;
     expect(allowAccountMergeAttempt('limit-a', oneMore)).toBe(true);
     expect(allowAccountMergeAttempt('limit-a', oneMore)).toBe(false);
+    // The preview has its own allowance, which attempts do not use up.
+    expect(allowAccountMergeAttempt('limit-a', oneMore, 'preview')).toBe(true);
   });
 });

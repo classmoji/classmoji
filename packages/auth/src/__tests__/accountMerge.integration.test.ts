@@ -218,6 +218,18 @@ describe.skipIf(!RUN)('account merge (integration)', () => {
           expires_at: new Date(Date.now() + 60_000),
         },
       });
+      const others = [
+        stranger,
+        { userId: me.userId, sessionId: second.id },
+        { userId: stranger.userId, sessionId: me.sessionId },
+      ];
+      // The preview is the one read that shows the other account: none of them gets it.
+      for (const who of others) {
+        expect(await previewMerge(prisma, who, rules)).toEqual({
+          status: 'refused',
+          reason: 'no_proof',
+        });
+      }
       for (const who of [stranger, { userId: me.userId, sessionId: second.id }]) {
         expect(await applyMerge(prisma, who, rules)).toEqual({ merged: false, reason: 'no_proof' });
       }

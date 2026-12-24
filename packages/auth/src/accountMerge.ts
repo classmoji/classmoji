@@ -447,8 +447,9 @@ export async function previewMerge(
   const githubAccountId = proof?.provider_account_id;
   if (!proof || !githubAccountId) return { status: 'refused', reason: 'no_proof' };
 
-  const decision = await prisma.$transaction(tx =>
-    decideMerge(tx, { userId: input.userId, githubAccountId, now }, rules)
+  const decision = await prisma.$transaction(
+    tx => decideMerge(tx, { userId: input.userId, githubAccountId, now }, rules),
+    { timeout: 20_000 }
   );
   if (!decision.ok) return { status: 'refused', reason: decision.reason };
   return {
