@@ -2039,8 +2039,8 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
   });
 
   describe('Join and the browser’s own session', () => {
-    async function joinScreen() {
-      const user = await account();
+    async function joinScreen(options: { login?: string } = {}) {
+      const user = await account(options);
       const sub = learner();
       const key = await h.userKey(install.platform, sub);
       await db.account.create({
@@ -2113,8 +2113,62 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
       ).toMatchObject({ has_accepted_invite: true });
     });
 
-    it('the same user’s full session is kept', async () => {
+    // The class's students need git; this session opens no class without it.
+    it('the same user’s full session with no git account is asked first, then opens a launch session', async () => {
       const { user, sub } = await joinScreen();
+      const jar = new Jar();
+      const own = await h.signIn(jar, user.id);
+      const student = () =>
+        db.classroomMembership.count({ where: { classroom_id: classroom.id, user_id: user.id } });
+      const launchSession = () => db.session.findUnique({ where: { token: jar.sessionToken()! } });
+      /** Asked: still signed in. Continued: that sign-in ended, a launch session held. */
+      const continues = async (asked: string, token: string) => {
+        expect(asked).toMatch(/^\/lti\/continue-as\?state=/);
+        expect(jar.sessionToken()).toBe(token);
+        expect(await db.session.count({ where: { token } })).toBe(1);
+        const body = await json(
+          await h.postJson(jar, '/lti/continue-as', { state: stateOf(asked) })
+        );
+        expect(String(body.redirect)).toMatch(/^\/student\//);
+        expect(await db.session.count({ where: { token } })).toBe(0);
+        expect(await launchSession()).toMatchObject({
+          user_id: user.id,
+          lti_classroom_id: classroom.id,
+        });
+      };
+
+      const screen = await h.launch(jar, install, { sub });
+      const joined = await json(
+        await h.postJson(jar, '/lti/join', { state: stateOf(where(screen)), choice: 'join' })
+      );
+      // Nothing joined until they continue.
+      expect(await student()).toBe(0);
+      await continues(String(joined.redirect), own);
+      expect(await student()).toBe(1);
+
+      // A later launch, signed in again as themselves: the same.
+      const later = await h.signIn(jar, user.id);
+      await continues(where(await h.launch(jar, install, { sub })), later);
+
+      // In a class whose students need no git, that session opens it, and stays.
+      await db.classroom.update({
+        where: { id: classroom.id },
+        data: { students_use_git: false },
+      });
+      try {
+        const kept = await h.signIn(jar, user.id);
+        expect(where(await h.launch(jar, install, { sub }))).toMatch(/^\/student\//);
+        expect(jar.sessionToken()).toBe(kept);
+      } finally {
+        await db.classroom.update({
+          where: { id: classroom.id },
+          data: { students_use_git: true },
+        });
+      }
+    });
+
+    it('the same user’s full session is kept', async () => {
+      const { user, sub } = await joinScreen({ login: `kept-${randomBytes(4).toString('hex')}` });
       const jar = new Jar();
       const token = await h.signIn(jar, user.id);
       const screen = await h.launch(jar, install, { sub });

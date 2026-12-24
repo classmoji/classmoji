@@ -15,6 +15,10 @@ import type { Route } from './+types/route';
  * the state to /api/auth/lti/continue-as, which signs A out and opens the
  * launch as B; never a silent swap.
  *
+ * `own`: the sign-in is this learner's own, which does not open a class whose
+ * students need Github or Gitlab (`ownSessionOpens`); continuing ends it and
+ * opens the launch's session.
+ *
  * The state is the launch's own (bound to this browser's ticket cookie); the
  * page shows only B and A's name. B is the launch's LMS name, or, when the
  * Join screen led here, the Classmoji account it joins, masked as the Join
@@ -37,6 +41,7 @@ export const loader = async ({ request, url }: Route.LoaderArgs) => {
   const data = await ltiLaunch.readState<{
     claims: LaunchClaims;
     join?: { linkId: string; userId: string };
+    own?: boolean;
   }>('continue-as', state, ticketBinding(request), { consume: false });
   if (!data || !state) throw redirect('/lti/notice?reason=expired');
   // Never under View as (a browser any of whose sessions is).
@@ -48,11 +53,11 @@ export const loader = async ({ request, url }: Route.LoaderArgs) => {
     : data.claims.roles.testUser
       ? ltiLaunch.TEST_STUDENT_NAME
       : (data.claims.name ?? 'this learner');
-  return { state, currentName: current?.name ?? null, targetName };
+  return { state, currentName: current?.name ?? null, targetName, own: data.own === true };
 };
 
 const ContinueAs = () => {
-  const { state, currentName, targetName } = useLoaderData<typeof loader>();
+  const { state, currentName, targetName, own } = useLoaderData<typeof loader>();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
 
@@ -84,7 +89,9 @@ const ContinueAs = () => {
         <div className="mb-5 flex justify-center">
           <Logo size={40} />
         </div>
-        <h1 className="text-lg font-semibold text-ink-0">Continue as {targetName}?</h1>
+        <h1 className="text-lg font-semibold text-ink-0">
+          {own ? 'Open this class from your LMS?' : <>Continue as {targetName}?</>}
+        </h1>
         <p className="mt-2 text-sm text-ink-2">
           {currentName ? (
             <>
@@ -94,7 +101,9 @@ const ContinueAs = () => {
           ) : (
             <>You&rsquo;re signed in as someone else.</>
           )}{' '}
-          Continuing signs you out.
+          {own
+            ? 'This class needs a Github or Gitlab account unless you open it from your LMS. Continuing signs you out of Classmoji in this browser.'
+            : 'Continuing signs you out.'}
         </p>
         {failed && (
           <p className="mt-3 text-sm text-rose-ink" role="alert">
@@ -108,7 +117,7 @@ const ContinueAs = () => {
             onClick={continueAs}
             disabled={busy}
           >
-            {busy ? 'Continuing…' : `Continue as ${targetName}`}
+            {busy ? 'Continuing…' : own ? 'Continue' : `Continue as ${targetName}`}
           </Button>
           <a href="/" className="btn w-full justify-center">
             Stay signed in

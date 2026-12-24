@@ -95,7 +95,7 @@ import LinkScreen, {
   NO_PROGRESS,
 } from '../lti.link/route';
 import JoinScreen, { loader as joinLoader } from '../lti.join/route';
-import { loader as continueAsLoader } from '../lti.continue-as/route';
+import ContinueAsScreen, { loader as continueAsLoader } from '../lti.continue-as/route';
 import BindScreen, { loader as bindLoader, offeredModes } from '../lti.bind/route';
 import Notice, { headers as noticeHeaders } from '../lti.notice/route';
 
@@ -995,7 +995,23 @@ describe('continue-as screen', () => {
     mocks.readState.mockResolvedValue({ claims });
     const data = await load();
     expect(data.targetName).toBe('Ada Lovelace');
+    expect(data.own).toBe(false);
     expect(mocks.joinView).not.toHaveBeenCalled();
+  });
+
+  it('for the learner’s own sign-in: says what the class needs and that continuing signs out', async () => {
+    mocks.readState.mockResolvedValue({ claims, own: true });
+    expect((await load()).own).toBe(true);
+    mocks.loaderData = {
+      state: STATE,
+      currentName: 'Ada',
+      targetName: 'Ada Lovelace',
+      own: true,
+    };
+    await render(ContinueAsScreen);
+    expect(container.textContent).toContain('needs a Github or Gitlab account');
+    expect(container.textContent).toContain('Continuing signs you out of Classmoji');
+    expect(button('Continue')).toBeTruthy();
   });
 });
 

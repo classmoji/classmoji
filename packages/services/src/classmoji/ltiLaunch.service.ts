@@ -15,9 +15,14 @@
  */
 
 import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
-import getPrisma from '@classmoji/database';
+import getPrisma, { GIT_IDENTITY_PUBLIC } from '@classmoji/database';
 import type { LtiPlatformKind, Prisma } from '@classmoji/database/client';
-import { needsRegistration, openToStudents } from '@classmoji/utils';
+import {
+  gitUsername,
+  needsRegistration,
+  openToStudents,
+  studentsWithoutGit,
+} from '@classmoji/utils';
 import { canEnterClassroom } from '@classmoji/utils/classroom-entry';
 import {
   COURSERA_ORIGIN,
@@ -638,7 +643,8 @@ export type LaunchOutcome =
       tenant: string;
     }
   | { kind: 'staff'; classroomId: string; classroomSlug: string; endConfined: boolean }
-  | { kind: 'continue_as'; targetName: string }
+  /** `own`: the browser's sign-in is this learner's, and opens no class without git (`ownSessionOpens`). */
+  | { kind: 'continue_as'; targetName: string; own?: true }
   | { kind: 'open'; userId: string | null; test: boolean; linkId: string }
   /** Classmoji accounts: no account pairs with this LMS user here yet. */
   | { kind: 'link'; linkId: string; classroomId: string; userKey: string }
@@ -933,17 +939,44 @@ export async function decideLaunch(
   }
 
   // Never a silent swap of a person's own sign-in: a browser with a full
-  // session as someone else is asked first. Another learner's launch session
+  // session as someone else is asked first, and so is one signed in as this
+  // learner when that session does not open the class. Another learner's launch session
   // is replaced: the LMS has just vouched for this learner, and the open
   // ends every launch session the request's own cookie jar sends (in the LMS
   // page's frame, the frame's session, which no new tab could end).
-  if (viewer.userId && !viewer.confined && viewer.userId !== userId) {
-    return {
-      kind: 'continue_as',
-      targetName: claims.roles.testUser ? TEST_STUDENT_NAME : (claims.name ?? 'this learner'),
-    };
+  if (viewer.userId && !viewer.confined) {
+    const own = viewer.userId === userId;
+    if (!own || !(await ownSessionOpens(link.classroom_id, viewer.userId, db))) {
+      return {
+        kind: 'continue_as',
+        targetName: claims.roles.testUser ? TEST_STUDENT_NAME : (claims.name ?? 'this learner'),
+        ...(own ? { own } : {}),
+      };
+    }
   }
   return { kind: 'open', userId, test: claims.roles.testUser, linkId: link.id };
+}
+
+/**
+ * Whether a learner's own full sign-in opens the class: it has a Github or
+ * Gitlab account, or the class's students need none. Otherwise the webapp
+ * sends that session to connect one, and only a launch session opens the
+ * class (`accountSetupRedirect` in the webapp's root).
+ */
+export async function ownSessionOpens(
+  classroomId: string,
+  userId: string,
+  db: Db = getPrisma()
+): Promise<boolean> {
+  const [classroom, user] = await Promise.all([
+    db.classroom.findUnique({ where: { id: classroomId }, select: { students_use_git: true } }),
+    db.user.findUnique({ where: { id: userId }, select: GIT_IDENTITY_PUBLIC }),
+  ]);
+  return (
+    studentsWithoutGit(classroom) ||
+    gitUsername(user, 'GITHUB') !== null ||
+    gitUsername(user, 'GITLAB') !== null
+  );
 }
 
 /**

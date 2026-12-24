@@ -386,7 +386,8 @@ async function noticeInFrame(
  * Opens a learner launch: enrols them and replaces any session the browser
  * holds with a confined one (`openLaunch`), then sends the browser to the item.
  * In a Classmoji-accounts classroom a full session the browser already holds
- * for the same user is kept as it is.
+ * for the same user is kept as it is (one that does not open the class,
+ * `ownSessionOpens`, is asked about first, on the "Continue as" screen).
  */
 async function openForBrowser(
   ctx: Ctx,
@@ -756,12 +757,14 @@ const linkAnswer = z.object({
 
 /**
  * The "Continue as" screen's state: the launch's claims, its LMS address left
- * out (the screen and the open need none), and, when it comes from the Join
- * screen, the Join it continues.
+ * out (the screen and the open need none), when it comes from the Join
+ * screen, the Join it continues, and `own` when the sign-in it ends is the
+ * learner's own (`ownSessionOpens`).
  */
 interface ContinueAsState extends Record<string, unknown> {
   claims: LaunchClaims;
   join?: { linkId: string; userId: string };
+  own?: boolean;
 }
 
 /** `addressProof`: who holds an address the create path's code proves (../addressProof.ts). */
@@ -897,7 +900,10 @@ export const lti = ({ addressProof }: { addressProof?: ltiLink.LinkAddressProof 
               // The screen and the open need no LMS address: it is not kept.
               const state = await ltiLaunch.storeState(
                 'continue-as',
-                { claims: { ...claims, email: null } } satisfies ContinueAsState,
+                {
+                  claims: { ...claims, email: null },
+                  ...(outcome.own ? { own: true } : {}),
+                } satisfies ContinueAsState,
                 binding,
                 ltiLaunch.STATE_TTL_MS
               );
@@ -1193,14 +1199,21 @@ export const lti = ({ addressProof }: { addressProof?: ltiLink.LinkAddressProof 
           }
           // Never a silent swap of a person's own sign-in: a browser with
           // anyone else's full session is asked first, on the "Continue as"
-          // screen, which ends it and then joins. Another learner's launch
-          // session is replaced, as the launch replaces it.
-          if (current && !current.confined && current.userId !== data.userId) {
+          // screen, which ends it and then joins; so is one holding this
+          // account's own when it does not open the class. Another learner's
+          // launch session is replaced, as the launch replaces it.
+          const own = current?.userId === data.userId;
+          if (
+            current &&
+            !current.confined &&
+            (!own || !(await ltiLaunch.ownSessionOpens(outcome.classroomId, data.userId)))
+          ) {
             const state = await ltiLaunch.storeState(
               'continue-as',
               {
                 claims: { ...data.claims, email: null },
                 join: { linkId: data.linkId, userId: data.userId },
+                ...(own ? { own } : {}),
               } satisfies ContinueAsState,
               binding,
               ltiLaunch.STATE_TTL_MS
