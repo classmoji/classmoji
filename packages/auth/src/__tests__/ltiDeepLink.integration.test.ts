@@ -329,7 +329,6 @@ describe.skipIf(!RUN)('LTI deep linking (real database)', async () => {
     });
   });
 
-  // MUTATION: frame a refused request by the client's installs → the other school is named; this fails.
   it("inside the frame, a refusal is a notice the login's own page shows, and no other address", async () => {
     const framed = { 'sec-fetch-dest': 'iframe' };
     const other = await h.createInstall(install.platform, {

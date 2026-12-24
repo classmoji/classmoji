@@ -429,7 +429,6 @@ describe.skipIf(!RUN)('a Canvas launch inside the course frame (real database)',
     expect(underOther.headers.get('location')).toMatch(/^\/lti\/notice\?reason=/);
   });
 
-  // MUTATION: frame it by the client's installs (`clientFrameOrigins`) → the other school is named; this fails.
   it("a launch with no login state names only the page that sent it, when the client's install holds it", async () => {
     const { nonce } = await framedLogin();
     const body = { id_token: await h.idToken(install, nonce, learner), state: 'x'.repeat(32) };
