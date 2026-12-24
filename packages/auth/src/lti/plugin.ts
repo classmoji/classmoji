@@ -300,7 +300,8 @@ const fullSessionUser = (current: BrowserSession | null) =>
  * The bind refusals that are refusals of a person: not an owner of the
  * classroom, or a class that is not open. A state conflict (the course bound
  * or the mode set meanwhile, the connection switched off) and crafted input
- * (a mode the screen did not offer) record nothing. View as never reaches a
+ * (a mode the screen did not offer) record nothing, and neither does an owner
+ * with registration left to do, who finishes it and links again. View as never reaches a
  * bind screen (the launch answers it with its own notice), so a bind posted
  * under View as is refused and records nothing either.
  */

@@ -20,7 +20,7 @@ import { ConfigProvider, theme, App as AntdApp } from 'antd';
 import { IconMoodSad } from '@tabler/icons-react';
 
 import { ClassmojiService } from '@classmoji/services';
-import { gitUsername, studentsWithoutGit, withLogin } from '@classmoji/utils';
+import { gitUsername, needsRegistration, studentsWithoutGit, withLogin } from '@classmoji/utils';
 import {
   SENTRY_CONFIG_ELEMENT_ID,
   sentryBrowserConfig,
@@ -141,6 +141,10 @@ const EMAIL_STEP_PATHS = ['/registration', '/logout'];
 // The invite link (`/join/<code>`) connects the account its class needs itself.
 const GITHUB_STEP_PATHS = ['/select-organization', '/logout', '/settings', '/join'];
 
+// The LTI screens hold a launch that a setup step would drop, so each decides
+// what the person needs itself (ltiSetup.test.ts lists them all).
+const LAUNCH_PATHS = ['/lti'];
+
 const isUnder = (pathname: string, paths: string[]) =>
   paths.some(path => pathname === path || pathname.startsWith(`${path}/`));
 
@@ -154,10 +158,10 @@ const accountSetupRedirect = (user: AppUser, url: URL): string | null => {
     : [];
   const studentWithoutGit =
     here.length > 0 && here.every(m => m.role === 'STUDENT' && studentsWithoutGit(m.classroom));
-  if (url.pathname === '/') return null;
+  if (url.pathname === '/' || isUnder(url.pathname, LAUNCH_PATHS)) return null;
   const params = new URLSearchParams();
   const next = `${url.pathname}${url.search}`;
-  if (!user.email || !user.emailVerified || !user.name?.trim()) {
+  if (needsRegistration(user)) {
     if (isUnder(url.pathname, EMAIL_STEP_PATHS)) return null;
     // An invitation link lands on the picker with a signed invite token; hand
     // it to registration or a student's address is never prefilled (#343), and

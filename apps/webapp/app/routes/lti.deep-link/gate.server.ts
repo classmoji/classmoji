@@ -5,7 +5,8 @@
  * which an ASSISTANT does not do), with a full session of their own (not View
  * as), in a class that is not archived or an example (as owner LTI setup
  * requires) and that their role may change (the mutation rule: a LOCKED or
- * UNPUBLISHED class is read-only for a TEACHER). The picker screen, the tab's
+ * UNPUBLISHED class is read-only for a TEACHER), and whose account has a
+ * confirmed address and a name (`needsRegistration`). The picker screen, the tab's
  * response and the frame's finish all read it.
  */
 
@@ -18,6 +19,7 @@ import {
   recordMemberOrNonMemberRefusal,
   type WebRefusalReason,
 } from '@classmoji/auth/refusal-audit';
+import { needsRegistration } from '@classmoji/utils';
 import { DEEP_LINK_TOOL } from './respond.server';
 
 export type DeepLinkRefusal =
@@ -27,15 +29,19 @@ export type DeepLinkRefusal =
   | 'archived'
   | 'example'
   | 'locked'
-  | 'unpublished';
+  | 'unpublished'
+  | 'unconfirmed';
 
 export type DeepLinkGate =
   | { ok: true; userId: string; role: 'OWNER' | 'TEACHER' }
   | { ok: false; reason: 'signed_out'; confined: boolean }
   | { ok: false; reason: Exclude<DeepLinkRefusal, 'signed_out'> };
 
-/** What each refusal is recorded as (ACCESS_DENIED `reason`). */
-const RECORDED: Record<Exclude<DeepLinkRefusal, 'signed_out'>, WebRefusalReason> = {
+/**
+ * What each refusal is recorded as (ACCESS_DENIED `reason`). An account with
+ * registration left to do is sent to finish it, which is no refusal.
+ */
+const RECORDED: Record<Exclude<DeepLinkRefusal, 'signed_out' | 'unconfirmed'>, WebRefusalReason> = {
   impersonating: 'impersonating',
   role: 'role',
   archived: 'class_not_open',
@@ -54,6 +60,7 @@ export const DEEP_LINK_REFUSAL_TEXT: Record<DeepLinkRefusal, string> = {
   example: "This is an example class, so its items can't be added to your LMS.",
   locked: 'This class is locked. Only its owners can add its items to your LMS.',
   unpublished: "This class isn't published yet. Only its owners can add its items to your LMS.",
+  unconfirmed: 'Finish setting up your Classmoji account, then add the items again from your LMS.',
 };
 
 /**
@@ -83,7 +90,7 @@ export async function deepLinkGate(
     classroomId,
     acceptedOnly: true,
   });
-  const refuse = async (reason: Exclude<DeepLinkRefusal, 'signed_out'>) => {
+  const refuse = async (reason: keyof typeof RECORDED) => {
     await recordMemberOrNonMemberRefusal(
       request,
       { userId, classroom: { id: classroomId }, role, impersonatedBy },
@@ -102,5 +109,10 @@ export async function deepLinkGate(
   if (!canMutateClassroom({ status: classroom.status, role })) {
     return refuse(classroom.status === 'LOCKED' ? 'locked' : 'unpublished');
   }
+  const user = await getPrisma().user.findUnique({
+    where: { id: userId },
+    select: { email: true, emailVerified: true, name: true },
+  });
+  if (!user || needsRegistration(user)) return { ok: false, reason: 'unconfirmed' };
   return { ok: true, userId, role: role as 'OWNER' | 'TEACHER' };
 }

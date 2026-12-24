@@ -157,7 +157,7 @@ export function makeHarness(keysByUrl: Map<string, unknown>) {
   async function createUser(name = 'Person') {
     const { db } = await m();
     const user = await db.user.create({
-      data: { name, email: `lti-h-${randomUUID()}@example.test` },
+      data: { name, email: `lti-h-${randomUUID()}@example.test`, emailVerified: true },
     });
     made.users.push(user.id);
     return user;

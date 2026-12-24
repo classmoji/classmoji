@@ -28,6 +28,7 @@ const m = vi.hoisted(() => ({
   findClassroomRole: vi.fn(),
   recordRefusal: vi.fn(),
   classroom: vi.fn(),
+  user: vi.fn(),
   readState: vi.fn(),
   storeStateAt: vi.fn(),
   dropState: vi.fn(),
@@ -57,7 +58,7 @@ vi.mock('@classmoji/auth/refusal-audit', () => ({
   recordMemberOrNonMemberRefusal: m.recordRefusal,
 }));
 vi.mock('@classmoji/database', () => ({
-  default: () => ({ classroom: { findUnique: m.classroom } }),
+  default: () => ({ classroom: { findUnique: m.classroom }, user: { findUnique: m.user } }),
 }));
 vi.mock('@classmoji/services/lti-launch', () => ({
   readState: m.readState,
@@ -157,6 +158,7 @@ beforeEach(() => {
     is_archived: false,
     is_example: false,
   });
+  m.user.mockResolvedValue({ email: 't@school.edu', emailVerified: true, name: 'Tess' });
   m.deepLinkItems.mockResolvedValue({ ...PICKED, capped: [] });
   m.deepLinkTarget.mockResolvedValue({
     linkId: 'link-1',
@@ -193,6 +195,38 @@ describe('the picker', () => {
     });
     expect(m.deepLinkItems).toHaveBeenCalledWith('class-1');
     expect(m.recordRefusal).not.toHaveBeenCalled();
+  });
+
+  it('sends an account with registration left to do there and back, and lists nothing', async () => {
+    for (const user of [
+      { email: 't@school.edu', emailVerified: false, name: 'Tess' },
+      { email: 't@school.edu', emailVerified: true, name: '' },
+    ]) {
+      m.user.mockResolvedValue(user);
+      const sent = (await loadAt('/lti/deep-link?state=s1')) as Response;
+      expect(sent.headers.get('Location')).toBe('/registration?next=%2Flti%2Fdeep-link');
+      expect(sent.headers.get('Set-Cookie')).toContain('s1');
+    }
+    expect(m.deepLinkItems).not.toHaveBeenCalled();
+    expect(m.recordRefusal).not.toHaveBeenCalled();
+    // The picks and the frame's Finish take nothing from it either.
+    const refused = await response.action({
+      request: post('/lti/deep-link-response', { state: 's1', page: 'page-1' }),
+    } as never);
+    expect(await (refused as Response).text()).toContain(
+      'Finish setting up your Classmoji account'
+    );
+    expect(m.sign).not.toHaveBeenCalled();
+    m.readState.mockImplementation(async (kind: string) =>
+      kind === 'deep-link-picks' ? { pageIds: ['page-1'], userId: 'teacher-1' } : STATE
+    );
+    const finished = await finish.action({
+      request: post('/lti/deep-link-finish', { state: 's1' }),
+    } as never);
+    expect(await (finished as Response).text()).toContain(
+      'Finish setting up your Classmoji account'
+    );
+    expect(m.sign).not.toHaveBeenCalled();
   });
 
   it('says so under a list the class has more items for than it shows', async () => {

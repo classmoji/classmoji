@@ -29,12 +29,14 @@ import { SignOutThenSignIn } from './SignOutThenSignIn';
  * here: the state id waits in a cookie (`pickerStateCookie`), so the sign-in's
  * return address is the bare picker. A learner's launch session in this
  * browser counts as signed out here; the sign-in page would send it to that
- * learner's class, so its "Sign in" signs that session out first. Both roles
+ * learner's class, so its "Sign in" signs that session out first. An account
+ * with registration left to do goes there and comes back the same way. Both roles
  * may see drafts, so drafts are listed, marked.
  */
 
-/** The sign-in page, coming back to the bare picker. */
+/** The sign-in page and registration, coming back to the bare picker. */
 const SIGN_IN_HREF = `/?redirect=${encodeURIComponent('/lti/deep-link')}`;
+const REGISTER_HREF = `/registration?next=${encodeURIComponent('/lti/deep-link')}`;
 
 export const headers = ({ loaderHeaders }: Route.HeadersArgs) => {
   const out = new Headers({
@@ -72,6 +74,10 @@ export const loader = async ({ request, url }: Route.LoaderArgs) => {
       { view: 'signed_out' as const, course, confined: gate.confined },
       { headers: { 'Set-Cookie': pickerStateCookie(stateId) } }
     );
+  }
+  // Registration first, coming back the same way.
+  if (!gate.ok && gate.reason === 'unconfirmed') {
+    throw redirect(REGISTER_HREF, { headers: { 'Set-Cookie': pickerStateCookie(stateId) } });
   }
   // The waiting state id has done its job.
   const headers = waiting ? { 'Set-Cookie': expiredPickerStateCookie() } : undefined;

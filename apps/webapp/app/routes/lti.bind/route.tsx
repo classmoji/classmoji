@@ -6,7 +6,7 @@ import { getAuthSession } from '@classmoji/auth/server';
 import { ticketBinding } from '@classmoji/auth/lti';
 import * as ltiLaunch from '@classmoji/services/lti-launch';
 import getPrisma from '@classmoji/database';
-import { studentsWithoutGit } from '@classmoji/utils';
+import { needsRegistration, studentsWithoutGit } from '@classmoji/utils';
 import type { Route } from './+types/route';
 
 /**
@@ -18,7 +18,8 @@ import type { Route } from './+types/route';
  *
  * The state is the launch's (bound to this browser's ticket cookie) and lists
  * the classes its screen offers; a signed-out visitor is asked to sign in and
- * comes back here.
+ * comes back here, and so does an account with registration left to do (linking
+ * a course needs a confirmed address). No git account is asked for.
  *
  * Each class comes with the learner-account modes the screen offered for it
  * (`state.offered`): "LMS only" (each learner gets an account for this class,
@@ -70,6 +71,15 @@ export const loader = async ({ request, url }: Route.LoaderArgs) => {
   if (!session) {
     return { signedIn: false as const, stateId, lms, classrooms: [] };
   }
+  const user = await getPrisma().user.findUnique({
+    where: { id: session.userId },
+    select: { email: true, emailVerified: true, name: true },
+  });
+  if (!user || needsRegistration(user)) {
+    throw redirect(
+      `/registration?next=${encodeURIComponent(`/lti/bind?state=${encodeURIComponent(stateId)}`)}`
+    );
+  }
   // The classes this screen offered that the session still owns.
   const owned = await ltiLaunch.bindableClassrooms(session.userId);
   const offeredIds = new Set(Object.keys(state.offered));
@@ -118,6 +128,7 @@ const FOR_GOOD =
 const REFUSALS: Record<string, string> = {
   expired: 'This screen expired. Open the course from your LMS again.',
   not_owner: 'Only the owner of a class can link a course to it.',
+  unconfirmed: 'Confirm your email address first, then link the course again.',
   class_not_open: "That class isn't open.",
   course_bound: 'This course is already linked to a class.',
   mode_changed: 'That class now uses a different learner-account mode. Check it and try again.',

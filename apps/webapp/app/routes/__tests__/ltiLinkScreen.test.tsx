@@ -39,6 +39,11 @@ const mocks = vi.hoisted(() => ({
   viewingAs: vi.fn(async () => false),
   getAuthSession: vi.fn(),
   bindableClassrooms: vi.fn(),
+  findUser: vi.fn(async (..._a: unknown[]): Promise<unknown> => ({
+    email: 'prof@school.edu',
+    emailVerified: true,
+    name: 'Prof',
+  })),
   revalidate: vi.fn(),
   navigate: vi.fn(),
   loaderData: {} as Record<string, unknown>,
@@ -56,7 +61,10 @@ vi.mock('@classmoji/auth/server', () => ({
   getAuthSession: (...a: unknown[]) => mocks.getAuthSession(...a),
 }));
 vi.mock('@classmoji/database', () => ({
-  default: () => ({ classroom: { findMany: async () => [] } }),
+  default: () => ({
+    classroom: { findMany: async () => [] },
+    user: { findUnique: (...a: unknown[]) => mocks.findUser(...a) },
+  }),
 }));
 vi.mock('@classmoji/services/lti-launch', () => ({
   readState: (...a: unknown[]) => mocks.readState(...a),
@@ -945,6 +953,21 @@ describe('bind screen: its issuer’s only', () => {
     const data = (await load()) as { signedIn: boolean; classrooms: unknown[] };
     expect(data.signedIn).toBe(true);
     expect(data.classrooms).toHaveLength(1);
+  });
+
+  it('its issuer with registration left to do finishes it and comes back', async () => {
+    mocks.readState.mockResolvedValue(state);
+    mocks.getAuthSession.mockResolvedValue({ userId: 'owner-1' });
+    for (const user of [
+      { email: 'prof@school.edu', emailVerified: false, name: 'Prof' },
+      { email: 'prof@school.edu', emailVerified: true, name: null },
+    ]) {
+      mocks.findUser.mockResolvedValueOnce(user);
+      const thrown = (await load().catch(e => e)) as Response;
+      const to = new URL(thrown.headers.get('Location')!, 'https://app.test');
+      expect(to.pathname).toBe('/registration');
+      expect(to.searchParams.get('next')).toBe(`/lti/bind?state=${STATE}`);
+    }
   });
 });
 

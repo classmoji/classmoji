@@ -167,6 +167,37 @@ describe.skipIf(!RUN)('LTI launch branches (real database)', async () => {
     });
   });
 
+  describe('the bind and registration', () => {
+    it('an owner with no confirmed address or no name binds nothing, and records nothing', async () => {
+      const p = await h.createPlatform();
+      const i = await h.createInstall(p, { registeredBy: owner.id });
+      const prof = await h.createUser('Prof Setup');
+      const classroom = await h.createClassroom(prof.id, { mode: null });
+      const jar = new Jar();
+      await h.signIn(jar, prof.id);
+      const screen = await h.launch(jar, i, { roles: instructor, contextId: 'setup-course' });
+      const bind = async () =>
+        (
+          await h.postJson(jar, '/lti/bind', {
+            state: stateOf(where(screen)),
+            classroomId: classroom.id,
+            mode: 'lms_only',
+          })
+        ).json();
+      for (const data of [{ emailVerified: false }, { emailVerified: true, name: ' ' }]) {
+        await db.user.update({ where: { id: prof.id }, data });
+        expect(await bind()).toEqual({ refused: 'unconfirmed' });
+      }
+      expect(await db.ltiCourseLink.count({ where: { platform_id: p.id } })).toBe(0);
+      expect(
+        await db.auditLog.count({ where: { user_id: prof.id, action: 'ACCESS_DENIED' } })
+      ).toBe(0);
+      // Set up, with no git account: the same screen links the course.
+      await db.user.update({ where: { id: prof.id }, data: { name: 'Prof Setup' } });
+      expect(await bind()).toEqual({ ok: true });
+    });
+  });
+
   describe("a Canvas install's registered address", () => {
     const hosted = () =>
       h.createPlatform({

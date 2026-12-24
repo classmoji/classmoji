@@ -17,7 +17,7 @@
 import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import getPrisma from '@classmoji/database';
 import type { LtiPlatformKind, Prisma } from '@classmoji/database/client';
-import { openToStudents } from '@classmoji/utils';
+import { needsRegistration, openToStudents } from '@classmoji/utils';
 import { canEnterClassroom } from '@classmoji/utils/classroom-entry';
 import {
   COURSERA_ORIGIN,
@@ -1241,6 +1241,7 @@ async function refreshEndpoints(
 export type BindRefusal =
   | 'expired'
   | 'not_owner'
+  | 'unconfirmed'
   | 'class_not_open'
   | 'course_bound'
   | 'mode_changed'
@@ -1310,7 +1311,8 @@ export async function bindOffers(
  * Binds the launch's course to `classroomId` as a pending link "waiting for
  * Classmoji approval", under the classroom's row lock. The caller has checked
  * the session is the classroom's OWNER (and full, not confined or View as).
- * Refused when the mode in force is not one the screen offered (the screen is
+ * Refused while the owner has registration left to do (no confirmed address or
+ * no name), when the mode in force is not one the screen offered (the screen is
  * shown again), when the course already has an approved link, when the
  * classroom is not open. Audited for the owner.
  */
@@ -1345,9 +1347,10 @@ export async function bindCourse(
         role: 'OWNER',
         has_accepted_invite: true,
       },
-      select: { id: true },
+      select: { user: { select: { email: true, emailVerified: true, name: true } } },
     });
     if (!owner) return { refused: 'not_owner' as const };
+    if (needsRegistration(owner.user)) return { refused: 'unconfirmed' as const };
     const install = await tx.ltiInstall.findUnique({
       where: { id: state.installId },
       include: { platform: true },

@@ -43,6 +43,7 @@ export * from './gitlabInstance.ts';
 export * from './repoLimits.ts';
 export * from './gitIdentity.ts';
 export * from './studentsWithoutGit.ts';
+export * from './accountSetup.ts';
 export * from './hiddenRows.ts';
 export * from './assignmentVisibility.ts';
 export * from './repoAssignmentHref.ts';
