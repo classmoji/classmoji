@@ -695,19 +695,20 @@ const HandInsPage = ({ loaderData }: Route.ComponentProps) => {
                 <IconChevronRight size={16} />
               </button>
             </div>
-            <Select
-              aria-label="Student"
-              className="lg:hidden"
-              value={selected.id}
-              onChange={open}
-              showSearch
-              optionFilterProp="label"
-              style={{ minWidth: '14rem' }}
-              options={submitted.map(row => ({
-                value: row.submission?.id ?? '',
-                label: `${studentName(row)}${row.submission?.gradeEmoji ? '' : needsGrading(row) ? ' · to grade' : ''}`,
-              }))}
-            />
+            <span className="lg:hidden">
+              <Select
+                aria-label="Student"
+                value={selected.id}
+                onChange={open}
+                showSearch
+                optionFilterProp="label"
+                style={{ minWidth: '14rem' }}
+                options={submitted.map(row => ({
+                  value: row.submission?.id ?? '',
+                  label: studentName(row),
+                }))}
+              />
+            </span>
             <span className="hidden lg:inline text-sm font-semibold text-ink-1">
               {studentName(selected)}
             </span>
