@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import dayjs from 'dayjs';
-import { IconTrash } from '@tabler/icons-react';
-import { Pill } from '@classmoji/ui-components';
+import { IconSend2, IconTrash } from '@tabler/icons-react';
+import { Avatar, Pill } from '@classmoji/ui-components';
 import { HANDIN_COMMENT_MAX_CHARS } from '@classmoji/utils';
 
 /** One comment, as `api.handin-comments.$class.$assignmentId` answers it. */
@@ -144,7 +144,7 @@ const SubmissionComments = ({
   return (
     <section
       aria-label="Comments"
-      className={`rounded-2xl bg-panel ring-1 ring-line p-4 sm:p-5 flex flex-col gap-3 ${className ?? ''}`}
+      className={`rounded-2xl bg-panel ring-1 ring-line p-4 flex flex-col gap-4 ${className ?? ''}`}
     >
       <div>
         <h2 className="text-sm font-semibold text-ink-1">Comments</h2>
@@ -167,31 +167,34 @@ const SubmissionComments = ({
           {writable && <div className="text-xs">Ask a question or leave a note.</div>}
         </div>
       ) : (
-        <ul ref={list} className="flex flex-col gap-3 max-h-[28rem] overflow-y-auto -mr-1 pr-1">
+        <ul ref={list} className="flex flex-col gap-4 max-h-[28rem] overflow-y-auto">
           {comments.map(c => (
-            <li key={c.id} className="rounded-xl ring-1 ring-line px-3 py-2">
-              <div className="flex items-center gap-2 text-xs">
-                <span className="min-w-0 truncate font-medium text-ink-1">
-                  {c.author.id === viewerId ? 'You' : (c.author.name ?? 'Unknown')}
-                </span>
-                {c.fromStaff && <Pill hue="indigo">Staff</Pill>}
-                <time dateTime={c.createdAt} className="ml-auto shrink-0 text-ink-3">
-                  {stamp(c.createdAt)}
-                </time>
-                {canWrite && c.canDelete && (
-                  <button
-                    type="button"
-                    className="shrink-0 text-ink-3 hover:text-ink-1 disabled:opacity-50"
-                    disabled={busy}
-                    onClick={() => void remove(c.id)}
-                    aria-label="Delete comment"
-                  >
-                    <IconTrash size={14} />
-                  </button>
-                )}
-              </div>
-              <div className="mt-1 whitespace-pre-wrap break-words text-sm text-ink-1">
-                {c.body}
+            <li key={c.id} className="group flex items-start gap-2.5">
+              <Avatar image={c.author.image} name={c.author.name} seed={c.author.id} size={26} />
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-1.5 text-xs">
+                  <span className="min-w-0 truncate text-sm font-semibold text-ink-1">
+                    {c.author.id === viewerId ? 'You' : (c.author.name ?? 'Unknown')}
+                  </span>
+                  {c.fromStaff && <Pill hue="indigo">Staff</Pill>}
+                  <time dateTime={c.createdAt} className="shrink-0 text-ink-3">
+                    {stamp(c.createdAt)}
+                  </time>
+                  {canWrite && c.canDelete && (
+                    <button
+                      type="button"
+                      className="ml-auto shrink-0 text-ink-3 opacity-0 hover:text-ink-1 focus:opacity-100 group-hover:opacity-100 disabled:opacity-50"
+                      disabled={busy}
+                      onClick={() => void remove(c.id)}
+                      aria-label="Delete comment"
+                    >
+                      <IconTrash size={14} />
+                    </button>
+                  )}
+                </div>
+                <div className="mt-0.5 whitespace-pre-wrap break-words text-sm text-ink-1">
+                  {c.body}
+                </div>
               </div>
             </li>
           ))}
@@ -215,26 +218,47 @@ const SubmissionComments = ({
           <label htmlFor={`handin-comment-${assignmentId}`} className="sr-only">
             Add a comment
           </label>
-          <textarea
-            id={`handin-comment-${assignmentId}`}
-            rows={3}
-            value={text}
-            maxLength={HANDIN_COMMENT_MAX_CHARS}
-            disabled={busy}
-            onChange={e => setText(e.target.value)}
-            placeholder="Write a comment…"
-            className="w-full resize-y rounded-lg bg-transparent ring-1 ring-line px-3 py-2 text-sm text-ink-1 placeholder:text-ink-4 focus:outline-none focus:ring-line-strong disabled:opacity-60"
-          />
-          <div className="flex items-center justify-end gap-3">
-            {text.length > HANDIN_COMMENT_MAX_CHARS - 200 && (
-              <span className="text-xs text-ink-3">
-                {text.length} / {HANDIN_COMMENT_MAX_CHARS}
-              </span>
-            )}
-            <button type="submit" className="btn" disabled={busy || text.trim() === ''}>
-              {busy ? 'Saving…' : 'Comment'}
+          <div className="flex items-end gap-2 rounded-xl ring-1 ring-line px-3 py-2 focus-within:ring-line-strong">
+            <textarea
+              id={`handin-comment-${assignmentId}`}
+              rows={1}
+              value={text}
+              maxLength={HANDIN_COMMENT_MAX_CHARS}
+              disabled={busy}
+              onChange={e => {
+                setText(e.target.value);
+                // Grows with the text, up to a few lines, then scrolls.
+                e.target.style.height = 'auto';
+                e.target.style.height = `${Math.min(e.target.scrollHeight, 160)}px`;
+              }}
+              onKeyDown={e => {
+                // Enter sends; Shift+Enter starts a new line.
+                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  if (!busy && text.trim() !== '') {
+                    e.currentTarget.style.height = 'auto';
+                    void add();
+                  }
+                }
+              }}
+              placeholder="Write a comment…"
+              className="min-w-0 flex-1 resize-none bg-transparent py-1 text-sm text-ink-1 placeholder:text-ink-4 focus:outline-none disabled:opacity-60"
+            />
+            <button
+              type="submit"
+              className="shrink-0 rounded-lg p-1.5 text-accent hover:bg-nav-hover disabled:text-ink-4 disabled:hover:bg-transparent"
+              disabled={busy || text.trim() === ''}
+              aria-label="Send comment"
+              title="Send (Enter)"
+            >
+              <IconSend2 size={18} />
             </button>
           </div>
+          {text.length > HANDIN_COMMENT_MAX_CHARS - 200 && (
+            <span className="text-right text-xs text-ink-3">
+              {text.length} / {HANDIN_COMMENT_MAX_CHARS}
+            </span>
+          )}
         </form>
       )}
     </section>
