@@ -18,13 +18,16 @@ export interface GradingProgressItem {
   assignmentId: string;
   title: string;
   progress: number;
+  /** A repository assignment, or a file upload one. */
+  type: 'REPO' | 'SUBMISSION';
+  /** Where it is graded. */
+  href: string;
 }
 
 interface GradingOverviewCardProps {
   gradingProgress: GradingProgressItem[];
   regradeRequests: StaffRegradeRequestItem[];
-  gradingHref: string;
-  /** The class has no student repositories: this card counts none of its grading. */
+  /** The class has no student repositories. */
   noRepos?: boolean;
 }
 
@@ -37,11 +40,9 @@ const TAB_ORDER: FolderTabDef<TabKey>[] = [
 
 const NeedsGradingPanel = ({
   items,
-  gradingHref,
   noRepos,
 }: {
   items: GradingProgressItem[];
-  gradingHref: string;
   noRepos: boolean;
 }) => {
   const incomplete = [...items]
@@ -53,9 +54,7 @@ const NeedsGradingPanel = ({
       <PanelShell title="Needs grading" subtitle="Grading progress, classroom-wide">
         <div className="h-full flex flex-col items-center justify-center text-center">
           <p className="text-sm text-ink-3">
-            {noRepos
-              ? 'Grade submissions from each assignment on the Assignments page'
-              : 'Every assignment is fully graded'}
+            {noRepos ? 'Every submission is graded' : 'Every assignment is fully graded'}
           </p>
         </div>
       </PanelShell>
@@ -64,23 +63,24 @@ const NeedsGradingPanel = ({
   return (
     <PanelShell title="Needs grading" subtitle="Grading progress, classroom-wide">
       <ul className="flex flex-col">
-        {incomplete.slice(0, 8).map(item => (
-          <ListRow
-            key={item.assignmentId}
-            twoLine
-            leading={
-              <ASSIGNMENT_TYPE_META.REPO.icon size={18} className="text-ink-3 shrink-0 mt-px" />
-            }
-            title={item.title}
-            caption={`${Math.round(item.progress)}% graded`}
-            action={
-              <Link to={gradingHref} className={rowActionLinkClass}>
-                <IconChecklist size={17} />
-                <span>Grade</span>
-              </Link>
-            }
-          />
-        ))}
+        {incomplete.slice(0, 8).map(item => {
+          const TypeIcon = ASSIGNMENT_TYPE_META[item.type].icon;
+          return (
+            <ListRow
+              key={item.assignmentId}
+              twoLine
+              leading={<TypeIcon size={18} className="text-ink-3 shrink-0 mt-px" />}
+              title={item.title}
+              caption={`${Math.round(item.progress)}% graded`}
+              action={
+                <Link to={item.href} className={rowActionLinkClass}>
+                  <IconChecklist size={17} />
+                  <span>Grade</span>
+                </Link>
+              }
+            />
+          );
+        })}
       </ul>
     </PanelShell>
   );
@@ -89,16 +89,13 @@ const NeedsGradingPanel = ({
 const GradingOverviewCard = ({
   gradingProgress,
   regradeRequests,
-  gradingHref,
   noRepos = false,
 }: GradingOverviewCardProps) => {
   const [active, setActive] = useState<TabKey>('grading');
 
   return (
     <TabbedCardShell tabs={TAB_ORDER} activeKey={active} onChange={setActive}>
-      {active === 'grading' && (
-        <NeedsGradingPanel items={gradingProgress} gradingHref={gradingHref} noRepos={noRepos} />
-      )}
+      {active === 'grading' && <NeedsGradingPanel items={gradingProgress} noRepos={noRepos} />}
       {active === 'regrade' && (
         <StaffRegradeRequestsPanel
           items={regradeRequests}

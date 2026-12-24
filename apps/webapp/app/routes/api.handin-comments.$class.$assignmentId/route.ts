@@ -81,7 +81,8 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
   });
   if (!thread) return refuse('not_found');
 
-  if (!thread.isOwn) {
+  // A staff read, or an admin reading as this student (View as).
+  if (!thread.isOwn || gate.impersonatedBy) {
     await recordView(request, gate, {
       resourceType: 'ASSIGNMENT_SUBMISSION',
       tool: 'web:handins.comments',

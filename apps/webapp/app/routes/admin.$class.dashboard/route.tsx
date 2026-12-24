@@ -140,42 +140,53 @@ export const loader = async ({ params, request, url }: Route.LoaderArgs) => {
         .catch(
           (): Awaited<ReturnType<typeof ClassmojiService.calendar.getClassroomCalendar>> => []
         );
-    const [weekEventsRaw, submissions, gradingProgressRaw, recentlyViewed, recentlyEdited] =
-      await Promise.all([
-        fetchCalendar(fetchWindow),
-        ClassmojiService.gitRepoAssignment.findByClassroomId(classroom.id),
-        ClassmojiService.helper.findClassroomGradingProgressPerAssignment(classroom.id),
-        // This viewer's own browsing history — not other people's data
-        // outside View as, so no audit row there (Ship Runbook: "A user
-        // reading their own state on a normal page load is not logged").
-        // Under View as it genuinely is someone else's browsing history, and
-        // is audited below, same as the page reader's own ticks/unlocks are.
-        recentlyViewedEnabled
-          ? ClassmojiService.resourceView.getRecentlyViewedByUser({
-              userId,
-              classroomId: classroom.id,
-              rolePrefix,
-              classSlug: classSlug!,
-              pagesUrl,
-              slidesUrl,
-              // Owner/teacher: same canSeeDrafts precedent the calendar fetch above uses.
-              includeDrafts: true,
-            })
-          : Promise.resolve([]),
-        // Owner only: the "Recently edited" tab beside the same list above.
-        // Shares the one recentlyViewedEnabled flag — one Recently
-        // Viewed/Edited setting, not a second toggle for the second tab.
-        isOwner && recentlyViewedEnabled
-          ? ClassmojiService.resourceView.getRecentlyEditedByUser({
-              userId,
-              classroomId: classroom.id,
-              rolePrefix,
-              classSlug: classSlug!,
-              pagesUrl,
-              slidesUrl,
-            })
-          : Promise.resolve([]),
-      ]);
+    const [
+      weekEventsRaw,
+      submissions,
+      gradingProgressRaw,
+      handInProgress,
+      recentlyViewed,
+      recentlyEdited,
+    ] = await Promise.all([
+      fetchCalendar(fetchWindow),
+      ClassmojiService.gitRepoAssignment.findByClassroomId(classroom.id),
+      ClassmojiService.helper.findClassroomGradingProgressPerAssignment(classroom.id),
+      // File upload assignments with work handed in: counts only. A failed
+      // read leaves them out, and the panel still shows the rest.
+      ClassmojiService.assignmentSubmission
+        .gradingProgressForStaff(classroom.id)
+        .catch((): { id: string; title: string; progress: number }[] => []),
+      // This viewer's own browsing history — not other people's data
+      // outside View as, so no audit row there (Ship Runbook: "A user
+      // reading their own state on a normal page load is not logged").
+      // Under View as it genuinely is someone else's browsing history, and
+      // is audited below, same as the page reader's own ticks/unlocks are.
+      recentlyViewedEnabled
+        ? ClassmojiService.resourceView.getRecentlyViewedByUser({
+            userId,
+            classroomId: classroom.id,
+            rolePrefix,
+            classSlug: classSlug!,
+            pagesUrl,
+            slidesUrl,
+            // Owner/teacher: same canSeeDrafts precedent the calendar fetch above uses.
+            includeDrafts: true,
+          })
+        : Promise.resolve([]),
+      // Owner only: the "Recently edited" tab beside the same list above.
+      // Shares the one recentlyViewedEnabled flag — one Recently
+      // Viewed/Edited setting, not a second toggle for the second tab.
+      isOwner && recentlyViewedEnabled
+        ? ClassmojiService.resourceView.getRecentlyEditedByUser({
+            userId,
+            classroomId: classroom.id,
+            rolePrefix,
+            classSlug: classSlug!,
+            pagesUrl,
+            slidesUrl,
+          })
+        : Promise.resolve([]),
+    ]);
 
     // Every submission (other people's data): recorded once read, before it
     // is streamed.
@@ -259,11 +270,22 @@ export const loader = async ({ params, request, url }: Route.LoaderArgs) => {
 
     const hasPastDueAssignment = computeHasPastDueAssignment(allAssignments, serverNow);
 
-    const gradingProgress: GradingProgressItem[] = gradingProgressRaw.map(a => ({
-      assignmentId: a.id,
-      title: a.title,
-      progress: a.progress,
-    }));
+    const gradingProgress: GradingProgressItem[] = [
+      ...gradingProgressRaw.map(a => ({
+        assignmentId: a.id,
+        title: a.title,
+        progress: a.progress,
+        type: 'REPO' as const,
+        href: gradingHref,
+      })),
+      ...handInProgress.map(a => ({
+        assignmentId: a.id,
+        title: a.title,
+        progress: a.progress,
+        type: 'SUBMISSION' as const,
+        href: `/${rolePrefix}/${classSlug}/handins/${a.id}`,
+      })),
+    ];
 
     const { regradeRequests } = await fetchStaffRegradeRequests(request, gate, classroom.id);
 
@@ -397,7 +419,6 @@ const AdminDashboard = ({ loaderData, params }: Route.ComponentProps) => {
                 <GradingOverviewCard
                   gradingProgress={d.gradingProgress}
                   regradeRequests={d.regradeRequests}
-                  gradingHref={gradingHref}
                   noRepos={noRepos}
                 />
               </div>

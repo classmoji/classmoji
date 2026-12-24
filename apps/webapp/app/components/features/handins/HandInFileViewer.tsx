@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { Modal } from 'antd';
 import { IconDownload, IconFolder } from '@tabler/icons-react';
 
@@ -22,6 +22,8 @@ import {
   type ZipRow,
 } from './filePreview';
 import FileTypeIcon from './FileTypeIcon';
+
+const PdfPages = lazy(() => import('./PdfPages'));
 import './handInViewer.css';
 
 /**
@@ -52,7 +54,8 @@ type Shown =
   | { state: 'loading' }
   | { state: 'none'; why: string }
   | { state: 'text'; text: string; html: string | null }
-  | { state: 'blob'; kind: 'image' | 'pdf'; url: string }
+  | { state: 'blob'; kind: 'image'; url: string }
+  | { state: 'pdf'; bytes: Uint8Array }
   | { state: 'notebook'; notebook: Notebook; html: (string | null)[] }
   | { state: 'zip'; rows: ZipRow[]; hidden: number; open: (path: string) => Load };
 
@@ -80,11 +83,12 @@ const prepare = async (name: string, load: Load, nested: boolean): Promise<Shown
       kind === 'image' ? PREVIEW_IMAGE_MAX_BYTES : PREVIEW_DOCUMENT_MAX_BYTES
     );
     if (bytes === 'too_large') return { state: 'none', why: TOO_LARGE };
-    const type = kind === 'pdf' ? 'application/pdf' : imageTypeFor(name)!;
+    // A PDF is drawn page by page (`PdfPages`), never framed: nothing in it is live.
+    if (kind === 'pdf') return { state: 'pdf', bytes };
     return {
       state: 'blob',
       kind,
-      url: URL.createObjectURL(new Blob([bytes as BlobPart], { type })),
+      url: URL.createObjectURL(new Blob([bytes as BlobPart], { type: imageTypeFor(name)! })),
     };
   }
 
@@ -307,9 +311,14 @@ const Preview = ({
   if (shown.state === 'zip') {
     return <ZipView rows={shown.rows} hidden={shown.hidden} open={shown.open} />;
   }
-  return shown.kind === 'pdf' ? (
-    <iframe title={name} src={shown.url} className="h-full min-h-[60vh] w-full border-0" />
-  ) : (
+  if (shown.state === 'pdf') {
+    return (
+      <Suspense fallback={<div className="p-6 text-sm text-ink-3">Loading…</div>}>
+        <PdfPages bytes={shown.bytes} name={name} />
+      </Suspense>
+    );
+  }
+  return (
     <div className="flex justify-center p-4">
       <img alt={name} src={shown.url} className="max-w-full" />
     </div>

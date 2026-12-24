@@ -664,6 +664,21 @@ export const remove = async (
         })
       ).count;
     }
+    // A student who leaves the class leaves its teams in Classmoji too, so a
+    // team's members, hours and notices are its current students'. (The
+    // provider's team is the removal task's.) Someone who still holds a
+    // STUDENT row, or was never a student, keeps their teams.
+    if (deleted.count > 0 && (!role || role === 'STUDENT' || role === 'OWNER')) {
+      await db.teamMembership.deleteMany({
+        where: {
+          user_id: userId,
+          team: { classroom_id: classroomId },
+          user: {
+            classroom_memberships: { none: { classroom_id: classroomId, role: 'STUDENT' } },
+          },
+        },
+      });
+    }
     return deleted;
   };
 

@@ -59,6 +59,7 @@ import {
   HANDIN_FILE_MAX_BYTES,
   HANDIN_MAX_FILES,
   HANDIN_PENDING_UPLOADS_MAX,
+  HANDIN_PENDING_UPLOAD_BYTES_MAX,
   HANDIN_SUBMISSION_MAX_BYTES,
   HANDIN_TEXT_MAX_CHARS,
   SUBMISSION_FEEDBACK_MAX_CHARS,
@@ -355,6 +356,19 @@ const currentOwnerWhere = (classroomId: string): Prisma.AssignmentSubmissionWher
   ],
 });
 
+/**
+ * Whether a team hand-in's team still carries its assignment's tag (true for
+ * a student's own hand-in). A team taken out of the set keeps its stored
+ * work, but nobody lists, opens or grades it until the tag is back.
+ */
+const teamInSet = async (
+  teamId: string | null,
+  tagId: string | null,
+  db: Prisma.TransactionClient | ReturnType<typeof getPrisma> = getPrisma()
+): Promise<boolean> =>
+  !teamId ||
+  (tagId !== null && (await db.teamTag.count({ where: { team_id: teamId, tag_id: tagId } })) > 0);
+
 /** Whether the user is a member of the team (a team hand-in is theirs too). */
 const isTeamMember = async (
   teamId: string,
@@ -414,7 +428,8 @@ export const isAcceptedStudent = async (classroomId: string, userId: string): Pr
  *   - `classroom_full`: the classroom's hand-in files, with the uploads under
  *     way, would pass `HANDIN_CLASSROOM_MAX_BYTES`;
  *   - `too_many_uploads`: the student has `HANDIN_PENDING_UPLOADS_MAX`
- *     uploads under way on this assignment;
+ *     uploads, or `HANDIN_PENDING_UPLOAD_BYTES_MAX` bytes, under way in the
+ *     classroom;
  *   - `upload_missing`: an upload named is not this student's on this
  *     assignment, was swept, or its bytes are not all in the bucket;
  *   - `storage_not_configured`: files, on a deployment with no media bucket
@@ -538,10 +553,19 @@ export const startUpload = async ({
       where: { ...ownerWhere(assignmentId, owner), grade_emoji: { not: null } },
     });
     if (graded > 0) return 'graded';
-    const underWay = await tx.assignmentSubmissionUpload.count({
-      where: { assignment_id: assignmentId, student_id: studentId, used_at: null },
+    // What this student holds reserved across the classroom, whatever the
+    // assignment: one student never holds more than a few hand-ins' worth.
+    const underWay = await tx.assignmentSubmissionUpload.aggregate({
+      where: { classroom_id: classroomId, student_id: studentId, used_at: null },
+      _count: { _all: true },
+      _sum: { size_bytes: true },
     });
-    if (underWay >= HANDIN_PENDING_UPLOADS_MAX) return 'too_many_uploads';
+    if (
+      underWay._count._all >= HANDIN_PENDING_UPLOADS_MAX ||
+      (underWay._sum.size_bytes ?? 0) + sizeBytes > HANDIN_PENDING_UPLOAD_BYTES_MAX
+    ) {
+      return 'too_many_uploads';
+    }
     const [stored, reserved] = await Promise.all([
       tx.assignmentSubmissionFile.aggregate({
         where: { submission: { classroom_id: classroomId } },
@@ -993,12 +1017,15 @@ export const findOwn = async ({
   const assignment = await findHandInAssignment(classroomId, assignmentId);
   if (!assignment || !openToStudents(assignment, now, { quizzesVisible: false })) return null;
   const owner = ownerOf(assignment, await teamsOfAssignment(classroomId, assignment), studentId);
+  // A team's work is read by its members who have joined the class: being
+  // put on a team is not accepting the invite.
+  const mayRead = owner.kind !== 'team' || (await isAcceptedStudent(classroomId, studentId));
   const [instructions, row, extensionHours, members] = await Promise.all([
     getPrisma().assignment.findUnique({
       where: { id: assignment.id },
       select: { description: true },
     }),
-    owner.kind === 'none'
+    owner.kind === 'none' || !mayRead
       ? null
       : getPrisma().assignmentSubmission.findFirst({
           where: { ...ownerWhere(assignmentId, owner), classroom_id: classroomId },
@@ -1497,11 +1524,12 @@ export const findForStaff = async ({
       graded_by: { select: { id: true, name: true } },
       feedback_by: { select: { id: true, name: true } },
       student: { select: { id: true, name: true, image: true } },
-      assignment: { select: { student_deadline: true, grades_released: true } },
+      team_id: true,
+      assignment: { select: { student_deadline: true, grades_released: true, team_tag_id: true } },
       files: { select: FILE_SELECT, orderBy: { created_at: 'asc' } },
     },
   });
-  if (!row) return null;
+  if (!row || !(await teamInSet(row.team_id, row.assignment.team_tag_id))) return null;
   const memberIds = row.team?.memberships.map(m => m.user.id) ?? [];
   const extensionHours = await ownerExtensionHours(
     classroomId,
@@ -1612,7 +1640,7 @@ const lockForStaff = async (
      WHERE id = ${submissionId} AND classroom_id = ${classroomId}
      FOR UPDATE`;
   if (!locked[0]) return null;
-  return tx.assignmentSubmission.findFirst({
+  const row = await tx.assignmentSubmission.findFirst({
     where: {
       id: submissionId,
       classroom_id: classroomId,
@@ -1628,8 +1656,11 @@ const lockForStaff = async (
       grade_emoji: true,
       feedback: true,
       is_late_override: true,
+      assignment: { select: { team_tag_id: true } },
     },
   });
+  if (!row || !(await teamInSet(row.team_id, row.assignment.team_tag_id, tx))) return null;
+  return row;
 };
 
 /**
@@ -1905,6 +1936,14 @@ export const findFileForDownload = async ({
       viewerId
     );
     if (owner.kind !== 'team' || owner.team.id !== file.submission.team_id) return null;
+    if (!(await isAcceptedStudent(classroomId, viewerId))) return null;
+  }
+  // Staff: a team's file only while the team is in the assignment's set.
+  if (
+    viewerIsTeachingTeam &&
+    !(await teamInSet(file.submission.team_id, file.submission.assignment.team_tag_id))
+  ) {
+    return null;
   }
   return {
     filename: handInFilename(file.filename),
@@ -1935,6 +1974,51 @@ export const openFile = async (
     });
   }
   return opened;
+};
+
+// ─── Dashboard ─────────────────────────────────────────────────────────────
+
+/**
+ * Each published hand-in assignment of the classroom that has work handed in,
+ * with the share of it graded (a team's hand-in counts once): the staff
+ * dashboard's "Needs grading". Counts only, no grade; scoped to the classroom
+ * and to owners still in it.
+ */
+export const gradingProgressForStaff = async (
+  classroomId: string
+): Promise<{ id: string; title: string; progress: number }[]> => {
+  if (!isId(classroomId)) return [];
+  const prisma = getPrisma();
+  const where = {
+    classroom_id: classroomId,
+    assignment: {
+      type: 'SUBMISSION' as const,
+      is_published: true,
+      module: { classroom_id: classroomId },
+    },
+    ...currentOwnerWhere(classroomId),
+  };
+  const [all, graded] = await Promise.all([
+    prisma.assignmentSubmission.groupBy({ by: ['assignment_id'], where, _count: { _all: true } }),
+    prisma.assignmentSubmission.groupBy({
+      by: ['assignment_id'],
+      where: { ...where, grade_emoji: { not: null } },
+      _count: { _all: true },
+    }),
+  ]);
+  if (all.length === 0) return [];
+  const gradedOf = new Map(graded.map(g => [g.assignment_id, g._count._all]));
+  const titles = await prisma.assignment.findMany({
+    where: { id: { in: all.map(a => a.assignment_id) }, module: { classroom_id: classroomId } },
+    select: { id: true, title: true },
+    orderBy: [{ student_deadline: 'asc' }, { title: 'asc' }],
+  });
+  const total = new Map(all.map(a => [a.assignment_id, a._count._all]));
+  return titles.map(a => ({
+    id: a.id,
+    title: a.title,
+    progress: ((gradedOf.get(a.id) ?? 0) / (total.get(a.id) ?? 1)) * 100,
+  }));
 };
 
 // ─── Gradebook ─────────────────────────────────────────────────────────────

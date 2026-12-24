@@ -283,7 +283,7 @@ Rows that belong to one feature. The rules a gate or feature author must follow 
 - The service writes ASSIGNMENT_SUBMISSION rows for every change: a hand-in (`event: 'handed_in'`: file and upload counts, the notes' length, `team_id` for a team's), a grade, feedback (its length, never the text) and a late waiver; none when nothing changed. A file name is never recorded.
 - Comments record ASSIGNMENT_SUBMISSION rows on the comment's id: ids and the length, never the text; `team_id` for a team's thread.
 - Starting an upload (`api.handin-upload`) writes no row: nothing is handed in until the submit names the upload.
-- Staff reads write one VIEW row each: the list or one submission (`web:handins.view`, `web:handins.submission`), a file download (`web:handins.file`) and a student's or team's comment thread (`web:handins.comments`). A person's own hand-in, files and thread write none.
+- Staff reads write one VIEW row each: the list or one submission (`web:handins.view`, `web:handins.submission`), a file download (`web:handins.file`) and a student's or team's comment thread (`web:handins.comments`). A person's own hand-in, files and thread write none. Under View as they do: the student page (`web:handins.own`), a download and the thread each write one.
 - The staff page records a refused grade of the caller's own or own team's hand-in as `self`.
 - A class made for students without a git account carries `students_use_git` in its create row; turning it off for good writes a SETTINGS row with the count of students sent back to pending. A student joining such a class is recorded `outcome: 'joined'`, `without_git: true`.
 

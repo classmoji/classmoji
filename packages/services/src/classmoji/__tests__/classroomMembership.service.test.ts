@@ -13,6 +13,7 @@ const deleteManyMock = vi.fn();
 const createManyMock = vi.fn();
 const deleteMock = vi.fn();
 const queryRawMock = vi.fn();
+const teamLeaveMock = vi.fn();
 const transactionMock = vi.fn((fn: (tx: unknown) => unknown) => fn(client));
 
 // The transaction client exposes the same model methods, so the assertions below
@@ -35,6 +36,7 @@ const client = {
       git_organization: { provider: 'GITHUB', gitlab_instance_id: null },
     }),
   },
+  teamMembership: { deleteMany: (...args: unknown[]) => teamLeaveMock(...args) },
   $queryRaw: (...args: unknown[]) => queryRawMock(...args),
   $transaction: (fn: (tx: unknown) => unknown) => transactionMock(fn),
 };
@@ -132,6 +134,14 @@ describe('remove', () => {
     expect(transactionMock).not.toHaveBeenCalled();
     expect(deleteManyMock).toHaveBeenCalledWith({
       where: { classroom_id: 'c1', user_id: 'u1', role: 'STUDENT' },
+    });
+    // A student who leaves the class leaves its teams, unless a STUDENT row remains.
+    expect(teamLeaveMock).toHaveBeenCalledWith({
+      where: {
+        user_id: 'u1',
+        team: { classroom_id: 'c1' },
+        user: { classroom_memberships: { none: { classroom_id: 'c1', role: 'STUDENT' } } },
+      },
     });
   });
 

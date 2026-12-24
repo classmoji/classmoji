@@ -27,6 +27,7 @@ import { UploadTooLargeError, readLimitedFormData } from '@classmoji/utils/uploa
 import { recordMutationRefusal, recordRefusal } from '@classmoji/auth/refusal-audit';
 import { assertClassroomMutationAllowed, requireStudentAccess } from '~/utils/helpers';
 import { auditActor } from '~/utils/auditActor.server';
+import { recordView } from '~/utils/viewAudit.server';
 import { canMutate } from '~/utils/mutationRefusal.server';
 import { navFromItem } from '~/utils/navFrom';
 import {
@@ -87,6 +88,20 @@ export const loader = async ({ params, request, url }: Route.LoaderArgs) => {
     throw redirect(
       `/student/${classSlug}/assignments?assignment=${encodeURIComponent(params.id!)}`
     );
+  }
+  // An admin reading as this student (View as): one VIEW row. A person's own
+  // page writes none; a failed write does not fail the page.
+  if (impersonatedBy && request.method !== 'HEAD') {
+    await recordView(request, gate, {
+      resourceType: 'ASSIGNMENT_SUBMISSION',
+      resourceId: own.submission?.id ?? null,
+      tool: 'web:handins.own',
+      data: {
+        assignment_id: own.assignment.id,
+        ...(own.team ? { team_id: own.team.id } : {}),
+        files: own.submission?.files.length ?? 0,
+      },
+    });
   }
   const [accepted, materials] = await Promise.all([
     ClassmojiService.assignmentSubmission.isAcceptedStudent(classroom.id, userId),

@@ -149,6 +149,8 @@ const threadAccess = async ({
   }
   // A student: their own thread only, once the assignment is open to them.
   if (!openToStudents(assignment, now, { quizzesVisible: false })) return null;
+  // A team's thread is read by its members who have joined the class.
+  if (thread.teamId && !own.some(m => m.role === 'STUDENT' && m.has_accepted_invite)) return null;
   return {
     asStaff: false,
     canWrite: own.some(m => m.role === 'STUDENT' && m.has_accepted_invite),

@@ -708,6 +708,65 @@ describe.skipIf(!RUN)('team hand-ins, against the database', () => {
     ).toEqual([ids.a, ids.e].sort());
   });
 
+  it('keeps a team’s work from a member whose invite is pending, and from a removed student', async () => {
+    const pending = await makeUser('pending');
+    const row = await prisma.classroomMembership.create({
+      data: { classroom_id: ids.x, user_id: pending, role: 'STUDENT', has_accepted_invite: false },
+      select: { id: true },
+    });
+    const team = await makeTeam(ids.x, 'Delta', ids.tag, [pending, ids.e]);
+    expect(await submit(ids.e, ids.teamWork, 'delta notes')).toMatchObject({ ok: true });
+    const thread = (viewerId: string) =>
+      comments.listThread({
+        classroomId: ids.x,
+        assignmentId: ids.teamWork,
+        ownerId: viewerId,
+        viewerId,
+      });
+
+    // On the team, not yet in the class: the team is named, its work is not shown.
+    const before = await own(pending);
+    expect(before).toMatchObject({ team: { id: team }, submission: null });
+    expect(JSON.stringify(before)).not.toContain('delta notes');
+    expect(await thread(pending)).toBeNull();
+
+    await prisma.classroomMembership.update({
+      where: { id: row.id },
+      data: { has_accepted_invite: true },
+    });
+    expect((await own(pending))!.submission).toMatchObject({ body: 'delta notes' });
+    expect(await thread(pending)).not.toBeNull();
+
+    // Removed from the class: off its teams too, so the team no longer lists them.
+    const memberships = await import('../classroomMembership.service.ts');
+    await memberships.remove(ids.x, pending, 'STUDENT');
+    expect(await prisma.teamMembership.count({ where: { team_id: team, user_id: pending } })).toBe(
+      0
+    );
+    expect((await own(ids.e))!.team!.members.map(m => m.id)).toEqual([ids.e]);
+  });
+
+  it('leaves a team taken out of the set unlisted and unopened until its tag is back', async () => {
+    const delta = (await rowsOf(ids.teamWork)).find(r => r.body === 'delta notes')!;
+    const open = () =>
+      svc.findForStaff({ classroomId: ids.x, submissionId: delta.id, viewerId: ids.owner });
+    const grade = () =>
+      svc.setGrade({
+        classroomId: ids.x,
+        submissionId: delta.id,
+        emoji: 'star',
+        graderId: ids.owner,
+        actor: actor(ids.owner, 'OWNER'),
+      });
+    expect(await open()).not.toBeNull();
+    await prisma.teamTag.deleteMany({ where: { team_id: delta.team_id!, tag_id: ids.tag } });
+    expect(await open()).toBeNull();
+    expect(await grade()).toMatchObject({ ok: false, reason: 'not_found' });
+    // The work is kept: with the tag back it opens again.
+    await prisma.teamTag.create({ data: { team_id: delta.team_id!, tag_id: ids.tag } });
+    expect(await open()).toMatchObject({ body: 'delta notes' });
+  });
+
   it("keeps classroom Y's team hand-ins to classroom Y", async () => {
     expect(await submit(ids.sy, ids.teamWorkY, 'y work', ids.y)).toMatchObject({ ok: true });
     const row = (await rowsOf(ids.teamWorkY))[0]!;

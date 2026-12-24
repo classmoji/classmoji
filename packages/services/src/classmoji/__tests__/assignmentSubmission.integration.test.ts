@@ -947,6 +947,26 @@ describe.skipIf(!RUN)('hand-ins, against the database', () => {
     await prisma.assignmentSubmissionUpload.deleteMany({ where: { classroom_id: ids.y } });
   });
 
+  it('lists for the staff dashboard the assignments with work handed in, by share graded', async () => {
+    const progress = await svc.gradingProgressForStaff(ids.x);
+    for (const row of progress) {
+      const [all, graded] = await Promise.all([
+        prisma.assignmentSubmission.count({ where: { assignment_id: row.id } }),
+        prisma.assignmentSubmission.count({
+          where: { assignment_id: row.id, grade_emoji: { not: null } },
+        }),
+      ]);
+      expect(all).toBeGreaterThan(0);
+      expect(row.progress).toBeCloseTo((graded / all) * 100);
+      expect(row.progress).toBeGreaterThanOrEqual(0);
+    }
+    expect(progress.length).toBeGreaterThan(0);
+    // Another classroom's hand-ins are not in it, and a bad id reads nothing.
+    const other = await svc.gradingProgressForStaff(ids.y);
+    expect(other.some(row => progress.some(mine => mine.id === row.id))).toBe(false);
+    expect(await svc.gradingProgressForStaff('nope')).toEqual([]);
+  });
+
   describe('uploads', () => {
     const start = (
       over: Partial<Parameters<typeof svc.startUpload>[0]> = {}
@@ -1008,6 +1028,8 @@ describe.skipIf(!RUN)('hand-ins, against the database', () => {
         expect(await start({ assignmentId })).toMatchObject({ ok: true });
       }
       expect(await start({ assignmentId })).toMatchObject({ reason: 'too_many_uploads' });
+      // The count is the student's across the classroom, not per assignment.
+      expect(await start({})).toMatchObject({ reason: 'too_many_uploads' });
       // Another student is not held back by them.
       expect(await start({ assignmentId, studentId: ids.a })).toMatchObject({ ok: true });
 

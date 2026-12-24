@@ -21,6 +21,8 @@ export const PREVIEW_NOTEBOOK_MAX_BYTES = 10 * 1024 * 1024;
 /** The most bytes of a PDF or a zip fetched to be shown (the upload cap). */
 export const PREVIEW_DOCUMENT_MAX_BYTES = 50 * 1024 * 1024;
 /** The most entries of a zip listed. */
+/** The most pages of a PDF drawn in the page; the rest are in the download. */
+export const PREVIEW_PDF_MAX_PAGES = 100;
 export const PREVIEW_ZIP_MAX_ENTRIES = 2000;
 /** A zip listing more entries than this is not opened in the page at all. */
 export const PREVIEW_ZIP_MAX_LISTED = 20_000;

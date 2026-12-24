@@ -35,6 +35,11 @@ export const HANDIN_CLASSROOM_MAX_BYTES = 20 * 1024 * 1024 * 1024;
  */
 export const HANDIN_PENDING_UPLOADS_MAX = HANDIN_MAX_FILES * 4;
 /**
+ * The most bytes one student holds reserved (uploads started and not yet
+ * handed in) across a classroom: a few tries of a full hand-in.
+ */
+export const HANDIN_PENDING_UPLOAD_BYTES_MAX = HANDIN_SUBMISSION_MAX_BYTES * 3;
+/**
  * The most a hand-in request body may send: the text at its cap in 4-byte
  * characters, and room for the form's other fields. The files do not pass
  * through it: the browser puts them in the media bucket itself.

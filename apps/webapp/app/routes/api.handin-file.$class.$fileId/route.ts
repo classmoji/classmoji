@@ -1,3 +1,4 @@
+import { requestImpersonator } from '@classmoji/auth/request-impersonator';
 import { ClassmojiService } from '@classmoji/services';
 import { assertClassroomAccess } from '~/utils/helpers';
 import { recordView } from '~/utils/viewAudit.server';
@@ -60,7 +61,8 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
   const opened = await ClassmojiService.assignmentSubmission.openFile(file);
   if (!opened) throw new Response('File not found', { status: 404 });
   try {
-    if (!file.isOwn) {
+    // A staff read, or an admin reading as this student (View as).
+    if (!file.isOwn || (await requestImpersonator(request))) {
       await recordView(request, gate, {
         resourceType: 'ASSIGNMENT_SUBMISSION',
         resourceId: file.submissionId,
