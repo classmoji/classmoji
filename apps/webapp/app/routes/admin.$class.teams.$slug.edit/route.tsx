@@ -1,14 +1,16 @@
 import { useNavigate, useParams } from 'react-router';
 import _ from 'lodash';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { Card, Button, Drawer, Input, Modal, Table, Select } from 'antd';
 import { Pill } from '@classmoji/ui-components';
 
 import { useRouteDrawer, useGlobalFetcher } from '~/hooks';
 import { ClassmojiService } from '@classmoji/services';
+import { studentsWithoutGit } from '@classmoji/utils';
 import { UserThumbnailView, TableActionButtons } from '~/components';
 import { action } from './action';
+import { memberPickerLabels } from '~/utils/memberPickerLabels';
 import { ActionTypes } from '~/constants';
 import { requireClassroomAdmin } from '~/utils/routeAuth.server';
 import { recordView } from '~/utils/viewAudit.server';
@@ -32,7 +34,14 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
       is_test_student: false,
     }
   );
-  const studentsObjects = _.keyBy(students, 'login');
+  // Keyed by user id: a learner an LMS launch enrolled has no login. Only
+  // what the picker shows: each student's label (their name, with what tells
+  // same-named students apart), no contact fields of their own.
+  const labels = memberPickerLabels(students);
+  const studentsObjects = _.keyBy(
+    students.map(({ id }) => ({ id, label: labels.get(id) ?? 'Unnamed student' })),
+    'id'
+  );
 
   const team = await ClassmojiService.team.findBySlugAndClassroomId(slug, classroom.id);
   // The lookup is classroom-scoped, so a slug that resolves to nothing is a
@@ -43,8 +52,11 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
   const tags = await ClassmojiService.organizationTag.findByClassroomId(classroom.id);
   const teamWithRepos = await ClassmojiService.team.findByIdWithRepositories(team.id);
   const repositoryCount = teamWithRepos?.git_repos.length ?? 0;
-  // Github teams and Gitlab team subgroups can both be renamed (teamAdmin.renameTeam).
+  // Github teams, Gitlab team subgroups and Classmoji-only teams can all be
+  // renamed (teamAdmin.renameTeam).
   const provider = classroom.git_organization?.provider;
+  // Where students need no git account, a team is a Classmoji row only.
+  const localOnly = studentsWithoutGit(classroom);
   const canRenameTeam = provider === 'GITHUB' || provider === 'GITLAB';
   const isGitLab = provider === 'GITLAB';
 
@@ -63,11 +75,12 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     repositoryCount,
     canRenameTeam,
     isGitLab,
+    localOnly,
   };
 };
 
 const AdminSingleTeamView = ({ loaderData }: Route.ComponentProps) => {
-  const { students, teamMembers, tags, team, repositoryCount, canRenameTeam, isGitLab } =
+  const { students, teamMembers, tags, team, repositoryCount, canRenameTeam, isGitLab, localOnly } =
     loaderData;
   const host = isGitLab ? 'Gitlab' : 'Github';
   const repoWord = (n: number) => `repositor${n === 1 ? 'y' : 'ies'}`;
@@ -86,7 +99,11 @@ const AdminSingleTeamView = ({ loaderData }: Route.ComponentProps) => {
   useEffect(() => {
     if (!renameSubmitted.current) return;
     const data = fetcher?.data as
-      | { action?: string; newSlug?: string; failed?: { name: string; error: string }[] }
+      | {
+          action?: string;
+          newSlug?: string;
+          failed?: { name: string; error: string }[];
+        }
       | undefined;
     if (data?.action === ActionTypes.RENAME_TEAM && data.newSlug) {
       renameSubmitted.current = false;
@@ -94,9 +111,20 @@ const AdminSingleTeamView = ({ loaderData }: Route.ComponentProps) => {
       if (failures.length > 0) {
         setRenameFailures(failures);
       }
-      navigate(`/admin/${classSlug}/teams/${data.newSlug}/edit`, { replace: true });
+      navigate(`/admin/${classSlug}/teams/${data.newSlug}/edit`, {
+        replace: true,
+      });
     }
   }, [fetcher?.data, classSlug, navigate]);
+
+  // Every student not on the team yet, by user id. A Set, not a scan per
+  // option: a MOOC classroom lists thousands (the Select renders a virtual list).
+  const memberOptions = useMemo(() => {
+    const onTeam = new Set(teamMembers.map(m => m.id));
+    return Object.values(students)
+      .filter(student => student && !onTeam.has(student.id))
+      .map(student => ({ label: student!.label, value: student!.id }));
+  }, [students, teamMembers]);
 
   const trimmedRenameValue = renameValue.trim();
   const renameDisabled = !trimmedRenameValue || trimmedRenameValue === team.name;
@@ -124,7 +152,7 @@ const AdminSingleTeamView = ({ loaderData }: Route.ComponentProps) => {
     notify(ActionTypes.ADD_TEAM_MEMBER, 'Adding student(s) to team...');
 
     fetcher!.submit(
-      { members: membersToAdd },
+      { userIds: membersToAdd },
       {
         method: 'post',
         encType: 'application/json',
@@ -134,11 +162,11 @@ const AdminSingleTeamView = ({ loaderData }: Route.ComponentProps) => {
     setMembersToAdd([]);
   };
 
-  const onRemoveStudent = (login: string) => {
+  const onRemoveStudent = (userId: string) => {
     notify(ActionTypes.REMOVE_TEAM_MEMBER, 'Removing user from team...');
 
     fetcher!.submit(
-      { login },
+      { userId },
       {
         method: 'post',
         encType: 'application/json',
@@ -205,7 +233,11 @@ const AdminSingleTeamView = ({ loaderData }: Route.ComponentProps) => {
       key: 'name',
       render: (
         _: unknown,
-        student: { name: string | null; login: string | null; [key: string]: unknown }
+        student: {
+          name: string | null;
+          login: string | null;
+          [key: string]: unknown;
+        }
       ) => {
         return <UserThumbnailView user={student} />;
       },
@@ -213,10 +245,10 @@ const AdminSingleTeamView = ({ loaderData }: Route.ComponentProps) => {
     {
       title: 'Actions',
 
-      render: (_: unknown, student: { login: string | null }) => {
+      render: (_: unknown, student: { id: string }) => {
         return (
           <TableActionButtons
-            onDelete={() => onRemoveStudent(student.login ?? '')}
+            onDelete={() => onRemoveStudent(student.id)}
             deleteLabel="Remove"
             deleteConfirmTitle="Remove student"
             deleteConfirmDescription="Are you sure you want to remove this student from the team?"
@@ -244,8 +276,9 @@ const AdminSingleTeamView = ({ loaderData }: Route.ComponentProps) => {
               </Button>
             </div>
             <p className="mt-2 text-xs text-ink-3">
-              Renames the team on {host} and every linked repository ({repositoryCount}{' '}
-              {repoWord(repositoryCount)}). Local clones need to update their git remote.
+              {localOnly
+                ? 'Renames the team in Classmoji.'
+                : `Renames the team on ${host} and every linked repository (${repositoryCount} ${repoWord(repositoryCount)}). Local clones need to update their git remote.`}
             </p>
           </Card>
         </>
@@ -288,13 +321,17 @@ const AdminSingleTeamView = ({ loaderData }: Route.ComponentProps) => {
         onOk={onRenameConfirm}
         onCancel={() => setRenameConfirmOpen(false)}
       >
-        <p>
-          This will rename the team on {host} and update{' '}
-          <strong>
-            {repositoryCount} {repoWord(repositoryCount)}
-          </strong>
-          . Team members and anyone with local clones will need to update their git remote URLs.
-        </p>
+        {localOnly ? (
+          <p>The team keeps its members and tags under the new name.</p>
+        ) : (
+          <p>
+            This will rename the team on {host} and update{' '}
+            <strong>
+              {repositoryCount} {repoWord(repositoryCount)}
+            </strong>
+            . Team members and anyone with local clones will need to update their git remote URLs.
+          </p>
+        )}
       </Modal>
 
       <p className="pb-2 font-semibold text-base">Tags</p>
@@ -335,25 +372,19 @@ const AdminSingleTeamView = ({ loaderData }: Route.ComponentProps) => {
           <div className="w-full">
             <Select
               mode="multiple"
+              // The most one add takes (the action leaves out the rest).
+              maxCount={100}
               className="w-full mt-2"
               placeholder="Search by student name"
               value={membersToAdd}
               onChange={setMembersToAdd}
               showSearch={{
-                filterOption: (input, option) => {
-                  const allMembers = membersToAdd.concat(teamMembers.map(m => m.login ?? ''));
-                  return (
-                    (option!.label as string).toLowerCase().includes(input.toLowerCase()) &&
-                    allMembers.includes(option!.value as string) == false
-                  );
-                },
+                filterOption: (input, option) =>
+                  (option!.label as string).toLowerCase().includes(input.toLowerCase()) &&
+                  !membersToAdd.includes(option!.value as string),
                 filterSort: (a, b) => (a.label as string).localeCompare(b.label as string),
               }}
-              options={Object.values(students)
-                .map(student => {
-                  return { label: student!.name ?? '', value: student!.login ?? '' };
-                })
-                .filter(option => !teamMembers.map(m => m.login).includes(option.value))}
+              options={memberOptions}
             />
           </div>
           <Button className="w-[10%]" onClick={onAddStudents}>
@@ -363,6 +394,7 @@ const AdminSingleTeamView = ({ loaderData }: Route.ComponentProps) => {
         <Table
           columns={studentColumns}
           dataSource={teamMembers}
+          rowKey="id"
           className="mt-8"
           rowHoverable={false}
           size="small"

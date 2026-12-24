@@ -98,7 +98,7 @@ const GITHUB_API = ['api.github.com', ''] as const;
  * | better-auth `…/reset-password/:token`                  | password reset token      | `…/reset-password/[token]`          |
  * | content `/c/:id/theme/:theme/:tree/:p.v.exp.sig/…`     | signed policy segment     | `/c/:id/theme/:theme/:tree/[sig]/…` |
  * | content `/c/:id/files/:grant/:p.v.exp.sig/…`           | grant + signed policy     | `/c/:id/files/[grant]/[sig]/…`      |
- * | webapp `/{admin,teacher,assistant}/:class/students/:login` (not `add`) | a student's username | `…/students/[login]` |
+ * | webapp `/{admin,teacher,assistant}/:class/students/:login` (not `add`) | a student's username or user id | `…/students/[login]` |
  * | webapp `/{admin,teacher,assistant}/:class/staff/:login`  | a staff member's username | `…/staff/[login]`                   |
  * | webapp `/{…,student}/:class/teams/:slug` (not `new`)   | team slug (often names)   | `…/teams/[team]`                    |
  * | webapp `/{…,student}/:class/repos/:repo` (not `update`, `form`) | repository (student repos are named by login) | `…/repos/[repo]` |

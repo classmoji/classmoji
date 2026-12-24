@@ -77,19 +77,33 @@ const StudentPages = ({ loaderData, params }: Route.ComponentProps) => {
   const [current, setCurrent] = useState<{ pageId: string; title: string } | null>(
     homePage ? { pageId: homePage.id, title: homePage.title } : null
   );
-  // Set while the docked reader shows the class's Lexicon page, which is no
-  // page: Ask Moji is told of no page until the next nav.
-  const [onLexiconPage, setOnLexiconPage] = useState(false);
+  // Set while the docked reader shows the class's Lexicon page or a deck
+  // opened from a page, neither of which is a page: Ask Moji is told of the
+  // deck (of nothing for the Lexicon, or a deck that named no id) until the
+  // next nav.
+  const [offPage, setOffPage] = useState(false);
+  const [deck, setDeck] = useState<{ title: string; id: string } | null>(null);
   const onNav = useCallback((message: PageNavMessage) => {
-    setOnLexiconPage(false);
+    setOffPage(false);
+    setDeck(null);
     setCurrent({ pageId: message.pageId, title: message.title || '' });
   }, []);
-  const onLexicon = useCallback(() => setOnLexiconPage(true), []);
+  const onLexicon = useCallback(() => {
+    setOffPage(true);
+    setDeck(null);
+  }, []);
+  // A deck's back arrow (null) puts the page back.
+  const onDeck = useCallback((title: string | null, id?: string | null) => {
+    setOffPage(title !== null);
+    setDeck(title !== null && id ? { title, id } : null);
+  }, []);
   // What the docked reader shows, as it moves through the hub.
   useAskMojiViewing(
-    current && !onLexiconPage
-      ? { kind: 'page', id: current.pageId, title: current.title || homePage?.title || '' }
-      : null
+    deck
+      ? { kind: 'deck', id: deck.id, title: deck.title }
+      : current && !offPage
+        ? { kind: 'page', id: current.pageId, title: current.title || homePage?.title || '' }
+        : null
   );
 
   const Title = (
@@ -121,6 +135,7 @@ const StudentPages = ({ loaderData, params }: Route.ComponentProps) => {
             openTarget={openTarget}
             onNav={onNav}
             onLexicon={onLexicon}
+            onDeck={onDeck}
             homeRef={homePage.id}
             homeTitle={homePage.title}
             autoHeight

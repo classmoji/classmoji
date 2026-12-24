@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
  * The git half of joining a class, shared by the picker and the invite link.
@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   userFindUnique: vi.fn(),
   auditCreate: vi.fn(),
   membershipUpdateById: vi.fn(),
+  clearLaunchEnrolment: vi.fn(),
   taskTrigger: vi.fn(),
   grantGitLabStaffAccess: vi.fn(),
   getTeam: vi.fn(),
@@ -48,6 +49,7 @@ vi.mock('@classmoji/services', () => ({
     },
     classroomMembership: {
       updateById: (...a: unknown[]) => mocks.membershipUpdateById(...a),
+      clearLaunchEnrolment: (...a: unknown[]) => mocks.clearLaunchEnrolment(...a),
     },
   },
   getGitProvider: () => ({
@@ -106,6 +108,14 @@ beforeEach(() => {
 });
 
 describe('joinGitOrganization', () => {
+  // A step that did something ends a launch's claim to have joined the person,
+  // exactly when its audit row is written; one that failed or changed nothing
+  // does not.
+  afterEach(() => {
+    const rows = mocks.auditCreate.mock.calls.map(([row]) => row as { user_id: string });
+    expect(mocks.clearLaunchEnrolment.mock.calls).toEqual(rows.map(r => ['org-1', r.user_id]));
+  });
+
   it('invites to the Github org and points at the invitation page', async () => {
     mocks.userFindUnique.mockResolvedValue(githubIdentity);
     mocks.membershipState.mockResolvedValue('none');

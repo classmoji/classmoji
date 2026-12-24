@@ -9,7 +9,7 @@ import repositoriesImg from './img-repositories.png';
 
 ### What is a repository?
 
-A repository is storage. It points at a Github template repo, and when you publish it Classmoji copies that template into one Github repo per student (or per team). That's all it does: it has no weight, no deadline, and holds no grades.
+A repository is storage. It points at a Github template repo, and when you publish it Classmoji copies that template into one Github repo per student (or per team). That's all it does: it has no weight, no deadline, and holds no grades. On Gitlab it works the same way, with repositories in the classroom's subgroup ([Use Gitlab](/docs/instructors/gitlab)). A [classroom without git accounts](/docs/instructors/no-git-classrooms) has no repositories and no Repositories page.
 
 The graded work is an [assignment](/docs/instructors/modules-and-assignments). An assignment submits through a repository, and several assignments can share the same one, a semester-long project repo with a milestone assignment each week, for example.
 
@@ -19,38 +19,40 @@ The graded work is an [assignment](/docs/instructors/modules-and-assignments). A
 
 Go to **Repositories** and click **New repository**.
 
-- **Title**: becomes the repo name slug (e.g. "Data Structures" → `data-structures-username`)
-- **Description**: shown to students
-- **Type**: Individual (one repo per student) or Group (one repo per team)
-- **Template repo**: a Github repo path (e.g. `myorg/data-structures-template`) that becomes the starting point for every student's repo. Starter code is copied from it.
+- **Repository title**: becomes the repo name slug (e.g. "Data Structures" → `data-structures-username`)
+- **Type**: Individual (one repo per student) or Group (one repo per team). It is fixed once student repos have been created.
+- **Learning objectives**: a description of what the repository is for
+- **Template repository**: the repo that becomes the starting point for every student's repo. Starter code is copied from it.
 - **Autograding tests**: optional tests that run on every push. See [Autograding](/docs/instructors/autograding).
+- **Linked content**: pages and slides that go with the repository
 
 For a **Group** repository you also set:
 
-- **Team formation**: Instructor Assigned (you build the teams) or Student Self-Formed (students organize themselves before a deadline)
-- **Max team size**
-- **Formation deadline**: for self-formed teams, when they need to be final
+- **Team Formation**: Instructor Assigned (you build the teams) or Student Self-Formed (students organize themselves before a deadline)
+- **Max Team Size**
+- **Formation Deadline**: for self-formed teams, when they need to be final
 
-You can also get here from a module card: **Add item → Assignment → Repository** opens the assignment form, where the target picker has a **New repository** link to this form.
+You don't have to start here. On a module card, **Add item**, then **Repository** under **Assignment**, opens the assignment form, and its **New repository from a template** option creates the repository along with the assignment. See [Modules & assignments](/docs/instructors/modules-and-assignments#creating-an-assignment).
 
 ### The Repositories page
 
-The list shows each repository with its **Type** and **Status** (Draft or Published). Each row starts expanded, listing its issue-mode assignments underneath (title, an `issue` tag, status, **View**, **Edit**). Push-mode assignments aren't listed as rows; open them from their module or with **View** on the repository row.
+The list shows each repository with its **Type**, **Weight (%)** and **Status** (Draft or Published). Tags beside the name say how students submit through it (**Push**, **Issue**), and **No assignment** marks a repository handed out on its own, which students find only on their Repositories page.
 
-Row actions:
+A repository with a single push-mode assignment is one row: the assignment's weight shows on it. Otherwise the row starts expanded and lists its assignments underneath, each with its own weight, status and **Edit**.
 
-- **View**: opens the assignment page. When several push-mode assignments share the repo, it's a menu.
+Row actions on a repository:
+
 - **Edit**: the repository form
 - **Publish** (draft) or **Sync** (published)
-- **⋮**: **Autograde**, **Update student repositories**, **Calculate contributions** (group repos), **Unpublish**, **Delete**
+- **⋮**: **Edit assignment** (when the row stands for a single assignment), then, once published, **Autograde**, **Update student repositories** and **Calculate contributions** (group repos), and **Delete**
 
-There is no separate repository detail page. Everything about a student's work is on the assignment page.
+Click a repository's name to open its own page: one row per student (or team) repo, with last push, commits, autograding, and each assignment's submission, grader and grade. Its **Status** selector switches the repository between **Draft** and **Published**, which is where you unpublish one. Unpublishing hides the repository from students; their repos are not deleted. The page also has **Autograde** and a menu with **Edit repository**, **Assign graders**, **Update repositories** (Github classrooms only), and, for group repos, **Calculate contributions** and **Export commits (CSV)**.
 
 ### Publishing a repository
 
-Repositories start as drafts. Nothing exists on Github until you publish.
+Repositories start as drafts. No student repo exists until you publish.
 
-When you publish, Classmoji creates a copy of the template repo for every student (or team) in your roster and pushes the autograding workflow if the repository has tests. Assignments that submit through the repository become visible on their release date; in issue mode, that's also when their Github issue is opened.
+When you publish, Classmoji creates a copy of the template repo for every student (or team) in your roster and pushes the autograding workflow if the repository has tests. Assignments that submit through the repository become visible on their release date; in issue mode, that's also when their issue is opened.
 
 <RepositoryPublishDiagram />
 
@@ -59,6 +61,8 @@ When you publish, Classmoji creates a copy of the template repo for every studen
 After publishing, hit **Sync** if something is missing. A student joined late and doesn't have a repo, a repo's setup stopped part way, or a release date passed and an issue didn't show up. Sync checks for gaps and fills them in; assignments open in a repo only once its setup has finished. That's all it does.
 
 **Update student repositories** (in the **⋮** menu) is different: it opens a pull request in each student repo carrying the changes you made to the template since it was copied. A repo whose setup hasn't yet made its `updates` branch is skipped. Once its setup finishes (Sync finishes one that stopped), run it again to bring that repo up to date.
+
+On Gitlab, **Update student repositories** in the list's **⋮** menu does the same with a merge request in each student repository. The repository's own page leaves **Update repositories** out of its menu in a Gitlab classroom, so start the update from the list.
 
 ### Individual vs group
 

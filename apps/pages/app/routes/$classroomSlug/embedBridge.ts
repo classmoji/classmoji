@@ -28,7 +28,9 @@
  * document.referrer is worse still: it is empty under common referrer policies
  * and degrades to this app's own origin after any in-frame navigation.
  */
+import { useEffect, useRef, useState } from 'react';
 import { parseRoleCeiling } from '../../utils/roleCeiling.ts';
+import { parentFrameOrigin, withDeckInReaderMark } from '@classmoji/utils/deck-back';
 
 export const PAGE_NAV_MESSAGE = 'classmoji:page-nav';
 export const PAGE_ESC_MESSAGE = 'classmoji:page-esc';
@@ -140,6 +142,38 @@ export function buildHeightMessage({
 }
 
 /**
+ * The height to frame this document at, in px, or null when there is none worth
+ * reporting.
+ *
+ * The body's, never the root's `scrollHeight`: that one is at least the frame's
+ * own height, so a frame sized from it could grow but never get shorter.
+ *
+ * What hangs below the page counts (a menu, the Define form), or its end would
+ * be out of reach. The controls placed by the host's scrolling do not
+ * (`publishViewportSlice`): they would hold the frame open where the reader is.
+ * So whatever hangs over is measured with those controls at the top.
+ *
+ * Null while the frame has no width, as a browser may lay it out at first: every
+ * word then sits on a line of its own.
+ *
+ * At least 420, the height the host gives the frame before the first report: a
+ * dialog needs the room on a page of a few words.
+ */
+export function contentHeight(doc: Document): number | null {
+  const { body, documentElement: root } = doc;
+  if (root.clientWidth === 0) return null;
+  let height = body.offsetHeight;
+  if (body.scrollHeight > height) {
+    const slice = ['top', 'center', 'bottom'].map(edge => `--embed-viewport-${edge}`);
+    const placed = slice.map(name => root.style.getPropertyValue(name));
+    for (const name of slice) root.style.setProperty(name, '0px');
+    height = Math.max(height, body.scrollHeight);
+    slice.forEach((name, n) => root.style.setProperty(name, placed[n]));
+  }
+  return Math.max(420, height);
+}
+
+/**
  * Ask the host to scroll so that `top` — a position in THIS document's own
  * pixel coordinates, the same space `EmbedHeightMessage` and
  * `parseViewportMessage` use — lands near the top of the real browser
@@ -159,6 +193,13 @@ export interface EmbedScrollMessage {
   /** 'start': `top` lands `offset`px below the viewport's top. 'center': `top` lands centered. */
   align: 'start' | 'center';
   offset: number;
+  /**
+   * Sent by the Lexicon page. Its jump to a term is posted before the
+   * layout's `lexicon-nav` (a child's effect runs before its parent's), so
+   * the host counts the Lexicon page as shown from this message on, and
+   * that nav moves its scrolling no more.
+   */
+  lexicon?: true;
 }
 
 export function buildScrollMessage({
@@ -166,13 +207,22 @@ export function buildScrollMessage({
   top,
   align,
   offset = 0,
+  lexicon = false,
 }: {
   classroomSlug: string;
   top: number;
   align: 'start' | 'center';
   offset?: number;
+  lexicon?: boolean;
 }): EmbedScrollMessage {
-  return { type: PAGE_SCROLL_MESSAGE, classroomSlug, top: Math.max(0, top), align, offset };
+  return {
+    type: PAGE_SCROLL_MESSAGE,
+    classroomSlug,
+    top: Math.max(0, top),
+    align,
+    offset,
+    ...(lexicon ? { lexicon: true as const } : {}),
+  };
 }
 
 export const PAGE_VIEWPORT_MESSAGE = 'classmoji:page-viewport';
@@ -184,9 +234,9 @@ export const PAGE_VIEWPORT_MESSAGE = 'classmoji:page-viewport';
  * launcher, the live-sync pill) uses it to track where the user is actually
  * looking, since `position: fixed` in here is fixed to OUR rendering box —
  * which the host's own scrolling now carries bodily, there being no internal
- * viewport left inside the frame to be fixed within. Clamped to this
- * document's real height: a stale message from a frame this host has since
- * resized away from must not place a control past where the page ends.
+ * viewport left inside the frame to be fixed within. Clamped to the height this
+ * document is framed at (`contentHeight`): a stale message from a frame this host
+ * has since resized away from must not place a control past where the page ends.
  */
 export function parseViewportMessage(
   data: unknown,
@@ -199,7 +249,7 @@ export function parseViewportMessage(
   const top = Number(raw.visibleTop);
   const bottom = Number(raw.visibleBottom);
   if (!Number.isFinite(top) || !Number.isFinite(bottom)) return null;
-  const max = typeof document !== 'undefined' ? document.documentElement.scrollHeight : Infinity;
+  const max = (typeof document !== 'undefined' && contentHeight(document)) || Infinity;
   return {
     visibleTop: Math.min(max, Math.max(0, top)),
     visibleBottom: Math.min(max, Math.max(0, bottom)),
@@ -241,6 +291,116 @@ export function resolveEmbedParentOrigin({
   if (claimed && claimed !== authority) return null;
 
   return authority;
+}
+
+/**
+ * The embed origin for a loader's request: `resolveEmbedParentOrigin`, where
+ * a document loaded into a frame (`Sec-Fetch-Dest: iframe`) counts as
+ * embedded even without `?embed=true`. A link the frame keeps
+ * (`keepOwnLinksInFrame`) loads the next page into the reader's frame as a
+ * new document, with none of the embed params, and that page still tells
+ * the reader where it went. The origin stays WEBAPP_URL's: a frame under
+ * any other page gets no message, since the browser delivers a message only
+ * to that origin.
+ */
+export function embedParentOriginFor({
+  isEmbedded,
+  url,
+  headers,
+  webappUrl,
+}: {
+  isEmbedded: boolean;
+  url: URL;
+  headers: Headers;
+  webappUrl?: string | null;
+}): string | null {
+  return resolveEmbedParentOrigin({
+    isEmbedded: isEmbedded || headers.get('sec-fetch-dest') === 'iframe',
+    parentOriginParam: url.searchParams.get('parentOrigin'),
+    webappUrl,
+  });
+}
+
+/**
+ * The origin this document's bridge posts to: `origin` (the loader's
+ * `embedParentOrigin`) only when the frame's parent is that origin, read
+ * from `location.ancestorOrigins` (`parentFrameOrigin`), so a page framed
+ * by an LMS directly posts nothing. A browser without the list posts only
+ * for a load that asked for the bridge (`?embed=true`, `embedParam`).
+ */
+export function bridgeParentOrigin(
+  win: Window,
+  origin: string | null,
+  embedParam: boolean
+): string | null {
+  if (!origin) return null;
+  const parent = parentFrameOrigin(win);
+  if (parent === undefined) return embedParam ? origin : null;
+  return parent === origin ? origin : null;
+}
+
+/**
+ * The origin the mounted classroom layout's bridge keeps
+ * (`useBridgeParentOrigin`): set only in the browser, only while the frame's
+ * parent is the webapp, and null once the layout goes.
+ */
+let keptReaderOrigin: string | null = null;
+
+/**
+ * The parent origin the layout's bridge posts to, and the one it hands its
+ * components. The kept one (`parentOriginRef`, read at post time) is set in
+ * the browser once mounted, only when the frame's parent is the loader's
+ * `embedParentOrigin` (`bridgeParentOrigin`), and held across a bare pass
+ * whose loader resolves no origin. The handed one (`handedOrigin`) is the
+ * loader's on the server and the first render in the browser alike (so the
+ * two render the same), then the kept one.
+ */
+export function useBridgeParentOrigin(
+  embedParentOrigin: string | null,
+  isEmbedded: boolean,
+  win?: Window
+) {
+  const parentOriginRef = useRef<string | null>(null);
+  const [handedOrigin, setHandedOrigin] = useState<string | null>(embedParentOrigin);
+  useEffect(() => {
+    const kept = bridgeParentOrigin(win ?? window, embedParentOrigin, isEmbedded);
+    if (kept) parentOriginRef.current = kept;
+    keptReaderOrigin = parentOriginRef.current;
+    setHandedOrigin(parentOriginRef.current);
+  }, [embedParentOrigin, isEmbedded, win]);
+  useEffect(
+    () => () => {
+      keptReaderOrigin = null;
+    },
+    []
+  );
+  return { parentOriginRef, handedOrigin };
+}
+
+/**
+ * The origin a component may post `origin` (the outlet's `embedParentOrigin`
+ * or `coverHost.parentOrigin`) to now: the one the mounted layout keeps, else
+ * `origin` only when the frame's parent is that origin
+ * (`bridgeParentOrigin`, with this document's own `?embed=true` for a
+ * browser without the list), else null. The layout hands its components the
+ * loader's origin on the first render, before it has read the frame's
+ * parent, so a component that posts during that commit (the Lexicon page's
+ * arrival jump, the hosted cover) asks here: a page an LMS frames directly
+ * posts nothing then either.
+ */
+export function bridgeTarget(
+  origin: string | null | undefined,
+  win: Window = window
+): string | null {
+  if (!origin) return null;
+  if (keptReaderOrigin === origin) return origin;
+  let embedParam = false;
+  try {
+    embedParam = new URLSearchParams(win.location.search).get('embed') === 'true';
+  } catch {
+    embedParam = false;
+  }
+  return bridgeParentOrigin(win, origin, embedParam);
 }
 
 /** The nav ping for the page currently on screen. */
@@ -313,6 +473,39 @@ function embedParams(currentSearch: string): URLSearchParams {
   const ceiling = parseRoleCeiling(incoming.get('roleCeiling'));
   if (ceiling) params.set('roleCeiling', ceiling);
   return params;
+}
+
+/**
+ * A link the LMS frame keeps in its frame (`keepOwnLinksInFrame`'s `rewrite`):
+ * one to this app (`here.origin`) carries the embed params of the document it
+ * leaves (`embedParams`, none when that document is not embedded), so the
+ * next page in the reader's frame keeps its bridge in a browser that cannot
+ * name the frame's parent (`bridgeParentOrigin`). A param the link names
+ * itself is kept. One to the slides app (`slidesOrigin`) from the reader's
+ * page (an embedded document, or one whose layout keeps the reader's origin,
+ * `useBridgeParentOrigin`) carries the reader's mark (`withDeckInReaderMark`),
+ * so the deck keeps its tie to the reader there too. A link to any other host, or from a
+ * document that is not embedded, is left as it is.
+ */
+export function keptLinkWithEmbedParams(
+  url: URL,
+  here: { origin: string; search: string },
+  slidesOrigin: string | null = null
+): URL {
+  if (url.origin !== here.origin) {
+    // The reader's page: an embedded address, or a document whose layout keeps
+    // the reader's origin after a pass that dropped the embed params.
+    const fromReader =
+      new URLSearchParams(here.search).get('embed') === 'true' || keptReaderOrigin !== null;
+    return slidesOrigin && url.origin === slidesOrigin && fromReader
+      ? withDeckInReaderMark(url)
+      : url;
+  }
+  const kept = new URL(url.href);
+  for (const [name, value] of embedParams(here.search)) {
+    if (!kept.searchParams.has(name)) kept.searchParams.set(name, value);
+  }
+  return kept;
 }
 
 /** The Lexicon page's path segment: `/{classroomSlug}/lexicon`. */

@@ -1,6 +1,6 @@
 /**
  * The shared address check behind registration, account settings, the roster and
- * sendEmailVerificationCode (#396): reject what Resend refuses as a `to`,
+ * the address codes (#396): reject what Resend refuses as a `to`,
  * accept the addresses people actually have.
  */
 

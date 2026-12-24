@@ -2,11 +2,8 @@
  * The one place that turns a `POST /api/classrooms/:class/github-installation`
  * outcome into a sentence.
  *
- * Two surfaces ask that endpoint — the dashboard/repos install banner and the
- * end of the GitHub Classroom import wizard — and an instructor who sees
- * "not installed yet" in one place and something differently worded in the
- * other has no way to tell whether they are the same answer. Keeping the map
- * here is what makes them the same answer.
+ * The dashboard/repos install banner asks that endpoint; every surface that
+ * does reads its wording here, so the same answer reads the same everywhere.
  *
  * Deliberately free of any `@classmoji/services` import: this module is pulled
  * into the client bundle by both callers.

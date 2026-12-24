@@ -44,6 +44,11 @@ vi.mock('@classmoji/utils', async importOriginal => {
 // helper.service imports getPrisma transitively; a bare stub is enough because
 // the not-found branch returns before any DB access.
 vi.mock('@classmoji/database', () => ({ default: () => ({}) }));
+// No hand-in assignments here: hand-ins add no grade items.
+const loadHandInGradeItemsMock = vi.fn(async (_args: unknown) => new Map());
+vi.mock('../assignmentSubmission.service.ts', () => ({
+  loadHandInGradeItems: (args: unknown) => loadHandInGradeItemsMock(args),
+}));
 
 const { calculateClassLeaderboard } = await import('../helper.service.ts');
 
@@ -127,6 +132,26 @@ describe('calculateClassLeaderboard', () => {
       true,
       []
     );
+  });
+
+  it("withholds the viewer's own unreleased hand-ins, as the gradebook does", async () => {
+    findBySlugMock.mockResolvedValue({ id: 'class-1', slug: 'cs101' });
+    findEmojiMappingsMock.mockResolvedValue({});
+    getSettingsMock.mockResolvedValue({});
+    findReposPerStudentMock.mockResolvedValue([]);
+
+    await calculateClassLeaderboard('cs101', { viewerId: 'staff-1' });
+    expect(loadHandInGradeItemsMock).toHaveBeenLastCalledWith({
+      classroomId: 'class-1',
+      viewerId: 'staff-1',
+    });
+
+    // No viewer named (a caller that reads no one's own grade): nothing withheld.
+    await calculateClassLeaderboard('cs101');
+    expect(loadHandInGradeItemsMock).toHaveBeenLastCalledWith({
+      classroomId: 'class-1',
+      viewerId: undefined,
+    });
   });
 
   describe('quiz grade items', () => {

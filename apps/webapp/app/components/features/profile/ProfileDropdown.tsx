@@ -4,6 +4,7 @@ import { IconLogout } from '@tabler/icons-react';
 import { signOut } from '@classmoji/auth/client';
 
 import { useUser } from '~/hooks';
+import { ReportAccountButton, useLaunchAccount } from './LaunchAccount';
 
 import type { TooltipPlacement } from 'antd/es/tooltip';
 
@@ -15,6 +16,9 @@ interface ProfileDropdownProps {
 const ProfileDropdown = ({ children, placement = 'bottomRight' }: ProfileDropdownProps) => {
   const { user } = useUser();
   const _navigate = useNavigate();
+  // A launch session (an LMS learner's): the account it opened, masked; its
+  // account pages are not open to it, so they are not offered.
+  const launchAccount = useLaunchAccount();
 
   const MenuItem = ({ label, path }: { label: string; path: string }) => (
     <Link
@@ -31,13 +35,24 @@ const ProfileDropdown = ({ children, placement = 'bottomRight' }: ProfileDropdow
         <Avatar src={user?.avatar_url} className="border border-line flex-shrink-0" size={40} />
         <div className="flex-1 min-w-0">
           <div className="font-semibold text-sm text-ink-0 truncate">{user?.name}</div>
+          {launchAccount?.masked && (
+            <div className="text-xs text-ink-3 truncate">{launchAccount.masked}</div>
+          )}
         </div>
       </div>
 
-      <div className="flex flex-col gap-0.5 p-1.5">
-        <MenuItem label="Account Settings" path="/settings/general" />
-        <MenuItem label="Usage & Billing" path="/settings/billing" />
-      </div>
+      {launchAccount ? (
+        !launchAccount.launchOnly && (
+          <div className="flex flex-col gap-0.5 p-1.5">
+            <ReportAccountButton masked={launchAccount.masked} className="w-full" />
+          </div>
+        )
+      ) : (
+        <div className="flex flex-col gap-0.5 p-1.5">
+          <MenuItem label="Account Settings" path="/settings/general" />
+          <MenuItem label="Usage & Billing" path="/settings/billing" />
+        </div>
+      )}
 
       <div className="border-t border-line p-1.5">
         <button

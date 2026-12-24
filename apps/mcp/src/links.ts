@@ -94,6 +94,8 @@ export interface LinkedAssignment {
  *   `assignments/:id`, which opens a repository assignment's grading page and
  *   sends a form one on to the form. An assistant has no forms screen, so a
  *   form assignment gets no link.
+ * - A file upload assignment (SUBMISSION) opens `handins/:id` in every tree:
+ *   the student's own submission, the teaching team's grading list.
  */
 function assignmentUrl(
   role: Role | string,
@@ -101,6 +103,9 @@ function assignmentUrl(
   assignment: LinkedAssignment
 ): string | null {
   const prefix = webappRolePrefix(role);
+  if (assignment.type === 'SUBMISSION') {
+    return sectionUrl(role, classroomSlug, `handins/${seg(assignment.id)}`);
+  }
   if (prefix === 'student') {
     return assignment.type === 'REPO'
       ? sectionUrl(role, classroomSlug, `assignments/${seg(assignment.id)}`)

@@ -3,14 +3,24 @@ export const ActionTypes = {
   SAVE_EXTENSION_SETTINGS: 'save-extension-settings',
   SAVE_DEFAULT_PAGE: 'save-default-page',
   SAVE_TIME_ZONE: 'save-time-zone',
+  REQUIRE_STUDENT_GIT: 'require-student-git',
   SAVE_RECENT_VIEWERS: 'save-recent-viewers',
   SAVE_RECENTLY_VIEWED: 'save-recently-viewed',
+  SAVE_LEARNER_NAMES: 'save-learner-names',
   SAVE_THEME: 'save-theme',
   SAVE_QUIZ_SETTINGS: 'save-quiz-settings',
   SAVE_SLIDES_SETTINGS: 'save-slides-settings',
   SAVE_CONTENT_SETTINGS: 'save-content-settings',
   RESET_CONTENT_CACHE: 'reset-content-cache',
   SAVE_LIVE_EDITING: 'save-live-editing',
+  REGISTER_LTI_INSTALL: 'register-lti-install',
+  WITHDRAW_LTI_INSTALL: 'withdraw-lti-install',
+  UNBIND_LTI_COURSE: 'unbind-lti-course',
+  SAVE_LTI_EMBEDDED: 'save-lti-embedded',
+  SAVE_LTI_GRADEBOOK_SYNC: 'save-lti-gradebook-sync',
+  MATCH_LTI_ROSTER: 'match-lti-roster',
+  SYNC_LTI_COURSE: 'sync-lti-course',
+  REMAKE_LTI_COLUMN: 'remake-lti-column',
 
   SAVE_ASSIGNMENT: 'save-assignment',
   DELETE_ASSIGNMENT: 'delete-assignment',
@@ -53,7 +63,6 @@ export const ActionTypes = {
   SAVE_SUBMISSION_FEEDBACK: 'save-submission-feedback',
 
   CREATE_CLASSROOM: 'create-classroom',
-  IMPORT_CLASSROOM: 'import-classroom',
 };
 
 export default ActionTypes;

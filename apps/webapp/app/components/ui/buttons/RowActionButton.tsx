@@ -78,7 +78,9 @@ const RowActionButton = ({
     // tied to `color` so a destructive color="danger" action can't end up
     // with a green confirm button just because its caller forgot to also
     // set okButtonProps.danger.
-    const callerOkButtonProps = popconfirmProps.okButtonProps as Record<string, unknown> | undefined;
+    const callerOkButtonProps = popconfirmProps.okButtonProps as
+      | Record<string, unknown>
+      | undefined;
     const callerCancelButtonProps = popconfirmProps.cancelButtonProps as
       | Record<string, unknown>
       | undefined;

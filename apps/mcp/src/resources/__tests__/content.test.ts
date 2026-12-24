@@ -1017,6 +1017,58 @@ describe('calendar resource allowlist shaping (U5)', () => {
     expect('is_draft' in result.events[0].pages[0]).toBe(false);
   });
 
+  it('says a linked assignment needs a git account only when the service does', async () => {
+    const link = (id: string, over = {}) => ({
+      assignment: { id, title: id, slug: id, is_published: true, ...over },
+      repository: null,
+    });
+    getClassroomCalendar.mockResolvedValue([
+      {
+        id: 'e-1',
+        event_type: 'LECTURE',
+        title: 'Lecture',
+        start_time: '2026-07-22T04:59:00.000Z',
+        end_time: '2026-07-22T05:59:00.000Z',
+        pages: [],
+        slides: [],
+        assignments: [link('a-1', { needs_git_account: true }), link('a-2')],
+      },
+    ]);
+    const { events } = (await calendarResource.handler(
+      { org: 'o', slug: 's' },
+      studentCtx(),
+      new URL('classmoji://x')
+    )) as { events: Array<{ assignments: Array<{ assignment: Record<string, unknown> }> }> };
+    const [first, second] = events[0].assignments;
+    expect(first.assignment.needs_git_account).toBe(true);
+    expect(second.assignment).not.toHaveProperty('needs_git_account');
+  });
+
+  it('says a deadline needs a git account only when the service does', async () => {
+    const row = {
+      id: 'deadline-a1',
+      event_type: 'DEADLINE',
+      title: 'Due: HW 1',
+      start_time: '2026-07-22T04:59:00.000Z',
+      end_time: '2026-07-22T04:59:00.000Z',
+      is_deadline: true,
+      assignment_id: 'a1',
+      pages: [],
+      slides: [],
+    };
+    getClassroomCalendar.mockResolvedValue([
+      { ...row, needs_git_account: true },
+      { ...row, id: 'deadline-a2' },
+    ]);
+    const { events } = (await calendarResource.handler(
+      { org: 'o', slug: 's' },
+      studentCtx(),
+      new URL('classmoji://x')
+    )) as { events: Array<Record<string, unknown>> };
+    expect(events[0].needs_git_account).toBe(true);
+    expect(events[1]).not.toHaveProperty('needs_git_account');
+  });
+
   it('keeps deadline fields on the allowlist and shapes deadline rows too', async () => {
     getClassroomCalendar.mockResolvedValue([
       {

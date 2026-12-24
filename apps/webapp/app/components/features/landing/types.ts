@@ -17,6 +17,8 @@ export interface LandingClass {
   githubOrg: string;
   /** Where the class lives; its logo sits in the card's bottom-right corner. */
   provider: 'GITHUB' | 'GITLAB';
+  /** Students of the class need no git account: the card shows no provider logo. */
+  noGit?: boolean;
   role: LandingRole;
   hue: number;
   /** Organization avatar URL (GitHub org image); falls back to the ClassMark when absent. */

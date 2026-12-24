@@ -72,10 +72,13 @@ export const loader = async ({ request, params }: Route.LoaderArgs) => {
 
   // Each student's quiz grade items (user id → items), one batched read for the
   // roster. Projected to the item fields so nothing else reaches the page.
+  // Hand-in (SUBMISSION) items ride in the same map: their cells and the totals.
+  // The viewer's own hand-ins (staff also enrolled) count only once released.
   const quizItems = quizzesVisible.then(visible =>
-    ClassmojiService.quizGradeItems.loadQuizGradeItems({
+    ClassmojiService.assignmentSubmission.loadGradeItems({
       classroomId: classroom.id,
       quizzesVisible: visible,
+      viewerId,
     })
   );
 
@@ -196,12 +199,9 @@ export const loader = async ({ request, params }: Route.LoaderArgs) => {
             repository_type: a.repository?.type ?? null,
           }))
     ),
-    // Open regrade requests, ids only: repo ones by submission id (the cell
-    // and the grading walk), quiz ones by assignment then student (the cell's
-    // link to the request).
-    openRegrades: quizzesVisible.then(includeQuizzes =>
-      ClassmojiService.regradeRequest.openForGradebook(classroom.id, { includeQuizzes })
-    ),
+    // Open repo-assignment regrade requests, ids only, by submission id (the
+    // cell and the grading walk) — the only ones the gradebook shows.
+    openRegrades: ClassmojiService.regradeRequest.openForGradebook(classroom.id),
     // The Teams view's rows: each team by id and name, with the ids of its
     // members on the student roster (no one else's id is sent), and only
     // teams that have such a member. Names come from the student rows above.
@@ -281,7 +281,13 @@ export const loader = async ({ request, params }: Route.LoaderArgs) => {
         }
       })
     );
-    return { quiz, form };
+    // Hand-in cells: who handed in and whether it is graded (no text).
+    const handin = assignments.some(a => a.type === 'SUBMISSION')
+      ? await ClassmojiService.assignmentSubmission.submittedForGradebook(classroom.id, {
+          viewerId,
+        })
+      : {};
+    return { quiz, form, handin };
   });
 
   await addAuditLog({
@@ -292,8 +298,12 @@ export const loader = async ({ request, params }: Route.LoaderArgs) => {
     metadata: { tool: 'web:grades.view' },
   });
 
+  // The header's link to Gradebook → LMS, for a class with an LMS course link.
+  const hasCourseLink = await ClassmojiService.ltiGradebook.hasCourseLink(classroom.id);
+
   return {
     allData: Promise.all([...Object.values(promises), activity]),
+    hasCourseLink,
     // Whether students see their final grade, and whether this viewer may
     // release or hide it (the action holds the owner gate itself).
     finalGradesReleased: classroom.settings?.final_grades_released === true,
@@ -346,7 +356,7 @@ export const shouldRevalidate = ({
 };
 
 const Grades = ({ loaderData }: Route.ComponentProps) => {
-  const { allData, finalGradesReleased, canReleaseFinalGrades } = loaderData;
+  const { allData, finalGradesReleased, canReleaseFinalGrades, hasCourseLink } = loaderData;
 
   return (
     <>
@@ -404,6 +414,7 @@ const Grades = ({ loaderData }: Route.ComponentProps) => {
               teams={resolvedTeams as Parameters<typeof GradesTable>[0]['teams']}
               finalGradesReleased={finalGradesReleased}
               canReleaseFinalGrades={canReleaseFinalGrades}
+              hasCourseLink={hasCourseLink}
             />
           )}
         </Await>

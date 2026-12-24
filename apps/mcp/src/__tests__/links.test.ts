@@ -58,6 +58,19 @@ describe('classroomLinks', () => {
     }
   });
 
+  it('links a file upload assignment to its submissions page in every tree', () => {
+    for (const [role, prefix] of [
+      ['OWNER', 'admin'],
+      ['TEACHER', 'teacher'],
+      ['ASSISTANT', 'assistant'],
+      ['STUDENT', 'student'],
+    ] as const) {
+      expect(classroomLinks(role, 'cs52').assignment({ id: 'a4', type: 'SUBMISSION' })).toBe(
+        `${WEBAPP}/${prefix}/cs52/handins/a4`
+      );
+    }
+  });
+
   it('links a form assignment where each tree opens it, and none for an assistant', () => {
     const form = { id: 'a3', type: 'FORM' };
     expect(classroomLinks('OWNER', 'cs52').assignment(form)).toBe(

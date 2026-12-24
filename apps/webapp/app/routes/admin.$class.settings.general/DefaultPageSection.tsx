@@ -62,7 +62,7 @@ const DefaultPageSection = ({ currentDefault, publishedPages }: DefaultPageSecti
           )}
         </p>
 
-        <Button type="primary" onClick={saveDefaultPage} data-tour="settings-save-default-page">
+        <Button type="primary" onClick={saveDefaultPage}>
           Save
         </Button>
       </Form>

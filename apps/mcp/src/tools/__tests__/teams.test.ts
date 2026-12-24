@@ -675,8 +675,9 @@ describe('team_members_add', () => {
   it('adds classroom members via the service, which records it for the caller', async () => {
     mocks.addTeamMembers.mockResolvedValue({
       audit: WRITTEN,
-      succeeded: [{ login: 'ada' }],
+      succeeded: [{ login: 'ada', user_id: 'u-1' }],
       failed: [{ login: 'Grace', error: 'provider_error' }],
+      noGitAccountUserIds: [],
     });
 
     const payload = parse(await teamMembersAddTool.handler(ARGS, CTX));
@@ -685,6 +686,7 @@ describe('team_members_add', () => {
       team_id: 'team-1',
       team_slug: 'team-rocket',
       succeeded: ['ada'],
+      succeeded_user_ids: ['u-1'],
       succeeded_count: 1,
       failed: [{ login: 'Grace', error: 'provider_error', error_description: expect.any(String) }],
       failed_count: 1,
@@ -696,6 +698,7 @@ describe('team_members_add', () => {
       classroomId: 'class-1',
       slugOrId: 'team-rocket',
       logins: ['ada', 'Grace'],
+      userIds: [],
     });
 
     // The service writes the row, for the actor above; the tool writes none.
@@ -705,8 +708,12 @@ describe('team_members_add', () => {
   it('says nothing changed on Github only when no login reached it', async () => {
     mocks.addTeamMembers.mockResolvedValue({
       audit: WRITTEN,
-      succeeded: [{ login: 'ada' }, { login: 'Grace' }],
+      succeeded: [
+        { login: 'ada', user_id: 'u-1' },
+        { login: 'Grace', user_id: 'u-2' },
+      ],
       failed: [],
+      noGitAccountUserIds: [],
       providerSkipped: 'gone',
       providerAdded: [],
       providerSkippedLogins: ['ada', 'Grace'],
@@ -721,8 +728,12 @@ describe('team_members_add', () => {
   it('names the logins added in Classmoji only when the Github team went partway through', async () => {
     mocks.addTeamMembers.mockResolvedValue({
       audit: WRITTEN,
-      succeeded: [{ login: 'ada' }, { login: 'Grace' }],
+      succeeded: [
+        { login: 'ada', user_id: 'u-1' },
+        { login: 'Grace', user_id: 'u-2' },
+      ],
       failed: [],
+      noGitAccountUserIds: [],
       providerSkipped: 'gone',
       providerAdded: ['ada'],
       providerSkippedLogins: ['Grace'],
@@ -748,11 +759,47 @@ describe('team_members_add', () => {
     expect(mocks.auditCreate).not.toHaveBeenCalled();
   });
 
+  it('takes a member’s user id only where students need no git account', async () => {
+    mocks.addTeamMembers.mockResolvedValue({
+      audit: WRITTEN,
+      succeeded: [],
+      failed: [],
+      noGitAccountUserIds: [],
+    });
+    const userId = '5c1d8e0b-3f47-4a62-9b8e-7d2c6a1f4e90';
+    mocks.findMembershipsByClassroomId.mockResolvedValue([
+      { role: 'STUDENT', user_id: userId, user: { id: userId, login: null } },
+    ]);
+
+    // A classroom whose students have git accounts: a user id names no one.
+    await expect(
+      teamMembersAddTool.handler({ ...ARGS, logins: [userId] }, CTX)
+    ).rejects.toMatchObject({ kind: 'invalid_params', data: { logins: [userId] } });
+    expect(mocks.addTeamMembers).not.toHaveBeenCalled();
+
+    const NO_GIT_CTX = {
+      ...CTX,
+      classroom: {
+        ...(CTX.classroom as object),
+        classroom: { settings: {}, students_use_git: false },
+      },
+    } as unknown as ToolContext;
+    await teamMembersAddTool.handler({ ...ARGS, logins: [userId] }, NO_GIT_CTX);
+    expect(mocks.addTeamMembers).toHaveBeenCalledWith(
+      expect.objectContaining({ classroomId: 'class-1', logins: [], userIds: [userId] })
+    );
+    // Someone who is no member of the classroom is still refused there.
+    await expect(
+      teamMembersAddTool.handler({ ...ARGS, logins: ['not-a-member-id'] }, NO_GIT_CTX)
+    ).rejects.toMatchObject({ kind: 'invalid_params' });
+  });
+
   it('matches classroom membership case-insensitively and dedupes repeats', async () => {
     mocks.addTeamMembers.mockResolvedValue({
       audit: WRITTEN,
-      succeeded: [{ login: 'ada' }],
+      succeeded: [{ login: 'ada', user_id: 'u-1' }],
       failed: [],
+      noGitAccountUserIds: [],
     });
 
     // 'Ada', '@ada' and 'ada' are one person; 'grace' matches the stored 'Grace'.
@@ -761,6 +808,142 @@ describe('team_members_add', () => {
     expect(mocks.addTeamMembers).toHaveBeenCalledWith(
       expect.objectContaining({ logins: ['Ada', 'grace'] })
     );
+  });
+
+  describe('by user id', () => {
+    const LEARNER = '7d0f5a2e-4b1c-4e8a-9f3d-2a6b8c1e0f11';
+    const OUTSIDER = '0b8e7c6d-5a4f-4e3d-8c2b-1a0f9e8d7c6b';
+    beforeEach(() => {
+      mocks.findMembershipsByClassroomId.mockResolvedValue([
+        { role: 'STUDENT', user_id: 'u-1', user: { id: 'u-1', login: 'ada' } },
+        // An LMS learner: a member with no git login.
+        { role: 'STUDENT', user_id: LEARNER, user: { id: LEARNER, login: null } },
+      ]);
+    });
+
+    it('adds a learner with no git account by id, in Classmoji only', async () => {
+      mocks.addTeamMembers.mockResolvedValue({
+        audit: WRITTEN,
+        succeeded: [
+          { login: 'ada', user_id: 'u-1' },
+          { login: null, user_id: LEARNER },
+        ],
+        failed: [],
+        noGitAccountUserIds: [LEARNER],
+      });
+
+      const payload = parse(
+        await teamMembersAddTool.handler(
+          {
+            classroom: 'org/w26',
+            team: 'team-rocket',
+            logins: ['ada'],
+            user_ids: [LEARNER, LEARNER],
+          },
+          CTX
+        )
+      );
+      expect(payload).toMatchObject({
+        succeeded: ['ada'],
+        succeeded_user_ids: ['u-1', LEARNER],
+        succeeded_count: 2,
+        no_git_account_user_ids: [LEARNER],
+      });
+      // Repeated ids are one person; the service gets each id once.
+      expect(mocks.addTeamMembers).toHaveBeenCalledWith({
+        actor: actorFor('team_members_add'),
+        classroomId: 'class-1',
+        slugOrId: 'team-rocket',
+        logins: ['ada'],
+        userIds: [LEARNER],
+      });
+      expect(mocks.auditCreate).not.toHaveBeenCalled();
+    });
+
+    it('refuses an id that is not a classroom member BEFORE any service call', async () => {
+      await expect(
+        teamMembersAddTool.handler(
+          { classroom: 'org/w26', team: 'team-rocket', user_ids: [LEARNER, OUTSIDER] },
+          CTX
+        )
+      ).rejects.toMatchObject({
+        kind: 'invalid_params',
+        data: { logins: [], user_ids: [OUTSIDER] },
+      });
+      for (const mock of teamAdminMocks()) expect(mock).not.toHaveBeenCalled();
+      expect(mocks.auditCreate).not.toHaveBeenCalled();
+    });
+
+    it('needs at least one person and at most 100 in all', async () => {
+      await expect(
+        teamMembersAddTool.handler({ classroom: 'org/w26', team: 'team-rocket' }, CTX)
+      ).rejects.toMatchObject({ kind: 'invalid_params' });
+      const logins = Array.from({ length: 60 }, (_, i) => `l${i}`);
+      const ids = Array.from(
+        { length: 41 },
+        (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`
+      );
+      await expect(
+        teamMembersAddTool.handler(
+          { classroom: 'org/w26', team: 'team-rocket', logins, user_ids: ids },
+          CTX
+        )
+      ).rejects.toMatchObject({ kind: 'invalid_params' });
+      for (const mock of teamAdminMocks()) expect(mock).not.toHaveBeenCalled();
+    });
+
+    it('counts a member named by id and by login once toward the 100', async () => {
+      const id = (i: number) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`;
+      mocks.findMembershipsByClassroomId.mockResolvedValue(
+        Array.from({ length: 101 }, (_, i) => ({
+          role: 'STUDENT',
+          user_id: id(i),
+          user: { id: id(i), login: `m${i}` },
+        }))
+      );
+      mocks.addTeamMembers.mockResolvedValue({
+        audit: WRITTEN,
+        succeeded: [],
+        failed: [],
+        noGitAccountUserIds: [],
+      });
+      const ids = Array.from({ length: 60 }, (_, i) => id(i));
+      // The same 60 people by login (one as '@M0'), plus 40 others: 100 in all.
+      const logins = [
+        '@M0',
+        ...Array.from({ length: 59 }, (_, i) => `m${i + 1}`),
+        ...Array.from({ length: 40 }, (_, i) => `m${i + 60}`),
+      ];
+      await teamMembersAddTool.handler(
+        { classroom: 'org/w26', team: 'team-rocket', logins, user_ids: ids },
+        CTX
+      );
+      expect(mocks.addTeamMembers).toHaveBeenCalledWith(
+        expect.objectContaining({ logins: logins.slice(60), userIds: ids })
+      );
+
+      // One more person past the 100 is refused, before any service call.
+      mocks.addTeamMembers.mockClear();
+      await expect(
+        teamMembersAddTool.handler(
+          {
+            classroom: 'org/w26',
+            team: 'team-rocket',
+            logins: [...logins.slice(60), 'm100'],
+            user_ids: ids,
+          },
+          CTX
+        )
+      ).rejects.toMatchObject({ kind: 'invalid_params' });
+      expect(mocks.addTeamMembers).not.toHaveBeenCalled();
+    });
+
+    it('takes only uuid ids in the schema', () => {
+      const userIds = teamMembersAddTool.inputSchema.user_ids;
+      expect(userIds.safeParse(['not-a-uuid']).success).toBe(false);
+      expect(userIds.safeParse([LEARNER]).success).toBe(true);
+      expect(teamMemberRemoveTool.inputSchema.user_id.safeParse('u-1').success).toBe(false);
+    });
   });
 
   it('refuses an unknown / cross-classroom team before the membership check', async () => {
@@ -884,6 +1067,75 @@ describe('team_member_remove', () => {
     expect(mocks.removeTeamMember).toHaveBeenCalledWith(
       expect.objectContaining({ login: '@grace' })
     );
+  });
+
+  describe('by user id', () => {
+    const LEARNER = '7d0f5a2e-4b1c-4e8a-9f3d-2a6b8c1e0f11';
+    const OUTSIDER = '0b8e7c6d-5a4f-4e3d-8c2b-1a0f9e8d7c6b';
+    const BY_ID = { classroom: 'org/w26', team: 'team-rocket', user_id: LEARNER };
+    beforeEach(() => {
+      mocks.findMembershipsByClassroomId.mockResolvedValue([
+        { role: 'STUDENT', user_id: LEARNER, user: { id: LEARNER, login: null } },
+      ]);
+    });
+
+    it('removes a learner with no login by id', async () => {
+      mocks.removeTeamMember.mockResolvedValue({
+        audit: WRITTEN,
+        teamId: 'team-1',
+        login: null,
+        userId: LEARNER,
+        removed: true,
+      });
+
+      const payload = parse(await teamMemberRemoveTool.handler(BY_ID, CTX));
+      expect(payload).toMatchObject({ login: null, user_id: LEARNER, removed: true });
+      expect(payload.message).toBe('The member was removed from the team.');
+      expect(mocks.removeTeamMember).toHaveBeenCalledWith({
+        actor: actorFor('team_member_remove'),
+        classroomId: 'class-1',
+        slugOrId: 'team-rocket',
+        userId: LEARNER,
+      });
+    });
+
+    it('refuses an id that is not a classroom member BEFORE any service call', async () => {
+      await expect(
+        teamMemberRemoveTool.handler({ ...BY_ID, user_id: OUTSIDER }, CTX)
+      ).rejects.toMatchObject({ kind: 'invalid_params', data: { user_ids: [OUTSIDER] } });
+      for (const mock of teamAdminMocks()) expect(mock).not.toHaveBeenCalled();
+    });
+
+    it('removes someone who left the classroom but is still on the team', async () => {
+      mocks.findTeamsByClassroomId.mockResolvedValue([
+        { ...TEAM_ROW, memberships: [{ id: 'tm-2', user_id: OUTSIDER, user: { id: OUTSIDER } }] },
+      ]);
+      mocks.removeTeamMember.mockResolvedValue({
+        audit: WRITTEN,
+        teamId: 'team-1',
+        login: null,
+        userId: OUTSIDER,
+        removed: true,
+      });
+
+      const payload = parse(
+        await teamMemberRemoveTool.handler({ ...BY_ID, user_id: OUTSIDER }, CTX)
+      );
+      expect(payload).toMatchObject({ user_id: OUTSIDER, removed: true });
+      expect(mocks.removeTeamMember).toHaveBeenCalledWith(
+        expect.objectContaining({ userId: OUTSIDER })
+      );
+    });
+
+    it('takes exactly one of login and user_id', async () => {
+      await expect(
+        teamMemberRemoveTool.handler({ ...BY_ID, login: 'ada' }, CTX)
+      ).rejects.toMatchObject({ kind: 'invalid_params' });
+      await expect(
+        teamMemberRemoveTool.handler({ classroom: 'org/w26', team: 'team-rocket' }, CTX)
+      ).rejects.toMatchObject({ kind: 'invalid_params' });
+      for (const mock of teamAdminMocks()) expect(mock).not.toHaveBeenCalled();
+    });
   });
 
   it('refuses an unknown / cross-classroom team', async () => {

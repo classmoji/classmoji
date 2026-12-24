@@ -12,6 +12,7 @@ import {
   type PageCommentsDeps,
 } from '~/utils/pageComments.server.ts';
 import type { PageForContent } from '~/types/pages.ts';
+import { confinementOf } from '~/utils/confined.ts';
 import { siteApiBinding, siteSectionViewer } from '~/site/apiBinding.server.ts';
 
 /**
@@ -39,12 +40,15 @@ const rateLimit = createCommentRateLimiter();
 
 const deps: PageCommentsDeps<CommentsPageRow> = {
   async getSession(request) {
-    const authData = await getAuthSession(request);
+    // An LMS learner's confined session reads and writes comments in its own
+    // classroom only (the handlers confine it once the page is known).
+    const authData = await getAuthSession(request, { allowConfined: true });
     if (!authData?.userId) return null;
     return {
       userId: authData.userId,
       impersonated: isImpersonatedSession(authData),
       impersonatedBy: impersonatorOf(authData),
+      confined: confinementOf(authData),
     };
   },
 

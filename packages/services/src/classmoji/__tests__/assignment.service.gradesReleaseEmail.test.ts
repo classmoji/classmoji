@@ -25,6 +25,8 @@ vi.mock('@classmoji/database', () => {
       update: (...a: unknown[]) => mocks.assignmentUpdate(...a),
     },
     gitRepoAssignment: { findMany: (...a: unknown[]) => mocks.gitRepoAssignmentFindMany(...a) },
+    // No graded hand-ins: release notifies only repo submissions here.
+    assignmentSubmission: { findMany: async () => [] },
     $transaction: (fn: (tx: unknown) => unknown) => fn(client),
     $queryRaw: async () => [],
   };
@@ -94,7 +96,12 @@ beforeEach(() => {
 
 describe('setGradesReleased', () => {
   it('emails by default, and the audit row is unchanged', async () => {
-    await setGradesReleased({ assignmentId: 'asg-1', classroomId: 'class-1', released: true, actor });
+    await setGradesReleased({
+      assignmentId: 'asg-1',
+      classroomId: 'class-1',
+      released: true,
+      actor,
+    });
 
     expect(gradedCall()).toMatchObject({ recipientUserIds: ['student-1'], email: true });
     const [, entry] = mocks.recordForActor.mock.calls[0];

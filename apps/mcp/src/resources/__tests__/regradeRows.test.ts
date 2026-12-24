@@ -21,6 +21,12 @@ const mocks = vi.hoisted(() => ({
   quizzesVisibleOrThrow: vi.fn(),
   findScaleByClassroomId: vi.fn(),
   lateness: vi.fn(),
+  isLaunchOnlyUser: vi.fn(),
+  idsWithFeedbackForStaff: vi.fn(),
+}));
+
+vi.mock('@classmoji/services/launch-only', () => ({
+  isLaunchOnlyUser: (...a: unknown[]) => mocks.isLaunchOnlyUser(...a),
 }));
 
 vi.mock('@classmoji/database', async () =>
@@ -57,6 +63,9 @@ vi.mock('@classmoji/services', () => ({
     entitlement: { quizzesVisibleOrThrow: (...a: unknown[]) => mocks.quizzesVisibleOrThrow(...a) },
     emojiMapping: {
       findScaleByClassroomId: (...a: unknown[]) => mocks.findScaleByClassroomId(...a),
+    },
+    submissionFeedback: {
+      idsWithFeedbackForStaff: (...a: unknown[]) => mocks.idsWithFeedbackForStaff(...a),
     },
   },
 }));
@@ -140,6 +149,7 @@ beforeEach(() => {
   mocks.quizzesVisibleOrThrow.mockResolvedValue(true);
   mocks.findScaleByClassroomId.mockResolvedValue(SCALE);
   mocks.lateness.mockResolvedValue(new Map());
+  mocks.idsWithFeedbackForStaff.mockResolvedValue(new Set());
 });
 
 describe('list_regrade_requests with quiz requests', () => {
@@ -184,6 +194,35 @@ describe('list_regrade_requests with quiz requests', () => {
       if (key !== 'attempt_number') expect(typeof value, key).not.toBe('number');
       expect(key).not.toMatch(/percentage|score/);
     }
+  });
+
+  it("states a submission-target row's feedback_set, the same rule as the grading-queue resource", async () => {
+    mocks.findMany.mockResolvedValue([
+      {
+        ...repoRequest,
+        git_repo_assignment: {
+          ...repoRequest.git_repo_assignment,
+          assignment: { title: 'Lab 1', feedback_place: 'IN_APP' },
+        },
+      },
+    ]);
+    mocks.idsWithFeedbackForStaff.mockResolvedValue(new Set(['gra-1']));
+
+    const rows = (await regradeQueueResource.handler(VARS, ctx('TEACHER'), URI)) as Rows;
+
+    expect(mocks.idsWithFeedbackForStaff).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ classroomId: 'class-1', gitRepoAssignmentIds: ['gra-1'] })
+    );
+    expect(rows.requests[0]).toMatchObject({ submission: { id: 'gra-1', feedback_set: true } });
+  });
+
+  it('states feedback_set:false when the assignment keeps its feedback elsewhere, asking nothing', async () => {
+    mocks.findMany.mockResolvedValue([repoRequest]);
+
+    const rows = (await regradeQueueResource.handler(VARS, ctx('TEACHER'), URI)) as Rows;
+
+    expect(mocks.idsWithFeedbackForStaff).not.toHaveBeenCalled();
+    expect(rows.requests[0]).toMatchObject({ submission: { id: 'gra-1', feedback_set: false } });
   });
 
   it('leaves quiz requests out where the classroom shows no quizzes', async () => {
@@ -299,5 +338,48 @@ describe('regrade read tool descriptions', () => {
       expect(Buffer.byteLength(tool.description, 'utf8'), tool.name).toBeLessThan(1500);
       expect(tool.description, tool.name).toContain('quiz');
     }
+  });
+});
+
+describe('the submission link of a repository request', () => {
+  const withIssue = {
+    ...repoRequest,
+    git_repo_assignment: { ...repoRequest.git_repo_assignment, provider_issue_number: 7 },
+  };
+  const gitCtx = (role: 'TEACHER' | 'STUDENT') => {
+    const c = ctx(role);
+    (c.classroom as unknown as { classroom: unknown }).classroom = {
+      settings: {},
+      git_organization: { login: 'org', provider: 'GITHUB' },
+    };
+    return c;
+  };
+  const issueUrlOf = (payload: unknown) =>
+    (payload as { requests: Array<{ submission: { issue_url: string | null } }> }).requests[0]
+      .submission.issue_url;
+
+  beforeEach(() => {
+    mocks.findMany.mockResolvedValue([withIssue]);
+    mocks.isLaunchOnlyUser.mockReset().mockResolvedValue(false);
+  });
+
+  it('is there for a student with a git account', async () => {
+    expect(issueUrlOf(await regradeMineResource.handler(VARS, gitCtx('STUDENT'), URI))).toContain(
+      '/lab-1-ada/issues/7'
+    );
+  });
+
+  it('is left out for a learner with no git account', async () => {
+    mocks.isLaunchOnlyUser.mockResolvedValue(true);
+    const payload = await regradeMineResource.handler(VARS, gitCtx('STUDENT'), URI);
+    expect(mocks.isLaunchOnlyUser).toHaveBeenCalledWith('stu-1');
+    expect(issueUrlOf(payload)).toBeNull();
+  });
+
+  it('is never asked about for staff', async () => {
+    expect(issueUrlOf(await regradeQueueResource.handler(VARS, gitCtx('TEACHER'), URI))).toContain(
+      '/issues/7'
+    );
+    expect(mocks.isLaunchOnlyUser).not.toHaveBeenCalled();
   });
 });

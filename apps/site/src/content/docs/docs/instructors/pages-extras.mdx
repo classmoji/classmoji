@@ -1,0 +1,99 @@
+---
+title: Comments, lexicon and media
+description: Page comments, the class lexicon with study cards, the media library, and editing pages and decks together
+---
+
+import Screenshot from '~/components/Screenshot.astro';
+import imgLexiconNewTerm from './img-lexicon-new-term.png';
+
+Four features sit around your [pages](/docs/instructors/pages) and [slides](/docs/instructors/slides): comments on a page, a class glossary called the lexicon, media storage for large files, and live editing with your teaching team.
+
+## Page comments
+
+Members of the class can discuss a page beside it. Comments are stored in Classmoji, not in the page, so they never end up in your content repository.
+
+- **Who**: accepted members of the class, students and teaching team alike. Visitors to the public class site who aren't members never see comments, and neither does anyone on a custom domain. A draft page's comments are limited to people who can see the draft.
+- **Start a thread**: select text on the page and comment on it, use **Comment on this block**, or comment on the page as a whole.
+- **In a thread**: reply, add an emoji reaction, and edit or delete your own comments. A comment can be up to 4,000 characters.
+- **Resolve**: anyone on the teaching team can **Resolve** a thread and reopen it. The panel has **Open** and **Resolved** tabs.
+- **Moderate**: owners and teachers can delete other people's comments.
+
+A thread on a locked section is shown only to readers who have unlocked that section. If the text a thread quoted is later edited or removed, the thread stays and is marked **Text changed** or **Section removed**.
+
+Comments send no notifications. In a [locked class](/docs/instructors/class-settings#class-status), only owners can still comment.
+
+## Lexicon
+
+The lexicon is the class's glossary: terms with short definitions that pages can point to.
+
+<Screenshot src={imgLexiconNewTerm} alt="The New term dialog of the Lexicon with Term, Other names, Module, Definition, Example and See also" frame url="pages.classmoji.io/cs-101/lexicon" size="lg" />
+
+### Defining terms
+
+Anyone on the teaching team can write terms.
+
+- **In the page editor**: select a word or phrase and click **Define** in the formatting toolbar. Pick an existing term to mark the text with it, or write a new definition for the whole class.
+- **On the Lexicon page**: click **New term**. Each term can also be edited or deleted there.
+
+A term has a name, a definition (up to 600 characters), and optionally other names, an example, a module, and up to 6 **See also** terms. A class can hold up to 500 terms.
+
+Deleting a term doesn't break pages: the words stay, and stop being marked.
+
+### Reading terms
+
+A marked word on a page opens a card with the definition, the example and **See also**. Members also get **Open in lexicon**; visitors to the public site get the definition only.
+
+The **Lexicon** page lists every term of the class. Open it from the **Lexicon** link on the **Pages** list, which appears once the class has a term. It has:
+
+- **List** and **Cards** views, search, a module filter and an A to Z bar
+- **Study**: flash cards. Click a card or press Space to see the definition, then choose **Know it** or **Still learning**. Terms you know leave the deck.
+- **Not on any page yet** (teaching team only): terms no page marks
+
+**Know it** is each member's own record. Nobody else sees it, and it doesn't affect grades.
+
+When you [copy a class](/docs/instructors/create-classroom), the lexicon is copied with its pages by default; students' **Know it** ticks are not.
+
+## Media library
+
+Media storage holds files that are too big for the content repository, such as lecture recordings. It is part of the [Pro plan](/docs/instructors/plans): 10 GB per class and up to 2 GB per file.
+
+Owners manage it in **Settings > Media**:
+
+- A usage meter, and a table of every file with its **Name**, **Kind**, **Size**, **Uploaded by** and **Added** date
+- **Upload**: pick any file that has an extension. Video (mp4, webm, mov, m4v, mkv, avi, ogv), audio (mp3, m4a, wav, ogg, oga, aac, flac), PDF, PowerPoint and Keynote files, zip archives and images are stored with their real type. Anything else is stored as a plain download.
+- **Download** and delete on each row. Deleting can't be undone, and anything that pointed at the file shows as missing.
+
+For a video, the upload dialog offers three options:
+
+- **Optimise for streaming**: converts it to a format that plays in every browser
+- **Keep the original**: also stores the file you uploaded
+- **Allow download**: shows students a download button
+
+Teachers and assistants can add media while editing a page or a deck, but only owners see the **Media** tab.
+
+On a class without Pro, the tab explains that media storage is a Pro feature and offers no upload.
+
+## Live editing
+
+With live editing on, your teaching team edits pages and slide decks together and sees each other's changes as they happen.
+
+It is on by default. Owners switch it under **Settings > Content > Live editing > Enable live editing**. If the switch is disabled with **Not available on this server**, the deployment has no live-editing server.
+
+While you edit a page, the header shows:
+
+- the avatars of everyone else on the page
+- whether your edits have reached the server: **Synced**, **Syncing** or **Offline** (a deck's header also shows **Connecting** while the first connection is made)
+- whether the page is in your content repository: **Saved to GitHub** with how long ago, **· edits since** when there are newer edits, or **Not saved to GitHub yet**
+- **Save version**
+
+### How edits reach the content repository
+
+Your content still lives in the class's content repository. Live edits are held by Classmoji and committed to the repository periodically as a saved version, a few minutes after people stop typing at the latest, and when the last editor leaves. Everyone who edited since the last commit is credited on it.
+
+Click **Save version** (or press Cmd/Ctrl+S) to commit right away. You can add a note of up to 200 characters, which becomes part of the commit message.
+
+If someone pushes a change to the content repository from outside Classmoji, it is merged into the live document instead of being overwritten.
+
+### Turning it off
+
+When you turn live editing off, anyone editing at that moment is asked to reload. Their edits are committed first, so nothing typed is lost. Pages and decks are then saved to the content repository by whoever is editing them, without the shared live document. On a page, a **Save** button appears in the header once you change something; click it or press Cmd/Ctrl+S. Nothing is saved until you do, and the browser warns you if you leave with unsaved changes. The header shows **Saving...**, then **Saved**, or **Failed to save**. On a deck, click the check button (**Save changes**).

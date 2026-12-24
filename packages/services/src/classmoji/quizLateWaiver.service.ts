@@ -35,6 +35,7 @@
 import { isTestStudent } from './classroomMembership.service.ts';
 import getPrisma from '@classmoji/database';
 import { lateHours } from '@classmoji/utils';
+import { queueGradeSync } from './ltiGradeQueue.ts';
 
 export type QuizLateWaiverErrorCode =
   | 'not_found'
@@ -249,11 +250,13 @@ export const setQuizLateWaiver = async ({
       ],
       skipDuplicates: true,
     });
+    if (count > 0) await queueGradeSync({ assignmentId: assignment.id, userIds: [studentId] });
     return { changed: count > 0, waived: true, quizId: assignment.quiz_id };
   }
 
   const { count } = await prisma.quizLateWaiver.deleteMany({
     where: { classroom_id: classroomId, assignment_id: assignment.id, student_id: studentId },
   });
+  if (count > 0) await queueGradeSync({ assignmentId: assignment.id, userIds: [studentId] });
   return { changed: count > 0, waived: false, quizId: assignment.quiz_id };
 };

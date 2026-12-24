@@ -14,6 +14,11 @@ vi.mock('~/utils/routeAuth.server', () => ({ requireClassroomMember: vi.fn() }))
 vi.mock('~/utils/pagesNav.server', () => ({ loadPagesNav: vi.fn() }));
 vi.mock('~/components/features/ask-moji/viewing', () => ({ useAskMojiViewing: () => {} }));
 vi.mock('~/hooks', () => ({ useDarkMode: () => ({ isDarkMode: false }) }));
+// No launch session whose links stay in the LMS's frame.
+vi.mock('react-router', async importOriginal => ({
+  ...(await importOriginal<typeof import('react-router')>()),
+  useRouteLoaderData: () => undefined,
+}));
 
 import StudentPages from '../route';
 

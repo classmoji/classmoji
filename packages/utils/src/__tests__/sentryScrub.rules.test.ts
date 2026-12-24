@@ -545,6 +545,18 @@ describe('SENSITIVE_PATHS against every app route', () => {
 // Provider URLs inside error messages
 // ---------------------------------------------------------------------------
 
+describe('the student report', () => {
+  it.each([
+    [
+      'https://classmoji.io/admin/cs52/students/0b6c7e2a-1f4d-4c1e-9a7b-3d2e1f0a9b8c',
+      'https://classmoji.io/admin/cs52/students/[login]',
+    ],
+    ['/teacher/cs52/students/jane-doe?tab=grades', '/teacher/cs52/students/[login]'],
+  ])('hides a username and a user id alike: %s', (url, expected) =>
+    expect(scrubUrl(url)).toBe(expected)
+  );
+});
+
 describe('logins in Github URLs that Octokit errors quote', () => {
   it.each([
     ['https://api.github.com/users/jane-doe', 'https://api.github.com/users/[login]'],

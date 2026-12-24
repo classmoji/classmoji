@@ -1,14 +1,14 @@
 // @vitest-environment jsdom
 /**
- * The assignment page's table, MOUNTED: what the Grade cell shows of each
- * row's feedback, by where the assignment's feedback goes.
+ * The assignment page's table, MOUNTED: what the Feedback column shows of
+ * each row, by where the assignment's feedback goes.
  *
- *   - In Classmoji: a button beside the grade, in the Grade cell (no column
- *     of its own), filled when a text exists and empty when none; none on
- *     the viewer's own unreleased row; read-only (only where a text exists)
- *     when the viewer cannot write.
+ *   - In Classmoji: a button, filled when a text exists and empty when none;
+ *     none on the viewer's own unreleased row; read-only (only where a text
+ *     exists) when the viewer cannot write.
  *   - On the issue: a message-bubble icon, linking to the row's issue (no
- *     visible #N — the roster's own Issue column already names it).
+ *     visible #N — the roster's own Repository column already names it,
+ *     beside the repo link).
  *   - On the pull request (not offered yet): nothing.
  */
 
@@ -142,17 +142,19 @@ const rowEl = (id: string) => container.querySelector(`tr[data-row-key="${id}"]`
 const button = (id: string) =>
   rowEl(id).querySelector<HTMLButtonElement>('[data-testid="submission-feedback-button"]');
 const issueLink = (id: string) => rowEl(id).querySelector('[data-testid="issue-feedback-icon"] a');
-/** The index of the Grade column among the header cells. */
-const gradeColumn = () =>
-  [...container.querySelectorAll('thead th')].findIndex(th => th.textContent === 'Grade');
+/** The index of the Feedback column among the header cells. */
+const feedbackColumn = () =>
+  [...container.querySelectorAll('thead th')].findIndex(th => th.textContent === 'Feedback');
 
-describe('the Grade cell: feedback In Classmoji', () => {
-  it('sits in the Grade cell, with no Feedback column', async () => {
+describe('the Feedback column: In Classmoji', () => {
+  it('has its own column, to the right of Grade', async () => {
     await render('IN_APP');
     const headers = [...container.querySelectorAll('thead th')].map(th => th.textContent);
-    expect(headers).not.toContain('Feedback');
+    const gradeIndex = headers.indexOf('Grade');
+    expect(headers).toContain('Feedback');
+    expect(feedbackColumn()).toBeGreaterThan(gradeIndex);
     const cell = button('ada')!.closest('td')!;
-    expect([...rowEl('ada').children].indexOf(cell)).toBe(gradeColumn());
+    expect([...rowEl('ada').children].indexOf(cell)).toBe(feedbackColumn());
   });
 
   it('is filled where a text exists and empty where none', async () => {
@@ -179,7 +181,7 @@ describe('the Grade cell: feedback In Classmoji', () => {
   });
 });
 
-describe('the Grade cell: other places', () => {
+describe('the Feedback column: other places', () => {
   it('on the issue: an icon, linking to the issue, no second #N', async () => {
     await render('ISSUE');
     const link = issueLink('ada')!;

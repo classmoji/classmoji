@@ -10,6 +10,7 @@ const STUDENT_NOTIFICATION_TYPES = new Set([
   'REPOSITORY_UNPUBLISHED',
   'ASSIGNMENT_DUE_DATE_CHANGED',
   'ASSIGNMENT_GRADED',
+  'SUBMISSION_COMMENT',
 ]);
 
 const ASSISTANT_NOTIFICATION_TYPES = new Set(['TA_GRADING_ASSIGNED', 'TA_REGRADE_ASSIGNED']);
@@ -83,6 +84,12 @@ export const notificationLink = (
         ? `/${prefix}/${slug}/assignments?assignment=${encodeURIComponent(assignmentId)}`
         : `/${prefix}/${slug}/repos`;
     }
+    case 'handin':
+      // A comment on a file upload submission: the student's submission page,
+      // where the thread is (`resource_id` is the assignment).
+      return prefix === 'student'
+        ? `/${prefix}/${slug}/handins/${n.resource_id}`
+        : `/${prefix}/${slug}`;
     case 'page':
       return `/${prefix}/${slug}/pages/${n.resource_id}`;
     case 'git_repo_assignment':
@@ -92,6 +99,10 @@ export const notificationLink = (
         : `/${prefix}/${slug}`;
     case 'regrade_request':
       return `/${prefix}/${slug}/regrade-requests`;
+    case 'lti_pairing':
+      // A learner's report of an LMS link: the OWNER's Students page, where
+      // LMS links are undone.
+      return prefix === 'admin' ? `/admin/${slug}/students` : `/${prefix}/${slug}`;
     default:
       return `/${prefix}/${slug}`;
   }

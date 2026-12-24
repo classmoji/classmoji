@@ -49,12 +49,14 @@ import {
 import {
   gitTerms,
   gitUsername,
+  studentsWithoutGit,
   teamMembersSkippedNote,
   teamProviderDeleteNote,
   teamProviderSkippedNote,
   type WithGitAccounts,
 } from '@classmoji/utils';
 import { z } from 'zod';
+import { uuidString } from '@classmoji/utils/zod-formats';
 import { ToolError } from '../mcp/errors.ts';
 import type { ToolContext, ToolDefinition } from '../mcp/registry.ts';
 import { orgProvider } from '../resources/shape.ts';
@@ -146,13 +148,14 @@ const isForeignKeyViolation = (error: unknown): boolean =>
 
 // ─── Shared shapes + helpers ────────────────────────────────────────────────
 
-/** The subset of team.findByClassroomId we read (never the memberships). */
+/** The subset of team.findByClassroomId we read (of the memberships, user ids only). */
 interface TeamRecord {
   id: string;
   name: string;
   slug: string;
   is_visible: boolean;
   tags?: Array<{ id: string; tag_id: string; tag?: { id: string; name: string } | null }>;
+  memberships?: Array<{ user_id: string }>;
 }
 
 /**
@@ -171,7 +174,7 @@ async function resolveTeamInClassroom(ref: string, ctx: ToolContext): Promise<Te
   const teams = (await ClassmojiService.team.findByClassroomId(
     classroom.classroomId
   )) as TeamRecord[];
-  const team = teams.find(t => t.slug === ref || t.id === ref);
+  const team = teams.find(t => t.id === ref) ?? teams.find(t => t.slug === ref);
   if (!team) throw scopedNotFound('Team');
   return team;
 }
@@ -206,16 +209,54 @@ const normalizeLogin = (login: string) => login.replace('@', '').trim().toLowerC
  * THIS classroom, so an arbitrary GitHub account can neither be pulled into an
  * organization team nor probed against one.
  */
-async function classroomMemberLogins(classroomId: string, provider: string): Promise<Set<string>> {
+async function classroomMembers(
+  classroomId: string,
+  provider: string
+): Promise<{ logins: Set<string>; ids: Set<string>; loginById: Map<string, string> }> {
   const memberships = (await ClassmojiService.classroomMembership.findByClassroomId(
     classroomId
-  )) as Array<{ user?: (WithGitAccounts & { login?: string | null }) | null }>;
-  return new Set(
-    memberships
-      .map(m => gitUsername(m.user, provider))
-      .filter((login): login is string => Boolean(login))
-      .map(normalizeLogin)
+  )) as Array<{
+    user_id: string;
+    user?: (WithGitAccounts & { login?: string | null }) | null;
+  }>;
+  const logins = new Set<string>();
+  // Each member's normalized login, by user id (none for a learner an LMS
+  // launch enrolled: they have no login at all).
+  const loginById = new Map<string, string>();
+  for (const m of memberships) {
+    const login = gitUsername(m.user, provider);
+    if (!login) continue;
+    logins.add(normalizeLogin(login));
+    loginById.set(m.user_id, normalizeLogin(login));
+  }
+  return {
+    logins,
+    // By id, everyone.
+    ids: new Set(memberships.map(m => m.user_id)),
+    loginById,
+  };
+}
+
+/** Whether the tool's classroom is one whose students need no git account (its teams are Classmoji rows). */
+const teamsAreLocal = (ctx: ToolContext): boolean =>
+  studentsWithoutGit(
+    requireClassroomCtx(ctx).classroom as unknown as { students_use_git?: boolean | null }
   );
+
+/**
+ * The people a call names, by username and by user id. Where students need no
+ * git account a user id given as a login is taken as the id it is.
+ */
+function splitMemberKeys(
+  ctx: ToolContext,
+  logins: string[] = [],
+  userIds: string[] = []
+): { logins: string[]; userIds: string[] } {
+  const isId = (key: string) => teamsAreLocal(ctx) && uuidString().safeParse(key).success;
+  return {
+    logins: logins.filter(key => !isId(key)),
+    userIds: [...new Set([...userIds, ...logins.filter(isId)])],
+  };
 }
 
 const teamRefSchema = z.string().min(1).describe("The team's slug or id (from list_teams)");
@@ -324,7 +365,10 @@ export const teamDeleteTool: ToolDefinition<TeamDeleteArgs> = {
   annotations: { destructive: true, openWorld: true },
   title: 'Delete a team',
   description:
-    "Deletes a team's Classmoji record. Owner only, destructive, requires confirm:true. GitHub is " +
+    "Deletes a team's Classmoji record. Owner only, destructive, requires confirm:true. Its file " +
+    'upload submissions (team hand-ins), their files, grades, feedback and comment threads are ' +
+    'permanently deleted with it. In a classroom whose students need no git account the team is a ' +
+    'Classmoji record only and nothing happens on GitHub. Otherwise GitHub is ' +
     'left alone unless delete_on_github is true, in which case the GitHub team AND its ' +
     "repositories are deleted too. Classmoji's RECORDS of the repos always go: every linked repo record " +
     'is permanently deleted along with the team, and that takes its submissions, grades, grader ' +
@@ -494,7 +538,8 @@ export const teamRenameTool: ToolDefinition<TeamRenameArgs> = {
 interface TeamMembersAddArgs {
   classroom: string;
   team: string;
-  logins: string[];
+  logins?: string[];
+  user_ids?: string[];
 }
 
 export const teamMembersAddTool: ToolDefinition<TeamMembersAddArgs> = {
@@ -503,12 +548,15 @@ export const teamMembersAddTool: ToolDefinition<TeamMembersAddArgs> = {
   annotations: { destructive: false, openWorld: true },
   title: 'Add members to a team',
   description:
-    'Adds people to a team by GitHub username, on GitHub and in Classmoji. Owner only. Every ' +
-    'login must already be a member of THIS classroom in some role — the whole call is refused, ' +
-    'with the offending logins named, if any is not (get_roster and list_teaching_team show who ' +
-    'is). Members are added one at a time and throttled, so a large list takes a while; each ' +
-    'login is reported in succeeded or failed and one failure does not stop the rest. Re-adding ' +
-    'an existing member is a no-op. A team not linked to a Github team (not_own), or whose ' +
+    'Adds people to a team by GitHub username (logins) or user id (user_ids: the id of a ' +
+    'get_roster row), on GitHub and in Classmoji. Owner only. Every person must already be a ' +
+    'member of THIS classroom in some role; the whole call is refused, naming them, if any is ' +
+    'not. Someone with no git account (an LMS learner) can only be named by id and joins in ' +
+    'Classmoji only (no_git_account_user_ids, when newly added); in a classroom whose students ' +
+    'need no git account every team is a Classmoji record only, and logins also takes ids. Members are added one at a ' +
+    'time and throttled; each is reported in succeeded_user_ids (with a login in succeeded) ' +
+    'or failed, and one failure does not stop the rest. Re-adding an ' +
+    'existing member is a no-op. A team not linked to a Github team (not_own), or whose ' +
     "Github team was deleted or can't be reached (gone), gets them in Classmoji only, with " +
     'provider_skipped set; if it went partway through, provider_skipped_logins names the ' +
     'logins added in Classmoji only.',
@@ -519,9 +567,14 @@ export const teamMembersAddTool: ToolDefinition<TeamMembersAddArgs> = {
     team: teamRefSchema,
     logins: z
       .array(z.string().min(1).max(100))
-      .min(1)
       .max(100)
-      .describe('GitHub usernames to add (1–100); each must be a member of this classroom'),
+      .optional()
+      .describe('GitHub usernames to add; each must be a member of this classroom'),
+    user_ids: z
+      .array(uuidString())
+      .max(100)
+      .optional()
+      .describe('User ids to add (get_roster); each must be a member of this classroom'),
   },
   handler: async (args, ctx) => {
     const classroom = requireClassroomCtx(ctx);
@@ -531,27 +584,40 @@ export const teamMembersAddTool: ToolDefinition<TeamMembersAddArgs> = {
     // and the response can name the team (addTeamMembers returns no team id).
     const team = await resolveTeamInClassroom(args.team, ctx);
 
-    // Every login must resolve to a member of THIS classroom (any role) or the
-    // whole call is refused — see classroomMemberLogins.
-    const classroomLogins = await classroomMemberLogins(classroom.classroomId, orgProvider(ctx));
-
-    // Dedupe on the same normalized key the service matches on, so 'Ada' and
-    // '@ada' do not cost two throttled provider calls.
-    const requested = new Map<string, string>();
-    for (const login of args.logins) {
-      const key = normalizeLogin(login);
-      if (key && !requested.has(key)) requested.set(key, login);
+    const { logins: argLogins, userIds } = splitMemberKeys(ctx, args.logins, args.user_ids);
+    if (argLogins.length + userIds.length === 0) {
+      throw new ToolError('invalid_params', 'Name at least one person: logins or user_ids.');
     }
 
-    const notMembers = [...requested].filter(([key]) => !classroomLogins.has(key));
-    if (notMembers.length > 0) {
+    // Every login and id must resolve to a member of THIS classroom (any role)
+    // or the whole call is refused — see classroomMembers.
+    const members = await classroomMembers(classroom.classroomId, orgProvider(ctx));
+
+    // Dedupe on the same normalized key the service matches on, so 'Ada' and
+    // '@ada' do not cost two throttled provider calls; a member also named by
+    // id is added by id only, so one person named both ways counts once
+    // toward the cap (as on the web).
+    const namedById = new Set(userIds.map(id => members.loginById.get(id)));
+    const requested = new Map<string, string>();
+    for (const login of argLogins) {
+      const key = normalizeLogin(login);
+      if (key && !requested.has(key) && !namedById.has(key)) requested.set(key, login);
+    }
+    if (requested.size + userIds.length > 100) {
+      throw new ToolError('invalid_params', 'At most 100 people per call (logins and user_ids).');
+    }
+
+    const notMembers = [...requested].filter(([key]) => !members.logins.has(key));
+    const idsNotMembers = userIds.filter(id => !members.ids.has(id));
+    if (notMembers.length > 0 || idsNotMembers.length > 0) {
       const logins = notMembers.map(([, original]) => original);
       throw new ToolError(
         'invalid_params',
-        `Not a member of this classroom: ${logins.join(', ')} — add them to the classroom first ` +
-          '(roster_add_student, or staff_add and they accept). No one was added to the team.',
+        `Not a member of this classroom: ${[...logins, ...idsNotMembers].join(', ')} — add ` +
+          'them to the classroom first (roster_add_student, or staff_add and they accept). No ' +
+          'one was added to the team.',
         undefined,
-        { logins }
+        { logins, ...(idsNotMembers.length > 0 ? { user_ids: idsNotMembers } : {}) }
       );
     }
 
@@ -561,6 +627,7 @@ export const teamMembersAddTool: ToolDefinition<TeamMembersAddArgs> = {
         classroomId: classroom.classroomId,
         slugOrId: args.team,
         logins: [...requested.values()],
+        userIds,
         // Recorded by the service when it added at least one member (with
         // their user ids); a call that added nobody records nothing.
         actor: serviceActor(ctx, 'team_members_add'),
@@ -574,10 +641,18 @@ export const teamMembersAddTool: ToolDefinition<TeamMembersAddArgs> = {
       success: true,
       team_id: team.id,
       team_slug: team.slug,
-      succeeded: result.succeeded.map(s => s.login),
+      succeeded: result.succeeded.flatMap(s => (s.login ? [s.login] : [])),
+      succeeded_user_ids: result.succeeded.map(s => s.user_id),
       succeeded_count: result.succeeded.length,
-      failed: result.failed.map(f => ({ login: f.login, ...describeFailure(f.error) })),
+      failed: result.failed.map(f => ({
+        login: f.login,
+        ...(f.user_id ? { user_id: f.user_id } : {}),
+        ...describeFailure(f.error),
+      })),
       failed_count: result.failed.length,
+      ...(result.noGitAccountUserIds.length > 0
+        ? { no_git_account_user_ids: result.noGitAccountUserIds }
+        : {}),
       ...(result.providerSkipped
         ? {
             provider_skipped: result.providerSkipped,
@@ -601,7 +676,8 @@ export const teamMembersAddTool: ToolDefinition<TeamMembersAddArgs> = {
 interface TeamMemberRemoveArgs {
   classroom: string;
   team: string;
-  login: string;
+  login?: string;
+  user_id?: string;
 }
 
 export const teamMemberRemoveTool: ToolDefinition<TeamMemberRemoveArgs> = {
@@ -611,9 +687,11 @@ export const teamMemberRemoveTool: ToolDefinition<TeamMemberRemoveArgs> = {
   annotations: { destructive: true, idempotent: true, openWorld: true },
   title: 'Remove a member from a team',
   description:
-    'Removes one person from a team, on GitHub and in Classmoji. Owner only. The login must be a ' +
-    'member of THIS classroom in some role (get_roster and list_teaching_team show who is); any ' +
-    'other login is refused. This only drops the team membership — it does not remove them from ' +
+    'Removes one person from a team, on GitHub and in Classmoji (in ' +
+    'Classmoji only where students need no git account). Owner only. Name them by login ' +
+    'or user_id (an LMS learner has no login); they must be a member of THIS classroom in some ' +
+    'role (get_roster and list_teaching_team show who is), or, by user_id, still on this team ' +
+    '(list_teams); anyone else is refused. This only drops the team membership — it does not remove them from ' +
     'the classroom or the GitHub organization, and no repository is deleted; they simply lose the ' +
     'access the team granted. Idempotent: if they were not a member of the team, the call still ' +
     'succeeds and reports removed:false. A team not linked to a Github team (not_own), or ' +
@@ -628,7 +706,11 @@ export const teamMemberRemoveTool: ToolDefinition<TeamMemberRemoveArgs> = {
       .string()
       .min(1)
       .max(100)
+      .optional()
       .describe('The member GitHub username; must be a member of this classroom'),
+    user_id: uuidString()
+      .optional()
+      .describe('The member user id (alternative to login); must be a member of this classroom'),
   },
   handler: async (args, ctx) => {
     const classroom = requireClassroomCtx(ctx);
@@ -636,19 +718,35 @@ export const teamMemberRemoveTool: ToolDefinition<TeamMemberRemoveArgs> = {
     // Same order as team_members_add: the team is resolved inside the
     // authorized classroom first (S1), then the login is checked against
     // classroom membership.
-    await resolveTeamInClassroom(args.team, ctx);
+    const team = await resolveTeamInClassroom(args.team, ctx);
 
     // ONE uniform refusal for both "no such Classmoji user" and "not in this
     // classroom": without it the tool's two error shapes would differ, and the
     // service's own user_not_found would answer a question about who exists on
     // the platform. That branch of mapTeamError stays as a backstop.
-    const classroomLogins = await classroomMemberLogins(classroom.classroomId, orgProvider(ctx));
-    if (!classroomLogins.has(normalizeLogin(args.login))) {
+    if ((args.login === undefined) === (args.user_id === undefined)) {
+      throw new ToolError('invalid_params', 'Name the member by exactly one of login or user_id.');
+    }
+    const members = await classroomMembers(classroom.classroomId, orgProvider(ctx));
+    const named = args.login ?? args.user_id!;
+    const keys = splitMemberKeys(
+      ctx,
+      args.login === undefined ? [] : [args.login],
+      args.user_id === undefined ? [] : [args.user_id]
+    );
+    const userId = keys.userIds[0];
+    // By id, also someone still on this team who has left the classroom (team
+    // rows outlive a roster removal), as the web's team page allows.
+    const isMember =
+      userId !== undefined
+        ? members.ids.has(userId) || (team.memberships ?? []).some(m => m.user_id === userId)
+        : members.logins.has(normalizeLogin(args.login!));
+    if (!isMember) {
       throw new ToolError(
         'invalid_params',
-        `Not a member of this classroom: ${args.login} — nobody was removed from the team.`,
+        `Not a member of this classroom: ${named} — nobody was removed from the team.`,
         undefined,
-        { logins: [args.login] }
+        userId !== undefined ? { user_ids: [userId] } : { logins: [named] }
       );
     }
 
@@ -657,7 +755,7 @@ export const teamMemberRemoveTool: ToolDefinition<TeamMemberRemoveArgs> = {
       result = await ClassmojiService.teamAdmin.removeTeamMember({
         classroomId: classroom.classroomId,
         slugOrId: args.team,
-        login: args.login,
+        ...(userId !== undefined ? { userId } : { login: args.login! }),
         // Recorded by the service when a membership row was removed or the
         // provider removal ran.
         actor: serviceActor(ctx, 'team_member_remove'),
@@ -667,18 +765,22 @@ export const teamMemberRemoveTool: ToolDefinition<TeamMemberRemoveArgs> = {
     }
     noteServiceAudit(ctx, result.audit);
 
+    const who = result.login ?? 'The member';
     return ok({
       success: true,
       team_id: result.teamId,
       login: result.login,
+      user_id: result.userId,
       removed: result.removed,
       ...(result.providerSkipped ? { provider_skipped: result.providerSkipped } : {}),
       message: result.providerSkipped
-        ? `${result.removed ? `${result.login} was removed from the team.` : `${result.login} held no membership on this team.`} ` +
+        ? `${result.removed ? `${who} was removed from the team.` : `${who} held no membership on this team.`} ` +
           teamProviderSkippedNote(result.providerSkipped)
         : result.removed
-          ? `${result.login} was removed from the team.`
-          : `${result.login} held no membership row on this team — the Github team membership was cleared anyway.`,
+          ? `${who} was removed from the team.`
+          : teamsAreLocal(ctx)
+            ? `${who} held no membership on this team.`
+            : `${who} held no membership row on this team — the Github team membership was cleared anyway.`,
     });
   },
 };

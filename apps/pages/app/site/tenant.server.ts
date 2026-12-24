@@ -4,6 +4,7 @@ import type { Role } from '@classmoji/database/client';
 import { prisma, ClassmojiService, getAuthSession } from '~/utils/db.server.ts';
 import { sessionReadFailed } from '~/utils/sessionRead.server.ts';
 import { highestRole } from '~/utils/classroomRole.ts';
+import { confinementOf, sessionInClassroom } from '~/utils/confined.ts';
 import { impersonatorOf, isImpersonatedSession } from '~/utils/pageSections.server.ts';
 import { siteHeaders } from './headers.server.ts';
 import { siteOrigin } from './env.server.ts';
@@ -212,9 +213,19 @@ export async function resolveSiteViewer(
   classroomId: string
 ): Promise<SiteViewer> {
   // An absent session is the normal case on a public site; a failed read is
-  // served the same way (and reported).
-  const authData = await getAuthSession(request).catch(sessionReadFailed);
+  // served the same way (and reported). An LMS learner's confined session is
+  // a member (as STUDENT) of its own classroom's site only; on any other site
+  // it is no session at all.
+  const authData = sessionInClassroom(
+    await getAuthSession(request, { allowConfined: true }).catch(sessionReadFailed),
+    classroomId
+  );
   if (!authData?.userId) return ANONYMOUS;
+  const confined = confinementOf(authData);
+  const scope = confined
+    ? ClassmojiService.pageSections.confinedMembershipWhere(confined, classroomId)
+    : {};
+  if (!scope) return ANONYMOUS;
 
   const [user, memberships] = await Promise.all([
     prisma.user.findUnique({
@@ -222,7 +233,7 @@ export async function resolveSiteViewer(
       select: { id: true, name: true, image: true, ...GIT_IDENTITY },
     }),
     prisma.classroomMembership.findMany({
-      where: { classroom_id: classroomId, user_id: authData.userId },
+      where: { classroom_id: classroomId, user_id: authData.userId, ...scope },
       select: { role: true, has_accepted_invite: true },
     }),
   ]);

@@ -2,8 +2,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
  * Who reads the page-view rows back. Home's latest activity leaves out the
- * list, Home and search reads (one per load: Home would list its own loads),
- * and keeps the opened person and classroom pages. The Ops activity log's
+ * list, Home, search and LTI registry reads (one per load: Home would list its
+ * own loads), and keeps the opened person and classroom pages. The Ops activity log's
  * default tab ("Changes") leaves out every view row, and "Page views" shows
  * exactly those. The action names are written out here, not imported, so a
  * name dropped from the shared list fails this test.
@@ -33,7 +33,14 @@ vi.mock('~/utils/db.server', () => ({
 const { loadLatestActivity } = await import('~/utils/metrics.server');
 const { loadActivity } = await import('../_shell.ops.activity/route.server');
 
-const LIST_AND_SEARCH = ['people.list.view', 'classrooms.list.view', 'home.view', 'search.view'];
+const LIST_AND_SEARCH = [
+  'people.list.view',
+  'classrooms.list.view',
+  'home.view',
+  'search.view',
+  'lti.installs.view',
+  'lti.course_links.view',
+];
 const EVERY_VIEW = ['user.view', 'classroom.view', ...LIST_AND_SEARCH];
 
 beforeEach(() => {

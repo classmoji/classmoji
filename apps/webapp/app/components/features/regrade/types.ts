@@ -1,3 +1,5 @@
+import type { StaffFeedbackView } from '~/utils/submissionFeedback';
+
 /**
  * A regrade/resubmit request row as the requests pages receive it
  * (`~/utils/regradeRequestRows.server`). Exactly one of `git_repo_assignment`
@@ -11,10 +13,22 @@ export interface RegradeGrade {
 
 export interface RegradeRepoSubmission {
   id: string;
-  assignment: { title: string; [key: string]: unknown };
-  git_repo: { name: string; [key: string]: unknown } | null;
+  assignment: { title: string; feedback_place?: string | null; [key: string]: unknown };
+  git_repo: {
+    name: string;
+    /** Whose repo this is: an individual's or a team's — read here, not off
+     * the request's own `student_id` (the requester, not necessarily this
+     * repo's owner on a team assignment), for the Grade cell's picker. */
+    student_id?: string | null;
+    team_id?: string | null;
+    [key: string]: unknown;
+  } | null;
   grades: RegradeGrade[];
   provider_issue_number?: number | null;
+  /** This submission's in-app feedback, where feedback goes In Classmoji;
+   * staff rows only (`loadStaffRegradeRows`) — null on a student's own rows
+   * and wherever there is none to show. */
+  staff_feedback?: StaffFeedbackView | null;
   [key: string]: unknown;
 }
 

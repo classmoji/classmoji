@@ -8,7 +8,9 @@
  *   - Cancel is disabled while a send, a Resend or a verify is in flight, so
  *     no answer arrives after a Cancel;
  *   - a Resend answered after a verify saved the change (and closed the
- *     editor) is not shown: reopening the editor starts clean.
+ *     editor) is not shown: reopening the editor starts clean;
+ *   - with a verified address the send names it, and Verify takes a code
+ *     from each address before it sends both.
  */
 
 import { act } from 'react';
@@ -55,9 +57,15 @@ vi.mock('@classmoji/auth/client', () => ({ authClient: {} }));
 vi.mock('@classmoji/auth/request-impersonator', () => ({ requestImpersonator: vi.fn() }));
 vi.mock('@classmoji/database', () => ({ default: () => ({}) }));
 vi.mock('@classmoji/services', () => ({ ClassmojiService: {} }));
-vi.mock('~/utils/emailVerification.server', () => ({
-  sendEmailVerificationCode: vi.fn(),
-  consumeEmailVerificationCode: vi.fn(),
+vi.mock('@classmoji/services/address-code', () => ({
+  sendAddressCode: vi.fn(),
+  checkAddressCode: vi.fn(),
+  burnPendingAddressCodes: vi.fn(),
+  sendAddressChangedNotice: vi.fn(),
+  bindingForSend: vi.fn(),
+  readBrowserBinding: vi.fn(),
+  requestIp: vi.fn(),
+  addressCodeCheckMessage: vi.fn(),
 }));
 vi.mock('~/utils/emailChangeRate.server', () => ({
   allowEmailChangeStep: vi.fn(),
@@ -93,13 +101,17 @@ const click = (text: string) =>
     if (!b) throw new Error(`no "${text}" button`);
     b.click();
   });
-const type = (placeholder: string, value: string) =>
+const typeInto = (selector: string, value: string) =>
   act(() => {
-    const input = container.querySelector<HTMLInputElement>(`input[placeholder="${placeholder}"]`);
-    if (!input) throw new Error(`no "${placeholder}" field`);
+    const input = container.querySelector<HTMLInputElement>(selector);
+    if (!input) throw new Error(`no "${selector}" field`);
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
     input.dispatchEvent(new Event('input', { bubbles: true }));
   });
+const type = (placeholder: string, value: string) =>
+  typeInto(`input[placeholder="${placeholder}"]`, value);
+const NEW_CODE = '#new-address-code';
+const CURRENT_CODE = '#current-address-code';
 /** Answer the fetcher's request: in flight first, then idle with `data`. */
 const answer = async (fetcher: FakeFetcher, data: Record<string, unknown>) => {
   fetcher.state = 'submitting';
@@ -110,7 +122,7 @@ const answer = async (fetcher: FakeFetcher, data: Record<string, unknown>) => {
 };
 const alerts = () =>
   [...container.querySelectorAll('.ant-alert-error')].map(a => a.textContent?.trim());
-const codeField = () => container.querySelector('input[placeholder="6-digit code"]');
+const codeField = () => container.querySelector(NEW_CODE);
 
 beforeEach(async () => {
   fetchers.length = 0;
@@ -134,7 +146,7 @@ describe('settings: the email change editor', () => {
     await answer(code, { codeSent: true });
     expect(codeField()).not.toBeNull();
 
-    await type('6-digit code', '000000');
+    await typeInto(NEW_CODE, '00000000');
     await click('Verify and save');
     await answer(save, { error: 'Invalid or expired code. Try resending.' });
     expect(alerts()).toEqual(['Invalid or expired code. Try resending.']);
@@ -158,7 +170,7 @@ describe('settings: the email change editor', () => {
     await render();
     expect(button('Cancel')?.disabled).toBe(false);
 
-    await type('6-digit code', '000000');
+    await typeInto(NEW_CODE, '00000000');
     await click('Verify and save');
     save.state = 'submitting';
     await render();
@@ -175,7 +187,7 @@ describe('settings: the email change editor', () => {
     await type('new.email@university.edu', 'new@school.edu');
     await click('Send code');
     await answer(code, { codeSent: true });
-    await type('6-digit code', '123456');
+    await typeInto(NEW_CODE, '12345678');
 
     // Resend in flight while the verify saves the change.
     await click('Resend');
@@ -191,5 +203,47 @@ describe('settings: the email change editor', () => {
     await click('Change');
     expect(codeField()).toBeNull();
     expect(alerts()).toEqual([]);
+  });
+
+  it('with a verified address, takes a code from each address before Verify sends both', async () => {
+    const [code, save] = fetchers;
+    await click('Change');
+    await type('new.email@university.edu', 'new@school.edu');
+    await click('Send code');
+    await answer(code, { codeSent: true, currentCodeSentTo: 'me@school.edu' });
+
+    const labels = [...container.querySelectorAll('label')].map(l => l.textContent?.trim());
+    expect(labels).toContain('Code sent to me@school.edu');
+    expect(labels).toContain('Code sent to new@school.edu');
+    expect(container.querySelector(CURRENT_CODE)).not.toBeNull();
+
+    await typeInto(NEW_CODE, '22222222');
+    expect(button('Verify and save')?.disabled).toBe(true);
+    await typeInto(CURRENT_CODE, '1111');
+    expect(button('Verify and save')?.disabled).toBe(true);
+    await typeInto(CURRENT_CODE, '11111111');
+    expect(button('Verify and save')?.disabled).toBe(false);
+
+    await click('Verify and save');
+    expect(save.submit).toHaveBeenCalledTimes(1);
+    expect(save.submit.mock.calls[0][0]).toEqual({
+      intent: 'change-email',
+      email: 'new@school.edu',
+      code: '22222222',
+      current_code: '11111111',
+    });
+  });
+
+  it('without a verified address, shows one box and Verify needs only its 8 digits', async () => {
+    const [code] = fetchers;
+    await click('Change');
+    await type('new.email@university.edu', 'new@school.edu');
+    await click('Send code');
+    await answer(code, { codeSent: true, currentCodeSentTo: null });
+    expect(container.querySelector(CURRENT_CODE)).toBeNull();
+    await typeInto(NEW_CODE, '1234567');
+    expect(button('Verify and save')?.disabled).toBe(true);
+    await typeInto(NEW_CODE, '12345678');
+    expect(button('Verify and save')?.disabled).toBe(false);
   });
 });

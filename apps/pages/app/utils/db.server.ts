@@ -13,4 +13,4 @@ export { GIT_IDENTITY } from '@classmoji/database';
 
 export const prisma = getPrisma();
 export { ClassmojiService } from '@classmoji/services';
-export { getAuthSession } from '@classmoji/auth/server';
+export { frameCookieMiddleware, getAuthSession } from '@classmoji/auth/server';

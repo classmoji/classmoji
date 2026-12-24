@@ -31,6 +31,7 @@ import {
   type ServiceAudit,
 } from './audit.service.ts';
 import { auditLabel, auditSender } from './auditLabel.ts';
+import { queueScopes, queueSubmissionSync, scopesBeforeDelete } from './ltiGradeQueue.ts';
 
 // The roster rule lives with the repos; re-exported for the callers that had it here.
 export { onRosterRepoWhere };
@@ -466,8 +467,9 @@ export const create = async (data: GitRepoAssignmentCreateData) => {
   // One row per (student repo, assignment) in either submission mode. A retry
   // that adopted an existing GitHub issue may fill in the issue fields; the
   // row's id is never rewritten.
+  let row;
   try {
-    return await getPrisma().gitRepoAssignment.upsert({
+    row = await getPrisma().gitRepoAssignment.upsert({
       where: pair,
       create: { ...data, provider },
       update: issueFields,
@@ -475,8 +477,11 @@ export const create = async (data: GitRepoAssignmentCreateData) => {
     });
   } catch (error) {
     if ((error as { code?: unknown })?.code !== 'P2002') throw error;
-    return recoverFromCreateConflict(data, pair, issueFields, include, error);
+    row = await recoverFromCreateConflict(data, pair, issueFields, include, error);
   }
+  // A submission made after its deadline counts as a zero once released.
+  await queueSubmissionSync(row.id);
+  return row;
 };
 
 /**
@@ -611,7 +616,11 @@ export const recordPush = async (
       data: { status: 'CLOSED', closed_at: pushedAt },
       select: { id: true, assignment_id: true },
     });
-  if (!system) return (await write(prisma)).map(row => ({ id: row.id }));
+  if (!system) {
+    const rows = await write(prisma);
+    await queueSubmissionSync(rows.map(row => row.id));
+    return rows.map(row => ({ id: row.id }));
+  }
 
   // With a system source the same write runs under a lock on the rows it may
   // change (in id order), after reading their submission time: a row is
@@ -661,6 +670,8 @@ export const recordPush = async (
       });
     }
   }
+  // After the audit rows, which a retry could not write again.
+  await queueSubmissionSync(changed.map(row => row.id));
   return changed.map(row => ({ id: row.id }));
 };
 
@@ -752,6 +763,7 @@ export const recordExistingPush = async (
     if (audit.actor) await recordForActor(audit.actor, auditRow);
     else await recordSystem({ ...auditRow, source: audit.source });
   }
+  await queueSubmissionSync(row.id);
   return pushedAt;
 };
 
@@ -812,7 +824,9 @@ export const recordPushAfterExtension = async (gitRepoAssignmentId: string) => {
     },
     data: { status: 'CLOSED', closed_at: pushedAt },
   });
-  return result.count > 0 ? pushedAt : null;
+  if (result.count === 0) return null;
+  await queueSubmissionSync(row.id);
+  return pushedAt;
 };
 
 /** What an ISSUE-mode webhook did to a submission, as its system row names it. */
@@ -871,6 +885,7 @@ export const recordIssueSubmissionState = async (
         ...(sender ? { sender } : {}),
       },
     });
+    await queueSubmissionSync(updated.id);
   }
   return updated;
 };
@@ -885,15 +900,16 @@ export const update = async (
   id: string,
   updates: GitRepoAssignmentUpdateData,
   // An interactive transaction's client, for a caller that runs this same
-  // update under a row lock (`recordIssueSubmissionState`).
-  db: Db = getPrisma()
+  // update under a row lock (`recordIssueSubmissionState`), which queues the
+  // LMS grade sync itself once it has committed.
+  db?: Db
 ) => {
   const repositoryAssignmentData = {
     ...updates,
     ...(updates.status && { status: updates.status as IssueStatus }),
   } as Prisma.GitRepoAssignmentUncheckedUpdateInput;
 
-  return db.gitRepoAssignment.update({
+  const updated = await (db ?? getPrisma()).gitRepoAssignment.update({
     where: { id },
     data: repositoryAssignmentData,
     include: {
@@ -901,6 +917,8 @@ export const update = async (
       git_repo: true,
     },
   });
+  if (!db) await queueSubmissionSync(updated.id);
+  return updated;
 };
 
 // Shared with the MCP read surfaces, which shape rows outside this service.
@@ -1085,6 +1103,7 @@ export const setLateOverrideInClassroom = async ({
   // Everything matched that was neither written nor skipped is already at the
   // value — including a row a concurrent writer flipped between the read and
   // the guarded write (the write's value filter drops it from updatedIds).
+  await queueSubmissionSync(updatedIds);
   const settled = new Set([...updatedIds, ...notLateIds, ...notSubmittedIds]);
   const unchangedIds = rows.filter(r => !settled.has(r.id)).map(r => r.id);
 
@@ -1137,6 +1156,7 @@ export const setLateOverrideForSubmission = async ({
     data: { is_late_override: isLateOverride },
   });
   if (count === 0) return { changed: false, audit: NO_SERVICE_AUDIT };
+  await queueSubmissionSync(gitRepoAssignmentId);
   const { audit } = await recordLateOverrideRows(actor, classroomId, [gitRepoAssignmentId], {
     value: isLateOverride,
     mode: 'single',
@@ -1259,6 +1279,7 @@ export function submissionDeletedAuditData(row: DeletedSubmissionSnapshot, sende
  * already gone throws).
  */
 export const deleteWithSnapshot = async (id: string) => {
+  const scopes = await scopesBeforeDelete([id]);
   const { deleted, snapshot } = await getPrisma().$transaction(async tx => {
     await tx.$queryRaw`SELECT id FROM git_repo_assignments WHERE id = ${id} FOR UPDATE`;
     const snapshot = await tx.gitRepoAssignment.findUnique({
@@ -1268,6 +1289,7 @@ export const deleteWithSnapshot = async (id: string) => {
     const deleted = await deleteById(id, tx);
     return { deleted, snapshot };
   }, SUBMISSION_DELETE_TX);
+  await queueScopes(scopes);
   return { deleted, removed: deletedSubmissionRowsAuditData(snapshot ? [snapshot] : []) };
 };
 
@@ -1281,6 +1303,7 @@ export const deleteWithSnapshot = async (id: string) => {
  * throws, and records nothing).
  */
 export const deleteForDeletedIssue = async (id: string, system: SubmissionSystemSource) => {
+  const scopes = await scopesBeforeDelete([id]);
   // FOR UPDATE, the lock the DELETE takes anyway: it waits for every open
   // insert that references the row, so the snapshot counts what goes with it.
   const { deleted, snapshot } = await getPrisma().$transaction(async tx => {
@@ -1310,6 +1333,7 @@ export const deleteForDeletedIssue = async (id: string, system: SubmissionSystem
       data: submissionDeletedAuditData(snapshot, system.sender),
     });
   }
+  await queueScopes(scopes);
   return deleted;
 };
 
@@ -1504,13 +1528,15 @@ export const findRecentlyClosed = async (classroomSlug: string, startDate: Date,
  * @returns {Promise<Object>}
  */
 export const close = async (id: string) => {
-  return getPrisma().gitRepoAssignment.update({
+  const row = await getPrisma().gitRepoAssignment.update({
     where: { id },
     data: {
       status: 'CLOSED',
       closed_at: new Date(),
     },
   });
+  await queueSubmissionSync(id);
+  return row;
 };
 
 /**
@@ -1519,13 +1545,15 @@ export const close = async (id: string) => {
  * @returns {Promise<Object>}
  */
 export const reopen = async (id: string) => {
-  return getPrisma().gitRepoAssignment.update({
+  const row = await getPrisma().gitRepoAssignment.update({
     where: { id },
     data: {
       status: 'OPEN',
       closed_at: null,
     },
   });
+  await queueSubmissionSync(id);
+  return row;
 };
 
 /**
@@ -1535,10 +1563,12 @@ export const reopen = async (id: string) => {
  * @returns {Promise<Object>}
  */
 export const setLateOverride = async (id: string, override: boolean) => {
-  return getPrisma().gitRepoAssignment.update({
+  const row = await getPrisma().gitRepoAssignment.update({
     where: { id },
     data: { is_late_override: override },
   });
+  await queueSubmissionSync(id);
+  return row;
 };
 
 /**

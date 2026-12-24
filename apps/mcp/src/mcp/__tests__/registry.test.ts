@@ -244,6 +244,17 @@ beforeAll(() => {
     handler: async (_vars, ctx) => ({ role: ctx.classroom?.role }),
   });
 
+  // A resource that names no classroom, for the confined-token checks.
+  registerResourceDefinition({
+    name: 'r_account',
+    uriTemplate: 'classmoji-test://account',
+    title: 'Account resource',
+    description: 'no classroom binding',
+    scope: 'read',
+    roles: null,
+    handler: async () => ({ ok: true }),
+  });
+
   // Registry defense-in-depth guard for a missing classroom arg: the zod
   // schema must let the argument through so the registry's own check runs.
   registerToolDefinition<{ classroom?: string }>({
@@ -708,6 +719,105 @@ describe('role ceiling on tools and resources', () => {
   });
 });
 
+// ─── A confined launch session's token (an LMS learner's turn) ───────────────
+
+describe('a confined token', () => {
+  const REF = 'dev-org/cs101-fall-2025';
+  const MEMBER_URI = 'classmoji-test://dev-org/cs101-fall-2025/member';
+  const OTHER_MEMBER_URI = 'classmoji-test://dev-org/other-class/member';
+
+  /** A learner who is a STUDENT in two classrooms (and, for the rule, a TA in the first). */
+  function mockTwoClassrooms() {
+    findAll.mockImplementation(async (where: { slug: string }) => [
+      where.slug === 'other-class'
+        ? { id: 'classroom-2', status: 'ACTIVE', slug: 'other-class' }
+        : CLASSROOM_ROW,
+    ]);
+    findByClassroomAndUser.mockImplementation(
+      async (_classroomId: string, _userId: string, roles: string[] | null) => {
+        const held = ['ASSISTANT', 'STUDENT'];
+        const match = roles ? held.find(r => roles.includes(r)) : held[0];
+        return match ? { id: `membership-${match}`, role: match } : null;
+      }
+    );
+    findByUserId.mockResolvedValue([
+      {
+        ...CLASSROOM_ROW,
+        git_organization: { login: 'dev-org' },
+        membership: { role: 'ASSISTANT' },
+      },
+      { ...CLASSROOM_ROW, git_organization: { login: 'dev-org' }, membership: { role: 'STUDENT' } },
+      {
+        id: 'classroom-2',
+        status: 'ACTIVE',
+        slug: 'other-class',
+        git_organization: { login: 'dev-org' },
+        membership: { role: 'STUDENT' },
+      },
+    ]);
+  }
+
+  const confinedViewer = (): Viewer => ({
+    ...makeViewer(['read', 'write']),
+    confined: { sessionId: 'conf-1', classroomId: 'classroom-1' },
+  });
+
+  // MUTATION: drop the confinedTo filter in classroomContext → resolves ASSISTANT; fails.
+  it('resolves its own classroom as STUDENT only', async () => {
+    mockTwoClassrooms();
+    const client = await connectClient(confinedViewer());
+    const result = await callTool(client, 't_read_member_role', { classroom: REF });
+    expect(JSON.parse(result.content[0].text).role).toBe('STUDENT');
+    const denied = parseErrorResult(await callTool(client, 't_read_classroom', { classroom: REF }));
+    expect(denied.code).toBe('INSUFFICIENT_ROLE');
+  });
+
+  // MUTATION: let the confined rule pass other classrooms → resolves STUDENT there; fails.
+  it('is refused in any other classroom, as one it is not a member of', async () => {
+    mockTwoClassrooms();
+    const client = await connectClient(confinedViewer());
+    const denied = parseErrorResult(
+      await callTool(client, 't_read_member_role', { classroom: 'dev-org/other-class' })
+    );
+    expect(denied.error).toBe('forbidden');
+    expect(denied.code).toBe('NOT_A_MEMBER');
+    const err = await client.readResource({ uri: OTHER_MEMBER_URI }).catch(e => e);
+    expect((err as { data?: { code?: string } }).data?.code).toBe('NOT_A_MEMBER');
+  });
+
+  // MUTATION: drop visibleMemberships from fetchMemberships → the other URI is listed; fails.
+  it('lists the resources of its own classroom only', async () => {
+    mockTwoClassrooms();
+    const full = await connectClient(makeViewer(['read']));
+    const all = (await full.listResources()).resources.map(r => r.uri);
+    expect(all).toEqual(expect.arrayContaining([MEMBER_URI, OTHER_MEMBER_URI]));
+
+    const client = await connectClient(confinedViewer());
+    const listed = (await client.listResources()).resources.map(r => r.uri);
+    expect(listed).toContain(MEMBER_URI);
+    expect(listed).not.toContain(OTHER_MEMBER_URI);
+    expect(listed).not.toContain('classmoji-test://account');
+  });
+
+  it('is not offered a tool that names no classroom', async () => {
+    const client = await connectClient(confinedViewer());
+    const tools = (await client.listTools()).tools.map(t => t.name);
+    expect(tools).not.toContain('t_read_plain');
+    expect(tools).toContain('t_read_member_role');
+  });
+
+  // MUTATION: drop the read-time check in wrapResourceRead → the read succeeds; fails.
+  it('is refused a resource that names no classroom at read time', async () => {
+    const viewer: Viewer = makeViewer(['read']);
+    const client = await connectClient(viewer);
+    viewer.confined = { sessionId: 'conf-1', classroomId: 'classroom-1' };
+    const err = await client.readResource({ uri: 'classmoji-test://account' }).catch(e => e);
+    expect(err).toBeInstanceOf(Error);
+    expect((err as { code?: number }).code).toBe(-32003);
+    expect(String((err as Error).message)).toContain('not available in a class opened from an LMS');
+  });
+});
+
 // ─── Class-zone renderings (localTimes.ts) ───────────────────────────────────
 
 describe('class-zone renderings on classroom-bound results', () => {
@@ -1120,6 +1230,9 @@ describe('coded service refusals are reported, not swallowed (S5)', () => {
     'USE_MEDIA',
     'PAGE_CONTENT_UNREADABLE',
     'UNKNOWN_TERM',
+    // `StudentsWithoutGitError`: student repositories asked for in a classroom
+    // whose students need no git account.
+    'students_without_git',
   ])('maps a refused content upload (%s) to invalid_params', async code => {
     const client = await connectClient(makeViewer(['read']));
 

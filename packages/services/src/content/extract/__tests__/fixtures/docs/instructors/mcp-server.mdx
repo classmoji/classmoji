@@ -6,10 +6,10 @@ description: Let Claude (and other AI assistants) act on your classroom through 
 The Classmoji **MCP server** lets an AI assistant — Claude, or any Model Context Protocol client — work with your classroom on your behalf: read your roster, grades, assignments, and calendar, and take actions like grading submissions, resolving regrades, and managing pages, modules, and tokens.
 
 :::note
-The assistant acts **as you**, with **exactly your permissions** in each classroom — the same role rules the web app enforces. It can't see or do anything you couldn't already do yourself, and you can disconnect at any time.
+The AI acts **as you**, with **exactly your permissions** in each classroom — the same role rules the web app enforces. It can't see or do anything you couldn't already do yourself. You can end its access at any time: remove the app in the app itself, or change your password (see [Managing access](#managing-access)).
 :::
 
-You sign in once with your normal Classmoji (GitHub) account and approve a consent screen; no API keys to copy or manage.
+You sign in with your normal Classmoji account and approve access on a consent screen, each time you connect an app. There are no API keys to copy or manage.
 
 ## The server URL
 
@@ -24,7 +24,7 @@ That's the only value you need for any client. When a client connects, it discov
 1. In **claude.ai** (or the Claude desktop app), open **Settings → Connectors**.
 2. Click **Add custom connector**.
 3. Paste the server URL `https://mcp.classmoji.io/mcp` and click **Add**.
-4. Click **Connect** on the new connector. You'll be sent to Classmoji to sign in with GitHub and approve access (read and write). When it's done, the connector shows **Connected**.
+4. Click **Connect** on the new connector. You'll be sent to Classmoji to sign in and approve access (read and write). When it's done, the connector shows **Connected**.
 5. In a chat, click the **+** in the message box → **Connectors**, and toggle **Classmoji** on for that conversation. Claude can now use your classroom's tools.
 
 :::note
@@ -94,18 +94,117 @@ Zed prompts you to authenticate automatically the first time it connects.
 **MCP Inspector** (for testing) — run `npx @modelcontextprotocol/inspector`, set **Transport Type** to **Streamable HTTP**, enter the server URL, and click **Connect** to run the OAuth flow interactively.
 
 :::note
-For any other MCP client: point it at `https://mcp.classmoji.io/mcp`. A spec-compliant client discovers the sign-in flow on its own (RFC 9728 / OAuth 2.1 with PKCE), registers itself, and opens a browser for you to sign in to Classmoji and approve access — no manual app registration needed.
+For any other MCP client: point it at `https://mcp.classmoji.io/mcp`. A client that follows the MCP specification finds the sign-in on its own and opens a browser for you to sign in to Classmoji and approve access. Nobody has to register the app with Classmoji first.
 :::
+
+### How an app identifies itself
+
+Classmoji accepts both ways an MCP client can tell Classmoji who it is:
+
+- **A client metadata document**: the app is known by a web address its maker publishes, which describes the app. Claude Code connects this way. The consent screen then also shows that address's site (for Claude Code, *From claude.ai*), which is the part Classmoji can check.
+- **Dynamic registration**: the app registers itself the first time it connects. claude.ai, Claude Desktop and most other tools connect this way. The consent screen shows the name the app gave itself.
+
+You don't choose between them; the app does.
 
 ## What you can do
 
-Once connected, the assistant has two kinds of capabilities, each limited to your role in each classroom:
+Once connected, the AI can read and act across the classroom, each tool limited to your role there. The groups below name the tools behind each area, so you can ask for them by name.
 
-- **Read** — your classrooms, roster, teams and team tags, repositories, assignments and submissions (each with its submission mode and repo URL), the grading queue, leaderboard, regrade requests, calendar, pages, modules (each with the assignments in it), quizzes, forms and their responses, and your token ledger.
-- **Act** — add and remove grades, assign graders, resolve regrade requests, create and update assignments in a module (`assignment_create` takes the module, the type, the repository, quiz or form it targets, and for repositories a submission mode, push by default) and move one to another module (`assignment_update` with `module_id`; owners only), create, edit and delete repositories (their type, team setup and template lock once student repos exist), create team tags, create, publish and reorder modules (and the assignments and items inside one) and delete one that holds no assignments, create and edit pages — including uploading images into a page and setting one as its cover — manage calendar events, and grant tokens. You can also create and publish forms, label responses as you work through them, and add responses you collected elsewhere — a spreadsheet, a previous term's list — as if the person had filled the form in.
+**You and your classes**
 
-Staff-only surfaces (rosters, grading, the leaderboard) require the corresponding teaching-team or owner role, exactly as in the web app; students connecting the same server get only their own view.
+- Who you are, your classrooms and each one's details: `whoami`, `my_classrooms`, `get_classroom_info`
+- Your plan: `billing_status`
+- What you opened or edited recently: `my_recently_viewed`, `my_recently_edited`
+
+**People**
+
+- Roster: `get_roster`, `roster_add_student`, `roster_remove_student`
+- Teaching staff: `list_teaching_team`, `staff_add`, `staff_update`, `staff_remove`
+- Teams and team tags: `list_teams`, `list_tags`, `team_create`, `team_rename`, `team_delete`, `team_members_add`, `team_member_remove`, `tag_create`, `team_tag_add`, `team_tag_remove`
+
+**Modules, assignments and repositories**
+
+- Modules and their items: `list_modules`, `module_create`, `module_update`, `module_publish`, `module_reorder`, `module_delete` (only a module that holds no assignments), `module_item_add`, `module_item_move`, `module_item_remove`
+- Assignments: `assignment_create`, `assignment_update`, `assignment_delete`. `assignment_create` takes the module, the type, and the repository, quiz or form it targets; for repositories it also takes a submission mode (push by default) and where feedback goes (`feedback_place`). `assignment_update` moves an assignment to another module (`module_id`) and releases its grades (`grades_released`; add `email_students: false` to send graded students the notification in Classmoji without the email). Owners only.
+- Repositories: `list_repos`, `repo_create`, `repo_update`, `repo_delete`, `repo_publish`, `repo_unpublish`, `repo_sync`. A repository's type, team setup and template lock once student repos exist.
+- Team contributions: `repo_contributions`, `repo_contributions_calculate`, `repo_contributions_commits`
+- Pages and slides linked to a repository, assignment or quiz: `resource_links_list`, `resource_link_add`, `resource_link_remove`
+
+**Submissions and grading**
+
+- Submissions: `list_submissions`, `get_submission` (each with its submission mode and repo URL, where its feedback goes, and the feedback text or the issue link)
+- Grades: `grade_add`, `grade_remove`, `grade_remove_all`, `my_grades`, `grading_report`, `get_leaderboard`
+- Graders: `grader_assign`, `grader_unassign`, `grader_assign_bulk`
+- Feedback on a submission, when it goes in Classmoji: `submission_feedback_update` (`""` clears it; not on your own submission)
+- Late penalties: `submission_late_override`
+- Grade scales: `emoji_mapping_upsert`, `letter_grade_mapping_upsert`
+- A student's letter override and private note: `student_grade_update`
+- Regrade requests on submissions and quiz attempts: `list_regrade_requests`, `my_regrade_requests`, `regrade_create`, `regrade_resolve` (approve or deny with a reply the student reads; approving a quiz request takes the new grade as an emoji from your scale)
+
+**File upload assignments**
+
+- For students: `my_handin`, `handin_upload_start`, `handin_submit`
+- For staff: `handins_list`, `handin_get`, `handin_grade`, `handin_feedback_update`, `handin_late_override`, `handin_grades_release`
+- The comment thread on one: `handin_comments_list`, `handin_comment_add`, `handin_comment_delete`
+
+**Quizzes**
+
+- Quizzes: `list_quizzes`, `quiz_get`, `quiz_create`, `quiz_update`, `quiz_publish`, `quiz_delete`
+- Attempts: `list_quiz_attempts` (who hasn't started, who is partway through, who counts as missing, each grade as an emoji on your classroom's scale) and `get_quiz_attempt` (the full transcript)
+- Adjusting a grade or leaving the student a comment: `quiz_attempt_adjust` (an emoji from your classroom's scale, or `revert` to let the AI's grade count again)
+
+**Forms**
+
+- Forms: `list_forms`, `form_get`, `form_create`, `form_update`, `form_publish`, `form_delete`
+- Responses: `list_form_responses`, `form_response_get`, `form_response_update` (label responses as you work through them), `form_response_create` (add responses you collected elsewhere, such as a spreadsheet or a previous term's list, as if the person had filled the form in)
+- Teams built from a form's answers: `form_teams_get`, `form_teams_run`, `form_teams_create`
+
+A form's `responses_per_person` says how many times one person can respond to a classroom form: `ONE` (the default for a new form), `REPLACE` (they can change their response until the form closes), or `MANY` (every submission is a separate response, each counting toward the response cap). `MANY` is for classroom forms only, can't be used for team sets, and can't be turned on or off once anyone has responded or saved a draft. A public form keeps one response per verified email address whatever the setting; the person changes it through the link emailed to them.
+
+**Pages and slides**
+
+- Pages: `list_pages`, `page_create`, `page_update`, `page_delete`
+- A page's content: `page_content_outline`, `page_content_get`, `page_content_apply`, `page_render`, `page_preview_accept`, `page_preview_discard`, `page_asset_upload` (upload an image into a page), `page_cover_set`
+- Checkable and locked sections: `page_sections_status` (who has checked off or unlocked what), `page_section_check`, `page_section_unlock`
+- Page comments: `page_comments_list`, `page_comment_create`, `page_comment_update`, `page_comment_delete`, `page_comment_react`, `page_comment_resolve`
+- Lexicon: `lexicon_list`, `lexicon_term_create`, `lexicon_term_update`, `lexicon_term_delete`, `lexicon_know_set`
+- Slide decks: `list_slides`, `slide_create`, `slide_update`, `slide_delete`, and a deck's slides with `deck_outline`, `deck_get`, `deck_apply`, `deck_render`, `deck_preview_accept`, `deck_preview_discard`
+- Showing where you are in a page or deck people are editing live: `page_cursor_set`, `deck_cursor_set`
+- Media files: `media_list`, `media_delete`, `file_upload_start`, `file_upload_finish`, `file_upload_status`, `file_import_url`, `file_download_url`
+- Searching and reading course content: `content_search`, `content_list`, `content_get`
+
+**Calendar**
+
+- `list_calendar`, `list_calendar_range`, `calendar_event_create`, `calendar_event_update`, `calendar_event_delete`, `calendar_event_links_set`
+
+**Tokens**
+
+- `my_tokens` (your token ledger), `token_grant`, and for students `extension_purchase`
+
+**Ask Moji**
+
+- Settings, usage and the feedback review: `ask_moji_settings_get`, `ask_moji_usage`, `ask_moji_feedback_list`, `ask_moji_exchange_get`
+
+**Classroom settings**
+
+- `classroom_settings_update`, `classroom_status_update`, `org_repo_settings_update`
+
+**The Classmoji feedback board**
+
+- Feature requests, bug reports and questions about Classmoji itself, not tied to a classroom: `feedback_read`, `feedback_write`, `feedback_delete`
+
+**Creating a classroom**
+
+- `classroom_create_options`, `classroom_create`, `import_job_get`, `import_job_retry`
+
+The AI can create a classroom on Github or Gitlab, copying what you pick from a classroom you own or teach, as the [create page](/docs/instructors/create-classroom) does. It can't yet create a [classroom without git accounts](/docs/instructors/no-git-classrooms); do that on the web. `classroom_create_options` lists your organizations and groups and the classrooms you can copy from; `classroom_create` with `dry_run: true` shows what would be made and copied, and nothing is made until you agree. The AI asks which repositories to bring: none come unless you name them. If it sends the same create again, the same name in the same organization a few minutes later gives back the classroom already made instead of a second one. Follow a copy with `import_job_get`, and resume one that stopped with `import_job_retry` (owners only). Installing the Classmoji Github app and connecting Gitlab stay on the web. Ask Moji can't use these tools.
+
+Staff-only surfaces (rosters, grading, the leaderboard, quiz attempts) require the corresponding teaching-team or owner role, exactly as in the web app; students connecting the same server get only their own view (their quiz grades as emoji on every attempt, with any adjustment and your comment, and their feedback once an assignment's grades are released), can ask for a regrade on their own submission or any of their quiz attempts (`regrade_create` with `quiz_attempt_id`), and can tick off and unlock [page sections](/docs/instructors/pages#checkable-and-locked-sections) themselves.
 
 ## Managing access
 
-Every action the assistant takes is recorded in your classroom's audit log, just like an action in the web app. To revoke access, remove the connector (in Claude, **Settings → Connectors**; in Claude Code, `claude mcp logout classmoji` or **Clear authentication** in the `/mcp` menu) — the access is cut off immediately.
+Every action the AI takes is recorded in your classroom's audit log, just like an action in the web app.
+
+To disconnect an app, remove it in the app: in Claude, **Settings → Connectors**; in Claude Code, `claude mcp logout classmoji` or **Clear authentication** in the `/mcp` menu. The app forgets its sign-in, and to use Classmoji again you connect and approve it again. An access token the app had already received stays valid until it expires, at most an hour later.
+
+Classmoji also ends every app connection on your account when your password is reset, and when you change your password in **Settings**. Classmoji checks a connection on every request an app makes, so one that has ended stops working on the app's next request; each app then asks you to sign in and approve it again.

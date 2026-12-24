@@ -94,6 +94,26 @@
   /* Let Reveal.js theme set the background via .reveal-viewport */
 }
 
+/* A Canvas launch's own deck (`useDeckFrameFit`) in a frame shorter than
+   Classmoji fits (under MIN_FRAME_HEIGHT, 480 px: a phone turned sideways),
+   where the frame keeps Canvas's own height and Canvas's page scrolls: a
+   vertical pan on the deck is left to the browser, to scroll Canvas's page
+   (Reveal's own rule allows none); a pan across still turns the slide. The
+   slide's text is not selectable there: on iOS a pan that starts with the
+   finger resting on text selects it instead of scrolling. What a reader
+   types into (a code editor, a field) stays selectable. */
+@media (height < 480px) {
+  html[data-lms-frame-fit] .reveal {
+    touch-action: pan-y;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  html[data-lms-frame-fit] .reveal :is(input, textarea, [contenteditable]:not([contenteditable='false'])) {
+    -webkit-user-select: text;
+    user-select: text;
+  }
+}
+
 /* Override Reveal.js backgrounds for container */
 .reveal-container .reveal {
   height: 100%;
@@ -115,6 +135,19 @@
 .reveal-scroll .reveal-editor-layout,
 .reveal-scroll .reveal-editor-layout .reveal-slide-area {
   height: auto;
+}
+
+/* In the slide view reveal.js puts `hidden` on every slide but the current
+   one, and a slide keeps it when the phone turns back to the scroll view
+   (turned sideways, a swipe to another slide, then upright). Tailwind's
+   preflight hides `[hidden]` with `!important` in the `base` layer, which
+   beats reveal.js's own unlayered `display: block !important` for the scroll
+   view's slides. This rule sits in that layer, after the preflight, so the
+   scroll view shows every slide. */
+@layer base {
+  .reveal-scroll .scroll-page section[hidden] {
+    display: block !important;
+  }
 }
 
 /* Loading and error states */

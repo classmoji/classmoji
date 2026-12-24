@@ -5,6 +5,7 @@ import { IconFileText, IconPresentation, IconClipboardList } from '@tabler/icons
 import type { RecentlyViewedKind } from '@classmoji/services';
 import { FolderTabBar, type FolderTabDef } from '~/components/ui/FolderTabs';
 import ListRow from '~/components/ui/lists/ListRow';
+import { NEEDS_GIT_ACCOUNT_MESSAGE } from '~/utils/repoAccess';
 import { ASSIGNMENT_TYPE_META } from '~/components/features/assignments/AssignmentsTable';
 
 // Every card below renders a `.fromNow()` relative time; extended once here
@@ -58,19 +59,16 @@ export function TabbedCardShell<K extends string>({
   tabs,
   activeKey,
   onChange,
-  dataTour,
   children,
 }: {
   tabs: FolderTabDef<K>[];
   activeKey: K;
   onChange: (key: K) => void;
-  /** The tab row's own `data-tour` attribute; see `FolderTabBar`'s. */
-  dataTour?: string;
   children: React.ReactNode;
 }) {
   return (
     <div className="h-full flex flex-col">
-      <FolderTabBar tabs={tabs} activeKey={activeKey} onChange={onChange} dataTour={dataTour} />
+      <FolderTabBar tabs={tabs} activeKey={activeKey} onChange={onChange} />
       <section className="flex-1 rounded-2xl rounded-tl-none bg-panel border border-line min-h-[400px] flex flex-col">
         <div className="flex-1 p-5 sm:p-6">{children}</div>
       </section>
@@ -98,10 +96,13 @@ export interface RecentContentRow {
   kind: RecentlyViewedKind;
   id: string;
   title: string;
-  href: string;
+  /** Null when the row has no link (`needsGitAccount`). */
+  href: string | null;
   external: boolean;
   at: Date | string;
   assignmentType?: string;
+  /** A repository assignment for a learner with no Github or Gitlab account: the caption says so. */
+  needsGitAccount?: boolean;
 }
 
 const RECENT_CONTENT_KIND_ICON = {
@@ -158,7 +159,9 @@ export const RecentContentPanel = ({
               // other table in the app uses, rather than a separate trailing
               // "View" action.
               title={
-                item.external ? (
+                item.href === null ? (
+                  item.title
+                ) : item.external ? (
                   <a
                     href={item.href}
                     target="_blank"
@@ -173,7 +176,16 @@ export const RecentContentPanel = ({
                   </Link>
                 )
               }
-              caption={dayjs(item.at).fromNow()}
+              caption={
+                item.needsGitAccount ? (
+                  // The time first, and the reason wraps: neither is cut.
+                  <span className="whitespace-normal">
+                    {dayjs(item.at).fromNow()} · {NEEDS_GIT_ACCOUNT_MESSAGE}
+                  </span>
+                ) : (
+                  dayjs(item.at).fromNow()
+                )
+              }
             />
           );
         })}

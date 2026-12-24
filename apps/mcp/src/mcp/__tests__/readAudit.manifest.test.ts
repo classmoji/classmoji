@@ -30,6 +30,9 @@ const READS: Record<string, Kind> = {
   billing_status: 'none', // the caller's own plan
   classroom_create_options: 'none', // the caller's own organizations, groups, sources and plan
   import_job_get: 'none', // the owner's own classroom's import (the web's banner is not audited)
+  lti_connections_list: 'none', // the owner's own installs and the classroom's course links (settings)
+  lti_roster_list: 'handler', // the LMS roster: learners' LMS names (and emails, owner) and matches (VIEW row as the caller's accepted role)
+  lti_grade_sync_status: 'handler', // students' scores as sent to the LMS, and refusals (VIEW row as the caller's accepted role)
   feedback_read: 'none', // the public feedback board (no classroom)
   my_classrooms: 'none', // the caller's memberships
   get_classroom_info: 'none', // classroom settings
@@ -44,6 +47,10 @@ const READS: Record<string, Kind> = {
   repo_contributions_commits: 'audited', // every student commit in every team's repository
   list_submissions: 'audited', // every student's submissions and grades
   get_submission: 'audited', // one student's submission, grades, analytics
+  my_handin: 'handler', // the caller's own file upload submission; VIEW row only under View as
+  handins_list: 'audited', // every student's or team's file upload submission
+  handin_get: 'audited', // one student's or team's file upload submission
+  handin_comments_list: 'handler', // VIEW row for a staff read of a student's thread (or under View as), none for a person's own
   get_leaderboard: 'audited', // every student's computed grade
   list_regrade_requests: 'audited', // students' regrade requests and comments
   my_regrade_requests: 'none', // the caller's own requests

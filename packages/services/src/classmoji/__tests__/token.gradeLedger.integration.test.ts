@@ -179,6 +179,21 @@ describe.skipIf(!RUN)('grade changes and the token ledger (integration)', () => 
     });
   };
 
+  /** The regrade-resolution path: `applyRegradeResolutionGrades` under its
+   * own transaction (`resolveRepo`'s own transaction, in production — this
+   * test exercises the grade/token side of it directly, since the status
+   * flip and its locking are `regradeRequest.service.ts`'s own concern, with
+   * its own dedicated tests). */
+  const resolveGrade = (gitRepoAssignmentId: string, finalGrades: string[]) =>
+    getPrisma().$transaction(tx =>
+      HelperService.applyRegradeResolutionGrades(tx, {
+        classroom: classroom(),
+        gitRepoAssignment: { id: gitRepoAssignmentId },
+        finalGrades,
+        graderId,
+      })
+    );
+
   const grades = (gitRepoAssignmentId: string) =>
     prisma.assignmentGrade.findMany({
       where: { git_repo_assignment_id: gitRepoAssignmentId },
@@ -386,37 +401,39 @@ describe.skipIf(!RUN)('grade changes and the token ledger (integration)', () => 
     const [old] = await grades(submission);
     expect(await expectChained(studentId)).toBe(START + 5);
 
-    // The grade predates the request.
-    const now = Date.now();
-    await prisma.assignmentGrade.update({
-      where: { id: old.id },
-      data: { created_at: new Date(now - 60_000) },
-    });
     await prisma.regradeRequest.create({
       data: {
         git_repo_assignment_id: submission,
         classroom_id: classroomId,
         student_id: studentId,
         previous_grade: ['⭐'],
-        created_at: new Date(now - 30_000),
       },
     });
 
-    await add(submission, '⭐', { studentId });
+    // An ordinary add/remove no longer auto-clears a stale grade (the
+    // open-regrade gate refuses them outright instead): the regrade's own
+    // resolution applies the clear-and-apply diff atomically, in one
+    // transaction, against every grade currently on the submission (no
+    // timestamp filter: the gate guarantees nothing else could have changed
+    // it while the request is open). The final grade differs from the old
+    // one (a reaffirmed, unchanged grade is its own no-op case, covered
+    // separately in helper.regrade.test.ts).
+    await resolveGrade(submission, ['score-90']);
 
     const after = await grades(submission);
     expect(after).toHaveLength(1);
     expect(after[0].id).not.toBe(old.id);
+    expect(after[0].emoji).toBe('score-90');
     expect(after[0].token_transaction_id).not.toBeNull();
     const rows = await rowsOf(studentId, submission);
     expect(rows.filter(r => r.type === 'REMOVAL').map(r => [r.amount, r.description])).toEqual([
       [-5, 'Removing ⭐.'],
     ]);
     expect(rows.filter(r => r.type === 'GAIN')).toHaveLength(2);
-    expect(await expectChained(studentId)).toBe(START + 5);
+    expect(await expectChained(studentId)).toBe(START + 3);
   });
 
-  it('replaces a score cleared for an open regrade request when the grader gives the same score', async () => {
+  it('a numeric score is never gated by a regrade: the same score again is still a no-op', async () => {
     const studentId = await makeStudent();
     const submission = await makeSubmission({ studentId });
     await add(submission, 'score-80', { studentId });
@@ -438,18 +455,17 @@ describe.skipIf(!RUN)('grade changes and the token ledger (integration)', () => 
       },
     });
 
-    // The same score again: the stale grade is cleared inside the transaction,
-    // so the grader's earlier score is no longer there and a new grade is
-    // written.
+    // The open-regrade gate is for the emoji scale's stack-vs-replace rule
+    // only: a numeric score is never gated or cleared by a regrade, open or
+    // not, so the grader's own earlier score is left exactly as it was.
     await add(submission, 'score-80', { studentId });
 
     const after = await grades(submission);
     expect(after.map(g => g.emoji)).toEqual(['score-80']);
-    expect(after[0].id).not.toBe(old.id);
-    expect(after[0].token_transaction_id).not.toBeNull();
+    expect(after[0].id).toBe(old.id);
     const rows = await rowsOf(studentId, submission);
-    expect(rows.filter(r => r.type === 'REMOVAL').map(r => r.amount)).toEqual([-2]);
-    expect(rows.filter(r => r.type === 'GAIN')).toHaveLength(2);
+    expect(rows.filter(r => r.type === 'REMOVAL')).toHaveLength(0);
+    expect(rows.filter(r => r.type === 'GAIN')).toHaveLength(1);
     expect(await expectChained(studentId)).toBe(START + 2);
   });
 

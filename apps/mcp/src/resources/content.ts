@@ -59,7 +59,9 @@
 
 import getPrisma from '@classmoji/database';
 import { ClassmojiService, pageShareUrlFor } from '@classmoji/services';
+import { isLaunchOnlyUser } from '@classmoji/services/launch-only';
 import {
+  assignmentNeedsGitAccount,
   countingQuizScore,
   effectiveDeadline,
   effectiveTokensPerHour,
@@ -248,7 +250,13 @@ interface ModuleRow {
  * quiz items are hidden a gap would say one sits there (exactly so after a
  * reorder, which renumbers 0..n-1 over the full list).
  */
-function moduleItemSummary(item: ModuleItemRow, position: number, links: ClassroomLinks) {
+function moduleItemSummary(
+  item: ModuleItemRow,
+  position: number,
+  links: ClassroomLinks,
+  /** The caller has no git account: a repository item has no link. */
+  launchOnly = false
+) {
   const target = item.page ?? item.slide ?? item.quiz ?? item.repository ?? item.form ?? null;
   const title =
     item.page?.title ??
@@ -263,7 +271,10 @@ function moduleItemSummary(item: ModuleItemRow, position: number, links: Classro
     position,
     target_id: target?.id ?? null,
     title,
-    url: moduleItemUrl(item, links),
+    url:
+      item.repository && assignmentNeedsGitAccount('REPO', launchOnly)
+        ? null
+        : moduleItemUrl(item, links),
   };
 }
 
@@ -343,7 +354,9 @@ function assignmentMaterials(
  * (`availability`), as the web Modules and Assignments pages show it:
  * SCHEDULED, published with its release date ahead (`opens_at` says when; no
  * materials until then); PREPARING, a released REPO assignment not in their
- * repository yet; OPEN otherwise. Not the target: the
+ * repository yet; NEEDS_GIT_ACCOUNT, a released REPO assignment for a learner
+ * an LMS launch made, who has no Github or Gitlab account (no materials, as
+ * every web screen shows it); OPEN otherwise. Not the target: the
  * service's student filter (`openToStudents`) already leaves out an assignment
  * whose quiz or form is a draft, but the target's own name is still not what a
  * student's module row shows. Not weight, extra credit or submission mode
@@ -366,7 +379,9 @@ function moduleAssignmentSummary(
   links: ClassroomLinks,
   /** STUDENT only: the assignments already in the caller's own (or team's) repository. */
   inMyRepo: ReadonlySet<string> = new Set(),
-  now: Date = new Date()
+  now: Date = new Date(),
+  /** STUDENT only: the caller has no git account (`isLaunchOnlyUser`). */
+  needsGitAccount = false
 ) {
   const base = {
     id: assignment.id,
@@ -384,6 +399,16 @@ function moduleAssignmentSummary(
         url: null,
         availability: 'SCHEDULED' as const,
         opens_at: assignment.release_at ?? null,
+        materials: [],
+      };
+    }
+    if (assignmentNeedsGitAccount(assignment.type, needsGitAccount)) {
+      // No link either: the web gives this learner's row none.
+      return {
+        ...base,
+        url: null,
+        availability: 'NEEDS_GIT_ACCOUNT' as const,
+        opens_at: null,
         materials: [],
       };
     }
@@ -425,10 +450,11 @@ export const modulesResource: ResourceDefinition = {
     'published modules, items and assignments only, each assignment by title, type, due ' +
     'date, its published linked pages/decks (`materials`) and `availability`: SCHEDULED ' +
     '(published, opens at `opens_at`; no materials yet), PREPARING (a released repo ' +
-    'assignment not in their repository yet) or OPEN; staff also see unpublished, ' +
+    'assignment not in their repository yet), NEEDS_GIT_ACCOUNT (a repo assignment for a ' +
+    'learner with no Github or Gitlab account; no materials) or OPEN; staff also see unpublished, ' +
     'with each assignment’s target, grading fields and draft materials flagged is_draft. ' +
     'Modules, items, assignments and materials carry `url`, where each opens in the app for ' +
-    'your role (null for a scheduled assignment). ' +
+    'your role (null for a scheduled assignment, and for one that needs a git account). ' +
     'Returns {enabled:false} when the classroom hides modules (show_modules).',
   scope: 'read',
   roles: MEMBER,
@@ -447,7 +473,7 @@ export const modulesResource: ResourceDefinition = {
     // too, have quiz assignments dropped below where quizzes are hidden.
     const staff = isStaff(role);
     const quizzesVisible = await ClassmojiService.entitlement.quizzesVisible(classroomId);
-    const [listed, mySubmissions] = await Promise.all([
+    const [listed, mySubmissions, needsGitAccount] = await Promise.all([
       ClassmojiService.module.listForClassroom(vars.slug, {
         includeUnpublished: staff,
         quizzesVisible,
@@ -457,6 +483,9 @@ export const modulesResource: ResourceDefinition = {
       // The caller's own submission rows, to tell a repo assignment that is in
       // their repository from one that is not yet. Read for a student only.
       staff ? Promise.resolve([]) : findMySubmissions(ctx),
+      // An account an LMS launch made has no Github or Gitlab login yet: its
+      // repo assignments say only that, as the web Modules page does.
+      staff ? Promise.resolve(false) : isLaunchOnlyUser(ctx.viewer.userId),
     ]);
     const modules = listed as ModuleRow[];
     const inMyRepo = new Set(
@@ -493,10 +522,12 @@ export const modulesResource: ResourceDefinition = {
         // listed for nobody (listForClassroom leaves them out too).
         items: m.items
           .filter(item => item.item_type !== 'QUIZ')
-          .map((item, index) => moduleItemSummary(item, index, links)),
+          .map((item, index) => moduleItemSummary(item, index, links, needsGitAccount)),
         assignments: (m.assignments ?? [])
           .filter(a => quizzesVisible || a.type !== 'QUIZ')
-          .map(a => moduleAssignmentSummary(a, staff, classroomId, links, inMyRepo, now)),
+          .map(a =>
+            moduleAssignmentSummary(a, staff, classroomId, links, inMyRepo, now, needsGitAccount)
+          ),
       })),
     };
   },
@@ -965,6 +996,7 @@ interface CalendarLinkedAssignment {
     title?: string | null;
     slug?: string | null;
     is_published?: boolean;
+    needs_git_account?: boolean;
   } | null;
   repository?: {
     id: string;
@@ -1008,6 +1040,7 @@ interface CalendarRow {
   assignment_id?: string;
   repository_id?: string;
   github_issue_url?: string | null;
+  needs_git_account?: boolean;
   pages?: CalendarLinkedPage[];
   slides?: CalendarLinkedSlide[];
   assignments?: CalendarLinkedAssignment[];
@@ -1066,6 +1099,7 @@ function shapeCalendarRow(row: CalendarRow, staff: boolean) {
               id: l.assignment.id,
               title: l.assignment.title ?? null,
               slug: l.assignment.slug ?? null,
+              ...(l.assignment.needs_git_account ? { needs_git_account: true } : {}),
               ...(staff ? { is_published: l.assignment.is_published !== false } : {}),
             },
             repository: l.repository
@@ -1116,6 +1150,8 @@ function shapeCalendarRow(row: CalendarRow, staff: boolean) {
           assignment_id: row.assignment_id ?? null,
           repository_id: row.repository_id ?? null,
           github_issue_url: row.github_issue_url ?? null,
+          // A repo deadline for a learner with no git account: no links on it.
+          ...(row.needs_git_account ? { needs_git_account: true } : {}),
           ...(staff ? { is_unpublished: row.is_unpublished ?? false } : {}),
         }
       : {}),

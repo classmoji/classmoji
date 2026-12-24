@@ -49,6 +49,7 @@
  * - Can add caching headers later
  */
 
+import { confineMemberships } from '~/utils/confinedMemberships';
 import { fetchContent, getMimeType, isBinaryFile } from '~/utils/contentProxy';
 import {
   contentProxySafetyHeaders,
@@ -64,7 +65,7 @@ import {
   slideDocumentDecision,
   storedContentPathForms,
 } from '~/utils/slideDocumentAccess';
-import { assertSlideAccess, getAuthSession } from '@classmoji/auth/server';
+import { assertSlideAccess, confinedRoles, getAuthSession } from '@classmoji/auth/server';
 import { ClassmojiService } from '@classmoji/services';
 import { SLIDE_FILE_EXTENSIONS, deckHtmlForViewer } from '@classmoji/services/slides';
 import { getContentRepoName } from '@classmoji/utils';
@@ -248,8 +249,10 @@ async function serveContent({ params, request }: ContentLoaderArgs): Promise<Res
   const path = canonicalProxyPath(rawPath, ClassmojiService.contentDelivery.normalizeRepoRelative);
   if (!path) throw forbidden();
 
-  // Try authentication first
-  const authData = await getAuthSession(request);
+  // Try authentication first. A deck's assets are a reader surface: an LMS
+  // learner's confined session is admitted, as a STUDENT of its own
+  // classroom only (its memberships are cut below).
+  const authData = await getAuthSession(request, { allowConfined: true });
   let hasAccess = false;
   // Kept from whichever branch granted access: the text read below needs the
   // classroom's id and cache version to sign, and its org/repo to fall back.
@@ -262,7 +265,12 @@ async function serveContent({ params, request }: ContentLoaderArgs): Promise<Res
 
   // Path 1: Authenticated user - check classroom memberships
   if (authData) {
-    const memberships = await getCachedMemberships(authData.userId);
+    // Cut after the cache, never stored cut: the cache is keyed by user alone.
+    const memberships = confineMemberships(
+      authData.confined ?? null,
+      await getCachedMemberships(authData.userId),
+      confinedRoles
+    );
 
     // STRICT validation: repo must EXACTLY match the content repo for a user's classroom.
     // The classroom's content repo is STORED and user-editable — never re-derived.

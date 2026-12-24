@@ -98,9 +98,9 @@ import { createHash, randomUUID } from 'node:crypto';
 
 import { tasks } from '@trigger.dev/sdk';
 import { reportError } from '@classmoji/utils/error-report';
-import getPrisma, { GIT_IDENTITY, whereGitUsername } from '@classmoji/database';
+import getPrisma, { GIT_IDENTITY } from '@classmoji/database';
 import { realStudentMembership } from './classroomStudents.ts';
-import { gitUsername, titleToIdentifier } from '@classmoji/utils';
+import { gitUsername, studentsWithoutGit, titleToIdentifier } from '@classmoji/utils';
 import { Prisma } from '@classmoji/database/client';
 import type {
   TeamSet as TeamSetDbRow,
@@ -501,15 +501,18 @@ export type CreateFailureReason =
   | 'canceled';
 
 /**
- * Why one person could not be put on their team. `no_login`: the account has
- * no GitHub login. `no_local_user`: the login no longer names a Classmoji
- * user. `github_user_not_found`: GitHub has no such user (or refused them as
- * unknown). `provider_error` / `db_error`: the GitHub call or the membership
- * write failed.
+ * Why one person could not be put on their team. `no_local_user`: the user no
+ * longer exists. `not_in_classroom`: they are no longer a member of the
+ * classroom. `github_user_not_found`: GitHub has no such user (or refused them
+ * as unknown). `provider_error` / `db_error`: the GitHub call or the
+ * membership write failed. `no_login` (the account had no GitHub login) is
+ * read, never written: a member with no GitHub login is put on the team in
+ * Classmoji only.
  */
 export type CreateMemberFailureReason =
   | 'no_login'
   | 'no_local_user'
+  | 'not_in_classroom'
   | 'github_user_not_found'
   | 'provider_error'
   | 'db_error';
@@ -4705,7 +4708,8 @@ const indexesOf = (positions: Set<number>): Set<number> => new Set([...positions
  * The classroom's git organization. A create makes one team per team on the
  * provider: a GitHub team, or a GitLab subgroup under the class's `teams`
  * subgroup (teamAdmin.createTeam handles both). Other providers are refused
- * `provider_unsupported` before anything else.
+ * `provider_unsupported` before anything else. Where students have no git
+ * account (`localTeams`) it makes a Classmoji team only.
  */
 async function loadCreateOrg(classroomId: string) {
   const classroom = await getPrisma().classroom.findUnique({
@@ -4725,6 +4729,16 @@ async function loadCreateOrg(classroomId: string) {
     );
   }
   return org;
+}
+
+/** Whether this classroom's teams are Classmoji rows only (`studentsWithoutGit`). */
+async function localTeams(classroomId: string): Promise<boolean> {
+  return studentsWithoutGit(
+    await getPrisma().classroom.findUnique({
+      where: { id: classroomId },
+      select: { students_use_git: true },
+    })
+  );
 }
 
 /**
@@ -5065,6 +5079,9 @@ async function githubPreflight({
   // GitLab: no up-front name probe. Each team's own create refuses a taken
   // name (teamAdmin.createTeam checks the subgroup first), failing only it.
   if (org?.provider === 'GITLAB') return { names, warnings: [] };
+  // Classmoji-only teams: no provider holds a name; the classroom's own slugs
+  // were checked when the names were made, and createTeam checks each again.
+  if (await localTeams(classroomId)) return { names, warnings: [] };
   if (!org?.login || !org.github_installation_id) throw githubUnavailable();
   const orgLogin = org.login;
 
@@ -5172,7 +5189,11 @@ export async function previewCreate({
     select: { id: true, name: true, ...GIT_IDENTITY },
   });
   const byId = new Map(users.map(u => [u.id, { ...u, login: gitUsername(u) }]));
-  const noLogin = toMake.flatMap(t => t.member_user_ids).filter(id => !byId.get(id)?.login).length;
+  // Classmoji-only teams add people by user id: nobody needs a login.
+  const localOnly = await localTeams(classroomId);
+  const noLogin = localOnly
+    ? 0
+    : toMake.flatMap(t => t.member_user_ids).filter(id => !byId.get(id)?.login).length;
   if (noLogin > 0) warnings.unshift(noLoginWarning(noLogin));
   if (plan.staleReasons.length > 0) {
     warnings.push(changedSinceRunWarning(plan.run.number, plan.staleReasons));
@@ -5718,36 +5739,20 @@ export async function stopCreate({
 }
 
 /**
- * Split `addTeamMembers`' `not_found` — which it uses both for "no Classmoji
- * user has this login" and for a GitHub 404 — by checking the logins locally.
+ * One `addTeamMembers` failure (members named by id) in the closed
+ * vocabulary: `not_found` with no login is a user that no longer exists, with
+ * one a login GitHub does not know; `invalid` is a user no longer in the
+ * classroom.
  */
-async function classifyMemberFailures(
-  failures: { login: string; error: string }[]
-): Promise<Map<string, CreateMemberFailureReason>> {
-  const reasons = new Map<string, CreateMemberFailureReason>();
-  const notFound = failures.filter(f => f.error === 'not_found').map(f => f.login);
-  const known = new Set<string>();
-  if (notFound.length > 0) {
-    const users = await getPrisma().user.findMany({
-      where: {
-        OR: notFound.map(login => whereGitUsername(login)),
-      },
-      select: { ...GIT_IDENTITY },
-    });
-    for (const user of users) {
-      const login = gitUsername(user);
-      if (login) known.add(login.toLowerCase());
-    }
+function memberFailureReason(failure: {
+  login: string | null;
+  error: string;
+}): CreateMemberFailureReason {
+  if (failure.error === 'not_found') {
+    return failure.login ? 'github_user_not_found' : 'no_local_user';
   }
-  for (const failure of failures) {
-    const key = failure.login.toLowerCase();
-    if (failure.error === 'not_found') {
-      reasons.set(key, known.has(key) ? 'github_user_not_found' : 'no_local_user');
-    } else {
-      reasons.set(key, failure.error === 'db_error' ? 'db_error' : 'provider_error');
-    }
-  }
-  return reasons;
+  if (failure.error === 'invalid') return 'not_in_classroom';
+  return failure.error === 'db_error' ? 'db_error' : 'provider_error';
 }
 
 /** A failed team, in the closed vocabulary: a rule refusal keeps its code. */
@@ -5762,7 +5767,7 @@ function teamFailureReason(error: unknown): CreateFailureReason {
  *
  * Ensures the Tag named after the set (and points `tag_id` at it), then, per
  * team in run order: `teamAdmin.createTeam` (visible, tagged, under the name
- * the claim stored) and `teamAdmin.addTeamMembers` by login. A team that fails
+ * the claim stored) and `teamAdmin.addTeamMembers` by user id. A team that fails
  * is recorded and the loop CONTINUES — half a class with teams beats none, and
  * every failure is listed. `create_state` is written after each team so
  * progress is readable while it runs. Ends DONE (every team, every member),
@@ -5876,66 +5881,54 @@ export async function applyCreate({
       return await finish('FAILED');
     }
 
-    const users = await prisma.user.findMany({
-      where: { id: { in: teams.flatMap(t => t.member_user_ids) } },
-      select: { id: true, ...GIT_IDENTITY },
-    });
-    const loginOf = new Map(users.map(u => [u.id, gitUsername(u)]));
     const alreadyCreated = createdPositions(state);
     const adoptedAt = new Map(
       state.teams.filter(team => team.adopted && team.n).map(team => [team.n!, team])
     );
 
     /**
-     * Add a team's members by login and record who could not be added. The
-     * team exists by now: whatever happens here is a member-level failure,
-     * never a reason to retry the team itself. Returns how many are on it.
+     * Add a team's members by user id and record who could not be added. A
+     * member with a git account on the classroom's provider is added there
+     * too; one without (a learner an LMS launch enrolled) is put on the team
+     * in Classmoji only. The team exists by now: whatever happens here is a
+     * member-level failure, never a reason to retry the team itself. Returns
+     * how many are on it.
      */
     const addMembers = async (team: (typeof teams)[number], teamId: string): Promise<number> => {
       let added = 0;
       const memberFailures: NonNullable<CreateFailure['members']> = [];
-      const logins: string[] = [];
-      const userByLogin = new Map<string, string>();
-      for (const userId of team.member_user_ids) {
-        const login = loginOf.get(userId) ?? null;
-        if (!login) {
-          memberFailures.push({ user_id: userId, login: null, reason: 'no_login' });
-          continue;
-        }
-        logins.push(login);
-        userByLogin.set(login.toLowerCase(), userId);
-      }
-      if (logins.length > 0) {
-        let failures: { login: string; error: string }[] = [];
+      if (team.member_user_ids.length > 0) {
+        let failures: { user_id: string; login: string | null; error: string }[] = [];
         try {
           // The team set's create is recorded where it is asked for (the
           // claim's own row); its teams and members write none of their own.
           const result = await teamAdminService.addTeamMembers({
             classroomId: set.classroom_id,
             slugOrId: teamId,
-            logins,
+            userIds: team.member_user_ids,
             actor: null,
           });
           membersAdded += result.succeeded.length;
           added = result.succeeded.length;
-          failures = result.failed;
+          // Every member here was named by id, so each failure carries one.
+          failures = result.failed.map(f => ({
+            user_id: f.user_id ?? '',
+            login: f.login,
+            error: f.error,
+          }));
         } catch (error) {
           console.error(
             `[teamSet] could not add members to team ${team.n} of set ${set.id}`,
             error
           );
           const reason = isDatabaseError(error) ? 'db_error' : 'provider_error';
-          failures = logins.map(login => ({ login, error: reason }));
+          failures = team.member_user_ids.map(user_id => ({ user_id, login: null, error: reason }));
         }
-        const reasons = await classifyMemberFailures(failures).catch(
-          () => new Map<string, CreateMemberFailureReason>()
-        );
         for (const failure of failures) {
-          const key = failure.login.toLowerCase();
           memberFailures.push({
-            user_id: userByLogin.get(key) ?? '',
+            user_id: failure.user_id,
             login: failure.login,
-            reason: reasons.get(key) ?? 'provider_error',
+            reason: memberFailureReason(failure),
           });
         }
       }

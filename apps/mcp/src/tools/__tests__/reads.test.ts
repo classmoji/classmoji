@@ -66,6 +66,7 @@ vi.mock('@classmoji/services', () => ({
     organizationTag: {
       findByClassroomIdWithCounts: (...a: unknown[]) => mocks.tagsWithCounts(...a),
     },
+    regradeRequest: { findLatestByGitRepoAssignmentIds: async () => new Map() },
     audit: { record: (...a: unknown[]) => mocks.auditRecord(...a) },
     resourceView: {
       // The real rule: each flag is on unless its column says false.
@@ -685,6 +686,25 @@ describe('my_recently_viewed', () => {
     expect(mocks.getRecentlyViewedByUser).toHaveBeenCalledWith(
       expect.objectContaining({ limit: 3 })
     );
+  });
+
+  it('passes on a row with no link, and why', async () => {
+    mocks.getRecentlyViewedByUser.mockResolvedValue([
+      {
+        kind: 'assignment',
+        id: 'a-1',
+        title: 'HW1',
+        href: null,
+        external: false,
+        viewedAt: new Date('2026-11-30T00:00:00.000Z'),
+        assignmentType: 'REPO',
+        needsGitAccount: true,
+      },
+    ]);
+    const payload = parse(
+      await myRecentlyViewedTool.handler({ classroom: CLASSROOM }, memberCtx('STUDENT'))
+    ) as { items: unknown[] };
+    expect(payload.items[0]).toMatchObject({ href: null, needs_git_account: true });
   });
 
   it('shapes each row from the service item, dropping no field and adding none', async () => {

@@ -15,8 +15,14 @@ import type * as PageModule from '../../app/routes/$classroomSlug.lexicon/lexico
 
 const X = '00000000-0000-4000-8000-00000000000a';
 
-type Calls = { viewer: unknown[]; listTerms: unknown[]; modules: unknown[] };
-const calls: Calls = { viewer: [], listTerms: [], modules: [] };
+type Calls = {
+  viewer: unknown[];
+  listTerms: unknown[];
+  modules: unknown[];
+  session: unknown[];
+  confinedTo: string | null;
+};
+const calls: Calls = { viewer: [], listTerms: [], modules: [], session: [], confinedTo: null };
 (globalThis as unknown as { __lexiconDepsCalls: Calls }).__lexiconDepsCalls = calls;
 
 const DB_STUB = stubModule(`
@@ -27,7 +33,13 @@ const WEEK1 = { id: 'm-week1', title: 'Week 1' };
 const HIDDEN = { id: 'm-hidden', title: 'Hidden week' };
 const PUBLISHED = { id: 'p-published', title: 'Closures' };
 const DRAFT = { id: 'p-draft', title: 'Draft notes' };
-export const getAuthSession = async () => ({ userId: 'owner-x' });
+export const getAuthSession = async (_request, options) => {
+  calls().session.push(options ?? null);
+  const confinedTo = calls().confinedTo;
+  return confinedTo
+    ? { userId: 'owner-x', confined: { classroomId: confinedTo, embedded: true } }
+    : { userId: 'owner-x' };
+};
 export const prisma = {};
 export const GIT_IDENTITY = {};
 export const ClassmojiService = {
@@ -112,11 +124,15 @@ test.beforeEach(() => {
   calls.viewer.length = 0;
   calls.listTerms.length = 0;
   calls.modules.length = 0;
+  calls.session.length = 0;
+  calls.confinedTo = null;
 });
 
 test('an owner clamped to STUDENT: the clamped viewer reaches the service, and no draft shows', async () => {
   const data = await loadWith('?roleCeiling=STUDENT');
-  expect(calls.viewer).toEqual([{ userId: 'owner-x', classroomId: X, roleCeiling: 'STUDENT' }]);
+  expect(calls.viewer).toEqual([
+    { userId: 'owner-x', classroomId: X, roleCeiling: 'STUDENT', confined: null },
+  ]);
   expect(calls.listTerms).toHaveLength(1);
   expect(calls.listTerms[0]).toMatchObject({
     classroomId: X,
@@ -136,9 +152,20 @@ test('an owner clamped to STUDENT: the clamped viewer reaches the service, and n
 
 test('the same owner unclamped sees the draft page and the hidden module', async () => {
   const data = await loadWith('');
-  expect(calls.viewer).toEqual([{ userId: 'owner-x', classroomId: X, roleCeiling: null }]);
+  expect(calls.viewer).toEqual([
+    { userId: 'owner-x', classroomId: X, roleCeiling: null, confined: null },
+  ]);
   expect(calls.listTerms[0]).toMatchObject({ viewer: { role: 'OWNER', seesDrafts: true } });
   expect(data.terms.map(t => t.pages.map(p => p.id))).toEqual([['p-published', 'p-draft'], []]);
   expect(data.terms.map(t => t.module?.id ?? null)).toEqual(['m-week1', 'm-hidden']);
   expect(data.formModules.map(m => m.id)).toEqual(['m-week1', 'm-hidden']);
+});
+
+test('an LMS learner’s launch session is read, and its classroom reaches the lexicon rule', async () => {
+  calls.confinedTo = X;
+  await loadWith('?confined=1');
+  expect(calls.session).toEqual([{ allowConfined: true }]);
+  expect(calls.viewer).toEqual([
+    { userId: 'owner-x', classroomId: X, roleCeiling: null, confined: { classroomId: X } },
+  ]);
 });

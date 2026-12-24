@@ -22,6 +22,7 @@ const teamTagFindFirst = vi.fn();
 const teamTagCount = vi.fn();
 const teamTagRowDelete = vi.fn();
 const userFindFirst = vi.fn();
+const userFindUnique = vi.fn();
 const accountFindFirst = vi.fn();
 const accountUpdate = vi.fn();
 const queryRaw = vi.fn();
@@ -45,7 +46,10 @@ const client = {
     count: (...a: unknown[]) => teamTagCount(...a),
     delete: (...a: unknown[]) => teamTagRowDelete(...a),
   },
-  user: { findFirst: (...a: unknown[]) => userFindFirst(...a) },
+  user: {
+    findFirst: (...a: unknown[]) => userFindFirst(...a),
+    findUnique: (...a: unknown[]) => userFindUnique(...a),
+  },
   classroomMembership: { findMany: (...a: unknown[]) => membershipFindMany(...a) },
   account: {
     findFirst: (...a: unknown[]) => accountFindFirst(...a),
@@ -1017,7 +1021,7 @@ describe('teamAdmin.deleteTeam', () => {
 
     expect(teamFindFirst.mock.calls[0][0].where).toEqual({
       classroom_id: 'class-1',
-      OR: [{ slug: 'blue-team' }, { id: 'blue-team' }],
+      id: 'blue-team',
     });
   });
 
@@ -1998,11 +2002,12 @@ describe('teamAdmin.addTeamMembers', () => {
       null
     );
     expect(result).toEqual({
-      succeeded: [{ login: 'ada' }],
+      succeeded: [{ login: 'ada', user_id: 'u-1' }],
       failed: [],
       providerSkipped: null,
       providerAdded: ['ada'],
       providerSkippedLogins: [],
+      noGitAccountUserIds: [],
       audit: NO_AUDIT,
     });
   });
@@ -2021,7 +2026,7 @@ describe('teamAdmin.addTeamMembers', () => {
       logins: ['ada', 'ghost', 'grace'],
     });
 
-    expect(result.succeeded).toEqual([{ login: 'ada' }]);
+    expect(result.succeeded).toEqual([{ login: 'ada', user_id: 'u-1' }]);
     expect(result.failed).toEqual([
       { login: 'ghost', error: 'not_found' },
       { login: 'grace', error: 'provider_error' },
@@ -2043,22 +2048,55 @@ describe('teamAdmin.addTeamMembers', () => {
       logins: ['ada', 'lin'],
     });
 
-    expect(membershipFindMany).toHaveBeenCalledWith({
-      where: { classroom_id: 'class-1' },
-      select: { user_id: true },
-    });
+    // Each login's user is checked by its own id, never by a read of the classroom.
+    expect(membershipFindMany.mock.calls).toEqual([
+      [{ where: { classroom_id: 'class-1', user_id: { in: ['u-1'] } }, select: { user_id: true } }],
+      [
+        {
+          where: { classroom_id: 'class-1', user_id: { in: ['u-other-class'] } },
+          select: { user_id: true },
+        },
+      ],
+    ]);
     expect(result).toEqual({
-      succeeded: [{ login: 'ada' }],
+      succeeded: [{ login: 'ada', user_id: 'u-1' }],
       failed: [{ login: 'lin', error: 'invalid' }],
       providerSkipped: null,
       providerAdded: ['ada'],
       providerSkippedLogins: [],
+      noGitAccountUserIds: [],
       audit: NO_AUDIT,
     });
     expect(addTeamMember).toHaveBeenCalledTimes(1);
     expect(addTeamMember).toHaveBeenCalledWith('cs1-org', 'blue-team', 'ada');
     expect(getLoginById).not.toHaveBeenCalled();
     expect(addMemberToTeam).toHaveBeenCalledTimes(1);
+  });
+
+  it("reads the memberships of the ids asked only, once, never the classroom's", async () => {
+    // A team set's run adds team after team: each add reads its own members only.
+    membershipFindMany.mockResolvedValue([{ user_id: 'u-1' }]);
+    // No git account on the classroom's provider: added in Classmoji only.
+    userFindUnique.mockResolvedValue({ id: 'u-1', accounts: [] });
+
+    const result = await teamAdmin.addTeamMembers({
+      actor: null,
+      classroomId: 'class-1',
+      slugOrId: 'blue-team',
+      userIds: ['u-1', 'u-elsewhere', 'u-1'],
+    });
+
+    expect(membershipFindMany.mock.calls).toEqual([
+      [
+        {
+          where: { classroom_id: 'class-1', user_id: { in: ['u-1', 'u-elsewhere'] } },
+          select: { user_id: true },
+        },
+      ],
+    ]);
+    expect(result.succeeded).toEqual([{ login: null, user_id: 'u-1' }]);
+    expect(result.failed).toEqual([{ login: null, user_id: 'u-elsewhere', error: 'invalid' }]);
+    expect(addTeamMember).not.toHaveBeenCalled();
   });
 
   it('rejects an unknown team with no provider call', async () => {
@@ -2143,6 +2181,7 @@ describe('teamAdmin.removeTeamMember', () => {
     expect(result).toEqual({
       teamId: 'team-1',
       login: 'ada',
+      userId: 'u-1',
       removed: false,
       providerSkipped: null,
       audit: NO_AUDIT,
@@ -2344,7 +2383,7 @@ describe('teamAdmin — a stale Github login', () => {
 
     expect(getLoginById).toHaveBeenCalledWith('42');
     expect(addTeamMember).toHaveBeenCalledWith('cs1-org', 'blue-team', 'ada-renamed');
-    expect(result.succeeded).toEqual([{ login: 'ada-renamed' }]);
+    expect(result.succeeded).toEqual([{ login: 'ada-renamed', user_id: 'u-1' }]);
   });
 
   it('adds nobody when Github no longer has the account', async () => {
@@ -2382,6 +2421,7 @@ describe('teamAdmin — a stale Github login', () => {
     expect(result).toEqual({
       teamId: 'team-1',
       login: 'ada',
+      userId: 'u-1',
       removed: true,
       providerSkipped: null,
       audit: NO_AUDIT,

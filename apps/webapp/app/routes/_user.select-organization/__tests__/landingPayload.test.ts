@@ -183,6 +183,8 @@ describe('select-organization payload', () => {
         'openInvite',
         'inviteClosed',
         'githubAppName',
+        // Connect Github answered that the account is on another Classmoji account.
+        'githubElsewhere',
         'inviteEmailMismatch',
         'linkError',
         'membershipRoles',
@@ -304,7 +306,12 @@ describe('select-organization before a Github or Gitlab account is connected', (
 
     const data = await runLoader();
 
-    expect(data).toEqual({ needsGithub: true, linkError: null, inviteClosed: null });
+    expect(data).toEqual({
+      needsGithub: true,
+      linkError: null,
+      githubElsewhere: false,
+      inviteClosed: null,
+    });
   });
 });
 
@@ -331,6 +338,7 @@ describe('select-organization with an invite link for another address', () => {
       claimed: true,
       classroomId: 'class-x',
       membershipId: 'mem-x',
+      blocksLifted: 0,
     });
     findById.mockResolvedValueOnce(SERVICE_USER).mockResolvedValueOnce({
       ...SERVICE_USER,
@@ -417,6 +425,55 @@ describe('select-organization with an invite link for another address', () => {
 
     await runWithInvite();
 
+    expect(ClassmojiService.classroomInvite.claimInviteByToken).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * Neither invite claim can reach an account an LMS launch made: a confined
+ * launch session reads as signed out here, and the account itself has no
+ * address, so it is sent to registration (which refuses it) before any claim.
+ */
+describe('select-organization and an account an LMS launch made', () => {
+  const runWithInvite = async () =>
+    (await loader({
+      request: new Request('http://localhost/select-organization?invite=tok'),
+    } as unknown as Parameters<typeof loader>[0])) as unknown;
+
+  beforeEach(async () => {
+    const { verifyInviteToken } = await import('@classmoji/auth/invite-token');
+    vi.mocked(verifyInviteToken).mockReturnValue({ email: 'ada@school.edu', classroomId: 'c-x' });
+  });
+
+  it('reads the session without allowConfined, so a launch session gets the sign-in page', async () => {
+    const { getAuthSession } = await import('@classmoji/auth/server');
+    const { ClassmojiService } = await import('@classmoji/services');
+    // What getAuthSession answers a confined session that did not opt in.
+    vi.mocked(getAuthSession).mockResolvedValueOnce(null);
+
+    const res = await runWithInvite();
+
+    expect(vi.mocked(getAuthSession).mock.calls[0]).toHaveLength(1);
+    expect(res).toBeInstanceOf(Response);
+    expect((res as Response).headers.get('Location')).toBe('/');
+    expect(ClassmojiService.classroomInvite.claimPendingInvites).not.toHaveBeenCalled();
+    expect(ClassmojiService.classroomInvite.claimInviteByToken).not.toHaveBeenCalled();
+  });
+
+  it('sends an account with no address to registration before either claim', async () => {
+    const { ClassmojiService } = await import('@classmoji/services');
+    findById.mockResolvedValue({
+      ...SERVICE_USER,
+      email: null,
+      emailVerified: false,
+      lti_created_at: new Date('2026-12-01T00:00:00Z'),
+    });
+
+    const res = await runWithInvite();
+
+    expect(res).toBeInstanceOf(Response);
+    expect((res as Response).headers.get('Location')).toMatch(/^\/registration\?invite=tok&/);
+    expect(ClassmojiService.classroomInvite.claimPendingInvites).not.toHaveBeenCalled();
     expect(ClassmojiService.classroomInvite.claimInviteByToken).not.toHaveBeenCalled();
   });
 });
@@ -547,6 +604,19 @@ describe('select-organization with a staff invitation', () => {
     expect(await run()).toMatchObject({ openInvite: { role: 'OWNER' }, inviteClosed: null });
   });
 
+  it('offers the merge only for a Github account that is on another Classmoji account', async () => {
+    findById.mockResolvedValue({ ...SERVICE_USER, memberships: [] });
+    const code = 'account_already_linked_to_different_user';
+    expect(await run(`?connect=github&error=${code}`)).toMatchObject({ githubElsewhere: true });
+    // Gitlab's connect answers with the same code: the plain message, no offer.
+    const gitlab = await run(`?error=${code}`);
+    expect(gitlab).toMatchObject({ githubElsewhere: false });
+    expect(gitlab.linkError).toContain('already belongs to another Classmoji account');
+    expect(await run('?connect=github&error=unable_to_link_account')).toMatchObject({
+      githubElsewhere: false,
+    });
+  });
+
   it('shows none while viewing as someone: a card carries the link that accepts it', async () => {
     const { getAuthSession } = await import('@classmoji/auth/server');
     vi.mocked(getAuthSession).mockResolvedValueOnce({
@@ -567,7 +637,12 @@ describe('select-organization with a staff invitation', () => {
     findByLink.mockResolvedValue(INVITE);
     expect(await run()).toMatchObject({ openInvite: { gitAccount: 'missing' } });
     findByLink.mockResolvedValue(null);
-    expect(await run()).toEqual({ needsGithub: true, linkError: null, inviteClosed: 'closed' });
+    expect(await run()).toEqual({
+      needsGithub: true,
+      linkError: null,
+      githubElsewhere: false,
+      inviteClosed: 'closed',
+    });
   });
 
   it('sends someone who has not registered to registration with the link, and back', async () => {

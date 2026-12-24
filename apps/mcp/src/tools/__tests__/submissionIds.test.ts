@@ -48,6 +48,7 @@ vi.mock('@classmoji/services', () => ({
   ClassmojiService: {
     gitRepoAssignment: { findById: (...a: unknown[]) => mocks.graFindById(...a) },
     token: { purchaseExtensionHours: (...a: unknown[]) => mocks.purchaseExtensionHours(...a) },
+    regradeRequest: { findLatestByGitRepoAssignmentId: async () => null },
     audit: {
       create: (...a: unknown[]) => mocks.auditCreate(...a),
       record: (row: unknown) =>

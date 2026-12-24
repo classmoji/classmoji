@@ -1,0 +1,88 @@
+---
+title: Plans and billing
+description: What Free and Pro include, where to manage billing, and what happens when a plan ends
+---
+
+import Screenshot from '~/components/Screenshot.astro';
+import imgBilling from './img-billing.png';
+
+Classmoji has two plans, **Free** and **Pro**. A plan belongs to your account, not to a class: one Pro plan covers every class you own. Students, assistants and teachers never pay.
+
+<Screenshot src={imgBilling} alt="The Billing tab of Account Settings showing the Free and Pro plans side by side" frame url="app.classmoji.io/settings/billing" size="lg" />
+
+## What each plan includes
+
+| | Free | Pro |
+| --- | --- | --- |
+| Classrooms | Unlimited | Unlimited |
+| Repositories | Unlimited | Unlimited |
+| Autograding, grading and the gradebook | Yes | Yes |
+| Github and Gitlab | Yes | Yes |
+| Class website on a `classmoji.io` subdomain | Yes | Yes |
+| Pages per class | Up to 10 | Unlimited |
+| Slide decks per class | Up to 10 | Unlimited |
+| AI quizzes | No | Yes |
+| [Ask Moji](/docs/instructors/ask-moji) course assistant | No | Yes |
+| Forms | No | Yes |
+| Media storage (videos and files) | No | 10 GB per class, 2 GB per file |
+| [Custom domain](/docs/instructors/custom-domains) for the class site | No | Yes |
+
+How the limits count:
+
+- **Pages**: every page in the class counts, drafts included. Deleting a page frees its slot.
+- **Slide decks**: only decks count. Uploaded slide files and links are never counted and never refused.
+- **Media storage**: without Pro, files you add to pages go into your course repository, which accepts files up to 35 MB. Pro adds media storage for larger files such as lecture video.
+
+When a Free class is at a limit, creating a page or a deck opens a **Free plan limit reached** notice instead of the form. Owners get an **Upgrade to Pro** button there; teachers and assistants are told to ask the class owner.
+
+Where a Pro feature is not available, Classmoji hides it: on a Free class the **Quizzes**, **Forms** and **Ask Moji Insights** entries are not in the sidebar, and students see no trace of quizzes.
+
+## Which classes are Pro
+
+A class is Pro when **any** of its owners has an active Pro plan. Co-owners share it: if you co-own a class with a colleague who is on Pro, the class is Pro for everyone in it.
+
+Only owners who have accepted their invitation count. Inviting a Pro user as an owner does not make the class Pro until they accept. Teachers and assistants never affect a class's plan.
+
+Behind this, each class also has one **plan owner**: the owner who created it. If the plan owner is removed or stops being an owner, the class passes to another accepted owner: one on Pro if there is one, otherwise the owner who has been in the class longest. With no cap on the number of classes on either plan, this changes nothing you see; the rule above decides whether the class is Pro.
+
+A class always keeps at least one accepted owner. Removing or demoting the last one is refused.
+
+If the only owner on Pro leaves a class, the class becomes Free, as described under [When Pro ends](#when-pro-ends).
+
+## Manage billing
+
+Open your profile menu and choose **Usage & Billing**, or go to **Account Settings > Billing**. The page shows your own plan only.
+
+**On Free** you see both plans side by side. Click **Upgrade to Pro** to pay through Stripe's checkout. Pro is billed monthly.
+
+**On Pro** the page has:
+
+- **Your plan**: the price, and your **Next payment** date (or **Access until** once you have cancelled).
+- **Included with Pro**: what Pro adds.
+- **Payment and receipts**: **Update card**, **Change** the address receipts are sent to, and **View all** invoices. You get a receipt by email each month.
+- **Cancel subscription**: **Cancel plan**.
+
+Each of these buttons opens Stripe's billing portal, where the change is made.
+
+If Classmoji gave your account Pro at no cost, the page says **Pro is on us** and there is nothing to pay or cancel.
+
+If a payment fails, a **Payment failed** banner appears with an **Update card** button. Pro stays on for a few days while the charge is retried.
+
+## When Pro ends
+
+After you cancel, Pro stays on until the end of the month you paid for. The billing page shows **Pro ends on** with the date, and a **Keep Pro** button if you change your mind.
+
+Once Pro has ended, your classes that no other owner covers go back to Free. Nothing is deleted:
+
+- **Quizzes** disappear from the sidebar, modules, calendar, gradebook and notifications. The quizzes and their attempts are kept and come back if the class is Pro again.
+- **Ask Moji** stops answering. Its switch and instructions in **Settings > AI** are left as they were.
+- **Forms** can no longer be built or managed.
+- **Pages and slide decks**: a class that is over the Free limit keeps everything it has. You can't add more until it is back under the limit or on Pro.
+- **Media storage**: no new uploads to media storage.
+- **Custom domain**: visitors are sent to the class's `classmoji.io` address instead. You can still [disconnect the domain](/docs/instructors/custom-domains).
+
+Upgrading again turns everything back on with your earlier settings.
+
+## Copying a class onto Free
+
+When you create a class by importing from one that used Pro features and the new class is on Free, the import adds a note: quizzes, forms, Ask Moji and media files may not work without Pro, and a class with more pages or slide decks than the Free limits can only add more on Pro.

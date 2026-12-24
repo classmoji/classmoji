@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { GITLAB_ANTD_BUTTON, GITLAB_BUTTON_LOGO } from '~/components/ui/gitlabButton';
 import { GitlabLogo } from '~/components/ui/display/GitlabLogo';
 import { useNavigate, useSearchParams } from 'react-router';
-import { Alert, App, Button, Card, Form, Input, Select } from 'antd';
+import { Alert, App, Button, Card, Checkbox, Form, Input, Select } from 'antd';
 
 import { useGlobalFetcher } from '~/hooks';
 import { ActionTypes } from '~/constants';
@@ -12,7 +12,7 @@ import type { ActiveClassLimitData } from '~/components/features/plan/ActiveClas
 import { slugify } from './utils';
 import StepImportModules from './StepImportModules';
 import type { GitLabOptions } from './gitlabOptions.server';
-import type { ImportSelections, ImportableClassroom } from './types';
+import type { ImportSelections, ImportableClassroom, ModuleConfig } from './types';
 
 const CONNECT_URL = `/connect/gitlab?returnTo=${encodeURIComponent('/create-classroom?provider=gitlab')}`;
 
@@ -59,6 +59,7 @@ const GitLabClassroomForm = ({
   const [groupId, setGroupId] = useState<number | null>(gitlab.groups[0]?.id ?? null);
   const [name, setName] = useState('');
   const [nameTouched, setNameTouched] = useState(false);
+  const [studentsWithoutGit, setStudentsWithoutGit] = useState(false);
 
   // Import from an existing classroom (Github or Gitlab), the same choices as
   // the Github wizard's import step.
@@ -97,15 +98,22 @@ const GitLabClassroomForm = ({
     navigate(`/admin/${data.classroomSlug}/dashboard`);
   }, [data, navigate, message]);
 
+  // A class whose students need no git account has no repositories: nothing
+  // picked for one is copied, shown or sent, and no template is duplicated.
+  const copiedModules = studentsWithoutGit ? new Map<string, ModuleConfig>() : selectedModules;
+  const copiedSelections = studentsWithoutGit
+    ? { ...importSelections, duplicateTemplates: false }
+    : importSelections;
+
   const submit = () => {
     let importConfig = null;
-    const anySelection = selectedModules.size > 0 || Object.values(importSelections).some(Boolean);
+    const anySelection = copiedModules.size > 0 || Object.values(copiedSelections).some(Boolean);
     if (importEnabled && sourceClassroomId && anySelection) {
       const { pages, slides, modules, forms, lexicon, duplicateTemplates, ...config } =
-        importSelections;
+        copiedSelections;
       importConfig = {
         sourceClassroomId,
-        repositories: Array.from(selectedModules.entries()).map(([id, cfg]) => ({
+        repositories: Array.from(copiedModules.entries()).map(([id, cfg]) => ({
           id,
           includeQuizzes: cfg.includeQuizzes || false,
         })),
@@ -119,6 +127,7 @@ const GitLabClassroomForm = ({
       name,
       timezone: browserTimeZone(),
       importConfig,
+      students_without_git: studentsWithoutGit,
     });
   };
 
@@ -244,6 +253,15 @@ const GitLabClassroomForm = ({
                 />
               </Form.Item>
 
+              <Form.Item extra="Students join by email and submit work in Classmoji. You can require an account later.">
+                <Checkbox
+                  checked={studentsWithoutGit}
+                  onChange={e => setStudentsWithoutGit(e.target.checked)}
+                >
+                  Students don&rsquo;t need a Gitlab account
+                </Checkbox>
+              </Form.Item>
+
               {importableClassrooms.length > 0 && (
                 <div className="mb-6">
                   <StepImportModules
@@ -252,13 +270,14 @@ const GitLabClassroomForm = ({
                     setImportEnabled={setImportEnabled}
                     sourceClassroomId={sourceClassroomId}
                     setSourceClassroomId={setSourceClassroomId}
-                    selectedModules={selectedModules}
+                    selectedModules={copiedModules}
                     setSelectedModules={setSelectedModules}
-                    importSelections={importSelections}
+                    importSelections={copiedSelections}
                     setImportSelections={setImportSelections}
                     quizzesOffered={quizzesOffered}
                     onPro={onPro}
                     isGitLab
+                    noRepositories={studentsWithoutGit}
                   />
                 </div>
               )}

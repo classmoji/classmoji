@@ -1,7 +1,7 @@
 import { logger, metadata, task } from '@trigger.dev/sdk';
 import { githubRateLimit, retryOnGitBlip } from '../helpers/gitRetry.ts';
 import getPrisma from '@classmoji/database';
-import { GITLAB_PROJECTS_SUBGROUP, gitUsername } from '@classmoji/utils';
+import { GITLAB_PROJECTS_SUBGROUP, gitUsername, studentsWithoutGit } from '@classmoji/utils';
 import {
   ClassmojiService,
   getGitProvider,
@@ -126,8 +126,12 @@ async function activateMembership(
 
   // Find all user's memberships in classrooms linked to this git organization
   const userMemberships = await ClassmojiService.classroomMembership.findByUserId(user.id);
+  // Never a student of a class whose students need no git account: joining
+  // the organization for another class or role is not accepting that one.
   const relevantMemberships = userMemberships.filter(
-    m => m.classroom.git_org_id === gitOrganizationId
+    m =>
+      m.classroom.git_org_id === gitOrganizationId &&
+      !(m.role === 'STUDENT' && studentsWithoutGit(m.classroom))
   );
 
   if (relevantMemberships.length === 0) {
@@ -135,6 +139,20 @@ async function activateMembership(
       `[activateMembership] No memberships found for ${username ?? user.id} in git org ${gitOrganization.login}`
     );
     return;
+  }
+
+  // They are in the organization now, so a removal treats them as any other
+  // student. A student a launch enrolled gets here with no git step: adding
+  // them to a team invites them to the organization. Missing this only leaves
+  // them in it after a removal, so it never costs anyone their classes or repos.
+  try {
+    await ClassmojiService.classroomMembership.clearLaunchEnrolment(gitOrganizationId, user.id);
+  } catch (error: unknown) {
+    logger.error('Could not record that a student joined the git organization', {
+      userId: user.id,
+      gitOrganizationId,
+      error: error instanceof Error ? error.message : String(error),
+    });
   }
 
   for (const membership of relevantMemberships) {
@@ -159,9 +177,20 @@ async function activateMembership(
     // Only students get assignment repos. The class creator's test student
     // ("Student view") gets its repos from the normal create/release flow; joining
     // the git organization is not what admits it.
-    if (membership.role !== 'STUDENT' || membership.is_test_student || !username) {
+    if (membership.role !== 'STUDENT' || membership.is_test_student) {
       continue;
     }
+
+    // The login a repo is made and shared under: the student's username on
+    // the classroom's provider (on a self-managed Gitlab, on its server), read
+    // for this one student, as repo creation reads it. With none there (a
+    // Gitlab account on another server only), nothing is provisioned.
+    const [student] = await ClassmojiService.classroomMembership.findStudentsWithGitLogin(
+      membership.classroom_id,
+      { userId: user.id }
+    );
+    const studentLogin = student?.login;
+    if (!studentLogin) continue;
 
     // Published INDIVIDUAL repositories are what a joining student owes work on.
     // `type` is a field on Repository and never on Assignment, so the previous
@@ -236,7 +265,7 @@ async function activateMembership(
               project_template_id: repository.project_template_id,
               assignments: [],
             },
-            student: { id: user.id, login: username },
+            student: { id: user.id, login: studentLogin },
           })
         )
       );
@@ -252,7 +281,7 @@ async function activateMembership(
       missingRepositories.map(repository =>
         createRepositoriesTask.trigger(
           {
-            logins: [username],
+            logins: [studentLogin],
             assignmentTitle: repository.title,
             org: membership.classroom.slug,
             sessionId: nanoid(),
@@ -521,6 +550,26 @@ export const removeUserFromOrganizationTask = task({
     invariant(classroomData, '[remove_user] Missing classroom data in payload');
     invariant(gitOrgData, '[remove_user] Missing git organization data in payload');
 
+    // A student of a classroom whose students have no git account was never
+    // invited to the organization: only the membership goes, as at the end of
+    // every other path. Staff there take the usual path.
+    const withoutGit =
+      (role || 'STUDENT') === 'STUDENT' &&
+      studentsWithoutGit(
+        await getPrisma().classroom.findUnique({
+          where: { id: classroomData.id },
+          select: { students_use_git: true },
+        })
+      );
+    if (withoutGit) {
+      return ClassmojiService.classroomMembership.remove(
+        classroomData.id,
+        user.id,
+        role || 'STUDENT',
+        actor
+      );
+    }
+
     // GitLab: staff access is membership of the class subgroup (no teams, no
     // org invite), set to the highest staff role the person still holds here.
     // A student who leaves keeps READ access to their own projects (their work
@@ -574,18 +623,36 @@ export const removeUserFromOrganizationTask = task({
     // not leaves the class all the same when Github refuses for good, and the
     // removal says so.
     let skipped: GithubSkip | null = null;
-    if (!user.has_accepted_invite && !gitOrgData.github_installation_id) {
+    // Someone with no Github account at all (a learner an LMS launch enrolled)
+    // has nothing there: Github is not asked, and nothing was skipped.
+    const onGithub =
+      Boolean(user.login) || (await ClassmojiService.user.githubAccountId(user.id)) !== null;
+    // An LMS launch marks its student as joined with nothing done on Github:
+    // that alone does not count.
+    const joinedThere =
+      user.has_accepted_invite &&
+      !(
+        onGithub &&
+        (role || 'STUDENT') === 'STUDENT' &&
+        (await ClassmojiService.classroomMembership.enrolledByLaunchAlone(
+          classroomData.id,
+          user.id
+        ))
+      );
+    if (!onGithub) {
+      console.log(`[remove_user] User ${user.id} has no Github account, skipping git removal`);
+    } else if (!joinedThere && !gitOrgData.github_installation_id) {
       skipped = 'github_not_installed';
     } else {
       try {
         skipped = await leaveOnGithub({
-          user,
+          user: { ...user, has_accepted_invite: joinedThere },
           gitOrganization: gitOrgData,
           classroom: classroomData,
           role,
         });
       } catch (error: unknown) {
-        if (user.has_accepted_invite || !githubRefused(error)) throw error;
+        if (joinedThere || !githubRefused(error)) throw error;
         skipped = 'github_refused';
         logger.warn('Github refused its part of a pending member’s removal', {
           userId: user.id,

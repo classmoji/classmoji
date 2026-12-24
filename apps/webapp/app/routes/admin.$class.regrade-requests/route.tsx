@@ -24,7 +24,6 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     requests,
     emojiMappings,
     latePenaltyPerHour,
-    org: classroom.git_organization?.login,
     // Resolve and grade controls show only where the classroom takes changes.
     canResolve: canMutate(classroom, membership?.role),
   };
@@ -35,14 +34,13 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
 export { action } from '../assistant.$class_.regrade-requests/route';
 
 const AdminRegradeRequests = ({ loaderData }: Route.ComponentProps) => {
-  const { requests, emojiMappings, latePenaltyPerHour, org, canResolve } = loaderData;
+  const { requests, emojiMappings, latePenaltyPerHour, canResolve } = loaderData;
 
   return (
     <RegradeRequestsTable
       requests={requests}
       emojiMappings={emojiMappings}
       latePenaltyPerHour={latePenaltyPerHour}
-      org={org}
       canResolve={canResolve}
     />
   );

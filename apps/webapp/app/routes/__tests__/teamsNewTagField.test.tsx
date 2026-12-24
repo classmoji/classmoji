@@ -140,6 +140,32 @@ afterEach(async () => {
   document.body.innerHTML = '';
 });
 
+describe('new team modal: Team visibility', () => {
+  const classroom = async (studentsUseGit: boolean) => {
+    const { default: useStore } = await import('~/store');
+    await act(async () => {
+      useStore.setState({ classroom: { students_use_git: studentsUseGit } as never });
+    });
+  };
+  afterEach(async () => {
+    const { default: useStore } = await import('~/store');
+    useStore.setState({ classroom: null });
+  });
+
+  it('is asked in a class that runs on git accounts', async () => {
+    await classroom(true);
+    await render();
+    expect(document.body.textContent).toContain('Team visibility');
+  });
+
+  it('is not asked where students need no git account, and the team is created as before', async () => {
+    await classroom(false);
+    await render();
+    expect(document.body.textContent).not.toContain('Team visibility');
+    expect(document.querySelectorAll('input[type="radio"]')).toHaveLength(0);
+  });
+});
+
 describe('new team modal: Tags', () => {
   it('refuses Create without a tag and says so', async () => {
     await render();

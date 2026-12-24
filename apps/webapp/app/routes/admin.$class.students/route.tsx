@@ -9,9 +9,11 @@ import { IconPlus } from '@tabler/icons-react';
 import { Button } from '@classmoji/ui-components';
 import { buildRemoveUserPayload, ClassmojiService } from '@classmoji/services';
 import getPrisma, { GIT_IDENTITY } from '@classmoji/database';
-import { gitUsername } from '@classmoji/utils';
+import { gitUsername, studentsWithoutGit } from '@classmoji/utils';
+import { hasCourseLink } from '@classmoji/services/lti-gradebook';
 import StudentsTable from './StudentsTable';
 import InviteLinkModal from './InviteLinkModal';
+import RemovedStudents from './RemovedStudents';
 import { ActionTypes } from '~/constants';
 import { addClassroomAuditLog, waitForRunCompletion } from '~/utils/helpers';
 import { auditActor } from '~/utils/auditActor.server';
@@ -25,7 +27,12 @@ import { pickOwnerOnlyContactFields } from '~/utils/studentFields.server';
 import type { Route } from './+types/route';
 import { classroomForClient } from '~/utils/classroomForClient';
 import { recordView } from '~/utils/viewAudit.server';
-import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
+import { recordMutationRefusal, recordRefusal } from '@classmoji/auth/refusal-audit';
+import {
+  LtiPairingRefusal,
+  UNDO_NOT_ACCEPTED_TEXT,
+  undoPairingRefusal,
+} from '@classmoji/services/lti-pairing';
 
 /**
  * A roster row as it leaves the loader.
@@ -103,27 +110,29 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
   // not exist (404). Only the /admin prefix carries the mutations.
   const canManage = isOwner;
 
-  const rosterStudents: RosterStudent[] = students.map(s => ({
-    id: s.id,
-    name: s.name,
-    login: s.login,
-    image: s.image,
-    avatar_url: s.image,
-    is_grader: s.is_grader,
-    has_accepted_invite: s.has_accepted_invite,
-    ...pickOwnerOnlyContactFields(s, isOwner),
-    // The membership grade fields are gated HERE rather than in the shared
-    // helper: they are OWNER-only on this roster, but they are the whole point
-    // of the gradebook, which serves them to a TEACHER too. Only the contact
-    // pair is a policy the two screens share.
-    // Never the owner's own row (an owner also enrolled): the note about them and
-    // their override are not theirs to read.
-    ...(isOwner
-      ? s.id === userId
-        ? { letter_grade: null, comment: null }
-        : { letter_grade: s.letter_grade, comment: s.comment }
-      : {}),
-  }));
+  const rosterStudents: RosterStudent[] = students.map(s => {
+    return {
+      id: s.id,
+      name: s.name,
+      login: s.login,
+      image: s.image,
+      avatar_url: s.image,
+      is_grader: s.is_grader,
+      has_accepted_invite: s.has_accepted_invite,
+      ...pickOwnerOnlyContactFields(s, isOwner),
+      // The membership grade fields are gated HERE rather than in the shared
+      // helper: they are OWNER-only on this roster, but they are the whole point
+      // of the gradebook, which serves them to a TEACHER too. Only the contact
+      // pair is a policy the two screens share.
+      // Never the owner's own row (an owner also enrolled): the note about them and
+      // their override are not theirs to read.
+      ...(isOwner
+        ? s.id === userId
+          ? { letter_grade: null, comment: null }
+          : { letter_grade: s.letter_grade, comment: s.comment }
+        : {}),
+    };
+  });
 
   // Is anyone actually reachable at each invited address? An invite whose
   // address belongs to no account at all is the shape of a typo, or of a student
@@ -152,12 +161,41 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
   // who may manage the roster receive it.
   const joinLink = canManage ? await ClassmojiService.joinLink.getJoinLink(classroom.id) : null;
 
+  // Students a removal blocked from joining again (a member of the teaching
+  // team included, `staff`): the OWNER's list (with "Let back in"), never
+  // another role's or another prefix's.
+  const removedStudents = canManage
+    ? (await ClassmojiService.ltiBlock.listBlockedForOwner(classroom.id)).map(r => ({
+        userId: r.userId,
+        name: r.name,
+        image: r.image,
+        removedAt: r.removedAt.toISOString(),
+        hasMembership: r.hasMembership,
+        staff: r.staff,
+      }))
+    : [];
+  // What "Removed students" says of the LMS side, only in a class linked to one.
+  const lmsLinked = removedStudents.length > 0 && (await hasCourseLink(classroom.id));
+
+  // Students whose LMS link the OWNER may undo here (a class whose LMS
+  // learners sign in with their Classmoji account): the OWNER's, on /admin.
+  const undoableLinks = canManage
+    ? [...(await ClassmojiService.ltiPairing.undoableUserIds(classroom.id))]
+    : [];
+
   // The roster is other people's data: one VIEW row per load (the MCP's
   // get_roster row, STUDENT_ROSTER).
   await recordView(
     request,
     { userId, classroom, membership },
-    { resourceType: 'STUDENT_ROSTER', tool: 'web:students.view', data: { count: students.length } }
+    {
+      resourceType: 'STUDENT_ROSTER',
+      tool: 'web:students.view',
+      data: {
+        count: students.length,
+        ...(canManage ? { removed: removedStudents.length } : {}),
+      },
+    }
   );
 
   return {
@@ -167,13 +205,27 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     isOwner,
     canManage,
     joinLink,
+    removedStudents,
+    lmsLinked,
+    undoableLinks,
   };
 };
 
 const StudentsScreen = ({ loaderData }: Route.ComponentProps) => {
-  const { students, classroom, invitations, isOwner, canManage, joinLink } = loaderData;
+  const {
+    students,
+    classroom,
+    invitations,
+    isOwner,
+    canManage,
+    joinLink,
+    removedStudents,
+    lmsLinked,
+    undoableLinks,
+  } = loaderData;
   const [inviteLinkOpen, setInviteLinkOpen] = useState(false);
   const isGitLab = classroom.git_organization?.provider === 'GITLAB';
+  const noGit = studentsWithoutGit(classroom);
   const { class: classSlug } = useParams();
   const navigate = useNavigate();
   const [query, setQuery] = useState('');
@@ -190,13 +242,13 @@ const StudentsScreen = ({ loaderData }: Route.ComponentProps) => {
       school_id: null,
       login: 'pending-invite',
       has_accepted_invite: false,
-      // No account yet. Github classes show Github's mark; a Gitlab class
-      // shows the person's initial instead (see UserThumbnailView).
-      avatar_url: isGitLab ? null : 'https://github.com/github.png?size=460',
+      // No account yet. Github classes show Github's mark; a Gitlab class,
+      // or one whose students need no git account, shows the person's initial instead (see UserThumbnailView).
+      avatar_url: isGitLab || noGit ? null : 'https://github.com/github.png?size=460',
       _isInvite: true,
     }));
     return [...students, ...inviteList];
-  }, [students, invitations, isGitLab]);
+  }, [students, invitations, isGitLab, noGit]);
 
   // Search over the fields the row actually carries. Name and login are always
   // present; the contact fields exist only in an OWNER's payload, so they widen
@@ -219,7 +271,7 @@ const StudentsScreen = ({ loaderData }: Route.ComponentProps) => {
 
         {/* items-start keeps the button level with the input, not the input + hint. */}
         <div className="flex flex-wrap items-start gap-3 w-full sm:w-auto">
-          <div data-tour="students-search" className="flex flex-col gap-1 w-full sm:w-[340px]">
+          <div className="flex flex-col gap-1 w-full sm:w-[340px]">
             <SearchInput
               query={query}
               setQuery={setQuery}
@@ -230,7 +282,13 @@ const StudentsScreen = ({ loaderData }: Route.ComponentProps) => {
             />
             {/* The hint names only the fields this viewer's payload carries. */}
             <span id={searchHintId} className="text-xs text-ink-2 pl-0.5">
-              {isOwner ? 'Name, login, email or student ID' : 'Name or login'}
+              {noGit
+                ? isOwner
+                  ? 'Name, email or student ID'
+                  : 'Name'
+                : isOwner
+                  ? 'Name, login, email or student ID'
+                  : 'Name or login'}
             </span>
           </div>
 
@@ -242,11 +300,7 @@ const StudentsScreen = ({ loaderData }: Route.ComponentProps) => {
           )}
 
           {canManage && (
-            <Button
-              onClick={() => navigate(`/admin/${classSlug}/students/add`)}
-              variant="primary"
-              data-tour="students-add"
-            >
+            <Button onClick={() => navigate(`/admin/${classSlug}/students/add`)} variant="primary">
               <IconPlus size={16} />
               Add students
             </Button>
@@ -260,6 +314,7 @@ const StudentsScreen = ({ loaderData }: Route.ComponentProps) => {
           onClose={() => setInviteLinkOpen(false)}
           joinLink={joinLink}
           isGitLab={isGitLab}
+          noGit={noGit}
         />
       )}
 
@@ -269,10 +324,33 @@ const StudentsScreen = ({ loaderData }: Route.ComponentProps) => {
         query={query}
         isOwner={isOwner}
         canManage={canManage}
+        undoableLinks={undoableLinks}
+        blockedUserIds={removedStudents.map(r => r.userId)}
       />
+
+      {canManage && removedStudents.length > 0 && (
+        <RemovedStudents
+          students={removedStudents}
+          lmsLinked={lmsLinked}
+          inviteLinkOn={joinLink?.enabled ?? false}
+        />
+      )}
     </div>
   );
 };
+
+/**
+ * A member of the teaching team removed as a student: what the removal block
+ * means for them (it takes effect once their staff role goes).
+ */
+const STAFF_ROLE_STAYS =
+  "Their teaching-team role stays; once it goes, they can't rejoin as a student until " +
+  'you let them back in.';
+
+/** A removal that failed or may not have run: the block written before it stays. */
+const STILL_BLOCKED =
+  'Launches from the LMS and the class invite link stay blocked for this student until you ' +
+  'remove them again or let them back in.';
 
 export const action = async ({ request, params }: Route.ActionArgs) => {
   const classSlug = params.class!;
@@ -294,6 +372,96 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
 
   const data = await request.json();
 
+  /**
+   * "Undo LMS link" and "Undo and remove": the OWNER's undo of a student's
+   * pairing in this classroom (the LTI pairing service; MCP
+   * `lti_pairing_undo`). Never under View as; an OWNER whose invite is not
+   * accepted is refused (recorded as `role`). Not limited to platform admins
+   * while `LTI_ADMINS_ONLY` is on, as the LTI setup is: it is the remedy for a wrong link,
+   * and pairings exist only where a platform admin approved the course link.
+   * The service records the undo (and, with remove, the block) for this
+   * owner; the removal run records the removal.
+   */
+  const undoLink = async (remove: boolean) => {
+    const intent = remove ? 'UNDO_LTI_LINK_REMOVE' : 'UNDO_LTI_LINK';
+    if (gate.impersonatedBy) {
+      await recordRefusal(
+        request,
+        { userId, classroom, role: membership?.role, impersonatedBy: gate.impersonatedBy },
+        { tool: 'web:admin.students', reason: 'impersonating' }
+      );
+      return { action: intent, error: "LMS links can't be undone while viewing as another user." };
+    }
+    if (undoPairingRefusal(membership)) {
+      await recordRefusal(
+        request,
+        { userId, classroom, role: membership?.role },
+        { tool: 'web:admin.students', reason: 'role' }
+      );
+      return { action: intent, error: UNDO_NOT_ACCEPTED_TEXT };
+    }
+    let result: Awaited<ReturnType<typeof ClassmojiService.ltiPairing.undoPairing>>;
+    try {
+      result = await ClassmojiService.ltiPairing.undoPairing({
+        classroomId: classroom.id,
+        userId: typeof data.userId === 'string' ? data.userId : '',
+        actor: await auditActor(
+          request,
+          gate,
+          remove ? 'web:students.undo_lti_link_remove' : 'web:students.undo_lti_link'
+        ),
+        remove,
+      });
+    } catch (error: unknown) {
+      if (error instanceof LtiPairingRefusal) {
+        if (error.code === 'not_classmoji_mode') {
+          await recordRefusal(
+            request,
+            { userId, classroom, role: membership?.role },
+            { tool: 'web:admin.students', reason: 'feature_off' }
+          );
+        }
+        return { action: intent, error: error.message };
+      }
+      console.error('undoLtiLink failed:', error);
+      return { action: intent, error: 'Could not undo the LMS link. Please try again.' };
+    }
+    if (!result.removal) {
+      return {
+        action: intent,
+        success: 'LMS link undone. Their next launch from the LMS asks them to link an account.',
+      };
+    }
+    // A member of the teaching team keeps their staff role: the block waits on it.
+    const stillBlocked = ' ' + (result.staff ? STAFF_ROLE_STAYS : STILL_BLOCKED);
+    if ('error' in result.removal) {
+      return {
+        action: intent,
+        error:
+          result.removal.error === 'timed_out'
+            ? 'The LMS link was undone, but the removal may or may not have started. Reload to ' +
+              'see whether the student is still enrolled.' +
+              stillBlocked
+            : 'The LMS link was undone, but the removal did not start.' + stillBlocked,
+      };
+    }
+    try {
+      await waitForRunCompletion(result.removal.runId);
+    } catch (error: unknown) {
+      console.error('undoLtiLinkAndRemove: the removal run failed:', error);
+      return {
+        action: intent,
+        error: 'The LMS link was undone, but the removal did not finish.' + stillBlocked,
+      };
+    }
+    return {
+      action: intent,
+      success: result.staff
+        ? 'LMS link undone and removed as a student. ' + STAFF_ROLE_STAYS
+        : 'LMS link undone and student removed',
+    };
+  };
+
   return namedAction(request, {
     async removeStudent() {
       try {
@@ -313,26 +481,67 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
           where: { id: membership.user.id },
           select: GIT_IDENTITY,
         });
-        const run = await tasks.trigger('remove_user_from_organization', {
-          payload: buildRemoveUserPayload({
-            user: {
-              id: membership.user.id,
-              login: gitUsername(identity, classroom.git_organization?.provider),
-              has_accepted_invite: membership.has_accepted_invite,
-            },
-            classroom,
-            role: 'STUDENT',
-            // The run records the removal (STUDENT_ROSTER, DELETE) for this
-            // owner once it has deleted the membership; a failed run records
-            // nothing.
-            auditActor: await auditActor(request, gate, 'web:students.remove'),
-          }),
+        // The removal block first, in this request: LMS launches into this
+        // class stop re-enrolling the student before the run deletes the
+        // membership. No block, no removal. The block write refuses the
+        // owner's student view (`studentRemovalKind`), before anything is
+        // written. For a member of the teaching team (`staff`) only the
+        // STUDENT row goes: their staff role stays, and the block waits on it.
+        const actor = await auditActor(request, gate, 'web:students.remove');
+        let block: { written: number; staff: boolean };
+        try {
+          block = await ClassmojiService.ltiBlock.writeBlockForRemoval(getPrisma(), {
+            classroomId: classroom.id,
+            userId: membership.user.id,
+            writtenBy: userId,
+          });
+        } catch (error: unknown) {
+          if (error instanceof ClassmojiService.ltiBlock.StudentRemovalRefusal) {
+            return { action: ActionTypes.REMOVE_USER, error: error.message };
+          }
+          console.error('removeStudent: writing the removal block failed:', error);
+          return {
+            action: ActionTypes.REMOVE_USER,
+            error: 'The student was not removed: the removal could not be saved. Please try again.',
+          };
+        }
+        // The block is on record before the run starts, whatever the run does:
+        // a run that fails leaves it in place (it is not rolled back, since a
+        // run reported failed may still have removed the student's access).
+        await ClassmojiService.ltiBlock.recordBlockWrite(actor, {
+          classroomId: classroom.id,
+          userId: membership.user.id,
+          rows: block.written,
         });
-
-        await waitForRunCompletion(run.id);
+        try {
+          const run = await tasks.trigger('remove_user_from_organization', {
+            payload: buildRemoveUserPayload({
+              user: {
+                id: membership.user.id,
+                login: gitUsername(identity, classroom.git_organization?.provider),
+                has_accepted_invite: membership.has_accepted_invite,
+              },
+              classroom,
+              role: 'STUDENT',
+              // The run records the removal (STUDENT_ROSTER, DELETE) for this
+              // owner once it has deleted the membership; a failed run records
+              // nothing.
+              auditActor: actor,
+            }),
+          });
+          await waitForRunCompletion(run.id);
+        } catch (error: unknown) {
+          console.error('removeStudent: the removal run failed:', error);
+          return {
+            action: ActionTypes.REMOVE_USER,
+            error:
+              'The removal did not finish. Please try again. ' +
+              (block.staff ? STAFF_ROLE_STAYS : STILL_BLOCKED),
+          };
+        }
 
         return {
-          success: 'Removed student',
+          success: block.staff ? 'Removed as a student. ' + STAFF_ROLE_STAYS : 'Removed student',
           action: ActionTypes.REMOVE_USER,
         };
       } catch (error: unknown) {
@@ -378,6 +587,52 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
         });
       }
       return { joinLink: { enabled: joinLink.enabled, code: joinLink.code } };
+    },
+
+    async liftBlock() {
+      // Letting a removed student back in is the owner's own decision: never
+      // made by a platform admin viewing as them.
+      if (gate.impersonatedBy) {
+        await recordRefusal(
+          request,
+          { userId, classroom, role: membership?.role, impersonatedBy: gate.impersonatedBy },
+          { tool: 'web:admin.students', reason: 'impersonating' }
+        );
+        return {
+          action: 'LIFT_BLOCK',
+          error: "Removed students can't be let back in while viewing as another user.",
+        };
+      }
+      let lifted: number;
+      try {
+        // Scoped to this classroom: any other user id, or a student with no
+        // block here, deletes nothing. The service records the lift for this
+        // owner once the rows are deleted.
+        const result = await ClassmojiService.ltiBlock.liftBlock({
+          classroomId: classroom.id,
+          userId: typeof data.userId === 'string' ? data.userId : '',
+          actor: await auditActor(request, gate, 'web:students.lift_block'),
+        });
+        lifted = result.lifted;
+      } catch (error: unknown) {
+        console.error('liftBlock failed:', error);
+        return { action: 'LIFT_BLOCK', error: 'Could not let them back in. Please try again.' };
+      }
+      if (lifted === 0) {
+        return { action: 'LIFT_BLOCK', error: 'That student is not on the removed list.' };
+      }
+      return {
+        action: 'LIFT_BLOCK',
+        success: 'They can join this class again.',
+      };
+    },
+
+    async undoLtiLink() {
+      return undoLink(false);
+    },
+
+    async undoLtiLinkAndRemove() {
+      return undoLink(true);
     },
 
     async revokeInvite() {

@@ -57,7 +57,8 @@ import type { Role } from '@classmoji/database/client';
 import type { z } from 'zod';
 import type { Viewer } from '../auth/resolveViewer.ts';
 import { resolveClassroomContext, type ClassroomContext } from '../authz/classroomContext.ts';
-import { assertMutationAllowed, canEnterClassroom, withinRoleCeiling } from '../authz/pure.ts';
+import { canEnterClassroom } from '@classmoji/utils/classroom-entry';
+import { assertMutationAllowed, withinRoleCeiling } from '../authz/pure.ts';
 import { ToolError, type ToolErrorKind } from './errors.ts';
 import { DEFAULT_RATE_LIMIT, tryConsume, type RateLimitConfig } from './rateLimit.ts';
 import { localizePayload, localizeToolResult, renderZone } from './localTimes.ts';
@@ -66,6 +67,7 @@ import { auditRead, withAuditIncomplete, type ReadAudit } from './audit.ts';
 import { recordRefusal } from './refusalAudit.ts';
 import { toolInputSchema, type ToolInputSchema } from './toolInputSchema.ts';
 import { MAX_TOOL_INPUT_ELEMENTS, type HandlerTracker } from './inputLimits.ts';
+import { visibleMemberships } from '../memberships.ts';
 
 export type Scope = 'read' | 'write';
 
@@ -291,6 +293,9 @@ const CALLER_ERROR_CODES = new Map<string, ToolErrorKind>([
   // A page save adding a lexicon term mark that is no term of the page's
   // classroom (`PageTermNotInClassroomError`): nothing was written.
   ['UNKNOWN_TERM', 'invalid_params'],
+  // Student repositories asked for in a classroom whose students need no git
+  // account (`StudentsWithoutGitError`): its message says why.
+  ['students_without_git', 'invalid_params'],
 ]);
 
 /**
@@ -395,8 +400,13 @@ export const ASK_MOJI_TOOL_PREFIX = 'ask_moji_';
  * reads the asker's own plan, card and receipt email; the classroom create
  * tools (`classroom_create_options`, `classroom_create`) and its import job's
  * (`import_job_get`, `import_job_retry`) act on the person's account and
- * classes as a whole,
- * and also refuse in their handlers (`refuseAgentOrViewAs`).
+ * classes as a whole; the LTI setup tools (`lti_*`) register installs and
+ * unlink courses in the owner's name, and the LMS roster tools read and match
+ * people's LMS identities (`lti_roster_*`, `lti_grade_sync_status`,
+ * `lti_course_sync`); `roster_block_lift` lets a removed
+ * student back in, the owner's own decision. All of them but `billing_status`
+ * also refuse in their handlers (`refuseAgentOrViewAs`); `billing_status` is
+ * kept from Ask Moji by this list alone.
  */
 export const ASK_MOJI_HIDDEN_TOOLS: ReadonlySet<string> = new Set([
   'billing_status',
@@ -404,12 +414,46 @@ export const ASK_MOJI_HIDDEN_TOOLS: ReadonlySet<string> = new Set([
   'classroom_create',
   'import_job_get',
   'import_job_retry',
+  'lti_connections_list',
+  'lti_install_register',
+  'lti_install_withdraw',
+  'lti_course_unbind',
+  'lti_roster_list',
+  'lti_roster_match',
+  'lti_course_sync',
+  'lti_grade_sync_status',
+  'lti_course_link_update',
+  'lti_pairing_undo',
+  'roster_block_lift',
 ]);
 
 export function hiddenFromClient(name: string, viewer: Pick<Viewer, 'clientId'>): boolean {
   if (viewer.clientId !== ASK_MOJI_CLIENT_ID) return false;
   const normalized = name.replaceAll('-', '_');
   return normalized.startsWith(ASK_MOJI_TOOL_PREFIX) || ASK_MOJI_HIDDEN_TOOLS.has(normalized);
+}
+
+/**
+ * The surfaces that name no classroom (`roles: null`) which a confined launch
+ * session's token (an LMS learner's turn) may use: the identity ones, which
+ * list its one classroom only (memberships.ts `visibleMemberships`). Every
+ * other `roles: null` tool and resource acts on the person's account as a
+ * whole (the feedback board, the plan, creating classes) and is refused it:
+ * left out of the listing, and refused again at call or read time. A new
+ * `roles: null` surface is refused until it is added here
+ * (confinedSurfaces.manifest.test.ts lists them all).
+ */
+export const CONFINED_UNBOUND_SURFACES: ReadonlySet<string> = new Set([
+  'whoami',
+  'my_classrooms',
+  'me',
+]);
+
+export function refusedToConfined(
+  def: { name: string; roles: readonly Role[] | null },
+  viewer: Pick<Viewer, 'confined'>
+): boolean {
+  return Boolean(viewer.confined) && def.roles === null && !CONFINED_UNBOUND_SURFACES.has(def.name);
 }
 
 /**
@@ -461,6 +505,12 @@ function runHandler(def: ToolDefinition<never>, viewer: Viewer) {
       }
       if (hiddenFromClient(def.name, viewer)) {
         throw new ToolError('forbidden', `Tool '${def.name}' is not available to Ask Moji`);
+      }
+      if (refusedToConfined(def, viewer)) {
+        throw new ToolError(
+          'forbidden',
+          `Tool '${def.name}' is not available in a class opened from an LMS`
+        );
       }
 
       // 2. Rate limit (S6).
@@ -572,6 +622,12 @@ function wrapResourceRead(def: ResourceDefinition, viewer: Viewer) {
       }
       if (hiddenFromClient(def.name, viewer)) {
         throw new ToolError('forbidden', `Resource '${def.name}' is not available to Ask Moji`);
+      }
+      if (refusedToConfined(def, viewer)) {
+        throw new ToolError(
+          'forbidden',
+          `Resource '${def.name}' is not available in a class opened from an LMS`
+        );
       }
 
       // 2. Rate limit (S6 — reads are rate-limited too). Namespaced so a
@@ -749,6 +805,7 @@ export function buildMcpServer(viewer: Viewer, tracker?: HandlerTracker): McpSer
   for (const def of toolDefinitions.values()) {
     if (!viewer.scopes.has(def.scope)) continue;
     if (hiddenFromClient(def.name, viewer)) continue;
+    if (refusedToConfined(def, viewer)) continue;
     server.registerTool(
       def.name,
       {
@@ -764,13 +821,17 @@ export function buildMcpServer(viewer: Viewer, tracker?: HandlerTracker): McpSer
   // Memoized membership fetch shared by every template's list callback.
   let membershipsPromise: Promise<MembershipListing> | null = null;
   const fetchMemberships = () => {
-    membershipsPromise ??= ClassmojiService.classroom.findByUserId(viewer.userId);
+    // A confined launch session's token lists its one classroom only.
+    membershipsPromise ??= ClassmojiService.classroom
+      .findByUserId(viewer.userId)
+      .then(rows => visibleMemberships(rows, viewer.confined));
     return membershipsPromise;
   };
 
   for (const def of resourceDefinitions.values()) {
     if (!viewer.scopes.has(def.scope)) continue;
     if (hiddenFromClient(def.name, viewer)) continue;
+    if (refusedToConfined(def, viewer)) continue;
     const metadata = {
       title: def.title,
       description: def.description,

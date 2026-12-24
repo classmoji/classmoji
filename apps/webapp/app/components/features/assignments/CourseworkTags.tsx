@@ -15,6 +15,7 @@ const TYPE_PILL: Record<CourseworkType, { hue: PillHue; label: string }> = {
   REPO: { hue: 'amber', label: 'Repo' },
   QUIZ: { hue: 'mint', label: 'Quiz' },
   FORM: { hue: 'orchid', label: 'Form' },
+  SUBMISSION: { hue: 'teal', label: 'File upload' },
 };
 
 export const CourseworkTypeTag = ({ type }: { type: CourseworkType }) => (
@@ -23,8 +24,8 @@ export const CourseworkTypeTag = ({ type }: { type: CourseworkType }) => (
   </Pill>
 );
 
-export const COURSEWORK_STATUS_LABEL: Record<CourseworkStatus, string> = {
-  // The Assignments page shows a scheduled row's opening time in its place.
+const COURSEWORK_STATUS_LABEL: Record<CourseworkStatus, string> = {
+  // `courseworkStatus` names a scheduled row's opening time in its place.
   SCHEDULED: 'Scheduled',
   PREPARING: 'Being set up',
   NOT_SUBMITTED: 'Not submitted',
@@ -57,6 +58,28 @@ interface CourseworkStatusPillProps extends Omit<ComponentPropsWithoutRef<typeof
   /** Shown in place of the status's own label (a scheduled row's "Opens Tue 2:00 PM"). */
   label?: string;
 }
+
+/** The fields of a coursework row its status pill reads. */
+interface CourseworkStatusRow {
+  status?: string | null;
+  opensAt?: string | Date | null;
+  /** Set while a self-formed group assignment waits for the student to join a team. */
+  teamHref?: string | null;
+}
+
+/**
+ * A coursework row's status and the word for it, on every screen that shows
+ * the row; null when it has none (a PUBLIC form records nobody's answer).
+ */
+export const courseworkStatus = (
+  row: CourseworkStatusRow
+): { status: CourseworkStatus; label: string } | null => {
+  if (!row.status || !Object.hasOwn(COURSEWORK_STATUS_LABEL, row.status)) return null;
+  const status = row.status as CourseworkStatus;
+  if (status === 'SCHEDULED') return { status, label: opensLabel(row.opensAt) };
+  if (status === 'PREPARING' && row.teamHref) return { status, label: 'Needs a team' };
+  return { status, label: COURSEWORK_STATUS_LABEL[status] };
+};
 
 /** Passes its ref and the rest of its props to the Pill, so a Tooltip around it opens. */
 export const CourseworkStatusPill = forwardRef<HTMLSpanElement, CourseworkStatusPillProps>(

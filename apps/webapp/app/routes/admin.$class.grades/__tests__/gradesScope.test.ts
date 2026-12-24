@@ -54,6 +54,7 @@ const mocks = vi.hoisted(() => ({
   findTeamsByClassroomId: vi.fn(),
   requestImpersonator: vi.fn(),
   recordRefusal: vi.fn(),
+  hasCourseLink: vi.fn(),
 }));
 
 vi.mock('@classmoji/auth/refusal-audit', () => ({
@@ -118,6 +119,12 @@ vi.mock('@classmoji/services', () => ({
     entitlement: {
       quizzesVisibleOrThrow: (...a: unknown[]) => mocks.quizzesVisibleOrThrow(...a),
     },
+    // Quiz and hand-in items load together (`loadGradeItems`); the mock stands for both.
+    assignmentSubmission: {
+      loadGradeItems: (...a: unknown[]) => mocks.loadQuizGradeItems(...a),
+      submittedForGradebook: async () => ({}),
+      ownStatesForStudent: async () => new Map(),
+    },
     quizGradeItems: {
       loadQuizGradeItems: (...a: unknown[]) => mocks.loadQuizGradeItems(...a),
     },
@@ -129,6 +136,9 @@ vi.mock('@classmoji/services', () => ({
     },
     team: {
       findMemberIdsByClassroomId: (...a: unknown[]) => mocks.findTeamsByClassroomId(...a),
+    },
+    ltiGradebook: {
+      hasCourseLink: (...a: unknown[]) => mocks.hasCourseLink(...a),
     },
   },
 }));
@@ -251,8 +261,9 @@ beforeEach(() => {
   mocks.findGradingStrategies.mockResolvedValue({});
   mocks.listResponsesByFormId.mockResolvedValue([]);
   mocks.submittedUserIdsByFormIds.mockResolvedValue(new Map());
-  mocks.openForGradebook.mockResolvedValue({ submissions: {}, quizzes: {} });
+  mocks.openForGradebook.mockResolvedValue({ submissions: {} });
   mocks.findTeamsByClassroomId.mockResolvedValue([]);
+  mocks.hasCourseLink.mockResolvedValue(false);
 });
 
 // ─── Loader: exactly what leaves the server ──────────────────────────────────
@@ -276,6 +287,16 @@ describe('grades loader — the payload carries only what the table renders', ()
     if (role === 'OWNER') expected.push(...CONTACT_FIELDS);
 
     expect(Object.keys(student).sort()).toEqual(expected.sort());
+  });
+
+  it('links to Gradebook → LMS only for a class with a course link of its own', async () => {
+    grantLoader('TEACHER');
+    expect(await route.loader(loaderArgs())).toMatchObject({ hasCourseLink: false });
+    mocks.hasCourseLink.mockResolvedValue(true);
+    expect(await route.loader(loaderArgs())).toMatchObject({ hasCourseLink: true });
+    for (const call of mocks.hasCourseLink.mock.calls) {
+      expect(call).toEqual([CLASSROOM.id]);
+    }
   });
 
   it('waits for its VIEW row before answering', async () => {
@@ -600,9 +621,11 @@ describe('grades loader — quiz grade items join the totals', () => {
     await resolveAll();
 
     expect(mocks.quizzesVisibleOrThrow).toHaveBeenCalledExactlyOnceWith('class-1');
+    // The viewer is passed: their own unreleased hand-in grades are withheld.
     expect(mocks.loadQuizGradeItems).toHaveBeenCalledExactlyOnceWith({
       classroomId: 'class-1',
       quizzesVisible: true,
+      viewerId: 'teacher-1',
     });
   });
 
@@ -667,6 +690,7 @@ describe('grades loader — quiz grade items join the totals', () => {
     expect(mocks.loadQuizGradeItems).toHaveBeenCalledWith({
       classroomId: 'class-1',
       quizzesVisible: false,
+      viewerId: 'teacher-1',
     });
     expect(students[0].quiz_items).toEqual([]);
     // No waiver is read where quizzes are hidden.
@@ -1132,28 +1156,18 @@ describe('grades loader — open regrade requests and teams', () => {
     const resolved = (await allData) as unknown[];
     return {
       assignments: resolved[6] as Array<Record<string, unknown>>,
-      openRegrades: resolved[7] as {
-        submissions: Record<string, string>;
-        quizzes: Record<string, Record<string, string>>;
-      },
+      openRegrades: resolved[7] as { submissions: Record<string, string> },
       teams: resolved[8] as Array<Record<string, unknown>>,
     };
   };
 
-  it('reads open requests for the gated classroom, with quiz ones only where quizzes show', async () => {
-    mocks.openForGradebook.mockResolvedValue({
-      submissions: { 'sub-1': 'req-1' },
-      quizzes: {},
-    });
+  it('reads open repo-assignment requests for the gated classroom', async () => {
+    mocks.openForGradebook.mockResolvedValue({ submissions: { 'sub-1': 'req-1' } });
 
     const { openRegrades } = await resolveExtras();
 
-    expect(mocks.openForGradebook).toHaveBeenCalledWith('class-1', { includeQuizzes: true });
-    expect(openRegrades).toEqual({ submissions: { 'sub-1': 'req-1' }, quizzes: {} });
-
-    mocks.quizzesVisibleOrThrow.mockResolvedValue(false);
-    await resolveExtras();
-    expect(mocks.openForGradebook).toHaveBeenLastCalledWith('class-1', { includeQuizzes: false });
+    expect(mocks.openForGradebook).toHaveBeenCalledWith('class-1');
+    expect(openRegrades).toEqual({ submissions: { 'sub-1': 'req-1' } });
   });
 
   it('sends each team with its rostered members only, and drops teams without one', async () => {

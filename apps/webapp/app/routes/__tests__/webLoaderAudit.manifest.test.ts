@@ -79,12 +79,22 @@ const LOADERS: Record<string, Entry> = {
   // ── grading ──
   'admin.$class.grades#loader': 'view:web:grades.view',
   'admin.$class.grades.export#loader': 'view:web:grades.export_csv',
+  // The LMS roster (`web:grades.lms.roster`, LTI_ROSTER) or the grade sync
+  // state (`web:grades.lms.sync_state`, LTI_GRADE): one VIEW row for the view shown.
+  'admin.$class.grades_.lms#loader': 'view:web:grades.lms.roster',
   'admin.$class.grades.submissions.$submissionId#loader': 'view:web:grades.submission_panel',
   'assistant.$class_.grading#loader': 'view:web:grading.view',
   'admin.$class.assignments_.$id#loader': 'view:web:assignment.submissions',
   'admin.$class.assignments_.$id.assign-graders#loader': MODAL,
   'admin.$class.submissions.$id#loader': 'view:web:submission.view',
   'api.repos.$id.analytics#loader': 'view:web:submission.analytics',
+  // A hand-in assignment's grading screen: every student's hand-in (and one opened, `web:handins.submission`).
+  'admin.$class.handins.$id#loader': 'view:web:handins.view',
+  // A hand-in's file: a staff download of another student's file is recorded; a student's own is not.
+  'api.handin-file.$class.$fileId#loader': 'view:web:handins.file',
+  // A hand-in's comment thread: a staff read of a student's thread is recorded; a person's own is not.
+  'api.handin-comments.$class.$assignmentId#loader': 'view:web:handins.comments',
+  'api.submission-panel.$class.$submissionId#loader': 'view:web:grading.submission_detail',
   'admin.$class.regrade-requests#loader': 'view:web:regrade_requests.view',
   'assistant.$class_.regrade-requests#loader': 'view:web:regrade_requests.view',
   'admin.$class.repos_.$title#loader': 'view:web:repository.submissions',
@@ -140,11 +150,21 @@ const LOADERS: Record<string, Entry> = {
   'admin.$class.settings.repos#loader': SETTINGS,
   'admin.$class.settings.team#loader': SETTINGS,
   'admin.$class.settings.website#loader': SETTINGS,
+  'admin.$class.settings#loader':
+    'none:the settings tabs (whether LTI setup is open to the caller)',
+  // The caller's own installs and the classroom's course links; under View as
+  // the owner's, read by a platform admin: a VIEW row.
+  'admin.$class.settings.lti#loader': 'view:web:settings.lti.view',
+  // The Coursera plugin's zip: this webapp's origin and a course link id the
+  // screen shows already; refused under View as.
+  'admin.$class.settings.lti.plugin#loader': SETTINGS,
   'student.$class.settings#loader': "own:the caller's own settings",
 
   // ── API ──
   'api.$operation#loader':
     'none:the classroom’s plan, or one user’s public identity (id, name, login)',
+  'api.account-merge#loader':
+    "own:what merging the caller's own old account would do (shown only after their Github sign-in)",
   'api.auth.$#loader': 'none:the auth handler',
   'api.calendar.$slug.$signature[.ics]#loader': 'none:the class calendar feed',
   'api.classrooms.availability#loader': 'none:whether a slug is free',

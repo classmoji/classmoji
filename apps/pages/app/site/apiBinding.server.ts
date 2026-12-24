@@ -1,7 +1,10 @@
 import type { RouterContextProvider } from 'react-router';
 
 import { ClassmojiService, prisma } from '~/utils/db.server.ts';
+import type { Role } from '@classmoji/database/client';
+
 import { highestRole } from '~/utils/classroomRole.ts';
+import type { ReaderConfinement } from '~/utils/confined.ts';
 import type { SiteApiBinding } from '~/utils/pageSections.server.ts';
 import { siteLoadContext } from '../../server/loadContext.ts';
 
@@ -31,12 +34,33 @@ export async function activeSiteFor(subdomain: string) {
   return lookup.state === 'active' ? lookup.site : null;
 }
 
-/** The user's highest ACCEPTED role in a classroom (the site's membership rule), or null. */
-export async function acceptedRoleIn(classroomId: string, userId: string) {
-  const rows = await prisma.classroomMembership.findMany({
-    where: { classroom_id: classroomId, user_id: userId, has_accepted_invite: true },
+/**
+ * The caller's ACCEPTED membership rows in a classroom (the site's membership
+ * rule), as their session sees them: a confined launch session only its
+ * STUDENT rows in its own classroom, and none in any other (no read at all).
+ */
+async function acceptedRows(
+  classroomId: string,
+  userId: string,
+  confined: ReaderConfinement | null | undefined
+): Promise<Array<{ role: Role }>> {
+  const scope = confined
+    ? ClassmojiService.pageSections.confinedMembershipWhere(confined, classroomId)
+    : {};
+  if (!scope) return [];
+  return prisma.classroomMembership.findMany({
+    where: { classroom_id: classroomId, user_id: userId, has_accepted_invite: true, ...scope },
     select: { role: true },
   });
+}
+
+/** The user's highest ACCEPTED role in a classroom (the site's membership rule), or null. */
+export async function acceptedRoleIn(
+  classroomId: string,
+  userId: string,
+  confined: ReaderConfinement | null = null
+) {
+  const rows = await acceptedRows(classroomId, userId, confined);
   return highestRole(rows.map(row => row.role));
 }
 
@@ -48,14 +72,13 @@ export async function acceptedRoleIn(classroomId: string, userId: string) {
 export async function siteSectionViewer({
   userId,
   classroomId,
+  confined = null,
 }: {
   userId: string;
   classroomId: string;
+  confined?: ReaderConfinement | null;
 }) {
-  const rows = await prisma.classroomMembership.findMany({
-    where: { classroom_id: classroomId, user_id: userId, has_accepted_invite: true },
-    select: { role: true },
-  });
+  const rows = await acceptedRows(classroomId, userId, confined);
   return ClassmojiService.pageSections.sectionViewerFromMemberships(
     rows.map(row => ({ role: row.role, has_accepted_invite: true }))
   );
@@ -72,11 +95,11 @@ export function siteApiBinding(context: unknown): SiteApiBinding | null {
   const subdomain = siteSubdomainOf(context);
   if (!subdomain) return null;
   return {
-    async allows({ page, userId }) {
+    async allows({ page, userId, confined = null }) {
       const site = await activeSiteFor(subdomain);
       if (!site) return false;
       if (page.classroom_id !== site.classroom_id || page.is_draft) return false;
-      const role = await acceptedRoleIn(site.classroom_id, userId);
+      const role = await acceptedRoleIn(site.classroom_id, userId, confined);
       if (role === null) return false;
       return ClassmojiService.site.isPageVisibleOnSite(
         { is_draft: page.is_draft, is_public: page.is_public === true },

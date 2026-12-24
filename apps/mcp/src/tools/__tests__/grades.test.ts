@@ -92,6 +92,13 @@ const WRITTEN = { written: 1, missed: 0 };
 /** The call changed nothing: no row owed. */
 const NONE = { written: 0, missed: 0 };
 
+/** The HelperService gate's refusal (matched by name in grades.ts, not instanceof). */
+function openRegradeError() {
+  const error = new Error('This submission has an open regrade request.');
+  error.name = 'OpenRegradeGradingRefusedError';
+  return error;
+}
+
 /** The actor every grade tool passes for CTX's caller. */
 const actorFor = (tool: string) => ({
   userId: 'ta-1',
@@ -231,6 +238,41 @@ describe('grade_add', () => {
     await expect(gradeAddTool.handler(ARGS, CTX)).rejects.toThrow('db down');
     expect(mocks.addGradeToGitRepoAssignment).toHaveBeenCalledTimes(1);
   });
+
+  it('maps an open-regrade refusal to forbidden/open_regrade, not a generic throw', async () => {
+    mocks.findById.mockResolvedValue(gra([]));
+    mocks.addGradeToGitRepoAssignment.mockRejectedValue(openRegradeError());
+
+    await expect(gradeAddTool.handler(ARGS, CTX)).rejects.toMatchObject({
+      kind: 'forbidden',
+      code: 'OPEN_REGRADE',
+      refusal: 'open_regrade',
+    });
+    expect(mocks.auditCreate).not.toHaveBeenCalled();
+  });
+});
+
+describe('grade_remove', () => {
+  const REMOVE_ARGS = { classroom: 'org/winter-2025', git_repo_assignment_id: 'gra-1' };
+
+  it('maps an open-regrade refusal to forbidden/open_regrade, not a generic throw', async () => {
+    mocks.findById.mockResolvedValue(gra([]));
+    mocks.gradeFindById.mockResolvedValue({
+      id: 'g-1',
+      emoji: '🟢',
+      git_repo_assignment_id: 'gra-1',
+    });
+    mocks.removeGradeFromGitRepoAssignment.mockRejectedValue(openRegradeError());
+
+    await expect(
+      gradeRemoveTool.handler({ ...REMOVE_ARGS, grade_id: 'g-1' }, CTX)
+    ).rejects.toMatchObject({
+      kind: 'forbidden',
+      code: 'OPEN_REGRADE',
+      refusal: 'open_regrade',
+    });
+    expect(mocks.auditCreate).not.toHaveBeenCalled();
+  });
 });
 
 // ─── U9: grade_remove_all audits every completed removal ─────────────────────
@@ -312,6 +354,17 @@ describe('grade_remove_all per-grade audit (U9)', () => {
     // Each removal is its own service call, recorded as it lands: the first
     // one's row was written before the failure — not stranded.
     expect(removalsAsked()).toEqual(['g1', 'g2']);
+  });
+
+  it('maps an open-regrade refusal to forbidden/open_regrade, not a generic throw', async () => {
+    mocks.findByAssignmentId.mockResolvedValue([{ id: 'g1', emoji: '🟢' }]);
+    mocks.removeGradeFromGitRepoAssignment.mockRejectedValue(openRegradeError());
+
+    await expect(gradeRemoveAllTool.handler(REMOVE_ARGS, CTX)).rejects.toMatchObject({
+      kind: 'forbidden',
+      code: 'OPEN_REGRADE',
+      refusal: 'open_regrade',
+    });
   });
 });
 

@@ -129,7 +129,7 @@ const CalendarShell = ({
 
       <div className="flex items-center gap-2">
         {actions}
-        {/* The in-classroom tour points at this element by name. */}
+        {/* The calendar e2e specs find the toggle by this name. */}
         <div
           data-tour="calendar-view-toggle"
           className="flex items-center bg-nav-hover rounded-full p-0.5"

@@ -95,9 +95,6 @@ export function ClassroomCard({
       onClick={handleOpenGuarded}
       role="button"
       tabIndex={0}
-      data-onboarding={
-        c.role === 'PENDING INVITE' ? 'pending-invite' : c.is_example ? 'example-course' : undefined
-      }
       draggable={draggable}
       onDragStart={onDragStart}
       onDragOver={onDragOver}
@@ -180,14 +177,16 @@ export function ClassroomCard({
           )}
           {c.status === 'LOCKED' && <Pill hue="amber">Read-only</Pill>}
           {c.status === 'UNPUBLISHED' && <Pill hue="neutral">Unpublished</Pill>}
-          {/* Where the class lives. */}
-          <span
-            className="ml-auto inline-flex text-ink-0"
-            title={c.provider === 'GITLAB' ? 'Gitlab classroom' : 'Github classroom'}
-            aria-label={c.provider === 'GITLAB' ? 'Gitlab classroom' : 'Github classroom'}
-          >
-            {c.provider === 'GITLAB' ? <GitlabLogo size={18} /> : <IconGithub size={18} />}
-          </span>
+          {/* Where the class lives. Left out where students need no git account. */}
+          {!c.noGit && (
+            <span
+              className="ml-auto inline-flex text-ink-0"
+              title={c.provider === 'GITLAB' ? 'Gitlab classroom' : 'Github classroom'}
+              aria-label={c.provider === 'GITLAB' ? 'Gitlab classroom' : 'Github classroom'}
+            >
+              {c.provider === 'GITLAB' ? <GitlabLogo size={18} /> : <IconGithub size={18} />}
+            </span>
+          )}
         </div>
       </div>
     </div>

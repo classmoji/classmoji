@@ -71,6 +71,8 @@ export const KNOWN_MDX_COMPONENTS = [
   'RolesDiagram',
   'GradeCalculationDiagram',
   'RepositoryPublishDiagram',
+  // The block samples on the pages guide: rendered illustrations, no text.
+  'PageBlockGallery',
 ] as const;
 
 /**
@@ -79,8 +81,8 @@ export const KNOWN_MDX_COMPONENTS = [
  * `alt` (and `Video`'s `title`) is the only attribute harvested, and it is
  * harvested ATTRIBUTED — prefixed with the component name — and immediately
  * followed by that component's own `caption`, because the two can say different
- * things about the same picture. `roster.mdx` is the worked example: its alt
- * describes "a TA with a grader-role toggle" while its caption says "An earlier
+ * things about the same picture. `roster.mdx` was the worked example: its alt
+ * described "a TA with a grader-role toggle" while its caption said "An earlier
  * version of this screen, from when it listed assistants only". Harvesting the
  * alt alone would put a screenshot's description into the corpus as though it
  * were current product behaviour.

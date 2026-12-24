@@ -14,7 +14,7 @@ import { act } from 'react';
 import { hydrateRoot } from 'react-dom/client';
 import { renderToString } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import DaybookSpine from '../DaybookSpine';
 import type { DaybookCourseworkRow, DaybookEvent } from '../daybook';
 import type { WeekEvent } from '../WeeklyCalendarCard';
@@ -26,8 +26,12 @@ const inZone = (tz: string) => {
   process.env.TZ = tz;
 };
 
+/** The browser's clock: Sunday Dec 20 2026, 8:00pm in New York. Only `Date` is faked. */
+const BROWSER_NOW = new Date('2026-12-21T01:00:00Z');
+
 let container: HTMLDivElement;
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'], now: BROWSER_NOW });
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   container = document.createElement('div');
   document.body.appendChild(container);
@@ -35,6 +39,7 @@ beforeEach(() => {
 afterEach(() => {
   container.remove();
   process.env.TZ = originalTZ;
+  vi.useRealTimers();
 });
 
 /**

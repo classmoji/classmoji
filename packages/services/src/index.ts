@@ -21,6 +21,7 @@ export {
   MAX_FILE_SIZE,
   ALLOWED_EXTENSIONS,
   FileRefusedError,
+  StorageNotConfiguredError,
   uploadRefusalStatus,
 } from './content/utils/validateFile.ts';
 export type { FileTypePolicy, FileRefusalReason } from './content/utils/validateFile.ts';
@@ -195,6 +196,7 @@ export type {
   StaffRemovalStart,
   UngradedSlotsOutcome,
 } from './helper/index.ts';
+export { OpenRegradeGradingRefusedError } from './helper/index.ts';
 export { ungradedCountsBeforeSettling, ungradedOutcomeCounts } from './classmoji/staffAudit.ts';
 export type {
   IssueSubmissionEvent,
@@ -326,6 +328,7 @@ export type {
   CreateQuizRegradeResult,
   ResolveQuizRegradeInput,
   ResolveQuizRegradeResult,
+  RegradeSummary,
 } from './classmoji/regradeRequest.service.ts';
 // One builder for the remove_user_from_organization payload, so every caller
 // sends the same fields.
@@ -653,9 +656,8 @@ export {
   verifyAutogradeCallbackToken,
 } from './autograding/callbackToken.ts';
 
-// Example-classroom provisioning (server-only; touches Prisma)
+// Example-classroom cleanup (server-only; touches Prisma)
 export {
-  provisionExampleClassroom,
   deleteAbandonedExampleClassrooms,
   ABANDONED_EXAMPLE_AGE_DAYS,
   type ExampleCleanupReport,

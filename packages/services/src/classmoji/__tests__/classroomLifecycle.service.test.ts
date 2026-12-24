@@ -415,13 +415,6 @@ describe('creating a classroom', () => {
 
     await expect(lifecycle.assertCanCreateActive(tx as never, 'alice')).resolves.toBeUndefined();
   });
-
-  it('answers the import with a boolean instead of throwing', async () => {
-    mocks.listActiveFreeClassrooms.mockResolvedValue([CS10]);
-    vi.spyOn(console, 'info').mockImplementation(() => {});
-
-    await expect(lifecycle.canCreateActive(tx as never, 'alice')).resolves.toBe(false);
-  });
 });
 
 describe('allowanceFor', () => {

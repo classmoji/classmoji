@@ -25,6 +25,15 @@ export const BOX_SANDBOX =
 export const BOX_CONTENT_SECURITY_POLICY = `sandbox ${BOX_SANDBOX}`;
 
 /**
+ * A boxed page's referrer policy: every request, to this host too, gets this
+ * host alone, never the signed path (the content host serves every class).
+ * Not `no-referrer`: Safari gives a tab the page opens that policy for every
+ * page later loaded there that sends none of its own (Coursera's), and
+ * Coursera's launch form there would post with `Origin: null`.
+ */
+export const BOX_REFERRER_POLICY = 'strict-origin';
+
+/**
  * An in-memory `localStorage` / `sessionStorage` for a boxed page.
  *
  * In an opaque origin reading either property throws, and most games read one
@@ -131,7 +140,7 @@ export async function asHtmlApp(response: Response, head: boolean): Promise<Resp
 
   const headers = new Headers(response.headers);
   headers.set('Content-Security-Policy', BOX_CONTENT_SECURITY_POLICY);
-  headers.set('Referrer-Policy', 'no-referrer');
+  headers.set('Referrer-Policy', BOX_REFERRER_POLICY);
   headers.delete('Accept-Ranges');
 
   const shim = essenceOf(response.headers.get('Content-Type')) === 'text/html';
@@ -205,6 +214,6 @@ export function previewFrameResponse(): Response {
     })
   );
   headers.set('Content-Security-Policy', BOX_CONTENT_SECURITY_POLICY);
-  headers.set('Referrer-Policy', 'no-referrer');
+  headers.set('Referrer-Policy', BOX_REFERRER_POLICY);
   return new Response(PREVIEW_FRAME_HTML, { headers });
 }

@@ -31,6 +31,7 @@
  */
 
 import {
+  assignmentNeedsGitAccount,
   gitWeb,
   isPastDeadlineIgnoringOverride,
   netExtensionHours,
@@ -39,9 +40,10 @@ import {
   submittedCommit,
   type GitWebContext,
 } from '@classmoji/utils';
-import type { StaffFeedbackRead } from '@classmoji/services';
+import type { RegradeSummary, StaffFeedbackRead } from '@classmoji/services';
 import getPrisma, { GIT_IDENTITY_PUBLIC } from '@classmoji/database';
 import { ClassmojiService } from '@classmoji/services';
+import { isLaunchOnlyUser } from '@classmoji/services/launch-only';
 import { ToolError } from '../mcp/errors.ts';
 import type { ResourceDefinition, ToolContext } from '../mcp/registry.ts';
 import { attemptGrade, loadQuizEmojiScale, type EmojiScale } from '../tools/quizGradeEmoji.ts';
@@ -75,11 +77,19 @@ import {
  * `feedback_set`: the assignment keeps its feedback in Classmoji and the
  * submission has a text the viewer may read (`feedbackIds`, from
  * `feedbackSetIds` for the whole list; never the text itself).
+ *
+ * `regrade`: the submission's latest request, whatever its status, id and
+ * status only — the same compact signal the web's own queue/grading-page
+ * caption shows ("Regrade"/"Regraded"), never the comment or reply text
+ * (read those from `get_submission` or `list_regrade_requests`, which the
+ * id here can be matched against). `regrades`, from `regradeSummaries` for
+ * the whole list, is empty where a row has no request at all.
  */
 export function queueRow(
   s: SubmissionLike,
   git: GitWebContext | null,
-  feedbackIds: ReadonlySet<string>
+  feedbackIds: ReadonlySet<string>,
+  regrades: ReadonlyMap<string, RegradeSummary>
 ) {
   const lateness = {
     closed_at: s.closed_at ?? null,
@@ -113,7 +123,14 @@ export function queueRow(
     issue_url: issueUrl(git, s),
     repo_url: repoUrl(git, s),
     feedback_set: keepsFeedbackInApp(s) && feedbackIds.has(s.id),
+    regrade: regradeSummaryRef(regrades.get(s.id)),
   };
+}
+
+/** The compact `id`/`status` pair `queueRow` and `get_submission` show for a
+ * submission's latest regrade request; null where it has none at all. */
+function regradeSummaryRef(summary: RegradeSummary | undefined) {
+  return summary ? { id: summary.id, status: summary.status } : null;
 }
 
 /**
@@ -142,6 +159,19 @@ export async function feedbackSetIds(
     gitRepoAssignmentIds: ids,
     viewerId: ctx.viewer.userId,
   });
+}
+
+/**
+ * The latest regrade request (any status) of each of `rows`, for `queueRow`'s
+ * compact `regrade` field — one bulk read for the whole list, the ids already
+ * scoped to the caller's own classroom by `rows` itself.
+ */
+export async function regradeSummaries(
+  rows: readonly SubmissionLike[]
+): Promise<Map<string, RegradeSummary>> {
+  const ids = rows.map(s => s.id);
+  if (ids.length === 0) return new Map();
+  return ClassmojiService.regradeRequest.findLatestByGitRepoAssignmentIds(ids);
 }
 
 /**
@@ -238,7 +268,9 @@ export const gradingQueueResource: ResourceDefinition = {
     'student_deadline plus extension_hours; false when is_late_override). is_late includes ' +
     'unsubmitted rows past that time, unlike the dashboard late count, which counts submitted ' +
     'work only. feedback_set: the submission has an in-app feedback text (the text is in ' +
-    'the submission detail). Teaching team only.',
+    "the submission detail). regrade: the submission's latest regrade request, as {id, status} " +
+    '(IN_REVIEW/APPROVED/DENIED), or null for none; the comment and reply are in the submission ' +
+    'detail or list_regrade_requests. Teaching team only.',
   scope: 'read',
   roles: TEACHING_TEAM,
   // Every student's submissions: a staff read of student data.
@@ -259,12 +291,16 @@ export const gradingQueueResource: ResourceDefinition = {
 
     const mine = assignedToMe.map(g => g.git_repo_assignment).filter(Boolean);
     // One read for both lists (the assigned rows are rows of `all`).
-    const feedbackIds = await feedbackSetIds(ctx, [...all, ...mine]);
+    const combined = [...all, ...mine];
+    const [feedbackIds, regrades] = await Promise.all([
+      feedbackSetIds(ctx, combined),
+      regradeSummaries(combined),
+    ]);
 
     return {
       emoji_scale,
-      assigned_to_me: mine.map(s => queueRow(s, git, feedbackIds)),
-      all: all.map(s => queueRow(s, git, feedbackIds)),
+      assigned_to_me: mine.map(s => queueRow(s, git, feedbackIds, regrades)),
+      all: all.map(s => queueRow(s, git, feedbackIds, regrades)),
     };
   },
 };
@@ -326,25 +362,8 @@ export const submissionResource: ResourceDefinition = {
         // Purchased extension hours, for queueRow's lateness fields.
         token_transactions: { select: { hours_purchased: true } },
         analytics_snapshot: true,
-        // The open request, as the gradebook's submission panel shows it.
-        regrade_requests: {
-          where: { status: 'IN_REVIEW' },
-          orderBy: { created_at: 'desc' },
-          take: 1,
-          select: { id: true, student_comment: true, previous_grade: true, created_at: true },
-        },
       },
-    })) as
-      | (SubmissionLike & {
-          analytics_snapshot?: { commits?: unknown } | null;
-          regrade_requests?: Array<{
-            id: string;
-            student_comment: string | null;
-            previous_grade: string[];
-            created_at: Date;
-          }>;
-        })
-      | null;
+    })) as (SubmissionLike & { analytics_snapshot?: { commits?: unknown } | null }) | null;
 
     if (!submission) {
       throw new ToolError('not_found', `Submission '${vars.submissionId}' not found`);
@@ -399,7 +418,12 @@ export const submissionResource: ResourceDefinition = {
         })))
       : null;
     const provider = orgProvider(ctx);
-    const openRequest = submission.regrade_requests?.[0] ?? null;
+    // The submission's latest request, whatever its status — the gradebook
+    // panel reads the same `findLatestByGitRepoAssignmentId` for the
+    // resolved outcome, not just the open fields an older read here carried.
+    const regrade = await ClassmojiService.regradeRequest.findLatestByGitRepoAssignmentId(
+      submission.id
+    );
 
     // The feedback text, read only where the assignment keeps it in Classmoji
     // (a text left from an earlier place stays hidden), as the viewer may read
@@ -415,7 +439,12 @@ export const submissionResource: ResourceDefinition = {
         : null;
     const feedback = staffFeedbackView(feedbackRead);
 
-    const row = queueRow(submission, git, new Set(feedback ? [submission.id] : []));
+    const row = queueRow(
+      submission,
+      git,
+      new Set(feedback ? [submission.id] : []),
+      new Map(regrade ? [[submission.id, regrade]] : [])
+    );
     return {
       ...row,
       // What the panel shows beside the title, and the late hours it shows
@@ -455,12 +484,19 @@ export const submissionResource: ResourceDefinition = {
                 : null,
           }
         : null,
-      open_regrade_request: openRequest
+      // The latest request, whatever its status (null: never had one) — an
+      // open one a grader can still resolve, or a resolved one whose outcome
+      // (status, grader_comment, resolved_by_name, resolved_at) still shows.
+      regrade_request: regrade
         ? {
-            id: openRequest.id,
-            student_comment: openRequest.student_comment ?? null,
-            previous_grade: openRequest.previous_grade,
-            created_at: openRequest.created_at,
+            id: regrade.id,
+            status: regrade.status,
+            student_comment: regrade.student_comment ?? null,
+            grader_comment: regrade.grader_comment ?? null,
+            resolved_by_name: regrade.resolved_by?.name ?? null,
+            resolved_at: regrade.resolved_at ?? null,
+            previous_grade: regrade.previous_grade,
+            created_at: regrade.created_at,
           }
         : null,
       // Where the student reads the feedback, and what staff read of it here.
@@ -522,6 +558,7 @@ function regradeRow(
   r: RegradeRow,
   git: GitWebContext | null,
   scale: EmojiScale,
+  feedbackIds: ReadonlySet<string>,
   lateness?: { lateHours: number | null; countedEmoji: string | null; lateWaived?: boolean }
 ) {
   const submission = r.git_repo_assignment;
@@ -560,6 +597,9 @@ function regradeRow(
           repository_title: submission.git_repo?.repository?.title ?? null,
           current_grades: gradeRefs(submission.grades),
           issue_url: issueUrl(git, submission),
+          // Same rule as the grading-queue resource's queueRow: the text
+          // itself is never here, only whether one exists to read.
+          feedback_set: keepsFeedbackInApp(submission) && feedbackIds.has(submission.id),
         }
       : null,
     quiz:
@@ -592,12 +632,21 @@ function regradeRow(
  * quiz requests out where the classroom shows no quizzes (the predicate every
  * quiz surface uses); the scale is read once for their emoji. `withLateness`
  * (the staff queue) adds an open quiz request's late hours and counted emoji,
- * as the web resolve modal shows them.
+ * as the web resolve modal shows them. Each submission-target row's own
+ * `feedback_set` is one `feedbackSetIds` call for the whole list, the same
+ * helper `queueRow` uses.
  */
 async function regradeRows(
   ctx: ToolContext,
   requests: RegradeRow[],
-  { withLateness = false }: { withLateness?: boolean } = {}
+  {
+    withLateness = false,
+    learnerId = null,
+  }: {
+    withLateness?: boolean;
+    /** The student reading their own requests; null for staff. */
+    learnerId?: string | null;
+  } = {}
 ) {
   const { classroomId } = classroomCtx(ctx);
   const hasQuiz = requests.some(r => r.quiz_attempt);
@@ -616,8 +665,17 @@ async function regradeRows(
           string,
           { lateHours: number | null; countedEmoji: string | null; lateWaived?: boolean }
         >();
-  const git = orgGit(ctx);
-  return requests.map(r => regradeRow(r, git, scale, lateness.get(r.id)));
+  // No issue link for a learner with no git account, as in list_repos.
+  const needsGit =
+    learnerId !== null &&
+    requests.some(r => r.git_repo_assignment) &&
+    assignmentNeedsGitAccount('REPO', await isLaunchOnlyUser(learnerId));
+  const feedbackIds = await feedbackSetIds(
+    ctx,
+    requests.flatMap(r => (r.git_repo_assignment ? [r.git_repo_assignment] : []))
+  );
+  const git = needsGit ? null : orgGit(ctx);
+  return requests.map(r => regradeRow(r, git, scale, feedbackIds, lateness.get(r.id)));
 }
 
 export const regradeQueueResource: ResourceDefinition = {
@@ -626,7 +684,8 @@ export const regradeQueueResource: ResourceDefinition = {
   title: 'Regrade request queue',
   description:
     'All regrade requests in the classroom with student + grader comments and the affected ' +
-    'submission or quiz attempt (grades as emoji). Teaching team only.',
+    'submission or quiz attempt (grades as emoji, and feedback_set: the submission has an ' +
+    'in-app feedback text). Teaching team only.',
   scope: 'read',
   roles: TEACHING_TEAM,
   auditRead: { resourceType: 'REGRADE_REQUEST' },
@@ -655,7 +714,7 @@ export const regradeMineResource: ResourceDefinition = {
     const requests = (await ClassmojiService.regradeRequest.findManyForDisplay(classroomId, {
       student_id: ctx.viewer.userId,
     })) as RegradeRow[];
-    const rows = await regradeRows(ctx, requests);
+    const rows = await regradeRows(ctx, requests, { learnerId: ctx.viewer.userId });
     return { count: rows.length, requests: rows };
   },
 };

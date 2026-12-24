@@ -1,10 +1,12 @@
-import { Dropdown, Tooltip } from 'antd';
+import { Tooltip } from 'antd';
 import { Button, Panel, Pill } from '@classmoji/ui-components';
 import { gitContextFor, gitWeb, type ClassroomLike } from '~/utils/gitWeb';
 import type { MenuProps } from 'antd';
 import dayjs from 'dayjs';
 import { IconEyeOff, IconRobot } from '@tabler/icons-react';
 import IconMore from '~/components/ui/buttons/IconMore';
+import MenuDropdown from '~/components/ui/buttons/MenuDropdown';
+import { spendMenuKey } from '@classmoji/ui-components/menu-key';
 import { Link, Outlet, redirect, useLocation, useNavigate, useSearchParams } from 'react-router';
 import { useMemo, useState } from 'react';
 
@@ -78,6 +80,10 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
       throw redirect(`/${rolePrefix}/${classSlug}/quizzes/${assignment.quiz.id}${url.search}`);
     }
   }
+  if (assignment.type === 'SUBMISSION') {
+    // A hand-in is graded on its own screen, under the same prefix (and gate).
+    throw redirect(`/${rolePrefix}/${classSlug}/handins/${assignment.id}${url.search}`);
+  }
   if (assignment.type === 'FORM') {
     // Forms are managed under /admin and /teacher only (OWNER | TEACHER); there
     // is no /assistant forms route to send an assistant on to.
@@ -128,23 +134,29 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     submission: rows.find(ra => ra.assignment_id === assignment.id) ?? null,
     autograding_result: autogradingByRepo.get(repo.id) ?? null,
   }));
+  const submissionIds = withSubmissions.flatMap(r => (r.submission ? [r.submission.id] : []));
   // The in-app feedback texts, only where feedback goes In Classmoji (a text
   // left from an earlier place is not read). The viewer's own submission
   // carries none until its grades are released. Covered by the page's VIEW row below.
-  const feedbackReads =
+  const [feedbackReads, regrades] = await Promise.all([
     assignment.feedback_place === 'IN_APP'
-      ? await ClassmojiService.submissionFeedback.findManyForStaff({
+      ? ClassmojiService.submissionFeedback.findManyForStaff({
           classroomId: classroom.id,
-          gitRepoAssignmentIds: withSubmissions.flatMap(r =>
-            r.submission ? [r.submission.id] : []
-          ),
+          gitRepoAssignmentIds: submissionIds,
           viewerId: userId,
         })
-      : null;
+      : null,
+    // Shows the "Regrade" / "Regraded" button on a submission's
+    // grade; covered by the same page VIEW row below (not a separate read).
+    ClassmojiService.regradeRequest.findLatestByGitRepoAssignmentIds(submissionIds),
+  ]);
   const repos = withSubmissions.map(repo => ({
     ...repo,
     staff_feedback: repo.submission
       ? staffFeedbackView(assignment.feedback_place, feedbackReads?.get(repo.submission.id))
+      : null,
+    submission: repo.submission
+      ? { ...repo.submission, regrade: regrades.get(repo.submission.id) ?? null }
       : null,
   }));
 
@@ -537,13 +549,15 @@ const AssignmentPage = ({ loaderData, params }: Route.ComponentProps) => {
             <Button variant="primary" onClick={() => setEditing(true)}>
               Edit assignment
             </Button>
-            <Dropdown
+            <MenuDropdown
               trigger={['click']}
               placement="bottomRight"
-              menu={{ items: moreItems, onClick: onMoreClick }}
+              // Opened from the keyboard, a held Enter's repeats land on the
+              // first item: spent, so they never run Autograde.
+              menu={{ items: moreItems, onClick: spendMenuKey(onMoreClick) }}
             >
               <IconMore label="More actions" />
-            </Dropdown>
+            </MenuDropdown>
           </div>
         )}
       </div>

@@ -18,7 +18,7 @@ export const loader = async ({ request, params }: Route.LoaderArgs) => {
   const { class: classSlug } = params;
   invariant(classSlug, 'Classroom is required');
 
-  const { userId } = await assertClassroomAccess({
+  const { userId, confined } = await assertClassroomAccess({
     request,
     classroomSlug: classSlug,
     allowedRoles: ['OWNER', 'TEACHER', 'ASSISTANT', 'STUDENT'],
@@ -83,8 +83,9 @@ export const loader = async ({ request, params }: Route.LoaderArgs) => {
     };
   });
 
-  // Build subscription URL
-  const subscriptionUrl = buildCalendarUrl(classSlug);
+  // Build subscription URL. None for a confined launch session (an LMS
+  // learner's): the feed would outlive the session that is its only access.
+  const subscriptionUrl = confined ? null : buildCalendarUrl(classSlug);
 
   return data({
     events,
@@ -128,7 +129,7 @@ const StudentCalendar = ({ loaderData }: Route.ComponentProps) => {
     <div className="min-h-full">
       <div className="flex items-center justify-between gap-3 mt-2 mb-4">
         <PageTitle>Calendar</PageTitle>
-        <span data-tour="calendar-subscribe">
+        <span>
           <CalendarSubscriptionCard subscriptionUrl={subscriptionUrl} />
         </span>
       </div>

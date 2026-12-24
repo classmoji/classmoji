@@ -1,7 +1,8 @@
 # @classmoji/content-worker
 
 The content delivery layer: a Cloudflare Worker that serves signed classroom
-content from R2, backfilling from GitHub on a miss.
+content from R2, backfilling from the classroom's git provider (Github or
+Gitlab) on a miss.
 
 It is deliberately dumb. It has no business rules, no sessions, and no knowledge
 of a classroom beyond the id in the URL. Everything it is willing to serve is
@@ -10,8 +11,17 @@ decided by a signature the webapp minted.
 ```
 browser ──signed URL──▶ Worker ──hit──▶ R2
                           │
-                          └──miss──▶ token endpoint (webapp) ──▶ GitHub ──▶ R2 + browser
+                          └──miss──▶ token endpoint (webapp) ──▶ Github or Gitlab ──▶ R2 + browser
 ```
+
+The token endpoint's answer names the provider (and, for Gitlab, the instance's
+base URL); `src/origins/select.ts` picks the adapter from it: `src/origins/github.ts`,
+or `src/origins/gitlab.ts` when the provider is `GITLAB`. A payload with no
+provider is Github. Blob and tree ids are git object ids on both, so the cache
+keys are shared. Where the rest of this file says GitHub about the miss path,
+the same step runs against Gitlab for a Gitlab classroom, with the differences
+noted in `src/origins/gitlab.ts` (a tree is listed by path, and the listing is
+accepted only when that folder's id is the signed tree sha).
 
 ## Routes
 
@@ -75,7 +85,11 @@ HTML from a grant (`text/html`, `application/xhtml+xml`, 200 only) runs in
 **the box**: `Content-Security-Policy: sandbox allow-scripts allow-forms
 allow-popups allow-popups-to-escape-sandbox allow-modals allow-pointer-lock
 allow-downloads` (no `allow-same-origin`, so an opaque origin with no cookies),
-`Referrer-Policy: no-referrer`, and an in-memory `localStorage` /
+`Referrer-Policy: strict-origin` (every request, this host's own included,
+gets the host alone, never the signed path; not `no-referrer`, which Safari
+would hand to a tab the page opens, where Coursera's launch form would then
+post with `Origin: null`),
+and an in-memory `localStorage` /
 `sessionStorage` shim (`data-cm-storage-shim`) inserted after the doctype, or
 first when there is none. The file in the repo is never changed; the shim is
 added on the way out, so HTML is always served whole (no ranges) with its
@@ -120,8 +134,7 @@ classroom's key version) is what stops new URLs being minted under the old key.
 **Renamed 2026-09-05.** The tiers used to be called `public`, `enrolled` and
 `draft`, which read like permissions they never were. `p` is inside the
 canonical string, so a URL minted before that date verifies against nothing and
-403s with `bad-signature`. Nothing is in production, so this only ever bit
-staging.
+403s with `bad-signature`.
 
 ### Downloads
 
@@ -428,7 +441,7 @@ rotation. Then:
 
 ```sh
 npm run cf:dev:local -w apps/content
-curl -s localhost:8787/healthz    # {"ok":true,"environment":"development","configured":true}
+curl -s localhost:8787/healthz    # {"ok":true,"environment":"development","configured":true,"media":true}
 ```
 
 `configured: false` there means the Worker never read `.dev.vars` — check you
@@ -612,8 +625,8 @@ in a browser, a `<link>` tag, or an edge cache.
    the current one.
 
 3. **The Worker gets both on its next deploy.** The secret sync is a step of
-   `deploy-cloudflare-prod.yml`, so it runs when something under `apps/content/**`
-   or `packages/content-signing/**` lands on `main` — or immediately, on a
+   `deploy-cloudflare-prod.yml`, so it runs when something under one of the
+   workflow's paths (Deployment, below) lands on `main` — or immediately, on a
    `workflow_dispatch` run of that workflow, which is how you push a secret
    change with no code change behind it.
 
@@ -668,7 +681,14 @@ in a browser, a `<link>` tag, or an edge cache.
 ## Deployment
 
 Staging deploys from `.github/workflows/deploy-cloudflare-staging.yml` on pushes
-to `staging`, as `classmoji-content-staging`.
+to `staging`, as `classmoji-content-staging`, served at
+`content-staging.classmoji.io` (the `staging` environment's custom domain in
+`wrangler.jsonc`; production's is `content.classmoji.io`).
+
+Both workflows run only when a push touches one of their paths: `apps/content/**`,
+`packages/content-signing/**`, `packages/utils/**`, `apps/errors/**` (the same
+workflows deploy the errors Worker) or the workflow file itself. A push that
+touches none of them deploys nothing; `workflow_dispatch` runs them by hand.
 
 Production deploys from `.github/workflows/deploy-cloudflare-prod.yml` on
 pushes to `main`, as `classmoji-content`. It is the same job as staging's with
@@ -722,7 +742,7 @@ Once, in this order:
 
    ```sh
    curl -s https://content.classmoji.io/healthz
-   # {"ok":true,"environment":"production","configured":true}
+   # {"ok":true,"environment":"production","configured":true,"media":true}
    ```
 
    `configured:false` means the secret step did not land; re-run the workflow

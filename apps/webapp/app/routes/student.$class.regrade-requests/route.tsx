@@ -20,15 +20,15 @@ export const loader = async ({ request, params }: Route.LoaderArgs) => {
     studentId: userId,
     scale,
   });
-  return { regradeRequests, org: classroom.git_organization?.login };
+  return { regradeRequests };
 };
 
 const StudentRegradeRequests = ({ loaderData }: Route.ComponentProps) => {
-  const { regradeRequests, org } = loaderData;
+  const { regradeRequests } = loaderData;
   return (
     <>
       <Outlet />
-      <RegradeRequestsTable requests={regradeRequests} org={org} />
+      <RegradeRequestsTable requests={regradeRequests} />
     </>
   );
 };

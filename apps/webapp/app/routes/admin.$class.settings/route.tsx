@@ -1,32 +1,59 @@
 import { Outlet, useNavigate, useParams, useLocation } from 'react-router';
+import { ltiOpenTo } from '@classmoji/services/lti';
 import { useGitWeb } from '~/hooks/useGitWeb';
+import useStore from '~/store';
+import { studentsWithoutGit } from '@classmoji/utils';
 import { FolderTabBar, type FolderTabDef } from '~/components/ui/FolderTabs';
 import PageTitle from '~/components/ui/display/PageTitle';
+import { requireClassroomAdmin } from '~/utils/routeAuth.server';
+import type { Route } from './+types/route';
 
 const ALL_TABS: FolderTabDef[] = [
-  { key: 'general', label: 'General', dataTour: 'settings-tab-general' },
+  { key: 'general', label: 'General' },
   { key: 'repos', label: 'Repositories' },
-  { key: 'grades', label: 'Grades', dataTour: 'settings-tab-grades' },
-  { key: 'ai', label: 'AI', dataTour: 'settings-tab-ai' },
+  { key: 'grades', label: 'Grades' },
+  { key: 'ai', label: 'AI' },
   { key: 'content', label: 'Content' },
   // Next to Content on purpose: both are about what the classroom stores, and
   // the split between them is only where the bytes live.
   { key: 'media', label: 'Media' },
   { key: 'website', label: 'Website' },
-  { key: 'team', label: 'Team', dataTour: 'settings-tab-team' },
-  { key: 'extension', label: 'Extension', dataTour: 'settings-tab-extension' },
-  { key: 'danger-zone', label: 'Danger Zone', danger: true, dataTour: 'settings-tab-danger-zone' },
+  { key: 'team', label: 'Team' },
+  { key: 'extension', label: 'Extension' },
+  // Shown only to those LTI setup is open to (the loader's `lti`).
+  { key: 'lti', label: 'LTI' },
+  { key: 'danger-zone', label: 'Danger Zone', danger: true },
 ];
 
-const OrgSettings = () => {
+/**
+ * Settings a classroom whose students need no git account has no use for:
+ * repositories. Team settings (tags) stay: its teams are Classmoji rows.
+ */
+const NO_REPO_HIDDEN_TABS = ['repos'];
+
+/**
+ * The settings tabs: whether the LTI tab shows. LTI setup is open to platform
+ * admins only while `LTI_ADMINS_ONLY` (`ltiOpenTo`); the LTI route gates itself.
+ */
+export const loader = async ({ request, params }: Route.LoaderArgs) => {
+  const { userId } = await requireClassroomAdmin(request, params.class!, {
+    resourceType: 'SETTINGS',
+    action: 'view_settings',
+  });
+  return { lti: ltiOpenTo(userId) };
+};
+
+const OrgSettings = ({ loaderData }: Route.ComponentProps) => {
   const navigate = useNavigate();
   const { class: classSlug } = useParams();
   const location = useLocation();
   const { isGitLab, terms } = useGitWeb();
+  const noRepos = useStore(state => studentsWithoutGit(state.classroom));
   // Gitlab classrooms keep the tab for webhook upkeep, under Gitlab's word.
-  const tabs = ALL_TABS.map(tab =>
-    tab.key === 'repos' && isGitLab ? { ...tab, label: terms.Repos } : tab
-  );
+  const tabs = ALL_TABS.filter(
+    tab =>
+      (tab.key !== 'lti' || loaderData.lti) && (!noRepos || !NO_REPO_HIDDEN_TABS.includes(tab.key))
+  ).map(tab => (tab.key === 'repos' && isGitLab ? { ...tab, label: terms.Repos } : tab));
 
   const currentTab = location.pathname.split('/').pop() || 'general';
 

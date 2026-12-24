@@ -3,8 +3,8 @@
  * `SENTRY_DSN` is set (see `@classmoji/utils/sentry-node`).
  *
  * entry.server.tsx imports this module first, so Sentry starts when the
- * server build is loaded: before the first request under react-router-serve
- * (it imports the build before it listens), and during the first request under
+ * server build is loaded: before the first request under the production server
+ * (server.ts imports the build before it listens), and during the first request under
  * `react-router dev` (Vite loads the entry then). The env is in place by then
  * either way: Fly secrets in production, the root `.env` (loaded by the root
  * scripts: `scripts/dev.sh`, or `dotenv` in `web:dev`) in development.

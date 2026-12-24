@@ -20,13 +20,13 @@
  * and then store a colliding `cs-101`.
  */
 
-import { requireAuth } from '@classmoji/auth/server';
+import { requireAccountSession } from '~/utils/confinedSession.server';
 import { classroomSlugCandidates, slugify } from '@classmoji/services';
 import getPrisma from '@classmoji/database';
 import type { Route } from './+types/route';
 
 export const loader = async ({ request }: Route.LoaderArgs) => {
-  await requireAuth(request);
+  await requireAccountSession(request);
 
   const url = new URL(request.url);
   const git_org_id = url.searchParams.get('git_org_id') ?? '';

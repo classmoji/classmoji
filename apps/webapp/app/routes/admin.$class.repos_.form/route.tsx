@@ -1,3 +1,4 @@
+import { redirectWithoutRepos } from '~/utils/noRepos.server';
 import { namedAction } from '~/utils/namedAction.server';
 import { useLocation, useNavigate, useParams } from 'react-router';
 import type { ShouldRevalidateFunctionArgs } from 'react-router';
@@ -14,14 +15,20 @@ import { ActionTypes } from '~/constants';
 import { gitTerms } from '~/utils/gitWeb';
 import type { Route } from './+types/route';
 import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
+import {
+  studentsWithoutGit,
+  STUDENTS_WITHOUT_GIT_REFUSAL,
+  studentsWithoutGitRefusal,
+} from '@classmoji/utils';
 
-export const loader = async ({ request, params }: Route.LoaderArgs) => {
+export const loader = async ({ request, params, url: pageUrl }: Route.LoaderArgs) => {
   const { class: classSlug } = params;
 
   const { classroom } = await requireClassroomAdmin(request, classSlug!, {
     resourceType: 'REPOSITORIES',
     action: 'view_module_form',
   });
+  redirectWithoutRepos(classroom, pageUrl);
 
   const url = new URL(request.url);
   const moduleTitle = url.searchParams.get('title');
@@ -355,6 +362,8 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
       }
     },
     async create() {
+      // No repositories where students need no git account (the service refuses too).
+      if (studentsWithoutGit(classroom)) return saveError(STUDENTS_WITHOUT_GIT_REFUSAL);
       if (!(await isClassroomTag(tag))) {
         return saveError('Please choose a team tag from this classroom.');
       }
@@ -390,6 +399,8 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
         };
       } catch (error: unknown) {
         if (isTitleTaken(error)) return saveError(TITLE_TAKEN);
+        const noGitRefusal = studentsWithoutGitRefusal(error);
+        if (noGitRefusal) return saveError(noGitRefusal);
         console.error('Repository create error:', error);
         return {
           error: `Failed to create ${terms.repo}. Please try again.`,

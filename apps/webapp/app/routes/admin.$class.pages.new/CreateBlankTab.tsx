@@ -9,7 +9,7 @@ export default function CreateBlankTab() {
         rules={[{ required: true, message: 'Please enter a title' }]}
       >
         {/* Starting focus: antd 6's modal would otherwise focus its Close button. */}
-        <Input placeholder="Course Overview" data-tour="pages-new-title" autoFocus />
+        <Input placeholder="Course Overview" autoFocus />
       </Form.Item>
 
       {/* Hidden inputs */}

@@ -12,7 +12,8 @@
  */
 
 import { redirect } from 'react-router';
-import { PLATFORM_ADMIN_USER_IDS, requireAuth } from '@classmoji/auth/server';
+import { PLATFORM_ADMIN_USER_IDS } from '@classmoji/auth/server';
+import { requireAccountSession } from '~/utils/confinedSession.server';
 import {
   ClassmojiService,
   FeedbackNotFoundError,
@@ -45,7 +46,7 @@ const tooFast = () =>
 export const action = async ({ request }: Route.ActionArgs) => {
   if (request.method !== 'POST') return new Response('Method Not Allowed', { status: 405 });
 
-  const { userId } = await requireAuth(request);
+  const { userId } = await requireAccountSession(request);
   const isAdmin = PLATFORM_ADMIN_USER_IDS.includes(userId);
   const form = await request.formData();
   const field = (name: string) => String(form.get(name) ?? '');

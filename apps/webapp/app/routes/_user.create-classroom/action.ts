@@ -61,6 +61,7 @@ export const action = checkAuth(async ({ request }: { request: Request }) => {
         timezone: body.timezone,
         importConfig: body.importConfig,
         archiveClassroomId: body.archiveClassroomId,
+        studentsUseGit: body.students_without_git !== true,
         actor,
         tools,
       })
@@ -78,6 +79,7 @@ export const action = checkAuth(async ({ request }: { request: Request }) => {
       timezone: body?.timezone,
       importConfig: body?.importConfig,
       archiveClassroomId: body?.archiveClassroomId,
+      studentsUseGit: body?.students_without_git !== true,
       actor,
       tools,
     })

@@ -1,0 +1,97 @@
+---
+title: Use Gitlab
+description: Run a classroom on gitlab.com or your school's own Gitlab, and what differs from Github
+---
+
+A classroom lives on Github or on Gitlab. On Gitlab it works with gitlab.com and with a self-managed Gitlab your school runs. Modules, assignments, grading, tokens, quizzes, pages and slides are the same on both. This page covers connecting Gitlab and the places where a Gitlab classroom behaves differently.
+
+Classmoji uses the same words on both: repository, issue, pull request. Only real places in Gitlab's interface keep their Gitlab name, such as the group.
+
+### What maps to what
+
+| Github | Gitlab |
+| --- | --- |
+| Organization with the Classmoji Github App installed | A group you are Owner or Maintainer of, reached through your Gitlab connection |
+| The classroom shares the organization with your other classes | Each classroom gets its own subgroup inside the group you pick |
+| Student and team repositories sit in the organization | They sit in the classroom subgroup's `projects` subgroup |
+| A Github team per team | A subgroup per team, under the classroom subgroup's `teams` subgroup |
+| Content repository in the organization | Content repository at the root of the classroom subgroup |
+| Students accept an organization invite | Students are never added to the group. Each one is given access to their own repositories only |
+
+Students stay out of the group on purpose: a Gitlab group member can open every repository in it, classmates' included.
+
+### Self-managed Gitlab: connect it once
+
+Skip this if you use gitlab.com.
+
+:::caution
+A self-managed Gitlab works with Classmoji only after someone at your school requests it at `/gitlab/setup` and the Classmoji team approves the request. The setup page says this usually takes a day. Until then nobody, you included, can sign in or connect an account through that Gitlab. Send the request well before your class starts. For questions about a request, email hello@classmoji.io.
+:::
+
+The request is made once per Gitlab server. Your Gitlab admin is the best person to do it, so the application belongs to the school rather than one person; any instructor can request it too. You don't need a Classmoji account yet.
+
+1. On the sign-in page click **Continue with self-hosted Gitlab**, type the address under **Your Gitlab address** and click **Continue**. If the server isn't connected yet, the page says so; follow the **set it up** link. It opens `/gitlab/setup`, which you can also open directly.
+2. On your Gitlab, create an application under *Group > Settings > Applications* in a group you own, so it keeps working when people leave. Gitlab admins can use *Admin > Applications* and tick *Trusted*, so students skip Gitlab's approval screen.
+3. Copy the **Name** and both **Redirect URI** lines from the setup page into the application. Keep *Confidential* ticked and tick the scopes `api`, `read_user`, `read_repository` and `write_repository`.
+4. Back on the setup page, fill in **Gitlab address**, **Application ID**, **Secret** and **Your role and course** (all four are required), then click **Check and send for approval**. Gitlab asks you to approve Classmoji once, which proves the credentials work. This does not sign you in to Classmoji.
+
+You then see **Request sent**. The Classmoji team reviews every request by hand, and emails the address on your Gitlab account when it is approved. The email holds a sign-in link for your Gitlab (`/?gitlab=your.gitlab.address`) to share with your students, so they never type the address themselves. Classroom invitation links pick your Gitlab automatically too.
+
+While the request is waiting, the sign-in page answers that the server is waiting for Classmoji's approval, and **Connect Gitlab** in account settings answers the same. If a request is declined, you get an email saying so; reply to it or write to hello@classmoji.io. A declined Gitlab can be requested again.
+
+#### If the setup page refuses
+
+- **"has already been requested" or "is already set up"**: Classmoji already holds a request or an approved connection for that address. A Gitlab is requested once, by anyone at the school. If it is waiting, wait for the approval; if it is set up, sign in with it. gitlab.com never needs a request.
+- **"There are already requests waiting for approval"**: an email address, and a network address, can each have two requests waiting at a time, and Classmoji holds at most 25 waiting requests overall. Try again once yours have been reviewed, or email hello@classmoji.io.
+- **"Gitlab rejected that Application ID or Secret"**: check both values, and that both redirect URIs on the application match the setup page exactly.
+- **"is not reachable from the internet" or "couldn't reach a Gitlab"**: see below.
+
+#### Your Gitlab must be reachable from the internet
+
+Classmoji's servers call your Gitlab over https, and your Gitlab calls Classmoji back with webhooks. An address that only resolves inside your campus network, or to a private address, is refused. If your Gitlab accepts only known addresses and the setup page shows a line starting **Only reachable on campus?**, ask your IT team to allow the Classmoji addresses listed there, both for calls to your Gitlab and for its outgoing webhooks.
+
+### Connect Gitlab and create the classroom
+
+1. Sign in with **Continue with Gitlab.com**, or with your school's Gitlab.
+2. On your classes page click **New class**. If your account has both Github and Gitlab, pick **Gitlab** in the switch at the top of the page.
+3. Click **Connect Gitlab** and approve on Gitlab. This is the counterpart of installing the Github App: it lets Classmoji create the classroom's subgroup and repositories in your groups. You do it once. The page then shows **Connected as @you** and the server's address.
+4. Pick a **Gitlab group**. Only groups where you are Owner or Maintainer are listed. If there are none, create one on Gitlab and reload.
+5. Enter a **Classroom name**. The line under it shows where student repositories will live.
+6. Optionally tick **Students don't need a Gitlab account** (see [Classrooms without git accounts](/docs/instructors/no-git-classrooms)), or copy from a classroom you own or teach. The source can be on Github or Gitlab.
+7. Click **Create classroom**.
+
+Your account connects to one Gitlab at a time. If it is already connected to another one, the page tells you to sign in with that Gitlab instead.
+
+If Gitlab later refuses the connection, the page shows **Gitlab refused the connection** with a **Reconnect** button.
+
+### How people join
+
+- **Students** need a Gitlab account on the classroom's Gitlab, connected to their Classmoji account. Until they do, their classes page asks them to connect their Gitlab account to open the class. There is no invitation to accept on Gitlab: their repositories are created as soon as they join.
+- **Staff** are added to the classroom subgroup when they accept your invitation: owners and teachers as Maintainer, assistants as Developer.
+
+### Submissions and webhooks
+
+Classmoji puts a webhook on every student repository and on the content repository. A push to the default branch, or closing the assignment's issue, records the submission, as on Github.
+
+If submissions stop showing up, go to **Settings > Repositories** and click **Repair webhooks**. Every student and content repository gets one working Classmoji webhook again. The same repair also runs every night. Only owners see this tab.
+
+On a Gitlab classroom this tab has nothing else: **Base permissions** and **Repository creation** are Github organization settings.
+
+### Autograding
+
+[Autograding](/docs/instructors/autograding) works the same from your side: the same tests, methods and results. Under the hood Classmoji commits a `.gitlab-ci.yml` to each student repository instead of a Github Actions workflow, and the tests run in a Gitlab CI pipeline on every push.
+
+Your Gitlab needs a CI runner the classroom can use. The repository form warns you when it finds none, or when the runners are offline. With no runner, Classmoji does not add the tests; ask your Gitlab admin to enable shared runners or register a runner for your group, then use **Autograde** on the repository to push them.
+
+### What a Gitlab classroom doesn't have
+
+- **Github Project boards.** The **Github Project** section is not on the repository form, and no board is created for team repositories.
+- **Graders as issue assignees.** On Github, graders are added to the assignment issue as assignees. On Gitlab they are not; graders are tracked in Classmoji only, on the assignment page and in the grading queue.
+- **Deleted issues.** Gitlab sends nothing when an issue is deleted, so Classmoji does not mark it.
+- **Organization-wide repository settings** in **Settings > Repositories**, as above.
+
+### What's next
+
+- [Create a classroom](/docs/instructors/create-classroom)
+- [Add students to your roster](/docs/instructors/roster)
+- [Set up repositories](/docs/instructors/repositories)

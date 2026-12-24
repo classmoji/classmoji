@@ -40,7 +40,11 @@
  */
 
 import { MAX_EXT_LENGTH } from '@classmoji/content-signing';
-import { REPO_REST_MAX_BYTES, repoFileTooLargeMessage } from '@classmoji/utils';
+import {
+  FILE_UPLOADS_UNAVAILABLE_MESSAGE,
+  REPO_REST_MAX_BYTES,
+  repoFileTooLargeMessage,
+} from '@classmoji/utils';
 
 /**
  * The most one uploaded file may be — `REPO_REST_MAX_BYTES`, under the name the
@@ -97,17 +101,42 @@ export class FileRefusedError extends Error {
 }
 
 /**
+ * A file that needs the media bucket, on a deployment that has none (hand-in
+ * files). 503 with
+ * `FILE_UPLOADS_UNAVAILABLE_MESSAGE`, mapped by `uploadRefusalStatus`.
+ *
+ * Its `cause` is a `FileRefusedError` with the same sentence, so a surface that
+ * knows only `FILE_REFUSED` (the MCP registry walks the cause chain) answers it
+ * as a caller error with this message rather than an internal failure.
+ */
+export class StorageNotConfiguredError extends Error {
+  readonly code = 'storage_not_configured' as const;
+  readonly status = 503 as const;
+
+  constructor() {
+    super(FILE_UPLOADS_UNAVAILABLE_MESSAGE, {
+      cause: new FileRefusedError(FILE_UPLOADS_UNAVAILABLE_MESSAGE, 'type'),
+    });
+    this.name = 'StorageNotConfiguredError';
+  }
+}
+
+/**
  * The HTTP status for an upload refusal, or null for anything that is not one.
  *
  * The one place that decides it for every upload boundary: 413 for a file too
  * large for the repository (`RepoFileTooLargeError`, ours or GitHub's), 415 or
- * 400 for a `FileRefusedError`. Anything else is a genuine failure and stays
+ * 400 for a `FileRefusedError`, 503 for a `StorageNotConfiguredError` (no
+ * media bucket on this deployment). Anything else is a genuine failure and stays
  * the caller's 500. Matched on `code`, like `isCommitTooLargeRefusal`, rather
  * than `instanceof`, so it holds for an error re-created across a boundary.
  */
-export function uploadRefusalStatus(error: unknown): 400 | 413 | 415 | null {
+export function uploadRefusalStatus(error: unknown): 400 | 413 | 415 | 503 | null {
   if (!error || typeof error !== 'object') return null;
   const { code, status } = error as { code?: unknown; status?: unknown };
+  // No media bucket here (`StorageNotConfiguredError`): checked before its
+  // `FILE_REFUSED` cause could be, though only the outer code is read here.
+  if (code === 'storage_not_configured') return 503;
   if (code === 'REPO_FILE_TOO_LARGE') return 413;
   if (code === 'FILE_REFUSED') return status === 400 ? 400 : 415;
   return null;

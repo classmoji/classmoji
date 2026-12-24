@@ -1,0 +1,53 @@
+---
+title: Regrade requests
+description: Ask for a regrade or a resubmit, follow its status, and see the outcome
+---
+
+import Screenshot from '~/components/Screenshot.astro';
+import imgStudentRegradeRequests from './img-student-regrade-requests.png';
+
+If you think a grade is wrong, or you want to resubmit, send your teaching team a regrade/resubmit request from Classmoji. Read your course's regrade policy first: your instructor decides when requests are accepted.
+
+<Screenshot src={imgStudentRegradeRequests} alt="A student's Regrade/Resubmit Requests page with one request In Review" frame url="app.classmoji.io/student/cs-101/regrade-requests" size="lg" />
+
+You can make a request on a repository assignment or on a quiz attempt. File upload assignments have no regrade requests; use the **Comments** thread on the [submission](/docs/students/file-uploads#comments) instead.
+
+### On a repository assignment
+
+You can ask once the assignment is submitted and its grades are released. Only your own individual submission can carry a request: a team submission appears in the list, but the request is refused, so ask your teaching team directly about a team grade.
+
+1. On your **Assignments** page, click **Request regrade** on the assignment's row. Or open **Regrade/Resubmit** in the sidebar and click **Request regrade/resubmit**.
+2. Pick the **Assignment**, if it isn't already chosen.
+3. Explain your request in **Comment**. Both fields are required.
+4. Click **Request regrade/resubmit**.
+
+The graders assigned to your submission are notified.
+
+In a class where students need no git account there are no repository assignments, so these buttons don't appear.
+
+### On a quiz attempt
+
+Open the finished attempt and click **Request regrade/resubmit** at the top of its results. See [Take a quiz](/docs/students/quizzes#requesting-a-regrade). Each attempt can have one open request at a time; the class's owners and teachers are notified.
+
+### Following your requests
+
+**Regrade/Resubmit** in the sidebar lists every request you have made, with the assignment, its **Status**, the grade, **My Comment** and the **Grader Reply**. Use **In Review**, **Resolved** and **All** to filter the list. A quiz request has a **View** link that opens the attempt.
+
+Your dashboard also has a **Regrade/Resubmit requests** panel.
+
+| Status | Meaning |
+| --- | --- |
+| **In Review** | Sent, and waiting for the teaching team. |
+| **Resolved** (repository) or **Approved** (quiz) | The request was accepted. A quiz shows **Score adjusted** with the old and new grade. |
+| **Denied** | The request was turned down. A quiz shows **Score kept**. |
+
+### What happens after
+
+When a request is resolved you get an email, and the list shows the outcome with any reply from the grader. For a repository assignment, the **Grade** column shows the grade after the regrade. For a quiz, the outcome also appears on the attempt's results, above your scores.
+
+If your request was to resubmit, follow the grader's reply for what to do next.
+
+### What's next
+
+- [View grades](/docs/students/view-grades)
+- [Take a quiz](/docs/students/quizzes)

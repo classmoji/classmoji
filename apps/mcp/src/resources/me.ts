@@ -11,7 +11,7 @@
 import { ClassmojiService } from '@classmoji/services';
 import { gitUsername } from '@classmoji/utils';
 import type { ResourceDefinition } from '../mcp/registry.ts';
-import { summarizeMemberships } from '../memberships.ts';
+import { summarizeMemberships, visibleMemberships } from '../memberships.ts';
 
 export const meResource: ResourceDefinition = {
   name: 'me',
@@ -27,13 +27,19 @@ export const meResource: ResourceDefinition = {
   roles: null,
   handler: async (_vars, { viewer }) => {
     const user = await ClassmojiService.user.findById(viewer.userId);
-    const classrooms = await ClassmojiService.classroom.findByUserId(viewer.userId);
+    // A confined launch session's token lists its one classroom only.
+    const classrooms = visibleMemberships(
+      await ClassmojiService.classroom.findByUserId(viewer.userId),
+      viewer.confined
+    );
 
     // The full list, one entry per classroom. The example questions are
     // `whoami`'s, so this and its `my_classrooms` mirror don't repeat it.
     return {
       userId: viewer.userId,
-      login: gitUsername(user),
+      // A confined launch session's token carries no git identity, as
+      // `whoami` and the web app's root give that session none.
+      login: viewer.confined ? null : gitUsername(user),
       name: user?.name ?? null,
       scopes: [...viewer.scopes],
       memberships: summarizeMemberships(classrooms, viewer.roleCeiling),

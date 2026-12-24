@@ -1,8 +1,7 @@
 import {
-  calculateAssignmentGrade,
   calculateStudentFinalGrade,
   finalStudentGrade,
-  gradedItemValue,
+  gradebookCellValue,
 } from '@classmoji/utils';
 import type { GitRepo, GitRepoAssignment, OrganizationSettings } from '@classmoji/utils';
 
@@ -13,7 +12,7 @@ import { findByClassroomId as findMembershipsByClassroomId } from './classroomMe
 import { listForClassroom } from './assignment.service.ts';
 import { getClassroomSettingsForServer } from './classroom.service.ts';
 import { quizzesVisibleOrThrow } from './entitlement.service.ts';
-import { loadQuizGradeItems } from './quizGradeItems.service.ts';
+import { loadGradeItems } from './assignmentSubmission.service.ts';
 
 /**
  * The gradebook as a CSV, for uploading to an LMS: one row per current
@@ -27,7 +26,12 @@ import { loadQuizGradeItems } from './quizGradeItems.service.ts';
  * classroom id the caller's gate resolved.
  */
 
-const BASE_HEADERS = ['Name', 'Git Username', 'Email', 'School ID'] as const;
+/**
+ * `User ID` is the student's Classmoji id: the one key every row has (a learner
+ * an LMS launch enrolled has no git username, email or school id), and the id
+ * the student report opens by for one with no username (`memberPathKey`).
+ */
+const BASE_HEADERS = ['Name', 'Git Username', 'Email', 'School ID', 'User ID'] as const;
 
 export interface GradebookExport {
   headers: string[];
@@ -62,10 +66,22 @@ const submissionFor = (repos: GitRepo[], assignmentId: string) => {
   return undefined;
 };
 
-export const buildGradebookExport = async (classroom: {
-  id: string;
-  slug: string;
-}): Promise<GradebookExport> => {
+export const buildGradebookExport = async (
+  classroom: {
+    id: string;
+    slug: string;
+  },
+  {
+    viewerId,
+  }: {
+    /**
+     * Who downloads it: a staff member also enrolled gets their own hand-in
+     * grades only once released, and never their own override, as the
+     * gradebook page shows them.
+     */
+    viewerId?: string;
+  } = {}
+): Promise<GradebookExport> => {
   const quizzesVisible = await quizzesVisibleOrThrow(classroom.id);
   const [
     students,
@@ -83,7 +99,8 @@ export const buildGradebookExport = async (classroom: {
     findMembershipsByClassroomId(classroom.id, 'STUDENT'),
     getClassroomSettingsForServer(classroom.id),
     listForClassroom(classroom.id, { publishedOnly: true }),
-    loadQuizGradeItems({ classroomId: classroom.id, quizzesVisible }),
+    // Quiz and hand-in grade items, as the gradebook counts them.
+    loadGradeItems({ classroomId: classroom.id, quizzesVisible, viewerId }),
   ]);
 
   const settings: OrganizationSettings = {
@@ -92,7 +109,9 @@ export const buildGradebookExport = async (classroom: {
 
   // The gradebook's columns, in its order: module position, then creation.
   const columns = assignments
-    .filter(a => a.type === 'REPO' || (a.type === 'QUIZ' && quizzesVisible))
+    .filter(
+      a => a.type === 'REPO' || a.type === 'SUBMISSION' || (a.type === 'QUIZ' && quizzesVisible)
+    )
     .sort(
       (a, b) =>
         (a.module?.position ?? Infinity) - (b.module?.position ?? Infinity) ||
@@ -100,7 +119,9 @@ export const buildGradebookExport = async (classroom: {
     );
 
   // Current STUDENT members only: a team member who left the class is not a row.
-  const overrideByUser = new Map(memberships.map(m => [m.user_id, m.letter_grade ?? null]));
+  const overrideByUser = new Map(
+    memberships.map(m => [m.user_id, m.user_id === viewerId ? null : (m.letter_grade ?? null)])
+  );
   const roster = students
     .filter(s => overrideByUser.has(s.id))
     .sort((a, b) => (a.name ?? a.login ?? '').localeCompare(b.name ?? b.login ?? ''));
@@ -110,15 +131,16 @@ export const buildGradebookExport = async (classroom: {
     const items = quizItems.get(student.id) ?? [];
 
     const grades = columns.map(assignment => {
-      if (assignment.type === 'QUIZ') {
-        const item = items.find(i => i.assignment_id === assignment.id);
-        const value = item ? gradedItemValue(item) : null;
-        return value === null ? null : round1(value);
-      }
-      const submission = submissionFor(repos, assignment.id);
-      const value = submission
-        ? calculateAssignmentGrade(submission as GitRepoAssignment, emojiMappings, settings)
-        : null;
+      const value = gradebookCellValue({
+        type: assignment.type,
+        item: items.find(i => i.assignment_id === assignment.id),
+        submission:
+          assignment.type === 'REPO'
+            ? (submissionFor(repos, assignment.id) as GitRepoAssignment | undefined)
+            : null,
+        emojiMappings,
+        settings,
+      });
       return value === null ? null : round1(value);
     });
 
@@ -137,6 +159,7 @@ export const buildGradebookExport = async (classroom: {
       student.login ?? null,
       student.email ?? null,
       student.school_id ?? null,
+      student.id,
       ...grades,
       course >= 0 ? round1(course) : null,
       letter ?? null,

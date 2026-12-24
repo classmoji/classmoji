@@ -1,3 +1,4 @@
+import { redirectWithoutRepos } from '~/utils/noRepos.server';
 import dayjs from 'dayjs';
 import { Link } from 'react-router';
 import { IconExternalLink } from '@tabler/icons-react';
@@ -6,6 +7,7 @@ import PageTitle from '~/components/ui/display/PageTitle';
 
 import type { Route } from './+types/route';
 import { ClassmojiService } from '@classmoji/services';
+import { isLaunchOnlyUser } from '@classmoji/services/launch-only';
 import { requireStudentAccess } from '~/utils/helpers';
 import { gitContextFor, gitWeb } from '~/utils/gitWeb';
 import { GitlabLogo } from '~/components/ui/display/GitlabLogo';
@@ -18,13 +20,19 @@ import { GitlabLogo } from '~/components/ui/display/GitlabLogo';
  * so it is listed with a link to its team page ("Repository published" links
  * here).
  */
-export const loader = async ({ request, params }: Route.LoaderArgs) => {
+export const loader = async ({ request, params, url }: Route.LoaderArgs) => {
   const { userId, classroom } = await requireStudentAccess(request, params.class!, {
     resourceType: 'REPOSITORIES',
     action: 'view_student_repositories',
   });
+  redirectWithoutRepos(classroom, url);
 
   const web = gitWeb(gitContextFor(classroom));
+  // A learner with no git account (one an LMS launch made) gets no repository
+  // or team step here: their assignments say only that they need one.
+  if (await isLaunchOnlyUser(userId).catch(() => false)) {
+    return { platform: web.label, isGitLab: web.isGitLab, repos: [], needsTeam: [] };
+  }
   const [repos, selfFormed] = await Promise.all([
     ClassmojiService.gitRepo.findForStudent(classroom.id, userId),
     ClassmojiService.team.findSelfFormedForStudent(classroom.id, userId),

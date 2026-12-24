@@ -19,7 +19,10 @@
  *    up (its create stopped after claiming the name) is created again;
  *  - `has_accepted_invite` is flipped regardless of provisioning outcome;
  *  - on Github, a repo the student already has gets them re-added, because the
- *    invitation sent when it was created (before they joined) expires.
+ *    invitation sent when it was created (before they joined) expires;
+ *  - the login a repo is made and shared under is the student's username on
+ *    the classroom's provider (on a self-managed Gitlab, on its server), read
+ *    for this one student; with none there, nothing is provisioned.
  *
  * `@trigger.dev/sdk`, `@classmoji/services` and the repo-provisioning pipeline
  * are mocked, so `run` is invoked directly and nothing reaches GitHub.
@@ -33,12 +36,14 @@ const mocks = vi.hoisted(() => ({
   findMembershipsByUserId: vi.fn(),
   updateMembershipById: vi.fn(),
   acceptPendingInvite: vi.fn(),
+  clearLaunchEnrolment: vi.fn(),
   findGitOrgByProviderId: vi.fn(),
   findByGitAccountId: vi.fn(),
   findRepositoriesByClassroomSlug: vi.fn(),
   findGitReposByRepository: vi.fn(),
   createRepositoriesTrigger: vi.fn(),
   addCollaboratorsTrigger: vi.fn(),
+  findStudentsWithGitLogin: vi.fn(),
 }));
 
 // `task()` normally returns a trigger handle; return the config so the test can
@@ -62,6 +67,8 @@ vi.mock('@classmoji/services', () => ({
       findByUserId: (...a: unknown[]) => mocks.findMembershipsByUserId(...a),
       updateById: (...a: unknown[]) => mocks.updateMembershipById(...a),
       acceptPendingInvite: (...a: unknown[]) => mocks.acceptPendingInvite(...a),
+      clearLaunchEnrolment: (...a: unknown[]) => mocks.clearLaunchEnrolment(...a),
+      findStudentsWithGitLogin: (...a: unknown[]) => mocks.findStudentsWithGitLogin(...a),
     },
     repository: {
       findByClassroomSlug: (...a: unknown[]) => mocks.findRepositoriesByClassroomSlug(...a),
@@ -129,6 +136,9 @@ beforeEach(() => {
   mocks.findGitReposByRepository.mockResolvedValue([]);
   mocks.createRepositoriesTrigger.mockResolvedValue({ id: 'run-1' });
   mocks.addCollaboratorsTrigger.mockResolvedValue({ id: 'run-2' });
+  mocks.findStudentsWithGitLogin.mockResolvedValue([
+    { id: 'user-1', login: 'newstudent', has_accepted_invite: true },
+  ]);
 });
 
 const SET_UP = new Date('2026-01-01T00:00:00Z');
@@ -306,6 +316,32 @@ describe('activate_membership — join after publish', () => {
     expect(mocks.findGitReposByRepository).toHaveBeenCalledTimes(1);
   });
 
+  it("makes the repo under the student's username on the classroom's server", async () => {
+    mocks.findRepositoriesByClassroomSlug.mockResolvedValue([repository()]);
+    // The username the classroom's own Gitlab server knows them by.
+    mocks.findStudentsWithGitLogin.mockResolvedValue([
+      { id: 'user-1', login: 'on-this-server', has_accepted_invite: true },
+    ]);
+
+    await run();
+
+    expect(mocks.findStudentsWithGitLogin).toHaveBeenCalledWith('class-1', { userId: 'user-1' });
+    expect(mocks.createRepositoriesTrigger.mock.calls[0][0]).toMatchObject({
+      logins: ['on-this-server'],
+    });
+  });
+
+  it('provisions nothing for a student with no account on the classroom provider', async () => {
+    mocks.findRepositoriesByClassroomSlug.mockResolvedValue([repository()]);
+    mocks.findStudentsWithGitLogin.mockResolvedValue([]);
+
+    await run();
+
+    expect(mocks.updateMembershipById).toHaveBeenCalledWith('m-1', { has_accepted_invite: true });
+    expect(mocks.createRepositoriesTrigger).not.toHaveBeenCalled();
+    expect(mocks.findRepositoriesByClassroomSlug).not.toHaveBeenCalled();
+  });
+
   it('marks the membership accepted even when there is nothing to provision', async () => {
     await run();
 
@@ -360,6 +396,22 @@ describe('activate_membership — join after publish', () => {
       'm-assistant',
       'm-owner',
     ]);
+  });
+
+  it('never accepts a student of a class whose students need no git account', async () => {
+    mocks.findMembershipsByUserId.mockResolvedValue([
+      {
+        id: 'm-nogit',
+        classroom_id: 'class-nogit',
+        role: 'STUDENT',
+        classroom: { git_org_id: GIT_ORG_ID, slug: 'nogit', students_use_git: false },
+      },
+    ]);
+
+    await run();
+
+    expect(mocks.updateMembershipById).not.toHaveBeenCalled();
+    expect(mocks.createRepositoriesTrigger).not.toHaveBeenCalled();
   });
 
   it('ignores memberships in classrooms belonging to a different git organization', async () => {
@@ -543,6 +595,53 @@ describe('the invite acceptance a webhook makes', () => {
     // The flag is still written as before, after the recorded acceptance.
     expect(mocks.updateMembershipById).toHaveBeenCalledWith('m-1', { has_accepted_invite: true });
     expect(order).toEqual(['accept', 'update']);
+  });
+
+  it('both runs end a launch’s claim once, before any class is accepted', async () => {
+    const of = (id: string) => ({
+      id,
+      classroom_id: `class-${id}`,
+      role: 'STUDENT',
+      classroom: { git_org_id: GIT_ORG_ID, slug: id },
+    });
+    mocks.findMembershipsByUserId.mockResolvedValue([of('m-1'), of('m-2')]);
+    const order: string[] = [];
+    // Accepted already, by the launch.
+    mocks.acceptPendingInvite.mockResolvedValue({ accepted: false });
+    mocks.updateMembershipById.mockImplementation(async (id: string) => {
+      order.push(id);
+    });
+    mocks.clearLaunchEnrolment.mockImplementation(async () => {
+      order.push('clear');
+    });
+    await runMemberAdded(memberAdded);
+    expect(mocks.clearLaunchEnrolment).toHaveBeenCalledExactlyOnceWith(GIT_ORG_ID, 'user-1');
+    await run();
+    expect(order).toEqual(['clear', 'm-1', 'm-2', 'clear', 'm-1', 'm-2']);
+  });
+
+  it('a launch’s claim that cannot be ended costs no class its acceptance or repos', async () => {
+    mocks.clearLaunchEnrolment.mockRejectedValueOnce(new Error('database down'));
+    mocks.findRepositoriesByClassroomSlug.mockResolvedValue([repository()]);
+    await runMemberAdded(memberAdded);
+    expect(mocks.acceptPendingInvite).toHaveBeenCalledOnce();
+    expect(mocks.createRepositoriesTrigger).toHaveBeenCalledOnce();
+  });
+
+  it('one class whose repos cannot be made leaves the classes after it pending', async () => {
+    const of = (id: string) => ({
+      id,
+      classroom_id: `class-${id}`,
+      role: 'STUDENT',
+      classroom: { git_org_id: GIT_ORG_ID, slug: id },
+    });
+    mocks.findMembershipsByUserId.mockResolvedValue([of('m-1'), of('m-2')]);
+    mocks.findRepositoriesByClassroomSlug.mockResolvedValue([repository()]);
+    const refused = new Error('trigger refused');
+    mocks.createRepositoriesTrigger.mockRejectedValueOnce(refused);
+    await expect(runMemberAdded(memberAdded)).rejects.toBe(refused);
+    // Pending, so the class picker runs the activation again for all of them.
+    expect(mocks.acceptPendingInvite.mock.calls.map(([id]) => id)).toEqual(['m-1']);
   });
 
   it("member_added accepts a co-owner's membership like any other", async () => {

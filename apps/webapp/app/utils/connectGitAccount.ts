@@ -7,9 +7,25 @@ import { authClient } from '@classmoji/auth/client';
  */
 
 export const connectGithub = async (callbackURL: string): Promise<string | null> => {
-  await authClient.linkSocial({ provider: 'github', callbackURL, errorCallbackURL: callbackURL });
+  await authClient.linkSocial({
+    provider: 'github',
+    callbackURL,
+    errorCallbackURL: githubConnectErrorUrl(callbackURL),
+  });
   return null;
 };
+
+/**
+ * Where a failed Github connect comes back to: the page it started on, marked
+ * `connect=github`. Gitlab's refusals carry the same error codes, and only a
+ * Github account on another Classmoji account gets the merge offer.
+ */
+const githubConnectErrorUrl = (callbackURL: string): string =>
+  `${callbackURL}${callbackURL.includes('?') ? '&' : '?'}connect=github`;
+
+/** Whether the page was reached from a failed Github connect with this error code. */
+export const isGithubConnectError = (params: URLSearchParams, code: string): boolean =>
+  params.get('connect') === 'github' && params.get('error') === code;
 
 /** gitlab.com, through better-auth's own provider. */
 export const connectDefaultGitlab = async (callbackURL: string): Promise<string | null> => {

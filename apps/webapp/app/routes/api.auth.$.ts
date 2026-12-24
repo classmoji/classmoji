@@ -1,3 +1,4 @@
+import { finishGithubMergeProof } from '@classmoji/auth/account-merge';
 import { auth } from '@classmoji/auth/server';
 import {
   corsPreflightResponse,
@@ -18,9 +19,12 @@ import type { LoaderFunctionArgs, ActionFunctionArgs } from 'react-router';
  *      answered here;
  *   3. a client registration naming a redirect URI the consent page would not
  *      follow is refused (@classmoji/auth/oauth-redirect);
- *   4. everything else is better-auth's, and session responses leave without
+ *   4. Github's answer to an account merge's sign-in is ours, not
+ *      better-auth's: it comes to the same callback address, told apart by
+ *      its state (@classmoji/auth/account-merge);
+ *   5. everything else is better-auth's, and session responses leave without
  *      their rows' `token` field (@classmoji/auth/session-response);
- *   5. those endpoints' answers carry the CORS headers, errors included (the
+ *   6. those endpoints' answers carry the CORS headers, errors included (the
  *      refusal in step 1 too).
  * React Router hands GET, HEAD and OPTIONS to the loader and the rest to the
  * action; both run the same steps.
@@ -30,7 +34,9 @@ async function handle(request: Request): Promise<Response> {
   // CORS is decided on the request's path alone (withOAuthCors reads only its URL).
   if (limited instanceof Response) return withOAuthCors(request, limited);
   if (isOAuthCorsPreflight(limited)) return corsPreflightResponse();
-  const refused = await rejectUnsafeDynamicClientRegistration(limited);
+  const refused =
+    (await rejectUnsafeDynamicClientRegistration(limited)) ??
+    (await finishGithubMergeProof(limited));
   const response = refused ?? (await withoutSessionTokens(limited, await auth.handler(limited)));
   return withOAuthCors(limited, response);
 }

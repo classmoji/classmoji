@@ -16,6 +16,20 @@ import { whoamiTool } from './whoami.ts';
 import { billingStatusTool } from './billing.ts';
 import { classroomCreateOptionsTool, classroomCreateTool } from './classroomCreate.ts';
 import { importJobGetTool, importJobRetryTool } from './importJobs.ts';
+import {
+  ltiConnectionsListTool,
+  ltiCourseLinkUpdateTool,
+  ltiCourseUnbindTool,
+  ltiInstallRegisterTool,
+  ltiInstallWithdrawTool,
+  ltiPairingUndoTool,
+} from './lti.ts';
+import {
+  ltiCourseSyncTool,
+  ltiGradeSyncStatusTool,
+  ltiRosterListTool,
+  ltiRosterMatchTool,
+} from './ltiGradebook.ts';
 import { feedbackReadTool, feedbackWriteTool, feedbackDeleteTool } from './feedback.ts';
 import { readTools } from './reads.ts';
 import { gradeAddTool, gradeRemoveTool, gradeRemoveAllTool } from './grades.ts';
@@ -23,6 +37,20 @@ import { graderAssignTool, graderUnassignTool, graderAssignBulkTool } from './gr
 import { submissionLateOverrideTool } from './lateOverride.ts';
 import { studentGradeUpdateTool } from './studentGrade.ts';
 import { submissionFeedbackUpdateTool } from './submissionFeedback.ts';
+import {
+  handInCommentAddTool,
+  handInCommentDeleteTool,
+  handInCommentsListTool,
+  handInFeedbackUpdateTool,
+  handInGetTool,
+  handInGradesReleaseTool,
+  handInGradeTool,
+  handInLateOverrideTool,
+  handInsListTool,
+  handInSubmitTool,
+  handInUploadStartTool,
+  myHandInTool,
+} from './handIns.ts';
 import { emojiMappingUpsertTool, letterGradeMappingUpsertTool } from './mappings.ts';
 import { assignmentCreateTool, assignmentUpdateTool, assignmentDeleteTool } from './assignments.ts';
 import { regradeCreateTool, regradeResolveTool } from './regrades.ts';
@@ -99,7 +127,7 @@ import {
   repoContributionsCommitsTool,
   repoContributionsTool,
 } from './repoContributions.ts';
-import { rosterAddStudentTool, rosterRemoveStudentTool } from './roster.ts';
+import { rosterAddStudentTool, rosterBlockLiftTool, rosterRemoveStudentTool } from './roster.ts';
 import { staffAddTool, staffUpdateTool, staffRemoveTool } from './staff.ts';
 import { quizCreateTool, quizUpdateTool, quizPublishTool, quizDeleteTool } from './quizzes.ts';
 import { listQuizAttemptsTool } from './quizAttempts.ts';
@@ -166,6 +194,19 @@ export function registerAllTools(): void {
   // retry of a failed one (rows written by the import service).
   registerToolDefinition(importJobGetTool);
   registerToolDefinition(importJobRetryTool);
+  // LTI setup (OWNER; platform admins only while `LTI_ADMINS_ONLY`), as Settings → LTI:
+  // hidden from Ask Moji and refused under View as; the LTI service writes
+  // the rows for the caller (serviceActor).
+  registerToolDefinition(ltiConnectionsListTool);
+  registerToolDefinition(ltiInstallRegisterTool);
+  registerToolDefinition(ltiInstallWithdrawTool);
+  registerToolDefinition(ltiCourseUnbindTool);
+  registerToolDefinition(ltiCourseLinkUpdateTool);
+  registerToolDefinition(ltiPairingUndoTool);
+  registerToolDefinition(ltiRosterListTool);
+  registerToolDefinition(ltiGradeSyncStatusTool);
+  registerToolDefinition(ltiRosterMatchTool);
+  registerToolDefinition(ltiCourseSyncTool);
 
   // The platform-wide feedback board (/feedback): any signed-in user, no
   // classroom (roles: null). No audit rows, by decision: the webapp writes
@@ -195,6 +236,23 @@ export function registerAllTools(): void {
   // A submission's feedback text (teaching team, the grading tier): the one
   // shared text the student reads once the assignment's grades are released.
   registerToolDefinition(submissionFeedbackUpdateTool);
+
+  // File upload assignments (SUBMISSION, "hand-ins"): the student's own
+  // submission and upload, the teaching team's list, grade, feedback and late
+  // waiver, the release (owner, teacher), and the private comment thread.
+  // Every rule is ClassmojiService.assignmentSubmission / …Comment.
+  registerToolDefinition(myHandInTool);
+  registerToolDefinition(handInUploadStartTool);
+  registerToolDefinition(handInSubmitTool);
+  registerToolDefinition(handInsListTool);
+  registerToolDefinition(handInGetTool);
+  registerToolDefinition(handInGradeTool);
+  registerToolDefinition(handInFeedbackUpdateTool);
+  registerToolDefinition(handInLateOverrideTool);
+  registerToolDefinition(handInGradesReleaseTool);
+  registerToolDefinition(handInCommentsListTool);
+  registerToolDefinition(handInCommentAddTool);
+  registerToolDefinition(handInCommentDeleteTool);
 
   // Grader assignment: single add/remove OWNER+TEACHER (the web assignment
   // page); bulk (OWNER, the web assign-graders route) distributes across a
@@ -349,6 +407,7 @@ export function registerAllTools(): void {
   // Roster (OWNER — add sends real emails; remove is destructive, confirm-gated)
   registerToolDefinition(rosterAddStudentTool);
   registerToolDefinition(rosterRemoveStudentTool);
+  registerToolDefinition(rosterBlockLiftTool);
 
   // Teaching staff — assistants/TAs, teachers and co-owners (OWNER — add sends
   // a real GitHub org invite and needs confirm for OWNER; remove is

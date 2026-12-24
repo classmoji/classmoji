@@ -5,9 +5,11 @@
  *   - A graded cell shows its grade as emoji by default (one per grader).
  *   - Every repo cell with a submission links to the panel route, the
  *     gradebook's search params kept; the open one is marked.
- *   - An open regrade request reads "Regrade" in the cell and counts as to
- *     grade in the column header ("N to grade · Start"), a team submission
- *     once; a quiz request links to its resolve modal.
+ *   - A cell shows only the current grade, open regrade or not — no marker
+ *     either way; an open repo request still counts as to grade in the
+ *     column header ("N to grade · Start"), a team submission once. Every
+ *     regrade (repo or quiz) is resolved elsewhere; the gradebook resolves
+ *     nothing itself.
  *   - The panel (child route) gets the walk through the outlet context.
  */
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -184,14 +186,17 @@ describe('gradebook repo cells', () => {
     });
   });
 
-  it('reads "Regrade" on a cell with an open request, and counts it in the header', () => {
+  it('shows no regrade marker on a cell with an open request, but still counts it in the header', () => {
     const html = render({
       assignments: [repoColumn('a1')],
       students: [ada],
-      openRegrades: { submissions: { 'sub-ada': 'req-1' }, quizzes: {} },
+      openRegrades: { submissions: { 'sub-ada': 'req-1' } },
     });
 
-    expect(html).toContain('pill pill-indigo">Regrade ·<');
+    // Read-only: the cell shows only the current grade, open regrade or
+    // not — resolved on the per-assignment page, the grading queue, or the
+    // Regrade/Resubmit Requests tab, never a fourth place in the gradebook.
+    expect(html).not.toContain('Regrade');
     expect(html).toContain('1 to grade · Start');
   });
 
@@ -209,7 +214,7 @@ describe('gradebook repo cells', () => {
     expect(html).toContain('1 to grade · Start');
   });
 
-  it("links a quiz cell's open request to its resolve modal, beside the cell's own link", () => {
+  it('shows nothing regrade-related in a quiz cell', () => {
     const html = render({
       assignments: [
         {
@@ -223,12 +228,13 @@ describe('gradebook repo cells', () => {
         },
       ],
       students: [student('ada', 'Ada', [])],
-      openRegrades: { submissions: {}, quizzes: { 'a-quiz': { ada: 'req-q' } } },
     });
 
-    expect(html).toContain('href="/admin/intro-101/regrade-requests?resolve=req-q"');
-    // No link inside a link.
-    expect(html).not.toMatch(/<a[^>]*>(?:(?!<\/a>)[\s\S])*<a /);
+    // Resolved on the per-assignment page, the grading queue, or the
+    // Regrade/Resubmit Requests tab — never a fourth place in the gradebook;
+    // the gradebook's own data no longer carries quiz regrade ids at all.
+    expect(html).not.toContain('data-testid="gradebook-quiz-regrade"');
+    expect(html).not.toContain('regrade-requests?resolve=');
   });
 });
 

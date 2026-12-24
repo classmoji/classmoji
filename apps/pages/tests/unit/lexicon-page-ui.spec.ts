@@ -305,6 +305,66 @@ test('"See also": the arrow keys keep the highlighted match in sight', async ({ 
   ).toBeVisible();
 });
 
+// MUTATION: post the entry's top in the frame's view → the frame, too short
+// for the Lexicon, has scrolled its own document, so the host scrolls to a
+// spot near the top and the entry stays below the screen; this fails.
+test('in the webapp’s frame, a jump to a term names its place in the document', async ({
+  page,
+}) => {
+  // An instant scroll, as the browser's own scroll to the address's hash is.
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const many: LexiconPageTerm[] = Array.from({ length: 30 }, (_, i) => ({
+    ...TERMS[1],
+    id: `0b6d7a52-3c1e-4d8f-9a2b-0000000000${String(i).padStart(2, '0')}`,
+    term: `Queue ${String(i + 1).padStart(2, '0')}`,
+    aliases: [],
+  }));
+  const target = many[many.length - 1];
+  const { frame } = await mountLexiconPage(page, () => data('student', [...TERMS, ...many]), {
+    hash: `#term-${target.id}`,
+    framed: { height: 300 },
+  });
+  const jumps = () =>
+    page.evaluate(() =>
+      (window as unknown as { __posted: Array<Record<string, unknown>> }).__posted.filter(
+        message => message.type === 'classmoji:page-scroll'
+      )
+    );
+  await expect.poll(async () => (await jumps()).length).toBe(1);
+  const [jump] = await jumps();
+  const entry = await frame()!.evaluate(id => {
+    const element = document.getElementById(`term-${id}`)!;
+    return { top: element.getBoundingClientRect().top + window.scrollY, scrolled: window.scrollY };
+  }, target.id);
+  // The frame, shorter than the Lexicon, scrolled its own document to the entry.
+  expect(entry.scrolled).toBeGreaterThan(0);
+  expect(jump).toMatchObject({ lexicon: true, align: 'start' });
+  expect(Math.abs(Number(jump.top) - entry.top)).toBeLessThan(1);
+});
+
+// MUTATION: post the arrival jump to the handed origin as it is (not through
+// `bridgeTarget`) → under an LMS page the browser refuses the target and logs
+// it; this fails.
+test('framed by another site (an LMS page), the arrival jump posts nothing and logs no refused target', async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const logged: string[] = [];
+  page.on('console', message => logged.push(message.text()));
+  const target = TERMS[1];
+  const { frame } = await mountLexiconPage(page, () => data('student'), {
+    hash: `#term-${target.id}`,
+    framed: { height: 300, under: 'http://lms.harness.test' },
+  });
+  // The jump ran: the frame scrolled its own document to the entry.
+  await expect
+    .poll(() => frame()!.evaluate(id => document.activeElement?.id === `term-${id}`, target.id))
+    .toBe(true);
+  const posted = await page.evaluate(() => (window as unknown as { __posted: unknown[] }).__posted);
+  expect(posted).toEqual([]);
+  expect(logged.filter(line => /postMessage|target origin/i.test(line))).toEqual([]);
+});
+
 test.describe('"Know it" on the Lexicon page', () => {
   test('a tick shows at once and is sent by the class’s slug; a refusal puts it back', async ({
     page,

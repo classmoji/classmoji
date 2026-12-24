@@ -32,6 +32,9 @@ const mocks = vi.hoisted(() => ({
   withdrawOrganizationInvitation: vi.fn(),
   orgMembership: vi.fn(),
   currentGithubLogin: vi.fn(),
+  githubAccountId: vi.fn(),
+  enrolledByLaunchAlone: vi.fn(),
+  classroomFindUnique: vi.fn(),
 }));
 
 const runMetadata = vi.hoisted(() => new Map<string, unknown>());
@@ -54,9 +57,13 @@ vi.mock('@classmoji/services', () => ({
       hasRole: (...a: unknown[]) => mocks.hasRole(...a),
       shouldRemoveFromGitOrg: (...a: unknown[]) => mocks.shouldRemoveFromGitOrg(...a),
       remove: (...a: unknown[]) => mocks.removeMembership(...a),
+      enrolledByLaunchAlone: (...a: unknown[]) => mocks.enrolledByLaunchAlone(...a),
       rolesLeavingWith: (role: string) => (role === 'OWNER' ? ['OWNER', 'ASSISTANT'] : [role]),
     },
-    user: { currentGithubLogin: (...a: unknown[]) => mocks.currentGithubLogin(...a) },
+    user: {
+      currentGithubLogin: (...a: unknown[]) => mocks.currentGithubLogin(...a),
+      githubAccountId: (...a: unknown[]) => mocks.githubAccountId(...a),
+    },
   },
   getGitProvider: () => ({
     removeTeamMember: (...a: unknown[]) => mocks.removeTeamMember(...a),
@@ -70,7 +77,10 @@ vi.mock('@classmoji/services', () => ({
     `${classroom.slug}-${role === 'STUDENT' ? 'students' : 'assistants'}`,
 }));
 
-vi.mock('@classmoji/database', () => ({ default: vi.fn() }));
+// The task's one read of its own: whether the class's students need git.
+vi.mock('@classmoji/database', () => ({
+  default: () => ({ classroom: { findUnique: mocks.classroomFindUnique } }),
+}));
 
 // organization.ts imports the repo-provisioning pipeline at module scope; this
 // path never reaches it, so it is stubbed wholesale (same as the sibling test).
@@ -93,7 +103,7 @@ const ACTIVE = { state: 'active', role: 'member' };
 const PENDING = { state: 'pending', role: 'member' };
 
 type RemovePayload = {
-  user: { id: string; login: string; has_accepted_invite: boolean };
+  user: { id: string; login: string | null; has_accepted_invite: boolean };
   gitOrganization: typeof GIT_ORG;
   classroom: typeof CLASSROOM;
   role: 'OWNER' | 'TEACHER' | 'STUDENT' | 'ASSISTANT';
@@ -127,8 +137,11 @@ beforeEach(() => {
   mocks.removeTeamMember.mockResolvedValue(undefined);
   mocks.removeFromOrganization.mockResolvedValue(undefined);
   mocks.currentGithubLogin.mockResolvedValue('ada');
+  mocks.githubAccountId.mockResolvedValue('7');
+  mocks.enrolledByLaunchAlone.mockResolvedValue(false);
   mocks.orgMembership.mockResolvedValue(ACTIVE);
   mocks.withdrawOrganizationInvitation.mockResolvedValue(undefined);
+  mocks.classroomFindUnique.mockResolvedValue({ students_use_git: true });
 });
 
 describe('remove_user_from_organization — the shared staff team', () => {
@@ -202,6 +215,31 @@ describe('remove_user_from_organization — the shared staff team', () => {
 
     expect(mocks.hasRole).not.toHaveBeenCalled();
     expect(mocks.removeTeamMember).toHaveBeenCalledWith('dev-org', 'cs52-26f-students', 'ada');
+  });
+
+  it('removes only the membership of a student who needs no git account', async () => {
+    mocks.classroomFindUnique.mockResolvedValue({ students_use_git: false });
+
+    await run({ role: 'STUDENT' });
+
+    expect(mocks.orgMembership).not.toHaveBeenCalled();
+    expect(mocks.removeTeamMember).not.toHaveBeenCalled();
+    expect(mocks.removeFromOrganization).not.toHaveBeenCalled();
+    expect(mocks.removeMembership).toHaveBeenCalledWith(
+      'class-1',
+      'user-1',
+      'STUDENT',
+      expect.anything()
+    );
+  });
+
+  it('staff of such a class leave Github as in every class', async () => {
+    mocks.classroomFindUnique.mockResolvedValue({ students_use_git: false });
+
+    await run({ role: 'ASSISTANT' });
+
+    expect(mocks.classroomFindUnique).not.toHaveBeenCalled();
+    expect(mocks.removeTeamMember).toHaveBeenCalledWith('dev-org', STAFF_TEAM, 'ada');
   });
 
   it('keeps the staff team but still removes them from the org when told to', async () => {
@@ -344,6 +382,68 @@ describe('remove_user_from_organization — who is removed on Github', () => {
       expect(mocks[m]).not.toHaveBeenCalled();
     }
     expect(mocks.removeMembership).toHaveBeenCalledWith('class-1', 'user-1', 'STUDENT', accepted);
+  });
+
+  it.each([
+    ['accepted', true, '7'],
+    ['accepted, the app not installed', true, null],
+    ['pending', false, '7'],
+    ['pending, the app not installed', false, null],
+  ])(
+    'a learner with no Github account: only the membership goes, and nothing is said to be skipped (%s)',
+    async (_label, has_accepted_invite, github_installation_id) => {
+      mocks.githubAccountId.mockResolvedValue(null);
+      const output = await run({
+        role: 'STUDENT',
+        user: { id: 'user-1', login: null, has_accepted_invite },
+        gitOrganization: { ...GIT_ORG, github_installation_id },
+      });
+
+      expect(output).toEqual({ count: 1 });
+      for (const m of ['currentGithubLogin', 'removeTeamMember', 'orgMembership'] as const) {
+        expect(mocks[m]).not.toHaveBeenCalled();
+      }
+      expect(mocks.removeMembership.mock.calls[0][3]).not.toHaveProperty('providerSkipped');
+    }
+  );
+
+  describe('a learner an LMS launch enrolled, whom Classmoji never invited on Github', () => {
+    beforeEach(() => mocks.enrolledByLaunchAlone.mockResolvedValue(true));
+
+    it('leaves the class where the app is not installed, and says so', async () => {
+      const gitOrganization = { ...GIT_ORG, github_installation_id: null };
+      expect(await run({ role: 'STUDENT', gitOrganization })).toEqual({
+        count: 1,
+        provider_skipped: 'github_not_installed',
+      });
+      expect(mocks.enrolledByLaunchAlone).toHaveBeenCalledWith('class-1', 'user-1');
+      // The membership was accepted all the same, and its row says that.
+      expect(mocks.removeMembership.mock.calls[0][3]).toMatchObject({ hadAcceptedInvite: true });
+    });
+
+    it('stays in an organization they are an active member of', async () => {
+      await run({ role: 'STUDENT' });
+      expect(mocks.removeTeamMember).toHaveBeenCalledTimes(1);
+      expect(mocks.removeFromOrganization).not.toHaveBeenCalled();
+      expect(mocks.removeMembership).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it('asks only of a student counted as joined', async () => {
+    await run({ role: 'TEACHER' });
+    await run({
+      role: 'STUDENT',
+      user: { id: 'user-1', login: 'ada', has_accepted_invite: false },
+    });
+    expect(mocks.enrolledByLaunchAlone).not.toHaveBeenCalled();
+  });
+
+  it('one with a stored account but no username is still looked up by its id', async () => {
+    await run({
+      role: 'STUDENT',
+      user: { id: 'user-1', login: null, has_accepted_invite: true },
+    });
+    expect(mocks.removeFromOrganization).toHaveBeenCalledExactlyOnceWith('dev-org', 'ada');
   });
 
   it('an accepted member whose invitation is open on Github has it withdrawn', async () => {

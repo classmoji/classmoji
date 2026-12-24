@@ -29,7 +29,6 @@ export const loader = async ({ request, params }: Route.LoaderArgs) => {
     requests,
     emojiMappings,
     latePenaltyPerHour,
-    org: classroom.git_organization?.login,
     // Resolve and grade controls show only where the classroom takes changes.
     canResolve: canMutate(classroom, membership?.role),
   };
@@ -44,14 +43,13 @@ export const action = async ({ request, params }: Route.ActionArgs) =>
   resolveQuizRegradeAction(request, params.class!);
 
 const AssistantRegradeRequests = ({ loaderData }: Route.ComponentProps) => {
-  const { requests, emojiMappings, latePenaltyPerHour, org, canResolve } = loaderData;
+  const { requests, emojiMappings, latePenaltyPerHour, canResolve } = loaderData;
 
   return (
     <RegradeRequestsTable
       requests={requests}
       emojiMappings={emojiMappings}
       latePenaltyPerHour={latePenaltyPerHour}
-      org={org}
       canResolve={canResolve}
     />
   );

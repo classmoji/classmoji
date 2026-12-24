@@ -1,22 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ModalCloseButton } from '~/components';
-import { Modal, Form, Input, Select, DatePicker, TimePicker, Checkbox, Button, Radio } from 'antd';
+import { Modal, Form, Select, Button } from 'antd';
 import dayjs, { type Dayjs } from 'dayjs';
-import {
-  IconInfoCircle,
-  IconCalendarEvent,
-  IconClock,
-  IconMapPin,
-  IconVideo,
-  IconRepeat,
-  IconLink,
-} from '@tabler/icons-react';
-import {
-  buildEventWindow,
-  getEventTypeLabel,
-  getEventTypePillClass,
-  meetingLinkRule,
-} from './utils';
+import { IconInfoCircle } from '@tabler/icons-react';
+import { buildEventWindow } from './utils';
+import EventFormFields from './EventFormFields';
 import {
   buildLinkOptions,
   createLinkTagRender,
@@ -24,19 +11,7 @@ import {
   useFeaturedLink,
 } from './linkTagRender';
 
-const { TextArea } = Input;
-
 const ALL_EVENT_TYPES = ['OFFICE_HOURS', 'LECTURE', 'LAB', 'ASSESSMENT'];
-
-const DAYS_OF_WEEK = [
-  { value: 'monday', label: 'Mon' },
-  { value: 'tuesday', label: 'Tue' },
-  { value: 'wednesday', label: 'Wed' },
-  { value: 'thursday', label: 'Thu' },
-  { value: 'friday', label: 'Fri' },
-  { value: 'saturday', label: 'Sat' },
-  { value: 'sunday', label: 'Sun' },
-];
 
 interface PageOption {
   id: string;
@@ -78,26 +53,6 @@ interface AddEventModalProps {
   /** Prefill date/start/end (e.g. from a drag-selected calendar range). */
   defaultValues?: AddEventDefaults | null;
 }
-
-const InlineRow = ({
-  icon: Icon,
-  iconMarginTop = 'mt-2.5',
-  children,
-}: {
-  icon: React.ComponentType<{ size?: number; className?: string; strokeWidth?: number }>;
-  /**
-   * The icon's `mt-*` class, tuned per-row against its content's actual
-   * rendered height: plain text/inputs line up at the default `mt-2.5`, but
-   * the event-type row's pill badge is taller, so its icon needs less.
-   */
-  iconMarginTop?: string;
-  children: React.ReactNode;
-}) => (
-  <div className="flex items-start gap-3 py-1.5">
-    <Icon size={18} strokeWidth={1.75} className={`shrink-0 ${iconMarginTop} text-ink-4`} />
-    <div className="flex-1 min-w-0">{children}</div>
-  </div>
-);
 
 const AddEventModal = ({
   open,
@@ -210,23 +165,25 @@ const AddEventModal = ({
     <Modal
       open={open}
       onCancel={handleCancel}
-      title={null}
-      footer={null}
+      title="New event"
       width={560}
       centered
-      closable={false}
-      mask={{ closable: true }}
-      styles={{
-        container: { padding: 0, borderRadius: 16, overflow: 'hidden' },
-        body: { padding: 0 },
-        header: { display: 'none' },
-        footer: { display: 'none' },
-      }}
+      footer={[
+        <Button key="cancel" onClick={handleCancel} disabled={loading}>
+          Cancel
+        </Button>,
+        <Button key="submit" type="primary" loading={loading} onClick={handleSubmit}>
+          Save
+        </Button>,
+      ]}
     >
+      {/* Named, so its field ids differ from the Edit modal's: both are mounted at once. */}
       <Form
         form={form}
+        name="add-event"
         layout="vertical"
         requiredMark={false}
+        className="mt-4 max-h-[70vh] overflow-y-auto px-1 -mx-1"
         initialValues={{
           event_type: eventTypes[0] ?? 'OFFICE_HOURS',
           date: dayjs(),
@@ -234,254 +191,104 @@ const AddEventModal = ({
           end_time: dayjs().add(1, 'hour'),
         }}
       >
-        {/* Gmail-style header */}
-        <div className="flex items-center justify-between gap-3 px-5 py-3 border-b border-line">
-          <span className="text-sm font-semibold text-ink-0">New event</span>
-          <ModalCloseButton onClick={handleCancel} />
-        </div>
+        <EventFormFields
+          eventTypes={eventTypes}
+          isRecurring={isRecurring}
+          onRecurringChange={setIsRecurring}
+          hasEndDate={hasEndDate}
+          onHasEndDateChange={setHasEndDate}
+        />
 
-        {/* Body */}
-        <div className="px-5 pt-4 pb-2 max-h-[70vh] overflow-y-auto">
-          {/* Big title field — Gmail "Subject" style */}
-          <Form.Item
-            name="title"
-            rules={[{ required: true, message: 'Please enter a title' }]}
-            className="!mb-3"
-          >
-            <Input
-              variant="borderless"
-              placeholder="Add title"
-              className="!text-lg !font-semibold !px-0"
-              style={{ paddingLeft: 0, paddingRight: 0 }}
-            />
-          </Form.Item>
-
-          <div className="h-px bg-line" />
-
-          <InlineRow icon={IconCalendarEvent} iconMarginTop="mt-[7px]">
-            <Form.Item
-              name="event_type"
-              rules={[{ required: true, message: 'Please select an event type' }]}
-              className="!mb-0"
-            >
-              <Select
-                variant="borderless"
-                disabled={eventTypes.length === 1}
-                options={eventTypes.map(type => ({
-                  value: type,
-                  label: (
-                    <span className={`pill ${getEventTypePillClass(type)}`}>
-                      {getEventTypeLabel(type)}
-                    </span>
-                  ),
-                }))}
-              />
-            </Form.Item>
-          </InlineRow>
-
-          <InlineRow icon={IconClock} iconMarginTop="mt-[7px]">
-            <div className="grid grid-cols-[1fr_auto_auto] gap-2 items-center">
-              <Form.Item
-                name="date"
-                rules={[{ required: true, message: 'Required' }]}
-                className="!mb-0"
-              >
-                <DatePicker variant="borderless" className="w-full" />
-              </Form.Item>
-              <Form.Item
-                name="start_time"
-                rules={[{ required: true, message: 'Required' }]}
-                className="!mb-0"
-              >
-                <TimePicker variant="borderless" format="h:mm A" use12Hours className="w-28" />
-              </Form.Item>
-              <Form.Item
-                name="end_time"
-                rules={[{ required: true, message: 'Required' }]}
-                className="!mb-0"
-              >
-                <TimePicker variant="borderless" format="h:mm A" use12Hours className="w-28" />
-              </Form.Item>
-            </div>
-          </InlineRow>
-
-          <InlineRow icon={IconRepeat}>
-            <Checkbox
-              checked={isRecurring}
-              onChange={e => setIsRecurring(e.target.checked)}
-              className="!mt-2"
-            >
-              <span className="text-sm">Repeat</span>
-            </Checkbox>
-            {isRecurring && (
-              <div className="mt-2 rounded-lg bg-page-over border border-line px-3 py-3 space-y-3">
-                <Form.Item
-                  name="recurrence_days"
-                  label="Repeat on"
-                  rules={[{ required: true, message: 'Please select at least one day' }]}
-                  className="!mb-0"
-                >
-                  <Checkbox.Group options={DAYS_OF_WEEK} />
-                </Form.Item>
-                <div>
-                  <div className="text-sm mb-2 text-ink-1">Ends</div>
-                  <Radio.Group
-                    value={hasEndDate ? 'on' : 'never'}
-                    onChange={e => setHasEndDate(e.target.value === 'on')}
-                    className="flex gap-4"
-                  >
-                    <Radio value="never">Never</Radio>
-                    <Radio value="on">On date</Radio>
-                  </Radio.Group>
-                  {hasEndDate && (
-                    <Form.Item
-                      name="recurrence_until"
-                      rules={[{ required: true, message: 'Please select an end date' }]}
-                      className="!mb-0 !mt-2"
-                    >
-                      <DatePicker className="w-full" />
-                    </Form.Item>
-                  )}
-                </div>
+        {hasLinks && (
+          <Form.Item label="Linked resources" className="mb-0!">
+            {isRecurring ? (
+              <div className="cm-banner cm-banner-amber items-start! gap-2! rounded-lg! px-3! py-2! text-xs!">
+                <IconInfoCircle size={14} className="shrink-0 mt-0.5" />
+                <div>For recurring events, link resources to individual dates after creation.</div>
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {pages.length > 0 && (
+                  <Select
+                    mode="multiple"
+                    placeholder="Link pages"
+                    // The placeholder is a span in antd, not an input
+                    // attribute, so a spec cannot find this picker by it.
+                    // Prefixed per modal: both are mounted at once, and an
+                    // unprefixed id would match two elements.
+                    data-testid="add-calendar-link-pages"
+                    value={linkedPageIds}
+                    onChange={ids => {
+                      setLinkedPageIds(ids);
+                      keepFeaturedWithin('page', ids);
+                    }}
+                    options={pagePicker.options}
+                    optionRender={renderLinkOption}
+                    tagRender={createLinkTagRender({
+                      kind: 'page',
+                      meta: pagePicker.meta,
+                      featured,
+                      onToggleFeatured: toggleFeatured,
+                    })}
+                    showSearch={{ optionFilterProp: 'label' }}
+                    allowClear
+                    className="w-full"
+                  />
+                )}
+                {slides.length > 0 && (
+                  <Select
+                    mode="multiple"
+                    placeholder="Link slide decks"
+                    // The placeholder is a span in antd, not an input attribute,
+                    // so a spec cannot find this picker by it.
+                    data-testid="add-calendar-link-slides"
+                    value={linkedSlideIds}
+                    onChange={ids => {
+                      setLinkedSlideIds(ids);
+                      keepFeaturedWithin('slide', ids);
+                    }}
+                    options={slidePicker.options}
+                    optionRender={renderLinkOption}
+                    tagRender={createLinkTagRender({
+                      kind: 'slide',
+                      meta: slidePicker.meta,
+                      featured,
+                      onToggleFeatured: toggleFeatured,
+                    })}
+                    showSearch={{ optionFilterProp: 'label' }}
+                    allowClear
+                    className="w-full"
+                  />
+                )}
+                {assignments.length > 0 && (
+                  <Select
+                    mode="multiple"
+                    placeholder="Link assignments"
+                    // The placeholder is a span in antd, not an input attribute,
+                    // so a spec cannot find this picker by it.
+                    data-testid="add-calendar-link-assignments"
+                    value={linkedAssignmentIds}
+                    onChange={ids => {
+                      setLinkedAssignmentIds(ids);
+                      keepFeaturedWithin('assignment', ids);
+                    }}
+                    options={assignmentPicker.options}
+                    optionRender={renderLinkOption}
+                    tagRender={createLinkTagRender({
+                      kind: 'assignment',
+                      meta: assignmentPicker.meta,
+                      featured,
+                      onToggleFeatured: toggleFeatured,
+                    })}
+                    showSearch={{ optionFilterProp: 'label' }}
+                    allowClear
+                    className="w-full"
+                  />
+                )}
               </div>
             )}
-          </InlineRow>
-
-          <InlineRow icon={IconMapPin}>
-            <Form.Item name="location" className="!mb-0 !mt-1">
-              <Input variant="borderless" placeholder="Add location" className="!px-0" />
-            </Form.Item>
-          </InlineRow>
-
-          <InlineRow icon={IconVideo}>
-            <Form.Item
-              name="meeting_link"
-              rules={[meetingLinkRule()]}
-              validateTrigger="onBlur"
-              className="!mb-0 !mt-1"
-            >
-              <Input variant="borderless" placeholder="Add meeting link" className="!px-0" />
-            </Form.Item>
-          </InlineRow>
-
-          <InlineRow icon={IconInfoCircle}>
-            <Form.Item name="description" className="!mb-0 !mt-1">
-              <TextArea
-                variant="borderless"
-                autoSize={{ minRows: 1, maxRows: 4 }}
-                placeholder="Add description"
-                className="!px-0"
-              />
-            </Form.Item>
-          </InlineRow>
-
-          {hasLinks && (
-            <>
-              <div className="h-px bg-line my-2" />
-
-              <InlineRow icon={IconLink}>
-                {isRecurring ? (
-                  <div className="cm-banner cm-banner-amber items-start! gap-2! rounded-lg! px-3! py-2! text-xs!">
-                    <IconInfoCircle size={14} className="shrink-0 mt-0.5" />
-                    <div>
-                      For recurring events, link resources to individual dates after creation.
-                    </div>
-                  </div>
-                ) : (
-                  <div className="space-y-2">
-                    {pages.length > 0 && (
-                      <Select
-                        mode="multiple"
-                        placeholder="Link pages"
-                        // The placeholder is a span in antd, not an input
-                        // attribute, so a spec cannot find this picker by it.
-                        // Prefixed per modal: both are mounted at once, and an
-                        // unprefixed id would match two elements.
-                        data-testid="add-calendar-link-pages"
-                        value={linkedPageIds}
-                        onChange={ids => {
-                          setLinkedPageIds(ids);
-                          keepFeaturedWithin('page', ids);
-                        }}
-                        options={pagePicker.options}
-                        optionRender={renderLinkOption}
-                        tagRender={createLinkTagRender({
-                          kind: 'page',
-                          meta: pagePicker.meta,
-                          featured,
-                          onToggleFeatured: toggleFeatured,
-                        })}
-                        showSearch={{ optionFilterProp: 'label' }}
-                        allowClear
-                        className="w-full"
-                      />
-                    )}
-                    {slides.length > 0 && (
-                      <Select
-                        mode="multiple"
-                        placeholder="Link slide decks"
-                        // The placeholder is a span in antd, not an input attribute,
-                        // so a spec cannot find this picker by it.
-                        data-testid="add-calendar-link-slides"
-                        value={linkedSlideIds}
-                        onChange={ids => {
-                          setLinkedSlideIds(ids);
-                          keepFeaturedWithin('slide', ids);
-                        }}
-                        options={slidePicker.options}
-                        optionRender={renderLinkOption}
-                        tagRender={createLinkTagRender({
-                          kind: 'slide',
-                          meta: slidePicker.meta,
-                          featured,
-                          onToggleFeatured: toggleFeatured,
-                        })}
-                        showSearch={{ optionFilterProp: 'label' }}
-                        allowClear
-                        className="w-full"
-                      />
-                    )}
-                    {assignments.length > 0 && (
-                      <Select
-                        mode="multiple"
-                        placeholder="Link assignments"
-                        // The placeholder is a span in antd, not an input attribute,
-                        // so a spec cannot find this picker by it.
-                        data-testid="add-calendar-link-assignments"
-                        value={linkedAssignmentIds}
-                        onChange={ids => {
-                          setLinkedAssignmentIds(ids);
-                          keepFeaturedWithin('assignment', ids);
-                        }}
-                        options={assignmentPicker.options}
-                        optionRender={renderLinkOption}
-                        tagRender={createLinkTagRender({
-                          kind: 'assignment',
-                          meta: assignmentPicker.meta,
-                          featured,
-                          onToggleFeatured: toggleFeatured,
-                        })}
-                        showSearch={{ optionFilterProp: 'label' }}
-                        allowClear
-                        className="w-full"
-                      />
-                    )}
-                  </div>
-                )}
-              </InlineRow>
-            </>
-          )}
-        </div>
-
-        {/* Footer */}
-        <div className="flex items-center justify-end gap-2 px-5 py-3 border-t border-line">
-          <Button onClick={handleCancel} type="text">
-            Discard
-          </Button>
-          <Button type="primary" loading={loading} onClick={handleSubmit}>
-            Save
-          </Button>
-        </div>
+          </Form.Item>
+        )}
       </Form>
     </Modal>
   );

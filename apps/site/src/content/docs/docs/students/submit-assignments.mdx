@@ -1,6 +1,6 @@
 ---
 title: Submit assignments
-description: How to find your repo and submit your work
+description: How to find your work, and how to submit a repository assignment
 ---
 
 import Screenshot from '~/components/Screenshot.astro';
@@ -11,16 +11,23 @@ import assignmentsImg from './img-student-assignments.png';
 Open **Modules** in your classroom. Each module lists its reading, slides, and assignments in the order your instructor set. **Assignments** shows the same work as a flat list, split into tabs:
 
 - **Current**: assignments that are still open
+- **Scheduled**: assignments that haven't opened yet, with the date they open. The tab shows only when there is one.
 - **Completed**: assignments you've submitted
 - **All**: everything
 
-Each row links to your repository on Github and shows the deadline, your status, and your grade once it's released.
+Each repository assignment's row links to your repository on Github or Gitlab (whichever your class runs on) and shows the deadline, your status, and your grade once it's released.
 
-<Screenshot src={assignmentsImg} alt="A student's assignments list showing submitted status, grade, and a link to the Github issue" frame url="app.classmoji.io/student/cs-101/assignments" size="lg" />
+Not every assignment is a repository. This page covers repository assignments; the other kinds have their own pages:
+
+- [Submit a file upload](/docs/students/file-uploads)
+- [Take a quiz](/docs/students/quizzes)
+- [Fill in a form](/docs/students/forms)
+
+<Screenshot src={assignmentsImg} alt="A student's assignments list showing submitted status, grade, and a link to the issue" frame url="app.classmoji.io/student/cs-101/assignments" size="lg" />
 
 ### Doing the work
 
-Work directly in your repository. Clone it, make your changes, commit, and push, the same Github workflow you'd use anywhere. If your instructor set up autograding, every push runs the tests and the results show on the assignment in **Modules**.
+Work directly in your repository. Clone it, make your changes, commit, and push, the same git workflow you'd use anywhere. If your instructor set up autograding, every push runs the tests and the results show on the assignment in **Modules**.
 
 ### Submitting by pushing
 
@@ -34,7 +41,7 @@ Your status on the **Assignments** page flips from **Not submitted** to **Submit
 
 ### Submitting by closing an issue
 
-Some assignments instead open a **Github issue** in your repo describing what to do. For those, **closing the issue** is the submit button. Closing marks the assignment as submitted; if you need to keep working, reopen it, push more changes, and close it again.
+Some assignments instead open an **issue** in your repo (on Github or Gitlab) describing what to do. For those, **closing the issue** is the submit button. Closing marks the assignment as submitted; if you need to keep working, reopen it, push more changes, and close it again.
 
 You can tell which kind an assignment is: for individual work, issue-mode rows link to the issue from the assignment title.
 

@@ -20,7 +20,7 @@ import { ConfigProvider, theme, App as AntdApp } from 'antd';
 import { IconMoodSad } from '@tabler/icons-react';
 
 import { ClassmojiService } from '@classmoji/services';
-import { gitUsername, withLogin } from '@classmoji/utils';
+import { gitUsername, needsRegistration, studentsWithoutGit, withLogin } from '@classmoji/utils';
 import {
   SENTRY_CONFIG_ELEMENT_ID,
   sentryBrowserConfig,
@@ -29,11 +29,16 @@ import {
 } from '@classmoji/utils/sentry';
 import { Button, CalloutProvider, CalloutSlot } from '@classmoji/ui-components';
 import OperationProgress from '~/components/features/operations/OperationProgress';
-import { auth, getAuthSession } from '@classmoji/auth/server';
+import { auth, frameCookieMiddleware, getAuthSession, inLaunchFrame } from '@classmoji/auth/server';
+import { confinedRefusal } from '~/utils/confinedSession.server';
+import { allowFrameAncestors, frameAncestorsMiddleware } from '~/utils/frameAncestors.server';
+import { ownHostOrigins } from '@classmoji/utils/lti-frame';
+import { keepOwnLinksInFrame } from '@classmoji/utils/lti-keep-in-frame';
+import { withLmsFrameDeckMark } from '@classmoji/utils/deck-back';
 import { COOKIE_DOMAIN } from '@classmoji/auth/secret';
 import type { Route } from './+types/root';
 import type { MembershipWithOrganization, AppUser, Role } from '~/types';
-import { ROOT_USER_INCLUDE } from '~/types';
+import { ROOT_MEMBERSHIP_SELECT, ROOT_USER_INCLUDE } from '~/types';
 import type { ThemeConfig } from 'antd';
 import { useNotifiedFetcher, useDarkMode } from './hooks';
 import {
@@ -60,7 +65,6 @@ import { isAskMojiEmbedPath } from './components/features/ask-moji/paths';
 import type { AskMojiRootConfig } from './components/features/ask-moji/AskMojiRoot';
 import { askMojiHostUrls } from '~/utils/askMojiHosts.server';
 import { isSetupPath, setupWizardEnabled } from '~/utils/setupWizard.server';
-import { OnboardingTour, InClassroomTour } from './components/features/onboarding';
 import ImpersonationBanner from './components/features/admin/ImpersonationBanner';
 import NavigationProgress from './components/layout/NavigationProgress';
 import { captureRouteError, setSentryUser } from '~/utils/sentry.client';
@@ -137,14 +141,27 @@ const EMAIL_STEP_PATHS = ['/registration', '/logout'];
 // The invite link (`/join/<code>`) connects the account its class needs itself.
 const GITHUB_STEP_PATHS = ['/select-organization', '/logout', '/settings', '/join'];
 
+// The LTI screens hold a launch that a setup step would drop, so each decides
+// what the person needs itself (ltiSetup.test.ts lists them all).
+const LAUNCH_PATHS = ['/lti'];
+
 const isUnder = (pathname: string, paths: string[]) =>
   paths.some(path => pathname === path || pathname.startsWith(`${path}/`));
 
 const accountSetupRedirect = (user: AppUser, url: URL): string | null => {
-  if (url.pathname === '/') return null;
+  // Inside a classroom, `/student/<slug>/...`: the account step asks for a
+  // git account, which a student of a classroom whose students need none never
+  // has to connect. Only where every role they hold there is STUDENT.
+  const slug = classroomSlugFromPath(url.pathname);
+  const here = slug
+    ? (user.classroom_memberships ?? []).filter(m => m.classroom.slug === slug)
+    : [];
+  const studentWithoutGit =
+    here.length > 0 && here.every(m => m.role === 'STUDENT' && studentsWithoutGit(m.classroom));
+  if (url.pathname === '/' || isUnder(url.pathname, LAUNCH_PATHS)) return null;
   const params = new URLSearchParams();
   const next = `${url.pathname}${url.search}`;
-  if (!user.email || !user.emailVerified || !user.name?.trim()) {
+  if (needsRegistration(user)) {
     if (isUnder(url.pathname, EMAIL_STEP_PATHS)) return null;
     // An invitation link lands on the picker with a signed invite token; hand
     // it to registration or a student's address is never prefilled (#343), and
@@ -156,11 +173,137 @@ const accountSetupRedirect = (user: AppUser, url: URL): string | null => {
     return `/registration${qs ? `?${qs}` : ''}`;
   }
   if (!user.has_github && !user.has_gitlab) {
-    // The picker asks them to connect Github or Gitlab.
+    // The picker asks them to connect Github or Gitlab; a class whose
+    // students need no git account is open to its students without one.
+    if (studentWithoutGit) return null;
+    // Such a student connects an AI client like anyone: the consent page.
+    if (
+      isUnder(url.pathname, ['/oauth']) &&
+      (user.classroom_memberships ?? []).some(
+        m => m.role === 'STUDENT' && studentsWithoutGit(m.classroom)
+      )
+    ) {
+      return null;
+    }
     if (isUnder(url.pathname, [...GITHUB_STEP_PATHS, '/registration'])) return null;
     return '/select-organization';
   }
   return null;
+};
+
+/**
+ * Where a confined launch session (an LMS learner's, held to one classroom as
+ * STUDENT) is served pages: its classroom's student side, the LTI screens and
+ * sign-out. `/` and the class picker send it to its classroom; every other
+ * page answers that it opens from the LMS.
+ */
+export const confinedPathRule = (
+  pathname: string,
+  classroomSlug: string
+): 'allowed' | 'home' | 'refused' => {
+  if (pathname === '/' || isUnder(pathname, ['/select-organization'])) return 'home';
+  if (isUnder(pathname, [`/student/${classroomSlug}`, '/lti', '/logout'])) return 'allowed';
+  return 'refused';
+};
+
+type AuthRead = NonNullable<Awaited<ReturnType<typeof getAuthSession>>>;
+type ConfinedAuth = AuthRead & { confined: NonNullable<AuthRead['confined']> };
+
+/**
+ * The root loader's answer for a confined launch session: the user as id, name
+ * and image only (no email, school id, role, subscription or git identity),
+ * the account masked as the launch chrome shows it (`launchAccount`), its one
+ * STUDENT membership in its own classroom and no setup redirects. Ask Moji
+ * follows that classroom's switch, as for any student there. Its student
+ * pages may be framed by its course link's platform (`allowFrameAncestors`);
+ * the LTI screens and sign-out may not.
+ */
+const loadConfinedRoot = async (
+  authData: ConfinedAuth,
+  url: URL,
+  context: Route.LoaderArgs['context'] | undefined
+) => {
+  const { confined } = authData;
+  const rule = confinedPathRule(url.pathname, confined.classroomSlug);
+  if (rule === 'home') throw redirect(`/student/${confined.classroomSlug}`);
+  if (rule === 'refused') throw confinedRefusal();
+  if (isUnder(url.pathname, [`/student/${confined.classroomSlug}`])) {
+    allowFrameAncestors(context, confined.frameOrigins);
+  }
+
+  const membership = await getPrisma().classroomMembership.findFirst({
+    where: { classroom_id: confined.classroomId, user_id: confined.userId, role: 'STUDENT' },
+    select: ROOT_MEMBERSHIP_SELECT,
+  });
+  if (!membership) throw confinedRefusal();
+
+  const sessionUser = (authData.session as { user?: { name?: unknown; image?: unknown } }).user;
+  const name = typeof sessionUser?.name === 'string' ? sessionUser.name : null;
+  const image = typeof sessionUser?.image === 'string' ? sessionUser.image : null;
+  const gitMode: 'GITHUB' | 'GITLAB' =
+    membership.classroom.git_organization?.provider === 'GITLAB' ? 'GITLAB' : 'GITHUB';
+  const memberships = [
+    {
+      ...membership,
+      organization: {
+        ...membership.classroom,
+        login: membership.classroom.slug,
+        avatar_url: null,
+      },
+    },
+  ];
+  // Typed as the app's user so every reader of the store keeps compiling; it
+  // carries only the fields named here.
+  const user = {
+    id: confined.userId,
+    name,
+    image,
+    avatar_url: image,
+    login: null,
+    logins: { GITHUB: null, GITLAB: null },
+    has_github: false,
+    has_gitlab: false,
+    has_password: false,
+    provider: gitMode,
+    classroom_memberships: [membership],
+    memberships,
+  } as unknown as AppUser;
+
+  // Ask Moji answers a confined session as STUDENT in its own classroom
+  // (`assertAskMojiAccess`), so the panel follows that classroom's switch.
+  const [askMoji, launchAccount] = await Promise.all([
+    askMojiRootConfig(membership.classroom),
+    // Which account this launch opened, masked (never its address), and
+    // whether an LMS launch made it: the launch chrome names the account and,
+    // for a regular one, offers "This isn't my account".
+    ClassmojiService.ltiPairing.launchAccountView(confined.userId),
+  ]);
+  return {
+    user,
+    launchAccount,
+    organizations: memberships.map(({ organization }) => organization),
+    memberships,
+    gitMode,
+    session: toClientSession({ session: { id: confined.sessionId }, user: { name } }),
+    quizzesAvailable: ClassmojiService.entitlement.isQuizRuntimeConfigured(),
+    askMoji,
+    impersonationReturnUrl: null,
+    impersonationCookieDomain: COOKIE_DOMAIN,
+    // An LMS course link that frames Classmoji: no Classmoji chrome around it.
+    embedded: confined.embedded,
+    // A launch session: `useLaunchAccount` reads the account it opened.
+    confined: true as const,
+    // Inside a partitioned frame, links to our own hosts open in it
+    // (keepOwnLinksInFrame): a new tab would be signed out.
+    keepInFrame: confined.linksStayInFrame ? ownHostOrigins() : null,
+    // A course link that frames Classmoji on a platform whose frame messages
+    // Classmoji sends (Canvas): when the browser frames the page, the layout
+    // fits the frame to the platform's window, messaging these origins only.
+    frameResize:
+      confined.embedded && confined.frameResizeOrigins.length > 0
+        ? confined.frameResizeOrigins
+        : null,
+  };
 };
 
 /** The classroom a path is in (`/admin/<slug>/...`), mirroring classroomSlugFromPath. */
@@ -168,6 +311,17 @@ const classroomSlugOf = (pathname: string): string | null => {
   const [, prefix, slug] = pathname.split('/');
   return ['admin', 'student', 'assistant', 'teacher'].includes(prefix ?? '') && slug ? slug : null;
 };
+
+/**
+ * Every response leaves with a deliberate `frame-ancestors`
+ * (utils/frameAncestors.server.ts), and with the LMS frame's session cookie
+ * expired when the request carries it and it is not read
+ * (`frameCookieMiddleware`).
+ */
+export const middleware: Route.MiddlewareFunction[] = [
+  frameAncestorsMiddleware,
+  frameCookieMiddleware,
+];
 
 /**
  * The user's username follows the classroom (Github in a Github class, Gitlab
@@ -208,7 +362,7 @@ const askMojiRootConfig = async (
   };
 };
 
-const loadRoot = async ({ request, url }: Route.LoaderArgs) => {
+const loadRoot = async ({ request, url, context }: Route.LoaderArgs) => {
   // While the setup wizard is on, every page leads to it and its own pages
   // need no session. While it is off, its paths are like any other.
   if (setupWizardEnabled()) {
@@ -217,6 +371,11 @@ const loadRoot = async ({ request, url }: Route.LoaderArgs) => {
   }
 
   if (url.pathname.endsWith('/invitation')) return { user: null };
+
+  // The support confirmation link's page works in any browser, signed in as
+  // anyone or not, whatever the account's setup state: none of the redirects
+  // below may send it elsewhere. Its action reads only the link.
+  if (url.pathname === '/confirm-address') return { user: null };
 
   // The Ask Moji embed (framed by the pages and slides apps) renders the panel
   // alone and runs its own access check, signed-out state included: none of
@@ -249,9 +408,13 @@ const loadRoot = async ({ request, url }: Route.LoaderArgs) => {
   // The class invite link shows the class to anyone holding it; joining
   // needs a session, which its action checks itself.
   const isJoinLink = isUnder(url.pathname, ['/join']);
+  // The LTI screens (an LMS launch's notices, "Continue as", binding a
+  // course) each read the session themselves, signed out included.
+  const isLti = isUnder(url.pathname, ['/lti']);
   const isPublicRoute =
     isFeedback ||
     isJoinLink ||
+    isLti ||
     publicRoutes.some(
       route =>
         url.pathname === route ||
@@ -259,11 +422,16 @@ const loadRoot = async ({ request, url }: Route.LoaderArgs) => {
         url.pathname.startsWith('/test-login')
     );
 
-  // Get auth session (works for both OAuth and test-login sessions)
-  const authData = await getAuthSession(request);
+  // Get auth session (works for both OAuth and test-login sessions). A
+  // confined launch session is read too, and answered on its own terms.
+  const authData = await getAuthSession(request, { allowConfined: true });
   // Server errors in this request name the user, by internal id only; under
   // View as nobody (the viewed person is not the one acting).
   setRequestUser(authData);
+
+  if (authData?.confined) {
+    return loadConfinedRoot(authData as ConfinedAuth, url, context);
+  }
 
   // Also try Better Auth's session for impersonation detection
   const betterAuthSession = await auth.api.getSession({ headers: request.headers });
@@ -272,6 +440,11 @@ const loadRoot = async ({ request, url }: Route.LoaderArgs) => {
   const session = authData?.session || betterAuthSession;
 
   if (!authData?.userId) {
+    // Inside the LMS page a launch session that ended is opened again there:
+    // the sign-in page is no way back in, and does not open in a frame.
+    if ((!isPublicRoute || url.pathname === '/') && (await inLaunchFrame(request))) {
+      return redirect('/lti/notice?reason=launch_ended');
+    }
     if (!isPublicRoute) return redirect('/');
     return { user: null, organizations: [], memberships: [] };
   }
@@ -457,6 +630,22 @@ const App = ({ loaderData }: Route.ComponentProps) => {
   const { user, session, impersonationReturnUrl, impersonationCookieDomain, sentry } = loaderData;
   const askMoji = 'askMoji' in loaderData ? loaderData.askMoji : undefined;
   const embed = 'askMojiEmbed' in loaderData && loaderData.askMojiEmbed === true;
+  // Inside the LMS page's frame a new tab of ours would be signed out (Canvas
+  // partitions the launch session's cookies), so our links open in the frame.
+  // A deck opened so is the top of that frame, and carries the mark that has
+  // it fit the frame (`withLmsFrameDeckMark`); not from the Ask Moji embed,
+  // whose frame sits in a page or deck of ours.
+  const keepKey =
+    'keepInFrame' in loaderData && Array.isArray(loaderData.keepInFrame)
+      ? loaderData.keepInFrame.join(' ')
+      : '';
+  const keptSlidesUrl = embed ? null : (askMoji?.slidesUrl ?? null);
+  useEffect(() => {
+    if (!keepKey) return;
+    return keepOwnLinksInFrame(window, keepKey.split(' '), {
+      rewrite: url => withLmsFrameDeckMark(url, keptSlidesUrl),
+    });
+  }, [keepKey, keptSlidesUrl]);
   const { isDarkMode, accent } = useDarkMode();
   const { pathname } = useLocation();
   const {
@@ -649,8 +838,6 @@ const App = ({ loaderData }: Route.ComponentProps) => {
                         <AskMojiRoot config={askMoji} />
                       </Suspense>
                     )}
-                    {!embed && <OnboardingTour />}
-                    {!embed && <InClassroomTour />}
                     <ScrollRestoration />
                     <Scripts />
                   </FetcherProvider>

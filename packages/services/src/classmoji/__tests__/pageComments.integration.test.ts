@@ -705,4 +705,45 @@ describe.skipIf(!RUN)('pageComments.service (integration)', () => {
       await prisma.pageCommentReaction.count({ where: { comment_id: thread.comments[0]!.id } })
     ).toBe(0);
   });
+
+  it('reads a confined session as a student of its own classroom only', async () => {
+    // X's teacher is also an accepted STUDENT of X and OWNER of Y.
+    await join(X.classroomId, X.teacher, 'STUDENT');
+    await join(Y.classroomId, X.teacher, 'OWNER');
+    const thread = await start(Y.owner, Y.page, { body: 'In Y, for Y' });
+
+    const confinedCtx = (page: PageRow, classroomId: string) =>
+      comments.loadCommentContext({
+        userId: X.teacher,
+        page,
+        blocks: DOC,
+        confined: { classroomId },
+      });
+
+    // A full session moderates in X and owns Y.
+    expect((await ctx(X.teacher, X.page)).access).toMatchObject({
+      canModerate: true,
+      role: 'TEACHER',
+    });
+    expect((await ctx(X.teacher, Y.page)).access).toMatchObject({ role: 'OWNER' });
+
+    // Confined to X: comments in X as a student (no resolve, no moderation).
+    const inX = await confinedCtx(X.page, X.classroomId);
+    expect(inX.access).toMatchObject({
+      canRead: true,
+      canWrite: true,
+      canResolve: false,
+      canModerate: false,
+      role: 'STUDENT',
+    });
+
+    // Confined to X: Y's page reads as no access at all, and its threads stay hidden.
+    const inY = await confinedCtx(Y.page, X.classroomId);
+    expect(inY.access).toEqual(comments.NO_COMMENT_ACCESS);
+    expect(await comments.listThreads(inY)).toBeNull();
+    await rejects(
+      comments.setResolved(inY, { threadId: thread.id, resolved: true }),
+      PageCommentsNotFoundError
+    );
+  });
 });

@@ -24,7 +24,11 @@ import {
 // The barrel, whose write half (and the S3 client behind it) loads only when a
 // classroom is actually deleted.
 import { purgeClassroomMedia } from '../media/index.ts';
+import { endLaunchSessions } from './sessionEpoch.ts';
+import { parseLearnerNameMode, type LearnerNameMode } from './learnerName.ts';
+import { purgeStoredFiles } from '../media/purgeStoredFiles.ts';
 import type { Prisma, Role } from '@classmoji/database/client';
+import { queueGradeSync } from './ltiGradeQueue.ts';
 
 /**
  * Thrown when a settings write is refused on plan grounds. A distinct class so
@@ -50,7 +54,8 @@ export type ClassroomSettingsValidationCode =
   | 'TIMEZONE_INVALID'
   | 'INSTRUCTIONS_INVALID'
   | 'INSTRUCTIONS_TOO_LONG'
-  | 'START_PAGE_INVALID';
+  | 'START_PAGE_INVALID'
+  | 'LEARNER_NAME_DISPLAY_INVALID';
 
 export class ClassroomSettingsValidationError extends Error {
   readonly code: ClassroomSettingsValidationCode;
@@ -94,6 +99,7 @@ const SAFE_SETTINGS_FIELDS = [
   'recently_viewed_enabled',
   'theme',
   'timezone',
+  'learner_name_display',
 ];
 
 /**
@@ -302,7 +308,8 @@ export interface ClassroomDeleteActor {
 /**
  * Delete a Classroom by ID.
  *
- * The classroom's media objects in R2 go FIRST. Its `media_objects` rows
+ * The classroom's media objects in R2 go FIRST (and its hand-in files,
+ * `purgeStoredFiles`). Its `media_objects` rows
  * cascade away with the classroom, and after that nothing names the objects —
  * they would sit in the bucket unreachable and unbilled. A purge that fails
  * throws and the classroom is NOT deleted, so the caller can say so and the
@@ -331,6 +338,8 @@ export interface ClassroomDeleteActor {
  */
 export const deleteById = async (id: string, by: ClassroomDeleteActor) => {
   await purgeClassroomMedia(id);
+  // Its hand-in files, by the same rule.
+  await purgeStoredFiles(id);
   const prisma = getPrisma();
   const [facts, assignments] = await Promise.all([
     prisma.classroom.findUnique({
@@ -346,8 +355,11 @@ export const deleteById = async (id: string, by: ClassroomDeleteActor) => {
   ]);
   // Nothing to record: the delete answers (throws) as it always has.
   if (!facts) return prisma.classroom.delete({ where: { id } });
-  const [deleted] = await prisma.$transaction(
+  const [, deleted] = await prisma.$transaction(
     [
+      // Its launch sessions go first, with their users' epochs bumped, so no
+      // cached copy outlives the cascade.
+      endLaunchSessions({ classroomId: id }, prisma),
       prisma.classroom.delete({ where: { id } }),
       prisma.platformAuditLog.create({
         data: {
@@ -1223,6 +1235,15 @@ export const updateClassroomSettings = async (
     };
   }
 
+  // How learners' names show to other learners: a mode, or null for the
+  // default (`learnerName.ts`).
+  if (updates?.learner_name_display !== undefined) {
+    updates = {
+      ...updates,
+      learner_name_display: normalizeLearnerNameDisplaySetting(updates.learner_name_display),
+    };
+  }
+
   // The student start page: one of the fixed values, or a page of THIS
   // classroom (the one the caller's gate authorized), never another's.
   if (updates?.default_student_page !== undefined) {
@@ -1274,6 +1295,14 @@ export const updateClassroomSettings = async (
         : null;
     return { before, settings, classroom };
   });
+  // The late penalty is in every late grade; the quiz switch decides whether
+  // quiz scores are shown (and sent to an LMS) at all.
+  if (
+    settingsUpdates &&
+    ('late_penalty_points_per_hour' in settingsUpdates || 'quizzes_enabled' in settingsUpdates)
+  ) {
+    await queueGradeSync({ classroomId });
+  }
 
   let audit: ServiceAudit = NO_SERVICE_AUDIT;
   if (actor) {
@@ -1302,6 +1331,85 @@ export const updateClassroomSettings = async (
     }
   }
   return { settings, classroom, audit };
+};
+
+/**
+ * Why a class whose students need no git account can't start needing one, or
+ * null: a course link in any state (`lms_linked`), or students whose account
+ * an LMS launch made (`launch_only_students`), who have no email or git account
+ * to join an organization with (a Student View test student aside, which no
+ * roster shows). General settings and the switch both read it.
+ */
+export const studentGitBlock = async (
+  classroomId: string,
+  db: Prisma.TransactionClient = getPrisma()
+): Promise<'lms_linked' | 'launch_only_students' | null> => {
+  const link = await db.ltiCourseLink.findFirst({
+    where: { classroom_id: classroomId, classroom: { students_use_git: false } },
+    select: { id: true },
+  });
+  if (link) return 'lms_linked';
+  const launchOnly = await db.classroomMembership.findFirst({
+    where: {
+      classroom_id: classroomId,
+      classroom: { students_use_git: false },
+      role: 'STUDENT',
+      is_test_student: false,
+      user: { lti_created_at: { not: null } },
+    },
+    select: { id: true },
+  });
+  return launchOnly ? 'launch_only_students' : null;
+};
+
+/**
+ * Students of the classroom now need a git account (`students_use_git` false
+ * to true), so the class can have repositories. One way: nothing turns it off
+ * again. Students who joined with no git step go back to pending, and join
+ * the organization as in every class; a person who also holds a staff role
+ * there keeps their student row. Recorded for `actor` only when it changed.
+ *
+ * Refused (`refused`, nothing written) for `studentGitBlock`'s reasons.
+ */
+export const requireGitForStudents = async (classroomId: string, actor: AuditActor | null) => {
+  const result = await getPrisma().$transaction(async tx => {
+    // FOR UPDATE, so a course being linked (its row references the class)
+    // either is seen here or waits for this change.
+    await tx.$queryRaw`SELECT id FROM classrooms WHERE id = ${classroomId} FOR UPDATE`;
+    const block = await studentGitBlock(classroomId, tx);
+    if (block) return block;
+    const flipped = await tx.classroom.updateMany({
+      where: { id: classroomId, students_use_git: false },
+      data: { students_use_git: true },
+    });
+    if (flipped.count === 0) return null;
+    const staff = await tx.classroomMembership.findMany({
+      where: { classroom_id: classroomId, role: { not: 'STUDENT' } },
+      select: { user_id: true },
+    });
+    const reset = await tx.classroomMembership.updateMany({
+      where: {
+        classroom_id: classroomId,
+        role: 'STUDENT',
+        has_accepted_invite: true,
+        user_id: { notIn: staff.map(m => m.user_id) },
+      },
+      data: { has_accepted_invite: false },
+    });
+    return { studentsReset: reset.count };
+  });
+  if (typeof result === 'string') {
+    return { changed: false, refused: result, studentsReset: 0, audit: null };
+  }
+  if (!result) return { changed: false, refused: null, studentsReset: 0, audit: null };
+  const audit = await recordForActor(actor, {
+    classroomId,
+    resourceType: 'SETTINGS',
+    resourceId: classroomId,
+    action: 'UPDATE',
+    data: { students_use_git: true, students_reset: result.studentsReset },
+  });
+  return { changed: true, refused: null, studentsReset: result.studentsReset, audit };
 };
 
 /**
@@ -1400,6 +1508,23 @@ export function normalizeTimeZoneSetting(value: unknown): string | null {
     );
   }
   return canonical;
+}
+
+/**
+ * A submitted `learner_name_display` as it should be stored: `full`,
+ * `first_initial`, or null (or blank) for the default; a
+ * ClassroomSettingsValidationError for anything else.
+ */
+export function normalizeLearnerNameDisplaySetting(value: unknown): LearnerNameMode | null {
+  if (value === null || (typeof value === 'string' && value.trim() === '')) return null;
+  const mode = parseLearnerNameMode(value);
+  if (!mode) {
+    throw new ClassroomSettingsValidationError(
+      'LEARNER_NAME_DISPLAY_INVALID',
+      "Learner names are shown as 'full' (full name) or 'first_initial' (first name and last initial)."
+    );
+  }
+  return mode;
 }
 
 /**

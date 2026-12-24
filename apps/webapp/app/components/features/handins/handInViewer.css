@@ -1,0 +1,56 @@
+/* Syntax colours of the submitted-file viewer (highlight.js classes), light and dark. */
+.handin-code pre,
+.handin-code code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  tab-size: 4;
+  background: transparent;
+}
+.handin-code .hljs-keyword,
+.handin-code .hljs-selector-tag,
+.handin-code .hljs-built_in,
+.handin-code .hljs-type {
+  color: #8250df;
+}
+.handin-code .hljs-string,
+.handin-code .hljs-attr,
+.handin-code .hljs-regexp {
+  color: #0a3069;
+}
+.handin-code .hljs-number,
+.handin-code .hljs-literal {
+  color: #0550ae;
+}
+.handin-code .hljs-title,
+.handin-code .hljs-section,
+.handin-code .hljs-name {
+  color: #953800;
+}
+.handin-code .hljs-comment,
+.handin-code .hljs-quote {
+  color: #6e7781;
+  font-style: italic;
+}
+.dark .handin-code .hljs-keyword,
+.dark .handin-code .hljs-selector-tag,
+.dark .handin-code .hljs-built_in,
+.dark .handin-code .hljs-type {
+  color: #d2a8ff;
+}
+.dark .handin-code .hljs-string,
+.dark .handin-code .hljs-attr,
+.dark .handin-code .hljs-regexp {
+  color: #a5d6ff;
+}
+.dark .handin-code .hljs-number,
+.dark .handin-code .hljs-literal {
+  color: #79c0ff;
+}
+.dark .handin-code .hljs-title,
+.dark .handin-code .hljs-section,
+.dark .handin-code .hljs-name {
+  color: #ffa657;
+}
+.dark .handin-code .hljs-comment,
+.dark .handin-code .hljs-quote {
+  color: #8b949e;
+}

@@ -37,7 +37,11 @@ vi.mock('@classmoji/database', async () => ({
   )),
   default: () => ({}),
 }));
-vi.mock('@classmoji/auth/server', () => ({ auth: { api: {} }, getAuthSession: vi.fn() }));
+vi.mock('@classmoji/auth/server', () => ({
+  auth: { api: {} },
+  getAuthSession: vi.fn(),
+  frameCookieMiddleware: vi.fn(),
+}));
 vi.mock('@classmoji/auth/secret', () => ({ COOKIE_DOMAIN: null }));
 vi.mock('@classmoji/services', () => ({ GitHubProvider: {}, ClassmojiService: {} }));
 vi.mock('@classmoji/ui-components', () => ({
@@ -48,10 +52,6 @@ vi.mock('~/components/ErrorBoundary', () => ({
   default: ({ children }: { children: React.ReactNode }) => children,
 }));
 vi.mock('~/components/features/operations/OperationProgress', () => ({ default: () => null }));
-vi.mock('~/components/features/onboarding', () => ({
-  OnboardingTour: () => null,
-  InClassroomTour: () => null,
-}));
 vi.mock('~/components/features/admin/ImpersonationBanner', () => ({ default: () => null }));
 vi.mock('~/components/layout/NavigationProgress', () => ({ default: () => null }));
 vi.mock('~/hooks', () => ({

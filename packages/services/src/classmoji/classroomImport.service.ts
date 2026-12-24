@@ -36,6 +36,7 @@ import {
   FORM_SCOPE_WIDENED_NOTE,
   FREE_PLAN_COPY_NOTE,
   LEXICON_LEFT_NOTE,
+  FILE_UPLOADS_LEFT_NOTE,
   SOURCE_SETTINGS_MISSING_NOTE,
   importFinishedAuditData,
   isImportNote,
@@ -501,6 +502,22 @@ export interface ImportPlan {
  * the organization is not recorded yet), for the project template notes, and
  * its login, for the template copies' warnings.
  */
+/**
+ * Whether the source has file upload assignments, which no import copies
+ * (`FILE_UPLOADS_LEFT_NOTE`). A failed read says nothing.
+ */
+const sourceHasFileUploads = async (sourceClassroomId: string): Promise<boolean> => {
+  try {
+    const count = await getPrisma().assignment.count({
+      where: { type: 'SUBMISSION', module: { classroom_id: sourceClassroomId } },
+    });
+    return count > 0;
+  } catch (error: unknown) {
+    console.error('File upload count for the import note failed:', error);
+    return false;
+  }
+};
+
 export async function planImport(
   state: ImportRequestState,
   userId: string,
@@ -669,6 +686,7 @@ export async function planImport(
         ...templateNotes,
         ...(planLines.quizzesLeft ? [planLines.quizzesLeft] : []),
         ...(planLines.lexiconLeft ? [planLines.lexiconLeft] : []),
+        ...((await sourceHasFileUploads(state.sourceClassroomId)) ? [FILE_UPLOADS_LEFT_NOTE] : []),
         // The general line first, so a cut to the first 50 keeps it.
         ...(planLines.templateNote ? [planLines.templateNote] : []),
         ...planLines.templateLines,
@@ -849,6 +867,7 @@ export async function run({
   let sourcePageCount: number | null = null;
 
   if (importRequested && sourceClassroomId) {
+    if (await sourceHasFileUploads(sourceClassroomId)) importWarnings.push(FILE_UPLOADS_LEFT_NOTE);
     if (anyConfigSelected) {
       try {
         configSummary = await classroomConfigImportService.importClassroomConfig(

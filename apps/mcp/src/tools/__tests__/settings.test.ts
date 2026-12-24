@@ -86,6 +86,12 @@ vi.mock('@classmoji/services', () => ({
         }
         return text;
       },
+      // The service's rule: a mode, or null for the default.
+      normalizeLearnerNameDisplaySetting: (value: unknown) => {
+        if (value === null) return null;
+        if (value === 'full' || value === 'first_initial') return value;
+        throw new ClassroomSettingsValidationError('LEARNER_NAME_DISPLAY_INVALID', 'not a mode');
+      },
       update: (...a: unknown[]) => mocks.classroomUpdate(...a),
       updateSettings: (...a: unknown[]) => mocks.updateSettings(...a),
       updateClassroomSettings: (...a: unknown[]) => mocks.updateClassroomSettings(...a),
@@ -485,6 +491,29 @@ describe('classroom_settings_update — timezone', () => {
     const schema = z.object(classroomSettingsUpdateTool.inputSchema);
     expect(schema.safeParse({ classroom: 'o/s', timezone: null }).success).toBe(true);
     expect(schema.safeParse({ classroom: 'o/s', timezone: 5 }).success).toBe(false);
+  });
+});
+
+describe('classroom_settings_update — learner names', () => {
+  it('stores the mode through the explicit payload and echoes it', async () => {
+    const result = await classroomSettingsUpdateTool.handler(
+      { classroom: 'org/w26', learner_name_display: 'first_initial' },
+      CTX
+    );
+    expect(mocks.updateSettings).toHaveBeenCalledWith('class-1', {
+      learner_name_display: 'first_initial',
+    });
+    expect(parse(result).settings).toEqual({ learner_name_display: 'first_initial' });
+  });
+
+  it('takes the two modes only, as the web Settings page does', () => {
+    const schema = z.object(classroomSettingsUpdateTool.inputSchema);
+    expect(schema.safeParse({ classroom: 'o/s', learner_name_display: 'full' }).success).toBe(true);
+    for (const value of ['initials', null, 1]) {
+      expect(schema.safeParse({ classroom: 'o/s', learner_name_display: value }).success).toBe(
+        false
+      );
+    }
   });
 });
 

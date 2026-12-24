@@ -1,10 +1,12 @@
 /**
- * Issue #396: the registration action mailed a verification code to whatever
- * string was posted. These pin the fix: the address is normalized once
- * (trimmed, lower-cased) and validated before any code is created or sent, the
- * same normalized value is what verify-code and the register step look up, and
- * every intent requires the signed-in session the page itself requires (an
- * anonymous POST could otherwise mail codes to arbitrary addresses).
+ * The registration action (issue #396 and the address codes): the address is
+ * normalized once (trimmed, lower-cased) and validated before any code is
+ * made or sent; the same normalized value is what verify-code and register
+ * check; codes are `sign-up` address codes bound to the asking browser (the
+ * send sets the binding cookie, the checks read it), verify-code only peeks
+ * and register consumes; every intent requires the signed-in session the page
+ * requires; and every intent refuses an account that already has a verified
+ * address, with a code or an invite token for a new one.
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -13,15 +15,18 @@ const mocks = vi.hoisted(() => ({
   getAuthSession: vi.fn(),
   isViewingAs: vi.fn(),
   sendCode: vi.fn(),
-  isCodeValid: vi.fn(),
-  consumeCode: vi.fn(),
-  userFindFirst: vi.fn(),
+  checkCode: vi.fn(),
   userFindUnique: vi.fn(),
+  userFindFirst: vi.fn(),
   userUpdate: vi.fn(),
   subscriptionCount: vi.fn(),
   claimPendingInvites: vi.fn(),
   requestImpersonator: vi.fn(),
+  verifyInviteToken: vi.fn(),
+  inviteTokenMatchesEmail: vi.fn(),
 }));
+
+const BINDING = 'b'.repeat(43);
 
 vi.mock('@classmoji/auth/server', () => ({
   getAuthSession: (...a: unknown[]) => mocks.getAuthSession(...a),
@@ -30,8 +35,8 @@ vi.mock('@classmoji/auth/server', () => ({
 vi.mock('@classmoji/database', () => ({
   default: () => ({
     user: {
-      findFirst: (...a: unknown[]) => mocks.userFindFirst(...a),
       findUnique: (...a: unknown[]) => mocks.userFindUnique(...a),
+      findFirst: (...a: unknown[]) => mocks.userFindFirst(...a),
       update: (...a: unknown[]) => mocks.userUpdate(...a),
     },
     subscription: { count: (...a: unknown[]) => mocks.subscriptionCount(...a) },
@@ -50,33 +55,48 @@ vi.mock('@classmoji/services', () => ({
     },
   },
 }));
+vi.mock('@classmoji/services/address-code', () => ({
+  sendAddressCode: (...a: unknown[]) => mocks.sendCode(...a),
+  checkAddressCode: (...a: unknown[]) => mocks.checkCode(...a),
+  bindingForSend: () => ({ binding: BINDING, setCookie: `classmoji.address_code=${BINDING}` }),
+  readBrowserBinding: (request: Request) =>
+    request.headers.get('cookie')?.includes(BINDING) ? BINDING : null,
+  requestIp: () => '203.0.113.9',
+  addressCodeCheckMessage: (check: { reason: string }) =>
+    check.reason === 'too_many_tries'
+      ? 'Too many tries. Try again later.'
+      : 'Invalid or expired code. Try resending.',
+}));
 vi.mock('@classmoji/auth/request-impersonator', () => ({
   requestImpersonator: (...a: unknown[]) => mocks.requestImpersonator(...a),
 }));
 vi.mock('@classmoji/auth/invite-token', () => ({
-  verifyInviteToken: vi.fn(() => null),
+  verifyInviteToken: (...a: unknown[]) => mocks.verifyInviteToken(...a),
+  inviteTokenMatchesEmail: (...a: unknown[]) => mocks.inviteTokenMatchesEmail(...a),
   verifyStaffInviteToken: vi.fn(() => null),
-  inviteTokenMatchesEmail: vi.fn(() => false),
-}));
-vi.mock('~/utils/emailVerification.server', () => ({
-  sendEmailVerificationCode: (...a: unknown[]) => mocks.sendCode(...a),
-  isEmailVerificationCodeValid: (...a: unknown[]) => mocks.isCodeValid(...a),
-  consumeEmailVerificationCode: (...a: unknown[]) => mocks.consumeCode(...a),
 }));
 
-const { action, loader } = await import('../registration/route');
+const { action, loader, ALREADY_VERIFIED_MESSAGE } = await import('../registration/route');
 const { ACCOUNT_DETAILS_IMPERSONATION_MESSAGE } = await import('~/utils/impersonationSession');
 
-const post = (body: Record<string, unknown>) =>
+const post = (body: Record<string, unknown>, cookie = `classmoji.address_code=${BINDING}`) =>
   action({
     request: new Request('http://localhost/registration', {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', cookie },
       body: JSON.stringify(body),
     }),
     params: {},
     context: {},
   } as never) as Promise<unknown>;
+
+/** A `data()` answer's value and headers, or a plain answer as it is. */
+const unwrap = (answer: unknown) => {
+  const a = answer as { type?: string; data?: unknown; init?: { headers?: HeadersInit } };
+  return a?.type === 'DataWithResponseInit'
+    ? { value: a.data, headers: new Headers(a.init?.headers) }
+    : { value: answer, headers: new Headers() };
+};
 
 const INVALID = { error: 'Please enter a valid email address.' };
 
@@ -84,8 +104,8 @@ beforeEach(() => {
   Object.values(mocks).forEach(m => m.mockReset());
   mocks.getAuthSession.mockResolvedValue({ userId: 'me' });
   mocks.isViewingAs.mockResolvedValue(false);
-  mocks.isCodeValid.mockResolvedValue(true);
-  mocks.consumeCode.mockResolvedValue(true);
+  mocks.checkCode.mockResolvedValue({ ok: true });
+  mocks.userFindUnique.mockResolvedValue({ email: 'github@personal.test', emailVerified: false });
   mocks.userFindFirst.mockResolvedValue(null);
   mocks.userUpdate.mockResolvedValue({ id: 'me' });
   mocks.subscriptionCount.mockResolvedValue(1);
@@ -96,6 +116,8 @@ beforeEach(() => {
     audit: { written: 0, missed: 0 },
   });
   mocks.requestImpersonator.mockResolvedValue(null);
+  mocks.verifyInviteToken.mockReturnValue(null);
+  mocks.inviteTokenMatchesEmail.mockReturnValue(false);
 });
 
 describe('registration action: send-code', () => {
@@ -119,84 +141,137 @@ describe('registration action: send-code', () => {
     expect(mocks.sendCode).not.toHaveBeenCalled();
   });
 
-  it('sends to the trimmed, lower-cased address', async () => {
-    expect(await post({ intent: 'send-code', email: '  Student@School.EDU \n' })).toEqual({
-      codeSent: true,
+  it('sends a sign-up code to the trimmed, lower-cased address, bound to this browser', async () => {
+    const { value, headers } = unwrap(
+      await post({ intent: 'send-code', email: '  Student@School.EDU \n' })
+    );
+    expect(value).toEqual({ codeSent: true });
+    expect(headers.get('Set-Cookie')).toBe(`classmoji.address_code=${BINDING}`);
+    expect(mocks.sendCode).toHaveBeenCalledWith({
+      purpose: 'sign-up',
+      userId: 'me',
+      address: 'student@school.edu',
+      binding: BINDING,
     });
-    expect(mocks.sendCode).toHaveBeenCalledWith('student@school.edu', 'me');
   });
 
   it.each(['student+cs52@school.edu', 'jane@mail.dartmouth.edu', 'j.doe@cs.ox.ac.uk'])(
     'accepts %s',
     async email => {
-      expect(await post({ intent: 'send-code', email })).toEqual({ codeSent: true });
-      expect(mocks.sendCode).toHaveBeenCalledWith(email, 'me');
+      expect(unwrap(await post({ intent: 'send-code', email })).value).toEqual({ codeSent: true });
+      expect(mocks.sendCode.mock.calls[0][0].address).toBe(email);
     }
   );
-});
 
-describe('registration action: send-code throttling', () => {
-  it('turns a cooldown into the friendly error and keeps the code step open', async () => {
-    mocks.sendCode.mockResolvedValue({
-      sent: false,
-      reason: 'cooldown',
-      error: 'Please wait a minute before requesting another code.',
-      codePending: true,
-    });
+  it('over the per-address limit: says why and keeps the code step open', async () => {
+    mocks.sendCode.mockResolvedValue({ sent: false, reason: 'address_limit', error: 'Too many.' });
     expect(await post({ intent: 'send-code', email: 'student@school.edu' })).toEqual({
-      error: 'Please wait a minute before requesting another code.',
+      error: 'Too many.',
       codeSent: true,
     });
   });
 
-  it('turns the per-user cap into an error, without codeSent when no code is live', async () => {
-    mocks.sendCode.mockResolvedValue({
-      sent: false,
-      reason: 'user-cap',
-      error: 'Too many verification codes requested. Please try again in an hour.',
-      codePending: false,
-    });
+  it('over the per-user limit: says why, without codeSent', async () => {
+    mocks.sendCode.mockResolvedValue({ sent: false, reason: 'user_limit', error: 'Too many.' });
     expect(await post({ intent: 'send-code', email: 'student@school.edu' })).toEqual({
-      error: 'Too many verification codes requested. Please try again in an hour.',
+      error: 'Too many.',
     });
   });
 });
 
-describe('registration action: verify-code and register use the same normalized address', () => {
-  it('verify-code looks up the normalized address and trimmed code', async () => {
+describe('registration action: verify-code peeks, register consumes', () => {
+  it('verify-code checks the normalized address and code with the browser binding, as a peek', async () => {
     expect(
-      await post({ intent: 'verify-code', email: ' Student@School.edu ', code: ' 123456 ' })
+      await post({ intent: 'verify-code', email: ' Student@School.edu ', code: ' 12345678 ' })
     ).toEqual({ verified: true });
-    expect(mocks.isCodeValid).toHaveBeenCalledWith('student@school.edu', '123456');
+    expect(mocks.checkCode).toHaveBeenCalledExactlyOnceWith({
+      purpose: 'sign-up',
+      userId: 'me',
+      address: 'student@school.edu',
+      binding: BINDING,
+      code: '12345678',
+      ip: '203.0.113.9',
+      mode: 'peek',
+    });
   });
 
-  it('verify-code refuses an invalid address without a lookup', async () => {
-    expect(await post({ intent: 'verify-code', email: 'jdoe', code: '123456' })).toEqual({
+  it('verify-code from another browser checks with no binding (and fails there)', async () => {
+    mocks.checkCode.mockResolvedValue({ ok: false, reason: 'wrong' });
+    expect(
+      await post({ intent: 'verify-code', email: 'student@school.edu', code: '12345678' }, '')
+    ).toEqual({ verifyError: 'Invalid or expired code. Try resending.' });
+    expect(mocks.checkCode.mock.calls[0][0].binding).toBeNull();
+  });
+
+  it('verify-code refuses an invalid address without a check', async () => {
+    expect(await post({ intent: 'verify-code', email: 'jdoe', code: '12345678' })).toEqual({
       verifyError: 'Invalid or expired code. Try resending.',
     });
-    expect(mocks.isCodeValid).not.toHaveBeenCalled();
+    expect(mocks.checkCode).not.toHaveBeenCalled();
   });
 
   it('verify-code never passes an absent code through as undefined', async () => {
-    mocks.isCodeValid.mockResolvedValue(false);
+    mocks.checkCode.mockResolvedValue({ ok: false, reason: 'wrong' });
     await post({ intent: 'verify-code', email: 'student@school.edu' });
-    expect(mocks.isCodeValid).toHaveBeenCalledWith('student@school.edu', '');
+    expect(mocks.checkCode.mock.calls[0][0].code).toBe('');
   });
 
-  it('register consumes and stores the normalized address', async () => {
+  it('verify-code says when the tries ran out', async () => {
+    mocks.checkCode.mockResolvedValue({ ok: false, reason: 'too_many_tries' });
+    expect(
+      await post({ intent: 'verify-code', email: 'student@school.edu', code: '12345678' })
+    ).toEqual({ verifyError: 'Too many tries. Try again later.' });
+  });
+
+  it('register consumes the code and stores the normalized address', async () => {
     const res = await post({
       intent: 'register',
       email: ' Student@School.edu ',
-      code: '123456',
+      code: '12345678',
       name: 'Student',
     });
     expect(res).toBeInstanceOf(Response);
-    expect(mocks.consumeCode).toHaveBeenCalledWith('student@school.edu', '123456');
-    expect(mocks.userUpdate.mock.calls[0][0].data.email).toBe('student@school.edu');
+    expect(mocks.checkCode).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        purpose: 'sign-up',
+        address: 'student@school.edu',
+        code: '12345678',
+        binding: BINDING,
+        mode: 'consume',
+      })
+    );
+    expect(mocks.userUpdate.mock.calls[0][0].data).toMatchObject({
+      email: 'student@school.edu',
+      emailVerified: true,
+    });
+  });
+
+  it('register refuses a wrong code and writes nothing', async () => {
+    mocks.checkCode.mockResolvedValue({ ok: false, reason: 'wrong' });
+    expect(
+      await post({ intent: 'register', email: 'student@school.edu', code: '1', name: 'S' })
+    ).toEqual({
+      error: 'Verification code is invalid or expired. Please verify your email again.',
+    });
+    expect(mocks.userUpdate).not.toHaveBeenCalled();
+  });
+
+  it('register with an invite token for exactly this address needs no code', async () => {
+    mocks.verifyInviteToken.mockReturnValue({ email: 'student@school.edu' });
+    mocks.inviteTokenMatchesEmail.mockReturnValue(true);
+    const res = await post({
+      intent: 'register',
+      email: 'student@school.edu',
+      invite_token: 'signed',
+      name: 'S',
+    });
+    expect(res).toBeInstanceOf(Response);
+    expect(mocks.checkCode).not.toHaveBeenCalled();
+    expect(mocks.userUpdate).toHaveBeenCalledTimes(1);
   });
 
   it('register claims their invites, each membership recorded for them under the invite tool', async () => {
-    await post({ intent: 'register', email: 'student@school.edu', code: '123456', name: 'S' });
+    await post({ intent: 'register', email: 'student@school.edu', code: '12345678', name: 'S' });
     // The admin comes from this request's session (none: View as is refused above).
     expect(mocks.requestImpersonator).toHaveBeenCalledExactlyOnceWith(expect.any(Request));
     expect(mocks.claimPendingInvites).toHaveBeenCalledExactlyOnceWith('me', {
@@ -205,10 +280,36 @@ describe('registration action: verify-code and register use the same normalized 
     });
   });
 
-  it('register refuses an invalid address before consuming anything', async () => {
-    expect(await post({ intent: 'register', email: 'jdoe', code: '123456' })).toEqual(INVALID);
-    expect(mocks.consumeCode).not.toHaveBeenCalled();
+  it('register refuses an invalid address before checking anything', async () => {
+    expect(await post({ intent: 'register', email: 'jdoe', code: '12345678' })).toEqual(INVALID);
+    expect(mocks.checkCode).not.toHaveBeenCalled();
     expect(mocks.userUpdate).not.toHaveBeenCalled();
+  });
+});
+
+describe('registration action: an account that already has a verified address', () => {
+  beforeEach(() => {
+    mocks.userFindUnique.mockResolvedValue({ email: 'me@school.edu', emailVerified: true });
+    mocks.verifyInviteToken.mockReturnValue({ email: 'new@school.edu' });
+    mocks.inviteTokenMatchesEmail.mockReturnValue(true);
+  });
+
+  it.each([
+    { intent: 'send-code', email: 'new@school.edu' },
+    { intent: 'verify-code', email: 'new@school.edu', code: '12345678' },
+    { intent: 'register', email: 'new@school.edu', code: '12345678', name: 'Someone' },
+    { intent: 'register', email: 'new@school.edu', invite_token: 'signed', name: 'Someone' },
+  ])('refuses $intent and changes nothing', async body => {
+    expect(await post(body)).toEqual({ error: ALREADY_VERIFIED_MESSAGE });
+    expect(mocks.sendCode).not.toHaveBeenCalled();
+    expect(mocks.checkCode).not.toHaveBeenCalled();
+    expect(mocks.userUpdate).not.toHaveBeenCalled();
+    expect(mocks.claimPendingInvites).not.toHaveBeenCalled();
+  });
+
+  it('reads the account by the session user', async () => {
+    await post({ intent: 'send-code', email: 'new@school.edu' });
+    expect(mocks.userFindUnique.mock.calls[0][0].where).toEqual({ id: 'me' });
   });
 });
 
@@ -217,14 +318,64 @@ describe('registration action: session', () => {
     'redirects an anonymous %s to / without touching codes',
     async intent => {
       mocks.getAuthSession.mockResolvedValue(null);
-      const res = await post({ intent, email: 'student@school.edu', code: '123456' });
+      const res = await post({ intent, email: 'student@school.edu', code: '12345678' });
       expect(res).toBeInstanceOf(Response);
       expect((res as Response).headers.get('Location')).toBe('/');
       expect(mocks.sendCode).not.toHaveBeenCalled();
-      expect(mocks.isCodeValid).not.toHaveBeenCalled();
-      expect(mocks.consumeCode).not.toHaveBeenCalled();
+      expect(mocks.checkCode).not.toHaveBeenCalled();
     }
   );
+
+  it('reads the session as signed out for a confined launch session (no allowConfined)', async () => {
+    await post({ intent: 'send-code', email: 'student@school.edu' });
+    // Only a whole session reaches the intents: a confined one reads as none.
+    expect(mocks.getAuthSession.mock.calls[0]).toHaveLength(1);
+  });
+});
+
+describe('registration action: an account an LMS launch made', () => {
+  beforeEach(() => {
+    mocks.userFindUnique.mockResolvedValue({
+      email: null,
+      emailVerified: false,
+      lti_created_at: new Date('2026-12-01T00:00:00Z'),
+    });
+    mocks.verifyInviteToken.mockReturnValue({ email: 'new@school.edu' });
+    mocks.inviteTokenMatchesEmail.mockReturnValue(true);
+  });
+
+  it.each([
+    { intent: 'send-code', email: 'new@school.edu' },
+    { intent: 'verify-code', email: 'new@school.edu', code: '12345678' },
+    { intent: 'register', email: 'new@school.edu', code: '12345678', name: 'Someone' },
+    { intent: 'register', email: 'new@school.edu', invite_token: 'signed', name: 'Someone' },
+  ])('refuses $intent before any code, write or invite claim', async body => {
+    expect(await post(body)).toEqual({
+      error:
+        'This account opens only from an LMS course. It cannot be invited, made staff or given an address.',
+    });
+    expect(mocks.sendCode).not.toHaveBeenCalled();
+    expect(mocks.checkCode).not.toHaveBeenCalled();
+    expect(mocks.userUpdate).not.toHaveBeenCalled();
+    expect(mocks.claimPendingInvites).not.toHaveBeenCalled();
+  });
+
+  it('lets an account with no launch mark register as before', async () => {
+    mocks.userFindUnique.mockResolvedValue({
+      email: null,
+      emailVerified: false,
+      lti_created_at: null,
+    });
+    const res = await post({
+      intent: 'register',
+      email: 'new@school.edu',
+      invite_token: 'signed',
+      name: 'Someone',
+    });
+    expect(res).toBeInstanceOf(Response);
+    expect(mocks.userUpdate).toHaveBeenCalled();
+    expect(mocks.claimPendingInvites).toHaveBeenCalledWith('me', expect.anything());
+  });
 });
 
 describe('registration action: while viewing as another user', () => {
@@ -234,13 +385,12 @@ describe('registration action: while viewing as another user', () => {
 
   it.each([
     { intent: 'send-code', email: 'new@school.edu' },
-    { intent: 'verify-code', email: 'new@school.edu', code: '123456' },
-    { intent: 'register', email: 'new@school.edu', code: '123456', name: 'Someone' },
+    { intent: 'verify-code', email: 'new@school.edu', code: '12345678' },
+    { intent: 'register', email: 'new@school.edu', code: '12345678', name: 'Someone' },
   ])('refuses $intent and changes nothing', async body => {
     expect(await post(body)).toEqual({ error: ACCOUNT_DETAILS_IMPERSONATION_MESSAGE });
     expect(mocks.sendCode).not.toHaveBeenCalled();
-    expect(mocks.isCodeValid).not.toHaveBeenCalled();
-    expect(mocks.consumeCode).not.toHaveBeenCalled();
+    expect(mocks.checkCode).not.toHaveBeenCalled();
     expect(mocks.userUpdate).not.toHaveBeenCalled();
     expect(mocks.subscriptionCount).not.toHaveBeenCalled();
   });
@@ -256,7 +406,7 @@ describe('an address another account already has', () => {
   });
 
   it('is not said for a wrong code', async () => {
-    mocks.isCodeValid.mockResolvedValue(false);
+    mocks.checkCode.mockResolvedValue({ ok: false, reason: 'wrong' });
     expect(
       await post({ intent: 'verify-code', email: 'student@school.edu', code: '000000' })
     ).toEqual({ verifyError: 'Invalid or expired code. Try resending.' });

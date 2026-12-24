@@ -63,6 +63,9 @@ enum NotificationType {
   TA_REGRADE_ASSIGNED
   FEEDBACK_STATUS_CHANGED
   FEEDBACK_REPLY
+  // A learner said an LMS launch opened an account that is not theirs (to the classroom's OWNERs).
+  LTI_PAIRING_REPORTED
+  SUBMISSION_COMMENT
 }
 
 // How a Repository is provisioned: one git repo per student, or one per team.
@@ -76,10 +79,13 @@ enum RepositoryType {
 // What an Assignment points at. REPO assignments are GitHub issues in their
 // repository's student repos (graded); QUIZ and FORM assignments bind a quiz
 // or a form into a module and are structural only for now (no grade).
+// SUBMISSION assignments take text and/or files handed in through Classmoji
+// itself (`AssignmentSubmission`), graded on the classroom's scale; no git.
 enum AssignmentType {
   REPO
   QUIZ
   FORM
+  SUBMISSION
 }
 
 enum TeamFormationMode {
@@ -261,25 +267,54 @@ model Account {
 }
 
 model Session {
-  id               String   @id @default(uuid())
-  user_id          String
-  token            String   @unique
-  expires_at       DateTime
-  ip_address       String?
-  user_agent       String?
-  impersonatedBy   String?  @map("impersonated_by")
+  id                    String   @id @default(uuid())
+  user_id               String
+  token                 String   @unique
+  expires_at            DateTime
+  ip_address            String?
+  user_agent            String?
+  impersonatedBy        String?  @map("impersonated_by")
   // Provider this session signed in with ("GITHUB" | "GITLAB"): the session's
   // mode. A GitLab session sees only GitLab classrooms and GitLab identity.
-  sign_in_provider String?
-  created_at       DateTime @default(now())
-  updated_at       DateTime @default(now()) @updatedAt
+  sign_in_provider      String?
+  // A confined launch session (LTI): the classroom and course link it
+  // opened, the launching LMS user key, the test student's act-as field, and
+  // a link session's nonce mark (the account-link screen's sign-in). Null on
+  // every other session. Read by better-auth as additional fields no request
+  // can set: the classroom and course link (the session's marker) are
+  // returned with the session; the key, act-as and nonce fields never are, so
+  // no cookie or /get-session carries them.
+  lti_classroom_id      String?
+  lti_course_link_id    String?
+  lti_user_key          String?
+  lti_acting_id         String?
+  lti_link_nonce        String?
+  // A Coursera plugin frame's copy of a launch session (`/lti/embed`): the
+  // launch session it copies. Same user, classroom, course link, LMS key and
+  // expiry; one per source, deleted with it. Never read by
+  // better-auth or returned with the session.
+  lti_source_session_id String?  @unique
+  // A launch session whose launch named no item (an LMS course navigation
+  // link): the class opens with its own navigation inside the LMS frame. A
+  // single item's launch, a frame copy and every other session: false.
+  // Never read by better-auth or returned with the session.
+  lti_whole_class       Boolean  @default(false)
+  created_at            DateTime @default(now())
+  updated_at            DateTime @default(now()) @updatedAt
 
   user                  User                @relation("SessionUser", fields: [user_id], references: [id], onDelete: Cascade)
   impersonated_by_user  User?               @relation("ImpersonatedBy", fields: [impersonatedBy], references: [id])
   oauth2_refresh_tokens OauthRefreshToken[]
   oauth2_access_tokens  OauthAccessToken[]
+  lti_classroom         Classroom?          @relation("SessionLtiClassroom", fields: [lti_classroom_id], references: [id], onDelete: Cascade)
+  lti_course_link       LtiCourseLink?      @relation(fields: [lti_course_link_id], references: [id], onDelete: Cascade)
+  lti_source_session    Session?            @relation("SessionFrameCopy", fields: [lti_source_session_id], references: [id], onDelete: Cascade)
+  lti_frame_copy        Session?            @relation("SessionFrameCopy")
+  account_merge_proof   AccountMergeProof?
 
   @@index([user_id])
+  @@index([lti_classroom_id])
+  @@index([lti_course_link_id])
   @@map("sessions")
 }
 
@@ -288,6 +323,9 @@ model Verification {
   identifier String
   value      String
   expires_at DateTime
+  /// Tries counted against an address code or a support confirmation link
+  /// (addressCode.service.ts); better-auth's own rows leave it at 0.
+  attempts   Int      @default(0)
   created_at DateTime @default(now())
   updated_at DateTime @default(now()) @updatedAt
 
@@ -509,12 +547,40 @@ model McpInternalToken {
   expires_at               DateTime
   impersonation_session_id String?
   impersonated_by          String?
+  // A turn of a confined launch session: that session and its classroom.
+  confined_session_id      String?
+  confined_classroom_id    String?
   created_at               DateTime @default(now())
 
   user User @relation(fields: [user_id], references: [id], onDelete: Cascade)
 
   @@index([user_id, client_id])
   @@map("mcp_internal_tokens")
+}
+
+// A person signed in to one account proving that a Github account another
+// Classmoji account holds is theirs, so that an empty old account can be merged
+// into the one they are signed in to (@classmoji/auth, accountMerge.ts).
+// One row per session. While `state_hash` is set the Github sign-in is under
+// way (only the SHA-256 of the state is stored); once Github has answered,
+// `provider_account_id` names the Github account that signed in and the row
+// is the proof, used once (deleted) and good until `expires_at`.
+model AccountMergeProof {
+  id                  String   @id @default(uuid())
+  session_id          String   @unique
+  user_id             String
+  state_hash          String?  @unique
+  provider_account_id String?
+  // Where the person started, to send them back there: "settings" or "picker".
+  return_to           String
+  expires_at          DateTime
+  created_at          DateTime @default(now())
+
+  session Session @relation(fields: [session_id], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [user_id], references: [id], onDelete: Cascade)
+
+  @@index([user_id])
+  @@map("account_merge_proofs")
 }
 
 // ============================================================================
@@ -553,30 +619,46 @@ model User {
   /// Last request the person made in the webapp (never an impersonation),
   /// written at most every 10 minutes by `noteSeen` (@classmoji/auth).
   last_seen_at     DateTime?
+  /// Made by an LTI launch: a launch-only account for life (no sign-in method,
+  /// used only through a confined launch session). Null for every other user.
+  lti_created_at   DateTime?
+  /// better-auth's cookie cache version (`session.cookieCache.version`): bumped
+  /// with every event that ends the user's sessions, so a cached session of
+  /// theirs is read from its row again (and found gone).
+  session_epoch    Int       @default(0)
 
   // Relations
   accounts                      Account[]
-  sessions                      Session[]                 @relation("SessionUser")
-  impersonated_sessions         Session[]                 @relation("ImpersonatedBy")
+  sessions                      Session[]                     @relation("SessionUser")
+  impersonated_sessions         Session[]                     @relation("ImpersonatedBy")
   subscriptions                 Subscription[]
   billing_events                BillingEvent[]
   classroom_memberships         ClassroomMembership[]
   staff_invites_sent            StaffInvite[]
-  classrooms_created            Classroom[]               @relation("ClassroomCreator")
-  classrooms_plan_owned         Classroom[]               @relation("ClassroomPlanOwner")
-  git_repos                     GitRepo[]                 @relation("StudentRepositories")
+  classrooms_created            Classroom[]                   @relation("ClassroomCreator")
+  classrooms_plan_owned         Classroom[]                   @relation("ClassroomPlanOwner")
+  git_repos                     GitRepo[]                     @relation("StudentRepositories")
   graded_repository_assignments GitRepoAssignmentGrader[]
   grades_given                  AssignmentGrade[]
   /// Submission feedback texts this user (teaching team) last changed.
-  submission_feedback_written   SubmissionFeedback[]      @relation("SubmissionFeedbackAuthor")
+  submission_feedback_written   SubmissionFeedback[]          @relation("SubmissionFeedbackAuthor")
   quiz_attempts                 QuizAttempt[]
   /// Quiz attempts whose score this user (teaching team) adjusted.
-  quiz_attempts_adjusted        QuizAttempt[]             @relation("QuizAttemptAdjustedBy")
+  quiz_attempts_adjusted        QuizAttempt[]                 @relation("QuizAttemptAdjustedBy")
   /// Quiz attempts whose instructor comment this user (teaching team) wrote.
-  quiz_attempts_commented       QuizAttempt[]             @relation("QuizAttemptCommentBy")
+  quiz_attempts_commented       QuizAttempt[]                 @relation("QuizAttemptCommentBy")
+  /// Hand-ins on SUBMISSION assignments: this user's own (a student), the
+  /// ones they last graded, the ones whose feedback they last wrote.
+  hand_ins                      AssignmentSubmission[]        @relation("AssignmentSubmissionStudent")
+  hand_ins_graded               AssignmentSubmission[]        @relation("AssignmentSubmissionGradedBy")
+  hand_ins_feedback             AssignmentSubmission[]        @relation("AssignmentSubmissionFeedbackBy")
+  hand_in_uploads               AssignmentSubmissionUpload[]
+  /// Hand-in comment threads about this user's work, and the comments they wrote.
+  hand_in_comment_threads       AssignmentSubmissionComment[] @relation("AssignmentSubmissionCommentStudent")
+  hand_in_comments              AssignmentSubmissionComment[] @relation("AssignmentSubmissionCommentAuthor")
   regrade_requests              RegradeRequest[]
   /// Regrade requests this user (teaching team) resolved.
-  regrade_requests_resolved     RegradeRequest[]          @relation("RegradeRequestResolvedBy")
+  regrade_requests_resolved     RegradeRequest[]              @relation("RegradeRequestResolvedBy")
   token_transactions            TokenTransaction[]
   audit_logs                    AuditLog[]
   team_memberships              TeamMembership[]
@@ -593,17 +675,18 @@ model User {
   oauth2_access_tokens          OauthAccessToken[]
   oauth2_consents               OauthConsent[]
   mcp_internal_tokens           McpInternalToken[]
+  account_merge_proofs          AccountMergeProof[]
   forms_created                 Form[]
-  form_responses                FormResponse[]            @relation("FormResponseRespondent")
+  form_responses                FormResponse[]                @relation("FormResponseRespondent")
   /// Rows this user typed in on somebody else's behalf — see FormResponse.added_by.
-  form_responses_added          FormResponse[]            @relation("FormResponseAddedBy")
+  form_responses_added          FormResponse[]                @relation("FormResponseAddedBy")
   survey_responses              SurveyResponse[]
   team_sets_created             TeamSet[]
   team_set_runs_created         TeamSetRun[]
   gitlab_connection             GitLabConnection?
   gitlab_instances_created      GitLabInstance[]
-  feedback_posts                FeedbackPost[]            @relation("FeedbackPostAuthor")
-  feedback_posts_merged         FeedbackPost[]            @relation("FeedbackDuplicatedBy")
+  feedback_posts                FeedbackPost[]                @relation("FeedbackPostAuthor")
+  feedback_posts_merged         FeedbackPost[]                @relation("FeedbackDuplicatedBy")
   feedback_updates              FeedbackUpdate[]
   feedback_votes                FeedbackVote[]
   feedback_comments             FeedbackComment[]
@@ -611,20 +694,34 @@ model User {
   feedback_follows              FeedbackFollow[]
   page_section_checks           PageSectionCheck[]
   page_section_unlocks          PageSectionUnlock[]
-  lexicon_terms_created         LexiconTerm[]             @relation("LexiconTermCreator")
-  lexicon_terms_updated         LexiconTerm[]             @relation("LexiconTermUpdater")
+  lexicon_terms_created         LexiconTerm[]                 @relation("LexiconTermCreator")
+  lexicon_terms_updated         LexiconTerm[]                 @relation("LexiconTermUpdater")
   lexicon_term_knows            LexiconTermKnow[]
   ask_moji_feedback             AskMojiFeedback[]
-  page_comment_threads_created  PageCommentThread[]       @relation("PageCommentThreadCreator")
-  page_comment_threads_resolved PageCommentThread[]       @relation("PageCommentThreadResolver")
+  page_comment_threads_created  PageCommentThread[]           @relation("PageCommentThreadCreator")
+  page_comment_threads_resolved PageCommentThread[]           @relation("PageCommentThreadResolver")
   page_comments                 PageComment[]
   page_comment_reactions        PageCommentReaction[]
-  platform_audit_logs           PlatformAuditLog[]        @relation("PlatformAuditActor")
+  platform_audit_logs           PlatformAuditLog[]            @relation("PlatformAuditActor")
   activity_days                 UserActivityDay[]
   /// Quiz late waivers on this user's own work (as the student).
-  quiz_late_waivers             QuizLateWaiver[]          @relation("QuizLateWaiverStudent")
+  quiz_late_waivers             QuizLateWaiver[]              @relation("QuizLateWaiverStudent")
   /// Quiz late waivers this user (teaching team) set.
-  quiz_late_waivers_created     QuizLateWaiver[]          @relation("QuizLateWaiverCreator")
+  quiz_late_waivers_created     QuizLateWaiver[]              @relation("QuizLateWaiverCreator")
+  lti_installs_registered       LtiInstall[]                  @relation("LtiInstallRegisteredBy")
+  lti_installs_approved         LtiInstall[]                  @relation("LtiInstallApprovedBy")
+  lti_course_links_bound        LtiCourseLink[]               @relation("LtiCourseLinkBoundBy")
+  lti_course_links_approved     LtiCourseLink[]               @relation("LtiCourseLinkApprovedBy")
+  lti_course_links_test_student LtiCourseLink[]               @relation("LtiCourseLinkTestStudent")
+  lti_classroom_identities      LtiClassroomIdentity[]
+  lti_course_identities         LtiCourseIdentity[]
+  lti_grade_targets             LtiGradeTarget[]
+  lti_roster_matches            LtiRosterMember[]             @relation("LtiRosterMatched")
+  lti_roster_proposals          LtiRosterMember[]             @relation("LtiRosterProposed")
+  lti_roster_confirmed          LtiRosterMember[]             @relation("LtiRosterConfirmedBy")
+  lti_launch_blocks             LtiLaunchBlock[]              @relation("LtiLaunchBlockUser")
+  lti_launch_blocks_for         LtiLaunchBlock[]              @relation("LtiLaunchBlockFor")
+  lti_launch_blocks_written     LtiLaunchBlock[]              @relation("LtiLaunchBlockBy")
 
   @@index([last_seen_at])
   @@index([first_sign_in_at])
@@ -753,12 +850,12 @@ model GitOrganization {
 }
 
 model Classroom {
-  id                           String          @id @default(uuid())
+  id                           String              @id @default(uuid())
   // GLOBALLY unique. The slug is the sole key in every app URL — /admin/:class,
   // /student/:class, the ICS calendar feed, and the autograde callback — and
   // none of them carry an org segment, so a slug reused across orgs resolves to
   // the wrong classroom. e.g. "cs101-fall-2025".
-  slug                         String          @unique
+  slug                         String              @unique
   git_org_id                   String
   name                         String
   // Internal identifier only. Historically the content repo name was derived
@@ -776,19 +873,25 @@ model Classroom {
   git_namespace                String?
   /// Classmoji created the class subgroup (never adopted an existing group).
   /// Deleting the classroom on Gitlab removes the whole subgroup only when set.
-  git_namespace_created        Boolean         @default(false)
+  git_namespace_created        Boolean             @default(false)
   // GitHub Classroom course id, set on import; null for classrooms created
   // directly in Classmoji. Unique because one GitHub Classroom course maps to at
   // most one Classmoji classroom, which makes it the stable idempotency key for
   // re-imports — the slug can be suffixed on collision, so it can't be.
   // (Postgres allows many NULLs under a unique index, which is the semantics we
   // want: existing imported rows stay null and never collide.)
-  github_classroom_id          Int?            @unique
-  status                       ClassroomStatus @default(ACTIVE)
-  is_archived                  Boolean         @default(false)
+  github_classroom_id          Int?                @unique
+  status                       ClassroomStatus     @default(ACTIVE)
+  is_archived                  Boolean             @default(false)
   // True for the auto-provisioned per-user "Example Course" sandbox used by the
   // in-classroom onboarding tour. Backed by a mock GitOrganization (no live GitHub).
-  is_example                   Boolean         @default(false)
+  is_example                   Boolean             @default(false)
+  /// False when this classroom's students need no Github or Gitlab account:
+  /// they join and work with their Classmoji account alone, are never invited
+  /// to the organization and get no repositories, so the class has no
+  /// repository assignments. Chosen when the classroom is created. Read it
+  /// with `studentsWithoutGit` (@classmoji/utils). Staff always use git.
+  students_use_git             Boolean             @default(true)
   /// Who created this classroom. Provenance only (support, analytics); never
   /// decides access or plan limits. NULL for classrooms created before it was
   /// recorded: an inferred value would make history confidently wrong.
@@ -804,18 +907,18 @@ model Classroom {
   // on every asset until it refills. Old URLs STILL VERIFY — this is not a
   // revocation, and nothing already handed out stops working; it only stops
   // being the URL the app links to.
-  content_key_version          Int             @default(0)
+  content_key_version          Int                 @default(0)
   // Per-classroom switch for the signed content delivery layer. The env vars
   // say whether this DEPLOYMENT can sign; this says whether this CLASSROOM
   // should. Both must be true before a URL is rewritten, and either being false
   // gives the identical legacy behaviour (the resolvers pass references
   // through). Defaults true: new classrooms get the delivery layer, and an env
   // without the signing secrets still behaves exactly as it did before.
-  content_delivery_enabled     Boolean         @default(true)
+  content_delivery_enabled     Boolean             @default(true)
   // Live collaborative editing (pages and slides through the collab service).
   // On by default: every classroom edits live. Turning it off checkpoints and
   // closes the open rooms, and the classroom goes back to the git save paths.
-  collab_enabled               Boolean         @default(true)
+  collab_enabled               Boolean             @default(true)
   // When the asset map was last rebuilt FROM THE REPO'S TREE — a full sync, and
   // only a full sync. This is what `ensureContentAssets` measures its 24h
   // refresh against, deliberately NOT the newest `content_assets.synced_at`:
@@ -835,49 +938,60 @@ model Classroom {
   // it joins as a STUDENT while `join_link_enabled`. Random, unguessable, and
   // replaced on reset, so a leaked link stops working. Null until the owner
   // first turns the link on (`joinLink.service.ts`).
-  join_code                    String?         @unique
-  join_link_enabled            Boolean         @default(false)
-  created_at                   DateTime        @default(now())
-  updated_at                   DateTime        @default(now()) @updatedAt
+  join_code                    String?             @unique
+  join_link_enabled            Boolean             @default(false)
+  // How LMS learners use Classmoji, for every LTI course link of this
+  // classroom: set once, by the platform admin's approval of its first link,
+  // and never changed after that. Null until then.
+  lti_learner_accounts         LtiLearnerAccounts?
+  created_at                   DateTime            @default(now())
+  updated_at                   DateTime            @default(now()) @updatedAt
 
-  git_organization      GitOrganization       @relation(fields: [git_org_id], references: [id], onDelete: Cascade)
-  creator               User?                 @relation("ClassroomCreator", fields: [created_by], references: [id], onDelete: SetNull)
-  plan_owner            User?                 @relation("ClassroomPlanOwner", fields: [plan_owner_id], references: [id], onDelete: SetNull)
-  settings              ClassroomSettings?
-  memberships           ClassroomMembership[]
-  modules               Module[]
-  repositories          Repository[]
-  git_repos             GitRepo[]
-  teams                 Team[]
-  tags                  Tag[]
-  quizzes               Quiz[]
-  pages                 Page[]
-  slides                Slide[]
-  emoji_mappings        EmojiMapping[]
-  letter_grade_mappings LetterGradeMapping[]
-  token_transactions    TokenTransaction[]
-  regrade_requests      RegradeRequest[]
-  audit_logs            AuditLog[]
-  calendar_events       CalendarEvent[]
-  ai_conversations      AIConversation[]
-  classroom_invites     ClassroomInvite[]
-  staff_invites         StaffInvite[]
-  resource_views        ResourceView[]
-  notifications         Notification[]
-  import_job            ImportJob?
-  site                  ClassroomSite?
-  forms                 Form[]
-  content_assets        ContentAsset[]
-  content_index         ContentIndex[]
-  media_objects         MediaObject[]
-  team_sets             TeamSet[]
-  page_section_unlocks  PageSectionUnlock[]
-  lexicon_terms         LexiconTerm[]
-  lexicon_term_knows    LexiconTermKnow[]
-  lexicon_term_uses     LexiconTermUse[]
-  ask_moji_feedback     AskMojiFeedback[]
-  page_comment_threads  PageCommentThread[]
-  quiz_late_waivers     QuizLateWaiver[]
+  git_organization         GitOrganization               @relation(fields: [git_org_id], references: [id], onDelete: Cascade)
+  creator                  User?                         @relation("ClassroomCreator", fields: [created_by], references: [id], onDelete: SetNull)
+  plan_owner               User?                         @relation("ClassroomPlanOwner", fields: [plan_owner_id], references: [id], onDelete: SetNull)
+  settings                 ClassroomSettings?
+  lti_course_links         LtiCourseLink[]
+  lti_classroom_identities LtiClassroomIdentity[]
+  lti_launch_blocks        LtiLaunchBlock[]
+  lti_sessions             Session[]                     @relation("SessionLtiClassroom")
+  memberships              ClassroomMembership[]
+  modules                  Module[]
+  repositories             Repository[]
+  git_repos                GitRepo[]
+  teams                    Team[]
+  tags                     Tag[]
+  quizzes                  Quiz[]
+  pages                    Page[]
+  slides                   Slide[]
+  emoji_mappings           EmojiMapping[]
+  letter_grade_mappings    LetterGradeMapping[]
+  token_transactions       TokenTransaction[]
+  regrade_requests         RegradeRequest[]
+  audit_logs               AuditLog[]
+  calendar_events          CalendarEvent[]
+  ai_conversations         AIConversation[]
+  classroom_invites        ClassroomInvite[]
+  staff_invites            StaffInvite[]
+  resource_views           ResourceView[]
+  notifications            Notification[]
+  import_job               ImportJob?
+  site                     ClassroomSite?
+  forms                    Form[]
+  hand_ins                 AssignmentSubmission[]
+  hand_in_uploads          AssignmentSubmissionUpload[]
+  hand_in_comments         AssignmentSubmissionComment[]
+  content_assets           ContentAsset[]
+  content_index            ContentIndex[]
+  media_objects            MediaObject[]
+  team_sets                TeamSet[]
+  page_section_unlocks     PageSectionUnlock[]
+  lexicon_terms            LexiconTerm[]
+  lexicon_term_knows       LexiconTermKnow[]
+  lexicon_term_uses        LexiconTermUse[]
+  ask_moji_feedback        AskMojiFeedback[]
+  page_comment_threads     PageCommentThread[]
+  quiz_late_waivers        QuizLateWaiver[]
 
   // Logically redundant now that slug is globally unique, but retained: it is
   // the compound key live upserts select on (githubClassroomImport, example
@@ -897,24 +1011,24 @@ model Classroom {
 }
 
 model ClassroomSettings {
-  classroom_id                 String   @id
-  default_tokens_per_hour      Int      @default(0)
-  late_penalty_points_per_hour Float    @default(0)
-  show_grades_to_students      Boolean  @default(false)
-  final_grades_released        Boolean  @default(false)
-  quizzes_enabled              Boolean  @default(true)
-  slides_enabled               Boolean  @default(true)
-  syllabus_bot_enabled         Boolean  @default(false)
+  classroom_id                 String              @id
+  default_tokens_per_hour      Int                 @default(0)
+  late_penalty_points_per_hour Float               @default(0)
+  show_grades_to_students      Boolean             @default(false)
+  final_grades_released        Boolean             @default(false)
+  quizzes_enabled              Boolean             @default(true)
+  slides_enabled               Boolean             @default(true)
+  syllabus_bot_enabled         Boolean             @default(false)
   // Gates two independent reads of the same `resource_views` table: this one
   // the "who else viewed this page" presence read; recently_viewed_enabled
   // the dashboard's own "what did I open recently" read. A view is still
   // recorded whenever either is on, so turning one off never starves the
   // other of data.
-  recent_viewers_enabled       Boolean  @default(true)
-  recently_viewed_enabled      Boolean  @default(true)
-  show_modules                 Boolean  @default(true)
-  show_pages                   Boolean  @default(true)
-  show_repos                   Boolean  @default(true)
+  recent_viewers_enabled       Boolean             @default(true)
+  recently_viewed_enabled      Boolean             @default(true)
+  show_modules                 Boolean             @default(true)
+  show_pages                   Boolean             @default(true)
+  show_repos                   Boolean             @default(true)
   // Ask Moji's model and reasoning effort (low|medium|high|xhigh|max). Null =
   // the platform default (SYLLABUS_BOT_MODEL and SYLLABUS_BOT_EFFORT on the
   // Trigger.dev ask-moji task). Only a classroom with its own key can set these
@@ -949,8 +1063,8 @@ model ClassroomSettings {
   grading_effort               String?
   exploration_effort           String?
   content_repo_name            String?
-  default_student_page         String   @default("dashboard")
-  theme                        String   @default("stone")
+  default_student_page         String              @default("dashboard")
+  theme                        String              @default("stone")
   // The course's IANA time zone, e.g. `America/New_York` — THE one place a
   // classroom records its zone. Everything that formats a date on the server
   // reads it through classroom.getTimeZone: the public /schedule, Ask Moji's
@@ -962,8 +1076,12 @@ model ClassroomSettings {
   // stored); the CHECK in classroom_settings_timezone is a shape floor only,
   // same reasoning as the deprecated ClassroomSite.timezone it replaces.
   timezone                     String?
-  created_at                   DateTime @default(now())
-  updated_at                   DateTime @default(now()) @updatedAt
+  // How a learner's name shows to other learners (LTI): the full name,
+  // or the first name and initial. Null = the default (first name and initial
+  // with a Coursera course link, else the full name).
+  learner_name_display         LearnerNameDisplay?
+  created_at                   DateTime            @default(now())
+  updated_at                   DateTime            @default(now()) @updatedAt
 
   classroom Classroom @relation(fields: [classroom_id], references: [id], onDelete: Cascade)
 
@@ -1059,6 +1177,11 @@ model ClassroomMembership {
   /// Canvas's test student): it gets repositories and shows in the gradebook,
   /// but never counts as a real student (stats, roster, teams, emails).
   is_test_student     Boolean   @default(false)
+  /// Only an LMS launch put them in the class: `has_accepted_invite` then says
+  /// nothing about the class's git organization. Set by the launch that makes
+  /// the row; cleared once a git step or Github's `member_added` concerns them
+  /// there (`clearLaunchEnrolment`).
+  enrolled_by_launch  Boolean   @default(false)
   created_at          DateTime  @default(now())
   updated_at          DateTime  @default(now()) @updatedAt
 
@@ -1193,7 +1316,7 @@ model Module {
   created_at   DateTime @default(now())
   updated_at   DateTime @default(now()) @updatedAt
 
-  classroom   Classroom    @relation(fields: [classroom_id], references: [id], onDelete: Cascade)
+  classroom     Classroom     @relation(fields: [classroom_id], references: [id], onDelete: Cascade)
   items         ModuleItem[]
   assignments   Assignment[]
   lexicon_terms LexiconTerm[]
@@ -1300,10 +1423,17 @@ model Assignment {
   // already under way may finish). Empty = never closes. REPO ignores it.
   closes_at        DateTime?
   grades_released  Boolean        @default(false)
+  // SUBMISSION only, set at creation and never changed: the team set (tag)
+  // whose teams hand in together, one hand-in per team. Empty = each student
+  // hands in their own. The tag cannot be deleted while an assignment names
+  // it; the database checks that at commit (a deferred constraint, in the
+  // migration), so a classroom delete still cascades through.
+  team_tag_id      String?
   created_at       DateTime       @default(now())
   updated_at       DateTime       @default(now()) @updatedAt
 
   module               Module                        @relation(fields: [module_id], references: [id], onDelete: Cascade)
+  team_tag             Tag?                          @relation("AssignmentTeamTag", fields: [team_tag_id], references: [id], onDelete: NoAction)
   repository           Repository?                   @relation(fields: [repository_id], references: [id], onDelete: Cascade)
   quiz                 Quiz?                         @relation(fields: [quiz_id], references: [id], onDelete: Cascade)
   form                 Form?                         @relation(fields: [form_id], references: [id], onDelete: Cascade)
@@ -1315,6 +1445,14 @@ model Assignment {
   token_transactions   TokenTransaction[]
   // Students whose late penalty staff waived on this quiz (QUIZ only).
   quiz_late_waivers    QuizLateWaiver[]
+  // LMS items (LTI) this assignment's grade is posted to.
+  lti_grade_targets    LtiGradeTarget[]
+  // LMS gradebook columns (LTI) Classmoji made for this assignment.
+  lti_grade_columns    LtiGradeColumn[]
+  // Students' hand-ins (SUBMISSION only).
+  submissions          AssignmentSubmission[]
+  submission_uploads   AssignmentSubmissionUpload[]
+  submission_comments  AssignmentSubmissionComment[]
 
   @@unique([repository_id, title])
   @@index([repository_id])
@@ -1552,6 +1690,138 @@ model SubmissionFeedback {
   @@map("submission_feedback")
 }
 
+/// A student's hand-in on a SUBMISSION assignment: text and/or files, one row
+/// per (assignment, student), replaced on resubmit until it is graded. Its
+/// grade (one emoji on the classroom's scale), feedback text and late override
+/// live here, never on GitRepoAssignment. Read only through
+/// `ClassmojiService.assignmentSubmission`, which selects columns on purpose
+/// (the feedback text and file bytes never ride along). Students see the
+/// grade and feedback only once the assignment's `grades_released`.
+model AssignmentSubmission {
+  id                 String    @id @default(uuid())
+  assignment_id      String
+  /// An individual hand-in: its student. A team's: the member who handed it
+  /// in last.
+  student_id         String
+  /// The team whose hand-in this is (a team assignment); empty for a
+  /// student's own. One row per assignment and team, and one per assignment
+  /// and student among the rows with no team (two partial unique indexes,
+  /// in the migration: Prisma cannot write them).
+  team_id            String?
+  /// The assignment's classroom, stored so every read scopes by it.
+  classroom_id       String
+  /// The text handed in (at most HANDIN_TEXT_MAX_CHARS); empty when files only.
+  body               String    @default("")
+  /// The latest hand-in; lateness is read from it.
+  submitted_at       DateTime
+  first_submitted_at DateTime  @default(now())
+  submit_count       Int       @default(1)
+  /// Staff waived the late penalty.
+  is_late_override   Boolean   @default(false)
+  /// The grade: an emoji of the classroom's scale (a `score-N` badge on the numeric one).
+  grade_emoji        String?
+  graded_by_id       String?
+  graded_at          DateTime?
+  /// Staff feedback to the student (at most SUBMISSION_FEEDBACK_MAX_CHARS).
+  feedback           String?
+  feedback_by_id     String?
+  feedback_at        DateTime?
+  created_at         DateTime  @default(now())
+  updated_at         DateTime  @default(now()) @updatedAt
+
+  assignment  Assignment                 @relation(fields: [assignment_id], references: [id], onDelete: Cascade)
+  student     User                       @relation("AssignmentSubmissionStudent", fields: [student_id], references: [id], onDelete: Cascade)
+  classroom   Classroom                  @relation(fields: [classroom_id], references: [id], onDelete: Cascade)
+  graded_by   User?                      @relation("AssignmentSubmissionGradedBy", fields: [graded_by_id], references: [id], onDelete: SetNull)
+  feedback_by User?                      @relation("AssignmentSubmissionFeedbackBy", fields: [feedback_by_id], references: [id], onDelete: SetNull)
+  team        Team?                      @relation(fields: [team_id], references: [id], onDelete: Cascade)
+  files       AssignmentSubmissionFile[]
+
+  @@index([assignment_id, student_id])
+  @@index([assignment_id, team_id])
+  @@index([classroom_id])
+  @@index([student_id])
+  @@map("assignment_submissions")
+}
+
+/// A file a student is uploading for a hand-in, before they hand it in: the
+/// browser puts its bytes straight into the media bucket at `storage_key`
+/// (`h/{classroom}/u/{upload}`) with a signed URL for exactly `size_bytes`.
+/// The row reserves those bytes against the classroom's cap. Handing in copies
+/// the object to the hand-in's own key and deletes the row; a row never handed
+/// in is swept, with its object, an hour after it was made.
+model AssignmentSubmissionUpload {
+  id            String    @id @default(uuid())
+  classroom_id  String
+  assignment_id String
+  student_id    String
+  filename      String
+  content_type  String
+  size_bytes    Int
+  storage_key   String
+  created_at    DateTime  @default(now())
+  /// Set when a hand-in took the upload. The row stays until the sweep, which
+  /// deletes its key again: the signed URL can write it until it expires.
+  used_at       DateTime?
+
+  classroom  Classroom  @relation(fields: [classroom_id], references: [id], onDelete: Cascade)
+  assignment Assignment @relation(fields: [assignment_id], references: [id], onDelete: Cascade)
+  student    User       @relation(fields: [student_id], references: [id], onDelete: Cascade)
+
+  @@index([classroom_id, created_at])
+  @@index([assignment_id, student_id])
+  @@map("assignment_submission_uploads")
+}
+
+/// A file handed in with an AssignmentSubmission (at most
+/// HANDIN_FILE_MAX_BYTES each, HANDIN_MAX_FILES per hand-in). The row keeps
+/// its name, type and size; the bytes are in the media bucket.
+model AssignmentSubmissionFile {
+  id            String   @id @default(uuid())
+  submission_id String
+  filename      String
+  content_type  String
+  size_bytes    Int
+  /// Where the bytes are in the media bucket: `h/{classroom}/{submission}/{file}`.
+  storage_key   String
+  created_at    DateTime @default(now())
+
+  submission AssignmentSubmission @relation(fields: [submission_id], references: [id], onDelete: Cascade)
+
+  @@index([submission_id])
+  @@map("assignment_submission_files")
+}
+
+/// A comment in the private thread between one student and the classroom's
+/// teaching team about that student's work on a SUBMISSION assignment. The
+/// thread is the (assignment, student) pair, not the hand-in row, so a student
+/// can ask before handing in. Plain text, at most HANDIN_COMMENT_MAX_CHARS.
+model AssignmentSubmissionComment {
+  id            String   @id @default(uuid())
+  /// The assignment's classroom, stored so every read scopes by it.
+  classroom_id  String
+  assignment_id String
+  /// Whose thread it is: a student's own. Empty for a team's (`team_id`).
+  student_id    String?
+  /// The team whose thread it is (a team assignment); empty for a student's own.
+  team_id       String?
+  author_id     String
+  body          String
+  created_at    DateTime @default(now())
+
+  classroom  Classroom  @relation(fields: [classroom_id], references: [id], onDelete: Cascade)
+  assignment Assignment @relation(fields: [assignment_id], references: [id], onDelete: Cascade)
+  student    User?      @relation("AssignmentSubmissionCommentStudent", fields: [student_id], references: [id], onDelete: Cascade)
+  author     User       @relation("AssignmentSubmissionCommentAuthor", fields: [author_id], references: [id], onDelete: Cascade)
+  team       Team?      @relation(fields: [team_id], references: [id], onDelete: Cascade)
+
+  @@index([assignment_id, student_id, created_at])
+  @@index([assignment_id, team_id, created_at])
+  @@index([classroom_id])
+  @@index([author_id])
+  @@map("assignment_submission_comments")
+}
+
 model AssignmentGrade {
   id                     String   @id @default(uuid())
   git_repo_assignment_id String
@@ -1650,10 +1920,12 @@ model Team {
   created_at   DateTime     @default(now())
   updated_at   DateTime     @default(now()) @updatedAt
 
-  classroom   Classroom        @relation(fields: [classroom_id], references: [id], onDelete: Cascade)
-  git_repos   GitRepo[]
-  memberships TeamMembership[]
-  tags        TeamTag[]
+  classroom        Classroom                     @relation(fields: [classroom_id], references: [id], onDelete: Cascade)
+  git_repos        GitRepo[]
+  memberships      TeamMembership[]
+  tags             TeamTag[]
+  hand_ins         AssignmentSubmission[]
+  hand_in_comments AssignmentSubmissionComment[]
 
   @@unique([classroom_id, slug])
   @@unique([provider, provider_id])
@@ -1681,10 +1953,12 @@ model Tag {
   created_at   DateTime @default(now())
   updated_at   DateTime @default(now()) @updatedAt
 
-  classroom    Classroom    @relation(fields: [classroom_id], references: [id], onDelete: Cascade)
-  repositories Repository[]
-  teams        TeamTag[]
-  team_sets    TeamSet[]
+  classroom        Classroom    @relation(fields: [classroom_id], references: [id], onDelete: Cascade)
+  repositories     Repository[]
+  teams            TeamTag[]
+  team_sets        TeamSet[]
+  // File upload assignments whose teams hand in together.
+  team_assignments Assignment[] @relation("AssignmentTeamTag")
 
   @@unique([classroom_id, name])
   @@map("tags")
@@ -2120,6 +2394,7 @@ model Page {
   site_home_for      ClassroomSite[]         @relation("SiteHomePage")
   section_checks     PageSectionCheck[]
   section_unlocks    PageSectionUnlock[]
+  lti_grade_targets  LtiGradeTarget[]
   comment_threads    PageCommentThread[]
   lexicon_term_uses  LexiconTermUse[]
 
@@ -2657,6 +2932,7 @@ model NotificationPreference {
   email_ta_regrade_assigned         Boolean  @default(true)
   email_feedback_status_changed     Boolean  @default(true)
   email_feedback_reply              Boolean  @default(true)
+  email_submission_comment          Boolean  @default(true)
   created_at                        DateTime @default(now())
   updated_at                        DateTime @default(now()) @updatedAt
 
@@ -3610,4 +3886,434 @@ model FeedbackFollow {
   @@unique([post_id, user_id])
   @@index([user_id])
   @@map("feedback_follows")
+}
+
+// ============================================================================
+// LTI 1.3 (Classmoji as a tool in an LMS: Coursera, Canvas)
+// ============================================================================
+//
+// The LMS user key names one LMS user everywhere: `<platform id>|<sub>`, or
+// `<platform id>|<tenant>|<sub>` on a multi-tenant platform (ltiUserKey in
+// @classmoji/services/lti).
+
+/// What a platform is: it decides the `product_family_code` a launch must carry
+/// and whether its links may use Classmoji accounts (Canvas only).
+enum LtiPlatformKind {
+  canvas
+  coursera
+}
+
+/// How a classroom's LMS learners use Classmoji: an account made for the class
+/// and opened from the LMS (`lms_only`), or their own Classmoji account linked
+/// to the LMS identity (`classmoji`, Canvas only).
+enum LtiLearnerAccounts {
+  lms_only
+  classmoji
+}
+
+enum LearnerNameDisplay {
+  full
+  first_initial
+}
+
+/// An LMS that launches Classmoji (one issuer). Platform admins only.
+model LtiPlatform {
+  id           String          @id @default(uuid())
+  name         String
+  /// The `iss` of its launches.
+  issuer       String          @unique
+  /// OIDC authorization endpoint (https, never a Classmoji host).
+  auth_url     String
+  /// Its public keys (JWKS), https, never a Classmoji host.
+  keys_url     String
+  /// Hosted Canvas: one issuer and key set for every school; each install pins
+  /// its own tenant.
+  multi_tenant Boolean         @default(false)
+  /// The origin its services answer on (`https://host`), or a host pattern
+  /// (`https://*.instructure.com`) completed by each install's pinned host.
+  api_origin   String
+  /// The default OAuth token URL for its services.
+  token_url    String
+  /// Frozen once an install of the platform is proven, as `multi_tenant` is.
+  kind         LtiPlatformKind
+  /// Set when a proven install of the platform is deleted, so the freeze of the
+  /// kind and `multi_tenant` outlives it.
+  once_proven  Boolean         @default(false)
+  disabled_at  DateTime?
+  created_at   DateTime        @default(now())
+  updated_at   DateTime        @default(now()) @updatedAt
+
+  installs     LtiInstall[]
+  course_links LtiCourseLink[]
+
+  @@map("lti_platforms")
+}
+
+/// One registration of Classmoji in an LMS (platform + client id + deployment
+/// id), registered by a classroom owner and proven by a launch. Several owners
+/// may register the same one; the first proof launch wins and the others are
+/// deleted. Unique among proven installs (partial unique index
+/// `lti_installs_proven_key`); one pending registration per registrant
+/// (`lti_installs_pending_registrant_key`).
+model LtiInstall {
+  id            String    @id @default(uuid())
+  platform_id   String
+  client_id     String
+  deployment_id String
+  /// Multi-tenant platforms: the tenant the proof launch pinned
+  /// (`tool_platform.guid`; on Canvas the host of the signed return URL).
+  tenant        String?
+  /// From the platform, or the pinned host; never typed.
+  api_origin    String?
+  /// Canvas installs: the school's Canvas address the registering OWNER typed
+  /// (a bare host name). Their login initiations before the proof launch come
+  /// from it, the proof launch's signed return URL names it, and on a pattern
+  /// platform it is the proven install's API origin. Never edited: the owner
+  /// withdraws and registers again.
+  canvas_host   String?
+  token_url     String?
+  registered_by String?
+  /// A keyed hash of the client address the registration came from (caps
+  /// pending ones per address); never the address itself.
+  request_ip    String?
+  /// What the proof launch showed (LMS name, roles, tenant and host, time; no
+  /// email): apps/admin's approval screen only, never an audit row.
+  proof_launch  Json?
+  proven_at     DateTime?
+  approved_at   DateTime?
+  approved_by   String?
+  disabled_at   DateTime?
+  created_at    DateTime  @default(now())
+  updated_at    DateTime  @default(now()) @updatedAt
+
+  platform           LtiPlatform     @relation(fields: [platform_id], references: [id], onDelete: Restrict)
+  registered_by_user User?           @relation("LtiInstallRegisteredBy", fields: [registered_by], references: [id], onDelete: SetNull)
+  approved_by_user   User?           @relation("LtiInstallApprovedBy", fields: [approved_by], references: [id], onDelete: SetNull)
+  course_links       LtiCourseLink[]
+
+  @@index([platform_id, client_id])
+  @@index([registered_by])
+  @@map("lti_installs")
+}
+
+/// An LMS course bound to a classroom through an install. Unique on platform +
+/// tenant + course key among approved links (partial unique index
+/// `lti_course_links_approved_key`). The course key is `context.id`, except on
+/// a `coursera` platform, where it is the Coursera course id.
+model LtiCourseLink {
+  id                   String             @id @default(uuid())
+  install_id           String
+  platform_id          String
+  /// The install's pinned tenant, "" on a single-tenant platform.
+  tenant               String             @default("")
+  course_key           String
+  classroom_id         String
+  bound_by             String?
+  /// What the bind launch showed (LMS name, roles, tenant and host, time, the
+  /// course's title; no email): apps/admin's approval screen only (the title
+  /// alone also on the owner's LTI setup), never an audit row.
+  bind_launch          Json?
+  approved_at          DateTime?
+  approved_by          String?
+  /// The mode its bind requested.
+  learner_accounts     LtiLearnerAccounts
+  /// Items open in the reader with no Classmoji navigation.
+  embedded             Boolean            @default(true)
+  test_student_id      String?
+  /// The course's grade and roster endpoints, from its latest staff launch (on
+  /// the install's API origin only).
+  ags_lineitems_url    String?
+  nrps_memberships_url String?
+  /// The owner's switch: Classmoji makes an LMS gradebook column per
+  /// published assignment and posts its grades there (Canvas only).
+  gradebook_sync       Boolean            @default(false)
+  /// The last course sync (roster pull and columns): when it ended and, when
+  /// it could not finish, why (a fixed code, never the LMS's text).
+  roster_synced_at     DateTime?
+  roster_sync_error    String?
+  disabled_at          DateTime?
+  created_at           DateTime           @default(now())
+  updated_at           DateTime           @default(now()) @updatedAt
+
+  install           LtiInstall          @relation(fields: [install_id], references: [id], onDelete: Cascade)
+  platform          LtiPlatform         @relation(fields: [platform_id], references: [id], onDelete: Restrict)
+  classroom         Classroom           @relation(fields: [classroom_id], references: [id], onDelete: Cascade)
+  bound_by_user     User?               @relation("LtiCourseLinkBoundBy", fields: [bound_by], references: [id], onDelete: SetNull)
+  approved_by_user  User?               @relation("LtiCourseLinkApprovedBy", fields: [approved_by], references: [id], onDelete: SetNull)
+  test_student      User?               @relation("LtiCourseLinkTestStudent", fields: [test_student_id], references: [id], onDelete: SetNull)
+  course_identities LtiCourseIdentity[]
+  grade_targets     LtiGradeTarget[]
+  grade_columns     LtiGradeColumn[]
+  roster_members    LtiRosterMember[]
+  sessions          Session[]
+
+  @@index([classroom_id])
+  @@index([install_id])
+  @@index([platform_id, tenant, course_key])
+  @@map("lti_course_links")
+}
+
+/// A classroom's pairing of an LMS user key with a user. An undo or a learner's
+/// report clears its user. Kept after an unbind.
+model LtiClassroomIdentity {
+  id              String    @id @default(uuid())
+  classroom_id    String
+  user_id         String?
+  user_key        String
+  first_launch_at DateTime  @default(now())
+  undone_at       DateTime?
+
+  classroom Classroom @relation(fields: [classroom_id], references: [id], onDelete: Cascade)
+  user      User?     @relation(fields: [user_id], references: [id], onDelete: Cascade)
+
+  @@unique([classroom_id, user_id])
+  @@unique([classroom_id, user_key])
+  @@index([user_id])
+  @@map("lti_classroom_identities")
+}
+
+/// A course link's identity of a user, deleted (with its grade targets) by an
+/// unbind or an undo.
+model LtiCourseIdentity {
+  id              String   @id @default(uuid())
+  course_link_id  String
+  user_id         String
+  user_key        String
+  first_launch_at DateTime @default(now())
+
+  course_link LtiCourseLink @relation(fields: [course_link_id], references: [id], onDelete: Cascade)
+  user        User          @relation(fields: [user_id], references: [id], onDelete: Cascade)
+
+  @@unique([course_link_id, user_id])
+  @@unique([course_link_id, user_key])
+  @@index([user_id])
+  @@map("lti_course_identities")
+}
+
+/// Where a student's score on one item goes: the line item of the resource
+/// link a learner launched (`resource_link_id`, unique with the LMS user key),
+/// or a gradebook column Classmoji made (`column_id`, unique with the LMS user
+/// key), for a matched roster member. Exactly one of the two (CHECK
+/// `lti_grade_targets_one_source`). `lms_user_id` is the launch's `sub` or the
+/// roster's `user_id`, the AGS userId. A score posts only for a target. The
+/// item is the assignment or page, exactly one of the two (CHECK
+/// `lti_grade_targets_one_item`). Deleted with its course link, column, user
+/// or item.
+model LtiGradeTarget {
+  id                   String    @id @default(uuid())
+  user_id              String
+  user_key             String
+  lms_user_id          String
+  course_link_id       String
+  resource_link_id     String?
+  column_id            String?
+  /// The resource link's line item, or the column's (on the install's API origin only).
+  lineitem_url         String
+  assignment_id        String?
+  page_id              String?
+  /// The last score posted (0-100), null until one is, and after a cleared one.
+  last_score_sent      Float?
+  /// When the last score (or clear) was computed: an older run never overwrites it.
+  last_sent_at         DateTime?
+  /// The passed deadline (the assignment's, plus the student's bought hours) the
+  /// hourly deadline run last handled for this target: it never queues the same one twice.
+  deadline_handled_for DateTime?
+  /// The score (null: a clear) the LMS last refused for this target, and when
+  /// it was computed, shown to staff. The daily reconcile run sends that score
+  /// again unless the refusal is `gone`; a stored score, or a move to another
+  /// line item, clears both.
+  refused_score        Float?
+  refused_at           DateTime?
+  /// Why the LMS refused it, when Classmoji knows (a fixed code: `unpublished`,
+  /// the LMS assignment is not published; `gone`, a launch target's line item
+  /// answered 404 to a read, so nothing is sent to it until a launch names a
+  /// line item again); null otherwise. Set and cleared with `refused_at`.
+  refused_reason       String?
+  created_at           DateTime  @default(now())
+  updated_at           DateTime  @default(now()) @updatedAt
+
+  user        User            @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  course_link LtiCourseLink   @relation(fields: [course_link_id], references: [id], onDelete: Cascade)
+  column      LtiGradeColumn? @relation(fields: [column_id], references: [id], onDelete: Cascade)
+  assignment  Assignment?     @relation(fields: [assignment_id], references: [id], onDelete: Cascade)
+  page        Page?           @relation(fields: [page_id], references: [id], onDelete: Cascade)
+
+  @@unique([user_key, resource_link_id])
+  @@unique([column_id, user_key])
+  @@index([assignment_id, user_id])
+  @@index([page_id, user_id])
+  @@index([user_id])
+  @@index([course_link_id])
+  @@map("lti_grade_targets")
+}
+
+/// A gradebook column Classmoji made in an LMS course for an assignment (an AGS
+/// line item tagged with the assignment id), for a course link with
+/// `gradebook_sync`. Deleted with its link or assignment (the LMS keeps the
+/// column).
+model LtiGradeColumn {
+  id             String    @id @default(uuid())
+  course_link_id String
+  assignment_id  String
+  /// The line item's URL (on the install's API origin only).
+  lineitem_url   String
+  /// When the LMS last answered that the line item no longer exists (a
+  /// score's 404, confirmed by a read of the line item; each course sync
+  /// reads it again): nothing is sent to it while set. Cleared when a read
+  /// finds it again (restored in the LMS).
+  gone_at        DateTime?
+  created_at     DateTime  @default(now())
+
+  course_link LtiCourseLink    @relation(fields: [course_link_id], references: [id], onDelete: Cascade)
+  assignment  Assignment       @relation(fields: [assignment_id], references: [id], onDelete: Cascade)
+  targets     LtiGradeTarget[]
+
+  @@unique([course_link_id, assignment_id])
+  @@index([assignment_id])
+  @@map("lti_grade_columns")
+}
+
+/// How a roster row is paired with a student of the classroom.
+enum LtiRosterMatch {
+  /// No student found.
+  none
+  /// A student holds the row's email, verified, and the names agree: staff confirm it.
+  proposed
+  /// More than one way to read it: staff pick the student.
+  conflict
+  /// The classroom pairing of the row's LMS user key (a launch proved it).
+  launch
+  /// Staff confirmed or picked the student.
+  confirmed
+}
+
+/// One learner of an LMS course, from the course's roster (LTI Names and Role
+/// Provisioning, Canvas only), for a course link with `gradebook_sync` or in
+/// Classmoji-accounts mode. Refreshed by each pull; deleted with the link. The
+/// LMS email is kept only while the row is unmatched; an unmatched row that
+/// drops is deleted. Read by the classroom's accepted OWNER and TEACHER, the
+/// email by the OWNER only.
+model LtiRosterMember {
+  id                 String         @id @default(uuid())
+  course_link_id     String
+  /// The LMS user key (`ltiUserKey`).
+  user_key           String
+  /// The roster's `user_id`: the AGS userId scores are posted for.
+  lms_user_id        String
+  name               String?
+  email              String?
+  roles              String[]       @default([])
+  match              LtiRosterMatch @default(none)
+  /// The student grades go to (`launch` or `confirmed`).
+  matched_user_id    String?
+  /// The student a `proposed` row names.
+  proposed_user_id   String?
+  /// The students a `conflict` row is between.
+  candidate_user_ids String[]       @default([])
+  /// The proposed student already launched as another LMS user in this course.
+  proposal_flagged   Boolean        @default(false)
+  confirmed_by       String?
+  confirmed_at       DateTime?
+  /// When a complete pull no longer listed the learner as active.
+  dropped_at         DateTime?
+  created_at         DateTime       @default(now())
+  updated_at         DateTime       @default(now()) @updatedAt
+
+  course_link       LtiCourseLink @relation(fields: [course_link_id], references: [id], onDelete: Cascade)
+  matched_user      User?         @relation("LtiRosterMatched", fields: [matched_user_id], references: [id], onDelete: SetNull)
+  proposed_user     User?         @relation("LtiRosterProposed", fields: [proposed_user_id], references: [id], onDelete: SetNull)
+  confirmed_by_user User?         @relation("LtiRosterConfirmedBy", fields: [confirmed_by], references: [id], onDelete: SetNull)
+
+  @@unique([course_link_id, user_key])
+  @@unique([course_link_id, matched_user_id])
+  @@index([matched_user_id])
+  @@index([proposed_user_id])
+  @@index([confirmed_by])
+  @@map("lti_roster_members")
+}
+
+/// A staff removal's block on launches into a classroom: one row for the user
+/// and one per LMS user key linked to it there (exactly one of the two, CHECK
+/// `lti_launch_blocks_one_subject`). Lifting deletes every row written for that
+/// user.
+model LtiLaunchBlock {
+  id           String   @id @default(uuid())
+  classroom_id String
+  user_id      String?
+  user_key     String?
+  /// The user whose removal wrote it.
+  written_for  String?
+  written_by   String?
+  created_at   DateTime @default(now())
+
+  classroom        Classroom @relation(fields: [classroom_id], references: [id], onDelete: Cascade)
+  user             User?     @relation("LtiLaunchBlockUser", fields: [user_id], references: [id], onDelete: Cascade)
+  written_for_user User?     @relation("LtiLaunchBlockFor", fields: [written_for], references: [id], onDelete: Cascade)
+  written_by_user  User?     @relation("LtiLaunchBlockBy", fields: [written_by], references: [id], onDelete: SetNull)
+
+  @@index([classroom_id, user_id])
+  @@index([classroom_id, user_key])
+  @@index([classroom_id, written_for])
+  @@map("lti_launch_blocks")
+}
+
+/// Fixed-window counters for the LTI limits, keyed by an install, an LMS user
+/// key, or an HMAC of an address or IP (never the value itself).
+model LtiCounter {
+  id           String   @id @default(uuid())
+  kind         String
+  key          String
+  window_start DateTime
+  count        Int      @default(0)
+
+  @@unique([kind, key, window_start])
+  @@index([window_start])
+  @@map("lti_counters")
+}
+
+/// Fixed-window counters for the address-code limits (addressCode.service.ts),
+/// for every user: sends per address and purpose, sends and wrong tries per
+/// user, tries per IP. Keys are HMACs, never an address or IP.
+model AddressCodeCounter {
+  id           String   @id @default(uuid())
+  kind         String
+  key          String
+  window_start DateTime
+  count        Int      @default(0)
+
+  @@unique([kind, key, window_start])
+  @@index([window_start])
+  @@map("address_code_counters")
+}
+
+/// Classmoji's own signing keys as an LTI tool, published at /lti/jwks.json.
+/// Never the jwt plugin's `jwks` table (MCP tokens). The private half is
+/// encrypted under a key of its own derived from BETTER_AUTH_SECRET
+/// (packages/auth/src/ltiToolKey.ts).
+model LtiToolKey {
+  id          String    @id @default(uuid())
+  kid         String    @unique
+  /// The public JWK (RS256).
+  public_jwk  Json
+  /// The encrypted private JWK; deleted at the first rotation after it retired.
+  private_key String?
+  /// When it starts signing: at once for the first key, after key caches have
+  /// had time to fetch it for a rotation.
+  signs_from  DateTime  @default(now())
+  created_at  DateTime  @default(now())
+  /// When it stops signing: set when a newer key is made, to the newer key's
+  /// `signs_from`.
+  retired_at  DateTime?
+
+  @@map("lti_tool_keys")
+}
+
+/// A launch's nonce, written once after its signature checks, so a replayed
+/// `id_token` is refused. Expired rows are deleted on insert.
+model LtiUsedNonce {
+  nonce      String   @id
+  expires_at DateTime
+
+  @@index([expires_at])
+  @@map("lti_used_nonces")
 }

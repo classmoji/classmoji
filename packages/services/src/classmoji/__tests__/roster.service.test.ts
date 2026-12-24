@@ -26,7 +26,11 @@ const tx = {
   classroomMembership: {
     createManyAndReturn: (...a: unknown[]) => membershipCreateMany(...a),
   },
-  classroomInvite: { createMany: (...a: unknown[]) => inviteCreateMany(...a) },
+  classroomInvite: {
+    createMany: (...a: unknown[]) => inviteCreateMany(...a),
+    // An address invited already is sent again (its time moves to now).
+    updateMany: async () => ({ count: 0 }),
+  },
 };
 vi.mock('@classmoji/database', () => ({
   default: () => ({
@@ -39,6 +43,13 @@ vi.mock('@classmoji/database', () => ({
 const classroomFindById = vi.fn();
 vi.mock('../classroom.service.ts', () => ({
   findById: (...a: unknown[]) => classroomFindById(...a),
+}));
+
+// The removal block's lift runs in the same transaction; its own rules are
+// pinned by ltiBlock.integration.test.ts.
+vi.mock('../ltiBlock.service.ts', () => ({
+  liftBlockInTx: async () => 0,
+  recordLift: async () => ({ written: 0, missed: 0 }),
 }));
 
 const roster = await import('../roster.service.ts');
@@ -169,6 +180,52 @@ describe('roster.addStudents', () => {
     expect(result.emails[0].payload.template.variables.STUDENT_NAME).toBe(
       '&lt;b&gt;Mallory&lt;/b&gt;'
     );
+  });
+
+  it('names the git provider to sign in with: Github by default, Gitlab on Gitlab', async () => {
+    userFindMany.mockResolvedValue([]);
+    const invite = () =>
+      roster.addStudents({
+        actor: null,
+        classroomId: 'class-1',
+        signInvite: email => `tok(${email})`,
+        students: [{ email: 'new@x.edu' }],
+      });
+
+    const github = (await invite()).emails[0].payload.template;
+    expect(github.id).toBe('roster-invited');
+    expect(github.variables.PROVIDER_LABEL).toBe('Github');
+
+    classroomFindById.mockResolvedValue({
+      id: 'class-1',
+      name: 'CS1',
+      git_organization: { provider: 'GITLAB', gitlab_instance_id: null },
+    });
+    const gitlab = (await invite()).emails[0].payload.template;
+    expect(gitlab.id).toBe('roster-invited');
+    expect(gitlab.variables.PROVIDER_LABEL).toBe('Gitlab');
+  });
+
+  it('a classroom whose students need no git account invites by email, never naming Github', async () => {
+    userFindMany.mockResolvedValue([]);
+    classroomFindById.mockResolvedValue({
+      id: 'class-1',
+      name: 'CS1',
+      students_use_git: false,
+      git_organization: { provider: 'GITHUB' },
+    });
+
+    const result = await roster.addStudents({
+      actor: null,
+      classroomId: 'class-1',
+      signInvite: email => `tok(${email})`,
+      students: [{ email: 'new@x.edu', name: 'New' }],
+    });
+
+    const template = result.emails[0].payload.template;
+    expect(template.id).toBe('roster-invited-email');
+    expect(template.variables).not.toHaveProperty('PROVIDER_LABEL');
+    expect(template.variables.CLASSROOM_NAME).toBe('CS1');
   });
 
   it('falls back to a greeting when the teacher omits the student name', async () => {

@@ -69,7 +69,7 @@ describe('framing headers', () => {
     );
   });
 
-  it('no other route, and not the root, lets anyone frame it', () => {
+  it('no other route but the LTI plugin page, and not the root, lets anyone frame it', () => {
     const appDir = fileURLToPath(new URL('../../../', import.meta.url));
     const offenders: string[] = [];
     const walk = (dir: string) => {
@@ -77,11 +77,21 @@ describe('framing headers', () => {
         const full = join(dir, name);
         if (statSync(full).isDirectory()) {
           if (name !== '__tests__' && name !== 'node_modules') walk(full);
-        } else if (/\.(tsx?|jsx?)$/.test(name) && !full.includes('ask-moji.$class.embed')) {
+        } else if (
+          /\.(tsx?|jsx?)$/.test(name) &&
+          !full.includes('ask-moji.$class.embed') &&
+          // Framed by Coursera's origins only, in a Coursera plugin item (the
+          // route and its card).
+          !full.endsWith(join('lti.embed', 'route.ts')) &&
+          !full.endsWith(join('lti.embed', 'card.server.ts'))
+        ) {
           const source = readFileSync(full, 'utf8');
           // A deny policy (`frame-ancestors 'none'`, the OAuth consent page) is fine.
           if (
-            /frame-ancestors (?!'none')/.test(source) &&
+            (/frame-ancestors (?!'none')/.test(source) ||
+              /frameAncestorsDirective\(|COURSERA_FRAME_ORIGINS|allowFrameAncestors\(/.test(
+                source
+              )) &&
             !full.endsWith('features/ask-moji/protocol.ts')
           ) {
             offenders.push(full);

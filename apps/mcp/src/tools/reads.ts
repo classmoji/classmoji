@@ -52,12 +52,18 @@ import { MEMBER, orgGit, orgProvider, type SubmissionLike } from '../resources/s
 import { webappRolePrefix } from '@classmoji/utils/webapp-links';
 import { meResource } from '../resources/me.ts';
 import { classroomInfoResource } from '../resources/classroomInfo.ts';
-import { rosterResource, teamsResource } from '../resources/roster.ts';
+import {
+  ROSTER_PAGE_DEFAULT,
+  ROSTER_PAGE_MAX,
+  rosterResource,
+  teamsResource,
+} from '../resources/roster.ts';
 import { reposResource, gradesMineResource, GRADES_MINE_DESCRIPTION } from '../resources/repos.ts';
 import {
   feedbackSetIds,
   loadGradingQueueData,
   queueRow,
+  regradeSummaries,
   leaderboardResource,
   submissionResource,
   regradeQueueResource,
@@ -172,7 +178,8 @@ export const getClassroomInfoTool = mirrorResourceTool({
   description:
     'Classroom name, status, archive flag, sanitized settings (feature flags, model choices, ' +
     'has_anthropic_key/has_openai_key booleans — never raw keys), your role in it, its time ' +
-    "zone (UTC when unset) and `url`, the classroom's home in the app for your role. Any member.",
+    "zone (UTC when unset), learner_names (how learners see each other's names) and `url`, " +
+    "the classroom's home in the app for your role. Any member.",
 });
 
 export const getRosterTool = mirrorResourceTool({
@@ -180,10 +187,33 @@ export const getRosterTool = mirrorResourceTool({
   name: 'get_roster',
   title: 'Get student roster',
   description:
-    'Students enrolled in the classroom (teaching team only). OWNER additionally sees contact ' +
-    'fields (email, school_id). OWNER and TEACHER also see each letter_grade override and ' +
+    'Students enrolled in the classroom (teaching team only), one page at a time in user id ' +
+    `order: up to \`limit\` (default ${ROSTER_PAGE_DEFAULT}, at most ${ROSTER_PAGE_MAX}); pass ` +
+    "the answer's next_cursor as `cursor` for the next page (null on the last). count is the " +
+    'total. OWNER additionally sees contact fields (email, school_id), lms_linked (an LMS ' +
+    'link lti_pairing_undo can undo) and, on the first page, removed_students (user_id, name, ' +
+    'removed_at, still_enrolled, on_teaching_team: students whose account, and any LMS login ' +
+    'linked to it here, a removal blocks from joining, once they hold no staff role here; ' +
+    'roster_block_lift lets one back in). ' +
+    'OWNER and TEACHER also see each letter_grade override and ' +
     'comment, the private staff note (set with student_grade_update); assistants see identity + ' +
     'grader/invite flags only.',
+  extraInput: {
+    cursor: uuidString()
+      .optional()
+      .describe("The previous page's next_cursor (a user id); omit for the first page"),
+    limit: z
+      .number()
+      .int()
+      .min(1)
+      .max(ROSTER_PAGE_MAX)
+      .optional()
+      .describe(`Students per page (default ${ROSTER_PAGE_DEFAULT})`),
+  },
+  buildVars: args => ({
+    ...(typeof args.cursor === 'string' && args.cursor ? { cursor: args.cursor } : {}),
+    ...(typeof args.limit === 'number' ? { limit: String(args.limit) } : {}),
+  }),
 });
 
 export const listTeamsTool = mirrorResourceTool({
@@ -197,7 +227,9 @@ export const listTeamsTool = mirrorResourceTool({
   description:
     'Teams in the classroom with member identities (id, name, login — no contact PII), the team ' +
     'sets each belongs to (team_sets) and its repositories. Students see the teams they belong ' +
-    'to, and only those; the teaching team sees every team.',
+    "to, and only those, with other learners' names as the classroom shows them to learners " +
+    '(first name and last initial where it is set so); the teaching team sees every team, with ' +
+    'full names.',
 });
 
 export const listReposTool = mirrorResourceTool({
@@ -213,13 +245,13 @@ export const listReposTool = mirrorResourceTool({
     'moves it) and feedback_place; students see published-only repositories they ' +
     'have a git repo for, with their own submission status per assignment (grades and ' +
     'feedback only after release: {place:"IN_APP",text,author_name,updated_at}, ' +
-    '{place:"ISSUE",url} or null) and its availability (OPEN; SCHEDULED, opening at opens_at; or PREPARING, ' +
-    'released but not in their repository yet). A repository whose assignments are all still ' +
-    'scheduled has no student repositories yet, so it is not listed: see list_modules. Each assignment has tokens_per_hour (its own extension price; null = follows the ' +
+    '{place:"ISSUE",url} or null) and its availability (OPEN; SCHEDULED, opening at opens_at; ' +
+    'PREPARING, not in their repository yet; NEEDS_GIT_ACCOUNT, no Github or Gitlab account, so ' +
+    'no links). A repository whose assignments are all still scheduled is not listed: see ' +
+    'list_modules. Each assignment has tokens_per_hour (its own extension price; null = the ' +
     "classroom's default) and effective_tokens_per_hour (what one extension hour costs). " +
-    'Repositories and assignments carry `url`, where each opens in the app for your role (an ' +
-    "owner's or assistant's repository page, else the repositories list; null for a scheduled " +
-    'assignment). Any member.',
+    'Repositories and assignments carry `url`, where each opens in the app for your role (null ' +
+    'for a scheduled assignment). Any member.',
 });
 
 export const myGradesTool = mirrorResourceTool({
@@ -241,8 +273,11 @@ export const getSubmissionTool = mirrorResourceTool({
     'is_extra_credit and module_title; team_members on a team submission; submitted_commit ' +
     "(push mode: the student's newest commit by closed_at, else by the deadline plus " +
     'extension_hours); autograding (the run on that commit, else the latest by that time; ' +
-    'advisory, never a grade); open_regrade_request (resolve it with regrade_resolve) or ' +
-    'null; feedback_place, feedback_url (the issue, ISSUE place) and feedback ({text, ' +
+    'advisory, never a grade); regrade (compact {id, status} or null, the same signal ' +
+    'list_submissions carries); regrade_request (the latest request, whatever its status: ' +
+    '{id, status, student_comment, grader_comment, resolved_by_name, resolved_at, ' +
+    'previous_grade, created_at}, or null for none; an IN_REVIEW one resolves with ' +
+    'regrade_resolve); feedback_place, feedback_url (the issue, ISSUE place) and feedback ({text, ' +
     'author, updated_at} or null; IN_APP place only, null on your own submission until ' +
     'released; write it with submission_feedback_update). Teaching team only. ' +
     '`submission_id` comes from list_submissions; it is also the id that grade_add, ' +
@@ -288,7 +323,8 @@ export const myRegradeRequestsTool = mirrorResourceTool({
     'comment, grader_comment (the staff reply) with resolved_by_name and resolved_at (who ' +
     'replied, when), previous_grade and new_grade (emoji), and the ' +
     'submission or the quiz attempt (quiz_id, quiz_name, attempt_id, attempt_number, ' +
-    'current_emoji, adjusted, original_emoji). Grades are emoji, never numbers. Ask with ' +
+    'current_emoji, adjusted, original_emoji). Grades are emoji, never numbers. A repo ' +
+    "submission's issue_url is null until you have a Github or Gitlab account. Ask with " +
     'regrade_create. Students only.',
 });
 
@@ -333,8 +369,9 @@ export const listModulesTool = mirrorResourceTool({
     'unpublished modules, items and assignments too, and for each assignment the repository, ' +
     'quiz or form it points at (target_id), weight and publish state. Students see published ' +
     'ones only, each assignment by title, type, due date and availability: OPEN, SCHEDULED ' +
-    '(published, opens at opens_at, no materials yet) or PREPARING (a released repo ' +
-    'assignment not in their repository yet). Every assignment lists its linked ' +
+    '(published, opens at opens_at, no materials yet), PREPARING (a released repo ' +
+    'assignment not in their repository yet) or NEEDS_GIT_ACCOUNT (a repo assignment for a ' +
+    'learner with no Github or Gitlab account; no materials). Every assignment lists its linked ' +
     'pages/decks as `materials` ({type, id, title}; students published only, staff all with ' +
     'is_draft). A REPO assignment’s materials mark its one instructions page, if it has one, ' +
     '`primary: true` (the explicit pin, when a teacher set one, else the first linked page, ' +
@@ -343,7 +380,7 @@ export const listModulesTool = mirrorResourceTool({
     'the true pin marked `primary`, draft or not; a student never does, since a draft is ' +
     'already left out of their own `materials` list entirely. Modules, items, assignments ' +
     'and materials each carry `url`, where it opens in the app for your role (an owner gets ' +
-    "the module's own page, others the modules list; null for a SCHEDULED assignment). " +
+    "the module's own page, others the modules list; null for a SCHEDULED or NEEDS_GIT_ACCOUNT one). " +
     'Returns {enabled:false} when the classroom hides modules. Any member.',
 });
 
@@ -361,6 +398,8 @@ export const listCalendarTool = mirrorResourceTool({
     'Any member; ' +
     'staff reads also include ' +
     'linked draft pages/decks and links to unpublished assignments, flagged as such. ' +
+    'needs_git_account: true marks a repo deadline or linked assignment you need a Github or Gitlab account for; it ' +
+    'has no links. ' +
     '`featured_resource` is the one link the month view shows under an event, or null. Staff ' +
     "set an occurrence's links and star with calendar_event_links_set.",
 });
@@ -375,7 +414,9 @@ export const listCalendarRangeTool = mirrorResourceTool({
     "classroom's time zone. Recurring events expanded, deadlines merged. Event times and " +
     'deadlines have a `<field>_local` rendering in that zone. Any member; staff reads also include linked draft ' +
     'pages/decks and links ' +
-    'to unpublished assignments, flagged as such. `featured_resource` is the one link the month ' +
+    'to unpublished assignments, flagged as such. needs_git_account: true marks a repo deadline ' +
+    'or linked assignment you need a Github or Gitlab account for; it has no links. ' +
+    '`featured_resource` is the one link the month ' +
     "view shows under an event, or null. Staff set an occurrence's links and star with " +
     'calendar_event_links_set.',
   extraInput: {
@@ -465,8 +506,9 @@ export const myRecentlyViewedTool: ToolDefinition<MyRecentlyViewedArgs> = {
     'teaching team (owner, teacher, assistant) sees drafts and scheduled items too. Each row ' +
     'has kind (page|slide|assignment|quiz|form), id, title, href (a relative Classmoji path ' +
     'for a page, assignment or quiz; an absolute URL for a slide deck or form, which live on ' +
-    'another app — external says which), viewed_at, and assignment_type (REPO|QUIZ|FORM) for ' +
-    'an assignment row. An empty list with recently_viewed_enabled: false means the owner ' +
+    'another app — external says which; null, with needs_git_account: true, for a repo ' +
+    'assignment when you have no Github or Gitlab account), viewed_at, and assignment_type ' +
+    '(REPO|QUIZ|FORM) for an assignment row. An empty list with recently_viewed_enabled: false means the owner ' +
     'turned Recently Viewed off for this classroom. Not audited: this is only ever your own ' +
     'history (a View as read of it is recorded).',
   scope: 'read',
@@ -516,6 +558,7 @@ export const myRecentlyViewedTool: ToolDefinition<MyRecentlyViewedArgs> = {
         external: item.external,
         viewed_at: item.viewedAt,
         assignment_type: item.assignmentType,
+        ...(item.needsGitAccount ? { needs_git_account: true } : {}),
       })),
     });
   },
@@ -612,6 +655,9 @@ export const listSubmissionsTool: ToolDefinition<ListSubmissionsArgs> = {
     'is_late_override). is_late includes unsubmitted rows past that time, unlike the dashboard ' +
     'late count, which counts submitted work only. ' +
     'feedback_set: it has an in-app feedback text (read it with get_submission). ' +
+    "regrade: the submission's latest regrade request as {id, status} (IN_REVIEW/APPROVED/" +
+    'DENIED), or null for none (read the comment/reply with get_submission or ' +
+    'list_regrade_requests). ' +
     'Optional filters: repository_id, assignment_id, grader_id, status (OPEN|CLOSED). ' +
     'The returned `id` is the submission id that grade_add, grade_remove, grader_assign, ' +
     'submission_late_override and submission_feedback_update consume. Teaching team only.',
@@ -670,15 +716,19 @@ export const listSubmissionsTool: ToolDefinition<ListSubmissionsArgs> = {
       LIST_SUBMISSIONS_LIMIT_MAX
     );
     const page = filtered.slice(0, limit);
-    // One read for the page returned: which rows have a feedback text.
-    const feedbackIds = await feedbackSetIds(ctx, page);
+    // One read for the page returned: which rows have a feedback text, and
+    // each row's latest regrade request (any status), if it has one.
+    const [feedbackIds, regrades] = await Promise.all([
+      feedbackSetIds(ctx, page),
+      regradeSummaries(page),
+    ]);
 
     return ok({
       count: page.length,
       total_matched: filtered.length,
       truncated: filtered.length > page.length,
       emoji_scale,
-      submissions: page.map(s => queueRow(s, git, feedbackIds)),
+      submissions: page.map(s => queueRow(s, git, feedbackIds, regrades)),
     });
   },
 };

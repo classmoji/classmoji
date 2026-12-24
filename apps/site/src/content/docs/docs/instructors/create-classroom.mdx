@@ -18,21 +18,24 @@ import createClassroomIntroImg from './img-create-classroom-intro.png';
 
 ### Before you start
 
-You need to be the admin of a Github organization. If that sentence stressed you out, don't worry. [You can make one in about 30 seconds.](https://docs.github.com/en/organizations/collaborating-with-groups-in-organizations/creating-a-new-organization-from-scratch)
+A classroom lives on Github or on Gitlab, so you need an account on one of them connected to Classmoji.
 
-Already running your course on Github Classroom? You can [import it instead](/docs/instructors/import-github-classroom) and bring your assignments, roster, and grades along.
+- **Github**: you need to be the admin of a Github organization. If that sentence stressed you out, don't worry. [You can make one in about 30 seconds.](https://docs.github.com/en/organizations/collaborating-with-groups-in-organizations/creating-a-new-organization-from-scratch)
+- **Gitlab**: you need to be an Owner or Maintainer of a Gitlab group. See [Use Gitlab](/docs/instructors/gitlab).
 
 ### Step 1: Basic info
 
-Head to [app.classmoji.io](https://app.classmoji.io) and click **Create new class**.
+Head to [app.classmoji.io](https://app.classmoji.io) and click **New class**.
+
+The **Github / Gitlab** switch at the top of the form picks which one the classroom goes on. The steps below describe Github; the Gitlab form is covered [further down](#on-gitlab).
 
 Fill in the following:
 
-- **Github organization**: only orgs where you're admin with the Classmoji app installed will appear. If you haven't installed the app yet, you can do it directly from the dropdown.
-- **Classroom name**: something like "CS 101" or "Intro to Systems"
-- **Term and year**: Fall, Spring, Summer, or Winter
-
-A slug is auto-generated from your inputs (e.g. `cs-101-25f`). This becomes the classroom's URL and can't be changed later. Pick something readable — you'll be typing it all semester.
+- **Github Organization**: only orgs where you're admin with the Classmoji app installed will appear. If you haven't installed the app yet, **Install on another organization** at the bottom of the dropdown does it.
+- **Classroom Name**: something like "CS 101" or "Intro to Systems". Put the term in the name if you want it there; there is no separate term field.
+- **Slug**: generated from the name (e.g. "CS 101" becomes `cs-101`). The form tells you whether it's available, and the pencil beside it lets you change it. This becomes the classroom's URL and can't be changed after the classroom is created. Pick something readable — you'll be typing it all semester.
+- **Content repo**: the Github repository that will store this classroom's pages and slides. It defaults to `content-` followed by the slug; click **edit** to name it yourself. It must not already exist.
+- **Students don't need a Github account**: tick this for a class whose students join by email and submit their work in Classmoji. Such a classroom has no student repositories, and you can require an account later. See [Classrooms without git accounts](/docs/instructors/no-git-classrooms).
 
 ### Step 2: Import (optional)
 
@@ -53,9 +56,20 @@ If this is your first rodeo, skip it.
 
 ### Step 3: Review and create
 
-Give everything a final look and hit **Create classroom**. You'll land on the admin dashboard.
+Give everything a final look and hit **Create Classroom**. You'll land on the admin dashboard.
 
 <Screenshot src={dashboardImg} alt="Classmoji admin dashboard with class stats, a submissions chart, and the student leaderboard" frame url="app.classmoji.io/admin/cs-101/dashboard" size="lg" />
+
+### On Gitlab
+
+Switch the form to **Gitlab**. If you haven't yet, **Connect Gitlab** gives Classmoji access to your groups. Then, on a single form:
+
+- **Gitlab group**: a group where you're an Owner or Maintainer. The classroom gets its own subgroup inside it, and student repositories live there.
+- **Classroom name**
+- **Students don't need a Gitlab account**: the same choice as on Github.
+- The import options, when you have a classroom to copy from.
+
+Click **Create classroom**.
 
 ### From an AI assistant
 

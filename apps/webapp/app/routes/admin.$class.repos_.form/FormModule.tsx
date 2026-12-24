@@ -418,7 +418,6 @@ const FormModule = ({
                 }}
               >
                 <Input
-                  data-tour="repos-form-title"
                   placeholder="React fundamentals"
                   onChange={e => {
                     const value = e.target.value.toLowerCase().replace(/\s/g, '-');
@@ -437,12 +436,7 @@ const FormModule = ({
                     : undefined
                 }
               >
-                <Select
-                  data-tour="repos-form-type"
-                  className="w-full"
-                  placeholder="Select type"
-                  disabled={hasProvisionedRepos}
-                >
+                <Select className="w-full" placeholder="Select type" disabled={hasProvisionedRepos}>
                   <Select.Option value="INDIVIDUAL">Individual</Select.Option>
                   <Select.Option value="GROUP">Group</Select.Option>
                 </Select>
@@ -768,7 +762,7 @@ const FormModule = ({
         {/* Form Actions */}
         <div className="flex justify-end gap-2 pt-5 mt-5 border-t border-line">
           <Button onClick={close}>Discard</Button>
-          <Button data-tour="repos-form-submit" variant="primary" type="submit">
+          <Button variant="primary" type="submit">
             {isNew ? `Create ${terms.repo}` : `Update ${terms.repo}`}
           </Button>
         </div>

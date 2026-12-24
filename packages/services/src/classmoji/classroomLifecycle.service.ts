@@ -35,7 +35,7 @@ type Status = ClassroomStatus;
 export const ACTIVE_CLASSROOM_LIMIT = 'PLAN_ACTIVE_CLASSROOM_LIMIT';
 export const NO_PLAN_OWNER = 'NO_PLAN_OWNER';
 
-export type LimitedAction = 'CREATE' | 'REACTIVATE' | 'IMPORT';
+export type LimitedAction = 'CREATE' | 'REACTIVATE';
 
 /**
  * Refused by the one-active-class rule. `activeClassrooms` (the plan owner's
@@ -389,20 +389,6 @@ export const assertCanCreateActive = async (
   await lockPlanOwner(tx, creatorUserId);
   if (await planOwnerService.userIsPro(tx, creatorUserId)) return;
   await assertRoomFor(tx, creatorUserId, { actorUserId: creatorUserId, action });
-};
-
-/**
- * The same decision as a boolean, for a path that creates the classroom LOCKED
- * instead of refusing (the Github Classroom import). Takes the lock too.
- */
-export const canCreateActive = async (tx: Tx, creatorUserId: string): Promise<boolean> => {
-  try {
-    await assertCanCreateActive(tx, creatorUserId, 'IMPORT');
-    return true;
-  } catch (error) {
-    if (isActiveClassroomLimitError(error)) return false;
-    throw error;
-  }
 };
 
 export interface ActiveClassroomAllowance {

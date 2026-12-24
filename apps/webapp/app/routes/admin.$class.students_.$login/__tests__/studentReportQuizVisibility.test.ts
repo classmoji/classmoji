@@ -74,6 +74,12 @@ vi.mock('@classmoji/services', () => ({
     entitlement: {
       quizzesVisibleOrThrow: (...a: unknown[]) => mocks.quizzesVisibleOrThrow(...a),
     },
+    // Quiz and hand-in items load together (`loadGradeItems`); the mock stands for both.
+    assignmentSubmission: {
+      loadGradeItems: (...a: unknown[]) => mocks.loadQuizGradeItems(...a),
+      submittedForGradebook: async () => ({}),
+      ownStatesForStudent: async () => new Map(),
+    },
     quizGradeItems: {
       loadQuizGradeItems: (...a: unknown[]) => mocks.loadQuizGradeItems(...a),
     },
@@ -177,11 +183,89 @@ describe('student report loader — quiz visibility', () => {
     expect(JSON.stringify(own)).not.toContain('about them');
   });
 
+  it('says a student has no git account only where the class needs one', async () => {
+    const missing = async () =>
+      ((await load()) as unknown as { student: { missingGitAccount: boolean } }).student
+        .missingGitAccount;
+    expect(await missing()).toBe(false);
+    mocks.findStudentByLoginInClassroom.mockResolvedValue({
+      id: 'm-1',
+      comment: null,
+      letter_grade: null,
+      user: { id: 'u-1', name: 'Alice', login: null, school_id: null, image: null },
+    });
+    expect(await missing()).toBe(true);
+    mocks.requireClassroomStaff.mockResolvedValue({
+      userId: 'staff-1',
+      classroom: {
+        id: 'c-1',
+        slug: 'cs101',
+        status: 'ACTIVE',
+        git_organization: null,
+        students_use_git: false,
+      },
+      membership: { role: 'TEACHER' },
+    });
+    expect(await missing()).toBe(false);
+  });
+
   it('waits for its VIEW row before answering', async () => {
     await expectAwaitsWrite(mocks.addAuditLog, load);
     expect(mocks.addAuditLog).toHaveBeenCalledWith(
       expect.objectContaining({ action: 'VIEW', resourceType: 'STUDENT_GRADES_SCREEN' })
     );
+  });
+
+  describe('by user id (a learner an LMS launch enrolled has no login)', () => {
+    const loadById = async (routeModule: string, userId: string) => {
+      const { loader: idLoader } = (await import(routeModule)) as typeof import('../route');
+      return idLoader({
+        request: new Request(`http://x/admin/cs101/students/${userId}`),
+        params: { class: 'cs101', login: userId },
+        context: {},
+      } as never);
+    };
+    const learner = {
+      id: 'm-2',
+      comment: null,
+      letter_grade: null,
+      user: {
+        id: 'u-2',
+        name: 'Lee',
+        login: null,
+        school_id: null,
+        image: null,
+        launch_only: true,
+      },
+    };
+
+    it.each([
+      ['../../admin.$class.students_.$login/route'],
+      ['../../teacher.$class_.students_.$login/route'],
+    ])('%s loads the student of the gated classroom, with its VIEW row', async routeModule => {
+      mocks.findStudentByLoginInClassroom.mockResolvedValue(learner);
+      const data = (await loadById(routeModule, 'u-2')) as unknown as {
+        student: Record<string, unknown>;
+      };
+      expect(mocks.findStudentByLoginInClassroom).toHaveBeenCalledWith('c-1', 'u-2');
+      expect(data.student).toMatchObject({ id: 'u-2', login: null, launchOnly: true });
+      expect(mocks.addAuditLog).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: 'VIEW',
+          resourceType: 'STUDENT_GRADES_SCREEN',
+          resourceId: 'u-2',
+        })
+      );
+    });
+
+    it('404s for an id that is not a student of this classroom, and records no view', async () => {
+      mocks.findStudentByLoginInClassroom.mockResolvedValue(null);
+      await expect(
+        loadById('../../admin.$class.students_.$login/route', 'u-elsewhere')
+      ).rejects.toMatchObject({ status: 404 });
+      expect(mocks.addAuditLog).not.toHaveBeenCalled();
+      expect(mocks.findAllAssignmentsForStudent).not.toHaveBeenCalled();
+    });
   });
 
   it('lists the quiz assignment with its attempt when quizzes are visible', async () => {
@@ -339,6 +423,8 @@ describe('student report loader — quiz grade items', () => {
       classroomId: 'c-1',
       quizzesVisible: true,
       userIds: ['u-1'],
+      releasedHandInsOnly: false,
+      viewerId: 'staff-1',
     });
     // A counted zero reaches the page as an item, so the total and the row show it.
     expect(data.quizItems).toEqual([ITEM]);

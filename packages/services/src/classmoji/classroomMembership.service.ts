@@ -1,6 +1,8 @@
 import getPrisma, {
   GIT_IDENTITY,
   USER_STAFF_VIEW_SELECT,
+  gitAccountFilter,
+  HAS_GIT_ACCOUNT,
   gitScopeProvider,
   whereGitUsername,
 } from '@classmoji/database';
@@ -14,6 +16,8 @@ import {
   type AuditActor,
 } from './audit.service.ts';
 import { auditSender } from './auditLabel.ts';
+import { queueTeamSync } from './ltiGradeQueue.ts';
+import { lockOrganizationUser } from './ltiLocks.ts';
 import type { Prisma, Role } from '@classmoji/database/client';
 
 interface ClassroomMembershipUpsertData {
@@ -124,15 +128,15 @@ export const findByClassroomAndUser = async (
   // A person may hold several rows here (a class creator holds every role):
   // answer the highest-role one, never whichever row the database returns first.
   const rows = await getPrisma().classroomMembership.findMany({
-      where: {
-        classroom_id: classroomId,
-        user_id: userId,
-        ...rolesFilter,
-      },
-      include: {
-        user: { include: GIT_IDENTITY },
-        classroom: true,
-      },
+    where: {
+      classroom_id: classroomId,
+      user_id: userId,
+      ...rolesFilter,
+    },
+    include: {
+      user: { include: GIT_IDENTITY },
+      classroom: true,
+    },
   });
   const highest = rows.reduce<(typeof rows)[number] | null>(
     (best, row) =>
@@ -164,36 +168,130 @@ export const findByClassroomAndUser = async (
  * as a 404 rather than dereferencing.
  *
  * @param {string} classroomId - UUID of the Classroom
- * @param {string} login - The student's git provider login
+ * @param {string} login - The student's git provider login, or their user id
  * @returns {Promise<Object|null>}
  */
 export const findStudentByLoginInClassroom = async (classroomId: string, login: string) => {
   const scope = await findClassroomGitScope(classroomId);
-  const provider = gitScopeProvider(scope);
   const membership = await getPrisma().classroomMembership.findFirst({
     where: {
       classroom_id: classroomId,
       role: 'STUDENT',
-      user: whereGitUsername(login, scope),
+      // Their user id, or else their git username in this classroom: a student
+      // with no username here (one who needs no git account) is
+      // addressed by id (`memberPathKey` in @classmoji/utils).
+      user: (await isStudentId(classroomId, login))
+        ? { id: login }
+        : whereGitUsername(login, scope),
+    },
+    select: studentReportSelect(),
+  });
+  return membership && toStudentReport(membership, gitScopeProvider(scope));
+};
+
+/** What the student report lookup selects (built per call, not at import). */
+const studentReportSelect = () =>
+  ({
+    id: true,
+    comment: true,
+    letter_grade: true,
+    // Pending or accepted: the report offers no quiz late shield while pending.
+    has_accepted_invite: true,
+    is_test_student: true,
+    user: {
+      // `school_id` is owner-only contact info (see
+      // apps/webapp/app/utils/studentFields.server.ts). Selected here because
+      // the student detail drawer shows it, but callers still choose what to
+      // return — the grades drawer projects it away.
+      select: {
+        id: true,
+        name: true,
+        image: true,
+        school_id: true,
+        lti_created_at: true,
+        ...GIT_IDENTITY,
+      },
+    },
+  }) as const;
+
+type StudentReportRow = Prisma.ClassroomMembershipGetPayload<{
+  select: ReturnType<typeof studentReportSelect>;
+}>;
+
+/** A report row with the identity flattened to `login` and `launch_only`. */
+const toStudentReport = (membership: StudentReportRow, provider: string) => {
+  const { lti_created_at, ...user } = membership.user;
+  return {
+    ...membership,
+    user: { ...withLogin(user, provider), launch_only: lti_created_at !== null },
+  };
+};
+
+/**
+ * The students of a classroom who can own a repository there: a git account on
+ * the classroom's provider (on a self-managed Gitlab, on its server), read in
+ * the query itself. A learner an LMS launch enrolled, or a Gitlab classroom's
+ * student with no Gitlab account yet, is no row, so the repository tasks (repo
+ * creation, the hourly release, Sync) do no work for them, however many there
+ * are. `login` is the username on that provider. `acceptedOnly` keeps students
+ * who accepted their invite; `userId` reads that one student (a student
+ * joining the git organization), so a join reads no roster.
+ */
+export const findStudentsWithGitLogin = async (
+  classroomId: string,
+  { acceptedOnly = false, userId }: { acceptedOnly?: boolean; userId?: string } = {}
+): Promise<Array<{ id: string; login: string; has_accepted_invite: boolean }>> => {
+  const scope = await findClassroomGitScope(classroomId);
+  const account = { ...gitAccountFilter(scope), username: { not: null } };
+  const memberships = await getPrisma().classroomMembership.findMany({
+    where: {
+      classroom_id: classroomId,
+      role: 'STUDENT',
+      ...(acceptedOnly ? { has_accepted_invite: true } : {}),
+      ...(userId !== undefined ? { user_id: userId } : {}),
+      user: { accounts: { some: account } },
     },
     select: {
-      id: true,
-      comment: true,
-      letter_grade: true,
-      // Pending or accepted: the report offers no quiz late shield while pending.
       has_accepted_invite: true,
-      is_test_student: true,
       user: {
-        // `school_id` is owner-only contact info (see
-        // apps/webapp/app/utils/studentFields.server.ts). Selected here because
-        // the student detail drawer shows it, but callers still choose what to
-        // return — the grades drawer projects it away.
-        select: { id: true, name: true, image: true, school_id: true, ...GIT_IDENTITY },
+        select: {
+          id: true,
+          accounts: { where: account, select: { username: true }, take: 1 },
+        },
       },
     },
   });
-  return membership ? { ...membership, user: withLogin(membership.user, provider) } : null;
+  return memberships.flatMap(({ has_accepted_invite, user }) => {
+    const login = user.accounts[0]?.username;
+    return login ? [{ id: user.id, login, has_accepted_invite }] : [];
+  });
 };
+
+/**
+ * How many students of a classroom have a git sign-in account (Github or
+ * Gitlab) but none on the classroom's provider: on a Gitlab classroom, those
+ * who have yet to connect Gitlab there. A learner with no git account at all
+ * (an LMS launch enrolled them) is not counted. One count, whatever their
+ * number.
+ */
+export const countStudentsWithoutGitLogin = async (classroomId: string): Promise<number> => {
+  const scope = await findClassroomGitScope(classroomId);
+  const account = { ...gitAccountFilter(scope), username: { not: null } };
+  return getPrisma().classroomMembership.count({
+    where: {
+      classroom_id: classroomId,
+      role: 'STUDENT',
+      user: { ...HAS_GIT_ACCOUNT, NOT: { accounts: { some: account } } },
+    },
+  });
+};
+
+/** Whether `key` is the user id of a student of this classroom. */
+const isStudentId = async (classroomId: string, key: string): Promise<boolean> =>
+  (await getPrisma().classroomMembership.findFirst({
+    where: { classroom_id: classroomId, role: 'STUDENT', user_id: key },
+    select: { id: true },
+  })) !== null;
 
 /**
  * Find all memberships for a user
@@ -395,6 +493,10 @@ export const update = async (
  * accepted membership, or a redelivered event, changes nothing and records
  * nothing. The caller's own `updateById` then writes the same flag (and runs
  * its owner hand-off).
+ *
+ * `scope` narrows the write to that person's row in that classroom (a caller
+ * holding ids it resolved itself, as the Accept of a student who needs no git
+ * account does); `data` adds ids and codes to the row.
  */
 export const acceptPendingInvite = async (
   membershipId: string,
@@ -404,30 +506,44 @@ export const acceptPendingInvite = async (
     actor?: AuditActor | null;
     /** The classroom whose gate resolved `actor.role`. */
     actorClassroomId?: string | null;
-  }
+    /** Ids and codes added to the row's data. */
+    data?: Record<string, unknown>;
+  },
+  { scope }: { scope?: { userId: string; classroomId: string } } = {}
 ): Promise<{ accepted: boolean }> => {
   const [row] = await getPrisma().classroomMembership.updateManyAndReturn({
-    where: { id: membershipId, has_accepted_invite: false },
+    where: {
+      id: membershipId,
+      ...(scope ? { user_id: scope.userId, classroom_id: scope.classroomId } : {}),
+      has_accepted_invite: false,
+    },
     data: { has_accepted_invite: true },
     select: { id: true, classroom_id: true, user_id: true, role: true },
   });
   if (!row) return { accepted: false };
+  const { actor } = audit;
+  const self = Boolean(actor && actor.userId === row.user_id);
   const change = {
     classroomId: row.classroom_id,
     action: 'UPDATE' as const,
     resourceType: 'CLASSROOM_MEMBERSHIP' as const,
     resourceId: row.user_id,
-    data: { event: 'invite_accepted', membership_id: row.id, role: row.role },
+    data: {
+      event: 'invite_accepted',
+      membership_id: row.id,
+      role: row.role,
+      ...audit.data,
+    },
   };
-  const { actor } = audit;
-  if (actor && actor.userId === row.user_id) {
+  const accepted = { accepted: true };
+  if (actor && self) {
     // The person accepting their own invite holds this membership's role here.
     await recordForActor({ ...actor, role: row.role }, change);
-    return { accepted: true };
+    return accepted;
   }
   if (actor && audit.actorClassroomId && audit.actorClassroomId === row.classroom_id) {
     await recordForActor(actor, change);
-    return { accepted: true };
+    return accepted;
   }
   const sender = auditSender(audit.sender);
   await recordSystem({
@@ -435,7 +551,42 @@ export const acceptPendingInvite = async (
     source: audit.source,
     data: { ...change.data, ...(sender ? { sender } : {}) },
   });
-  return { accepted: true };
+  return accepted;
+};
+
+/**
+ * This person joined a class's git organization, or was invited to it, through
+ * Classmoji or on the git host itself (the webapp's `joinGitOrganization` did
+ * something, or the activation ran), so none of their memberships in it is a
+ * launch's doing alone. Under the lock a launch decides its flag under.
+ */
+export const clearLaunchEnrolment = async (gitOrgId: string, userId: string): Promise<void> => {
+  await getPrisma().$transaction(async tx => {
+    await lockOrganizationUser(tx, gitOrgId, userId);
+    await tx.classroomMembership.updateMany({
+      where: { user_id: userId, enrolled_by_launch: true, classroom: { git_org_id: gitOrgId } },
+      data: { enrolled_by_launch: false },
+    });
+  });
+};
+
+/**
+ * Whether an LMS launch alone put this person in the class: it made their
+ * STUDENT membership, and nothing else of theirs concerned the class's git
+ * organization. `has_accepted_invite` then says nothing about that
+ * organization, since Classmoji never invited them there or added them to it.
+ */
+export const enrolledByLaunchAlone = async (
+  classroomId: string,
+  userId: string
+): Promise<boolean> => {
+  const membership = await getPrisma().classroomMembership.findUnique({
+    where: {
+      classroom_id_user_id_role: { classroom_id: classroomId, user_id: userId, role: 'STUDENT' },
+    },
+    select: { enrolled_by_launch: true },
+  });
+  return membership?.enrolled_by_launch ?? false;
 };
 
 /**
@@ -632,6 +783,9 @@ export const remove = async (
   // so removing an owner ends their access as it did before creators held
   // every role. A real STUDENT row stays.
   let otherRowsRemoved = 0;
+  // The teams they leave: their teammates' scores can move with them (a team
+  // hand-in counts the most hours any member bought).
+  let leftTeamIds: string[] = [];
   const deleteRows = async (db: Prisma.TransactionClient) => {
     const deleted = await db.classroomMembership.deleteMany({
       where: { classroom_id: classroomId, user_id: userId, ...(role ? { role } : {}) },
@@ -642,6 +796,23 @@ export const remove = async (
           where: { classroom_id: classroomId, user_id: userId, ...OWNER_COMPANION_ROWS },
         })
       ).count;
+    }
+    // A student who leaves the class leaves its teams in Classmoji too, so a
+    // team's members, hours and notices are its current students'. (The
+    // provider's team is the removal task's.) Someone who still holds a
+    // STUDENT row, or was never a student, keeps their teams.
+    if (deleted.count > 0 && (!role || role === 'STUDENT' || role === 'OWNER')) {
+      const leaving = {
+        user_id: userId,
+        team: { classroom_id: classroomId },
+        user: {
+          classroom_memberships: { none: { classroom_id: classroomId, role: 'STUDENT' as const } },
+        },
+      };
+      leftTeamIds = (
+        await db.teamMembership.findMany({ where: leaving, select: { team_id: true } })
+      ).map(m => m.team_id);
+      if (leftTeamIds.length > 0) await db.teamMembership.deleteMany({ where: leaving });
     }
     return deleted;
   };
@@ -663,6 +834,8 @@ export const remove = async (
       tool: actor.tool ?? actor.audit?.tool,
     });
   })();
+
+  await queueTeamSync(leftTeamIds);
 
   // Recorded after the delete has committed, and only when it deleted a row.
   const audit =
@@ -732,7 +905,10 @@ export const countUserMembershipsInGitOrg = async (
       excludeRole === 'OWNER'
         ? {
             classroom_id: excludeClassroomId,
-            OR: [{ role: { in: rolesLeavingWith('OWNER') } }, { role: 'STUDENT', is_test_student: true }],
+            OR: [
+              { role: { in: rolesLeavingWith('OWNER') } },
+              { role: 'STUDENT', is_test_student: true },
+            ],
           }
         : { classroom_id: excludeClassroomId, role: excludeRole };
   } else if (excludeClassroomId) {
@@ -771,31 +947,38 @@ export const shouldRemoveFromGitOrg = async (
 export const findUsersByRole = async (
   classroomId: string,
   role: Role,
-  filters: Prisma.ClassroomMembershipWhereInput = {}
+  filters: Prisma.ClassroomMembershipWhereInput = {},
+  /**
+   * One page instead of everyone: at most `take` rows in user id order,
+   * after the user id `after` when given (keyset paging, so a page costs the
+   * same however deep it is). Without it, every row in name order.
+   */
+  page?: { take: number; after?: string | null }
 ) => {
   const provider = await findClassroomGitProvider(classroomId);
+  const orderBy: Prisma.ClassroomMembershipOrderByWithRelationInput = page
+    ? { user_id: 'asc' }
+    : { user: { name: 'asc' } };
   const memberships = await getPrisma().classroomMembership.findMany({
     where: {
       classroom_id: classroomId,
       role,
       ...filters,
+      ...(page?.after ? { user_id: { gt: page.after } } : {}),
     },
     include: {
       user: { select: USER_STAFF_VIEW_SELECT },
     },
-    orderBy: {
-      user: {
-        name: 'asc',
-      },
-    },
+    orderBy,
+    take: page?.take,
   });
 
   return memberships.map(
     ({ user, is_grader, has_accepted_invite, letter_grade, comment, is_test_student }) => ({
-    ...withLogin(user, provider),
-    is_grader,
-    has_accepted_invite,
-    letter_grade,
+      ...withLogin(user, provider),
+      is_grader,
+      has_accepted_invite,
+      letter_grade,
       comment,
       // The class creator's own "Student view" row: enrolled, but callers that
       // count or list real students drop it, and the UI tags it.
@@ -803,6 +986,10 @@ export const findUsersByRole = async (
     })
   );
 };
+
+/** How many members of a classroom hold `role`: one count, whatever their number. */
+export const countByRole = async (classroomId: string, role: Role): Promise<number> =>
+  getPrisma().classroomMembership.count({ where: { classroom_id: classroomId, role } });
 
 /**
  * Get users holding ANY of several roles in a classroom.

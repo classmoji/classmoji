@@ -40,6 +40,8 @@ import * as letterGradeMappingService from './letterGradeMapping.service.ts';
 import * as organizationTagService from './organizationTag.service.ts';
 import * as regradeRequestService from './regradeRequest.service.ts';
 import * as submissionFeedbackService from './submissionFeedback.service.ts';
+import * as assignmentSubmissionService from './assignmentSubmission.service.ts';
+import * as assignmentSubmissionCommentService from './assignmentSubmissionComment.service.ts';
 import * as gitRepoService from './gitRepo.service.ts';
 import * as subscriptionService from './subscription.service.ts';
 import * as billingService from './billing.service.ts';
@@ -117,13 +119,17 @@ import * as importLinksService from './importLinks.service.ts';
 import * as classroomImportService from './classroomImport.service.ts';
 import * as classroomCreateService from './classroomCreate.service.ts';
 import * as classroomCreateOptionsService from './classroomCreateOptions.service.ts';
-import * as githubClassroomImportService from './githubClassroomImport.service.ts';
 import * as githubUserTokenService from './githubUserToken.service.ts';
 import * as gitlabConnectionService from './gitlabConnection.service.ts';
 import * as gitlabInstanceService from './gitlabInstance.service.ts';
 import * as orgRepoSettingsService from './orgRepoSettings.service.ts';
 import * as classroomInviteService from './classroomInvite.service.ts';
 import * as authEmailService from './authEmail.service.ts';
+import * as addressCodeService from './addressCode.service.ts';
+import * as ltiService from './lti.service.ts';
+import * as ltiBlockService from './ltiBlock.service.ts';
+import * as ltiPairingService from './ltiPairing.service.ts';
+import * as ltiGradebookService from './ltiGradebook.service.ts';
 import * as contentManifestService from './contentManifest.service.ts';
 import * as contentAssetsService from './contentAssets.service.ts';
 import * as contentDeliveryService from './contentDelivery.service.ts';
@@ -199,6 +205,9 @@ const ClassmojiService = {
   regradeRequest: regradeRequestService,
   // The teaching team's one feedback text per submission (not the feedback board).
   submissionFeedback: submissionFeedbackService,
+  assignmentSubmission: assignmentSubmissionService,
+  // The student ↔ teaching team thread on a hand-in.
+  assignmentSubmissionComment: assignmentSubmissionCommentService,
   gitRepo: gitRepoService,
   subscription: subscriptionService,
   billing: billingService,
@@ -267,7 +276,6 @@ const ClassmojiService = {
   classroomCreate: classroomCreateService,
   // What a person can create a classroom from: import sources, Gitlab groups.
   classroomCreateOptions: classroomCreateOptionsService,
-  githubClassroomImport: githubClassroomImportService,
   githubUserToken: githubUserTokenService,
   gitlabConnection: gitlabConnectionService,
   gitlabInstance: gitlabInstanceService,
@@ -275,6 +283,14 @@ const ClassmojiService = {
   orgRepoSettings: orgRepoSettingsService,
   classroomInvite: classroomInviteService,
   authEmail: authEmailService,
+  // Address codes (sign-up, address changes, LMS link) and the support
+  // confirmation link: one service, one stored shape, one set of limits.
+  addressCode: addressCodeService,
+  // The LTI registry: platforms, installs, course links and the flags in code.
+  lti: ltiService,
+  ltiBlock: ltiBlockService,
+  ltiPairing: ltiPairingService,
+  ltiGradebook: ltiGradebookService,
   contentManifest: contentManifestService,
   contentAssets: contentAssetsService,
   contentDelivery: contentDeliveryService,
@@ -345,6 +361,8 @@ export {
   organizationTagService,
   regradeRequestService,
   submissionFeedbackService,
+  assignmentSubmissionService,
+  assignmentSubmissionCommentService,
   gitRepoService,
   subscriptionService,
   entitlementService,
@@ -372,7 +390,6 @@ export {
   classroomImportService,
   classroomCreateService,
   classroomCreateOptionsService,
-  githubClassroomImportService,
   githubUserTokenService,
   gitlabConnectionService,
   gitlabInstanceService,

@@ -11,7 +11,11 @@ import {
 import { Panel } from '@classmoji/ui-components';
 import type { PillHue } from '@classmoji/ui-components';
 import { useHydrated } from '~/hooks/useHydrated';
-import { CourseworkStatusPill } from '~/components/features/assignments/CourseworkTags';
+import { NEEDS_GIT_ACCOUNT_MESSAGE } from '~/utils/repoAccess';
+import {
+  CourseworkStatusPill,
+  courseworkStatus,
+} from '~/components/features/assignments/CourseworkTags';
 import ResourceLink, {
   type CalendarResource,
   type ResourceLinkContext,
@@ -138,24 +142,36 @@ const ContentCardView = ({
     ? `${compactTime(card.startTime)}${card.endTime ? `–${compactTime(card.endTime)}` : ''}`
     : null;
   return (
-    <Panel elevated padding="0.75rem 0.9rem 0.75rem 1.1rem" className="flex flex-col gap-1.5 min-w-0">
+    <Panel
+      elevated
+      padding="0.75rem 0.9rem 0.75rem 1.1rem"
+      className="flex flex-col gap-1.5 min-w-0"
+    >
       <span className={cardLabelClass('honey')}>
         <IconClipboardCheck size={14} strokeWidth={2.5} />
         Assessment
       </span>
       <h3 className="text-sm font-semibold text-ink-0 truncate">{card.title}</h3>
-      <p className="text-xs text-ink-3">
-        {[times, card.location].filter(Boolean).join(', ')}
-      </p>
+      <p className="text-xs text-ink-3">{[times, card.location].filter(Boolean).join(', ')}</p>
     </Panel>
   );
 };
+
+/** A repository assignment for a learner with no Github or Gitlab account: all it can say. */
+const NeedsGitAccount = () => (
+  <p className="text-xs text-ink-2" data-testid="assignment-needs-git-account">
+    {NEEDS_GIT_ACCOUNT_MESSAGE}
+  </p>
+);
 
 const AssignmentCardView = ({ card }: { card: DaybookAssignmentCard }) => {
   const hydrated = useHydrated();
   /** " at 11:59p" once hydrated, nothing before — see `compactTime`. */
   const atTime = (value: string | Date) => (hydrated ? ` at ${compactTime(value)}` : '');
   if (card.kind === 'due') {
+    // The Assignments page's own word for the row. An opening time is a clock
+    // time, so it waits for hydration as `compactTime` does.
+    const status = courseworkStatus(hydrated ? card : { ...card, opensAt: null });
     return (
       <Panel
         elevated
@@ -181,15 +197,46 @@ const AssignmentCardView = ({ card }: { card: DaybookAssignmentCard }) => {
         ) : (
           <h3 className="text-sm font-semibold text-ink-0 truncate">{card.title}</h3>
         )}
-        <p className="flex items-center gap-1.5 text-xs text-ink-3">
+        <p className="flex flex-wrap items-center gap-1.5 text-xs text-ink-3">
           {cap(card.relativeDay)}
           {atTime(card.deadline)}
           {/* Omitted for a classroom-wide staff view: no single student's
               completion to report, so no pill rather than a misleading one. */}
-          {card.done !== undefined && (
-            <CourseworkStatusPill status={card.done ? 'SUBMITTED' : 'NOT_SUBMITTED'} />
+          {card.done !== undefined && !card.needsGitAccount && status && (
+            <CourseworkStatusPill {...status} />
           )}
         </p>
+        {card.needsGitAccount && <NeedsGitAccount />}
+      </Panel>
+    );
+  }
+
+  if (card.kind === 'open') {
+    return (
+      <Panel
+        elevated
+        padding="0.75rem 0.9rem 0.75rem 1.1rem"
+        className="flex flex-col gap-1.5 min-w-0"
+      >
+        <span className={cardLabelClass('indigo')}>
+          <IconAlarm size={14} strokeWidth={2.5} />
+          To do
+        </span>
+        {card.href ? (
+          <Link
+            to={card.href}
+            className="text-sm font-semibold !text-ink-0 hover:underline truncate"
+          >
+            {card.title}
+          </Link>
+        ) : (
+          <h3 className="text-sm font-semibold text-ink-0 truncate">{card.title}</h3>
+        )}
+        <p className="flex items-center gap-1.5 text-xs text-ink-3">
+          No due date
+          {!card.needsGitAccount && <CourseworkStatusPill status="NOT_SUBMITTED" />}
+        </p>
+        {card.needsGitAccount && <NeedsGitAccount />}
       </Panel>
     );
   }
@@ -222,6 +269,7 @@ const AssignmentCardView = ({ card }: { card: DaybookAssignmentCard }) => {
             ? `, due ${card.dueRelativeDay}${atTime(card.deadline)}`
             : ''}
         </p>
+        {card.needsGitAccount && <NeedsGitAccount />}
       </Panel>
     );
   }
@@ -235,12 +283,16 @@ const AssignmentCardView = ({ card }: { card: DaybookAssignmentCard }) => {
       >
         <IconFolder className="size-4 shrink-0 text-ink-3" strokeWidth={2} />
         {card.href ? (
-          <Link
-            to={card.href}
+          // The git host, never in this window: an LMS may be framing it, and the
+          // host refuses to be framed.
+          <a
+            href={card.href}
+            target="_blank"
+            rel="noopener noreferrer"
             className="text-sm font-medium !text-ink-0 hover:underline truncate"
           >
             {card.title}
-          </Link>
+          </a>
         ) : (
           <span className="text-sm font-medium text-ink-0 truncate">{card.title}</span>
         )}
@@ -252,16 +304,17 @@ const AssignmentCardView = ({ card }: { card: DaybookAssignmentCard }) => {
   // scheduled to open, this week that no student can see yet. The title
   // links to the owner's assignment editor, the one place that can fix it.
   return (
-    <Panel elevated padding="0.75rem 0.9rem 0.75rem 1.1rem" className="flex flex-col gap-1.5 min-w-0">
+    <Panel
+      elevated
+      padding="0.75rem 0.9rem 0.75rem 1.1rem"
+      className="flex flex-col gap-1.5 min-w-0"
+    >
       <span className={cardLabelClass('amber')}>
         <IconEyeOff size={14} strokeWidth={2.5} />
         Not published
       </span>
       {card.href ? (
-        <Link
-          to={card.href}
-          className="text-sm font-semibold !text-ink-0 hover:underline truncate"
-        >
+        <Link to={card.href} className="text-sm font-semibold !text-ink-0 hover:underline truncate">
           {card.title}
         </Link>
       ) : (
@@ -425,14 +478,7 @@ const DaybookSpine = ({
   // that first frame at all (see `compactTime`).
   const hydrated = useHydrated();
   const now = hydrated ? dayjs() : preHydrationNow(serverToday);
-  const { rows } = buildDaybook(
-    coursework,
-    events,
-    repositories,
-    isRepoOnly,
-    now,
-    unpublishedSoon
-  );
+  const { rows } = buildDaybook(coursework, events, repositories, isRepoOnly, now, unpublishedSoon);
 
   // No outer Panel here, on purpose: the mockup's `.spine` has no card
   // background of its own — every row's meeting/assign/assess cards float
@@ -457,7 +503,9 @@ const DaybookSpine = ({
         <div />
         <div className="grid grid-cols-2 gap-[0.9rem] min-w-0">
           <p className="text-xs font-semibold uppercase tracking-[0.05em] text-ink-3">Content</p>
-          <p className="text-xs font-semibold uppercase tracking-[0.05em] text-ink-3">Assignments</p>
+          <p className="text-xs font-semibold uppercase tracking-[0.05em] text-ink-3">
+            Assignments
+          </p>
         </div>
       </div>
       <div className="flex flex-col gap-9">

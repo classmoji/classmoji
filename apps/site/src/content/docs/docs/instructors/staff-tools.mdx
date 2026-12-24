@@ -1,0 +1,78 @@
+---
+title: Dashboard, View as and the teaching team
+description: What the staff dashboard shows, how to see the class as an assistant or a student, and how the grader flag and team tags work
+---
+
+import Screenshot from '~/components/Screenshot.astro';
+import imgViewAs from './img-view-as.png';
+
+This page covers three things the teaching team uses day to day: the dashboard, **View as**, and the settings that decide who grades.
+
+## The dashboard
+
+**Dashboard** is the first entry in the sidebar. Its title is **This Week in** followed by your class name.
+
+Owners and teachers get the class-wide dashboard:
+
+- **A summary of the week** at the top: the next class meeting, how many submissions are waiting for a grade with an **Open grading queue** link, and open regrade requests. Owners are also reminded of assignments that are due or set to open this week but aren't published yet, with a **Review assignments** link. Teachers don't get that reminder, since only owners publish assignments.
+- **The week, day by day**: this week's calendar events with their linked pages and slides, and the coursework that opens or comes due. Owners also see unpublished assignments here.
+- **Recently edited** and **Recently viewed** (owners), or **Recently viewed** alone (teachers): the content you changed or opened last. **Recently viewed** can be turned off in [Settings > General](/docs/instructors/class-settings#general).
+- **Needs grading**: grading progress per assignment across the whole class, each with a **Grade** link, and a **Regrade requests** tab. File upload assignments with ungraded work are listed too.
+
+Owners of a Github class also get a banner when students can see each other's repositories, with a link to [Settings > Repositories](/docs/instructors/class-settings#repositories).
+
+Assistants get their own dashboard with the same week view, and a **To grade** panel listing the submissions assigned to them instead of the class-wide numbers.
+
+## View as
+
+**View as** is a button at the top right of the class. It switches between the roles you hold in the class, so you can check what an assistant or a student sees.
+
+<Screenshot src={imgViewAs} alt="The staff dashboard with the View as menu open, listing Owner, Assistant and Student" frame url="app.classmoji.io/admin/cs-101/dashboard" size="lg" />
+
+Every owner holds three roles in their class: **Owner**, **Assistant**, and a test student. Click **View as** and pick one:
+
+- **Owner**: the full class.
+- **Assistant**: the assistant's sidebar, dashboard and grading queue.
+- **Student**: the class as your test student. This is a real enrollment in your name, so you can try the student side yourself: open assignments, submit work and see what a student sees.
+
+The button appears only for people who hold more than one role in the class. A teacher or assistant with a single role doesn't have it; someone who is, say, both an assistant and a student in the class can switch between those two.
+
+About the test student:
+
+- It is not counted as a student. It is left out of the roster, class statistics, teams, emails and random grader assignment.
+- It does get repositories, and it shows in the gradebook and on grading pages, so you can try grading too. Grading your own test student's work is allowed.
+- It is created when you create the class or accept an owner invitation, and leaves with your owner role.
+
+**View as** shows a role, not a person: there is no way for an instructor to open the class as a particular student. To see one student's work, open their [student report](/docs/instructors/grading#student-report).
+
+## Teaching Staff and the grader flag
+
+**Teaching Staff** in the sidebar lists owners, teachers and assistants with their **Role**, **Grader Role** and **Status**. The whole teaching team can read it; only owners can change it. Inviting and removing staff is covered in [Add students and staff](/docs/instructors/roster#adding-teaching-staff).
+
+**Grader Role** is a **Yes / No** switch on each teacher and assistant, **No** by default. Staff set to **Yes** form the class's grader pool:
+
+- They are the people offered when you [assign graders](/docs/instructors/grading#graders) on an assignment page.
+- Random grader assignment draws from them.
+
+Owners have no grader switch and are not in the pool.
+
+When you remove a teacher or assistant who still has ungraded submissions assigned, the dialog asks what to do with them:
+
+- **Spread across other graders**: each goes to the least-loaded grader on its assignment, keeping one student's work with one grader where possible. Not available when nobody else is marked as a grader.
+- **Unassign**: they are left without a grader, for you to assign later.
+- **Leave as is**: they stay assigned to this person.
+
+Submissions that are already graded keep their grader.
+
+## Settings > Team
+
+**Settings > Team** (owners only) holds **Tags**, the labels you attach to teams, for example a section or a project. Type a name to create a tag; delete one from its row. Tags filter the teams list and tell a team assignment which teams it is for.
+
+A tag used by a file upload assignment for its teams can't be deleted until the assignment is.
+
+See [Teams](/docs/instructors/teams) for creating teams and putting students on them.
+
+### What's next
+
+- [Grading](/docs/instructors/grading)
+- [Class settings](/docs/instructors/class-settings)

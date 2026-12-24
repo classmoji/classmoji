@@ -1,8 +1,7 @@
 import { useState, useMemo, useEffect, useRef, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { motion, AnimatePresence, LayoutGroup } from 'framer-motion';
-import { Button, IconGithub, IconPlus } from '@classmoji/ui-components';
-import { IconRoute } from '@tabler/icons-react';
+import { Button, IconPlus } from '@classmoji/ui-components';
 import { ClassroomCard } from './ClassroomCard';
 import type { LandingClass } from './types';
 import type { BellNotification, NotificationRole } from '~/components/features/notifications';
@@ -11,26 +10,17 @@ interface Props {
   user: { name?: string | null; login?: string | null; avatar_url?: string | null } | null;
   classes: LandingClass[];
   onOpenClass: (c: LandingClass) => void;
-  /** Launch the guided tour (walks the hidden Example Course). */
-  onTakeTour?: () => void;
-  /** Whether an Example Course exists to tour. */
-  tourAvailable?: boolean;
   notifications?: BellNotification[];
   unreadCount?: number;
   membershipRoles?: Record<string, NotificationRole[]>;
-  /** The session's mode: a GitLab session gets no Github-only actions. */
-  gitMode?: 'GITHUB' | 'GITLAB';
   /** Shown under the header, above the classes (e.g. an account to connect). */
   notice?: ReactNode;
 }
 
 export function ClassroomsLandingScreen({
-  gitMode = 'GITHUB',
   user,
   classes,
   onOpenClass,
-  onTakeTour,
-  tourAvailable,
   // eslint-disable-next-line no-unused-vars -- pre-existing, kept as found when lint moved to oxlint
   notifications,
   // eslint-disable-next-line no-unused-vars -- pre-existing, kept as found when lint moved to oxlint
@@ -39,8 +29,6 @@ export function ClassroomsLandingScreen({
   membershipRoles,
   notice,
 }: Props) {
-  const [tourSpin, setTourSpin] = useState(false);
-
   const [archivedExpanded, setArchivedExpanded] = useState(false);
 
   const [pinOverrides, setPinOverrides] = useState<Record<string, number | null>>({});
@@ -246,32 +234,7 @@ export function ClassroomsLandingScreen({
           </div>
         </div>
         <div className="flex flex-wrap gap-2">
-          {tourAvailable && onTakeTour && (
-            <Button
-              data-onboarding="take-tour"
-              className="cm-take-tour"
-              onClick={() => {
-                setTourSpin(true);
-                // Let the icon spin briefly before the tour mask covers the page.
-                window.setTimeout(() => onTakeTour?.(), 350);
-              }}
-            >
-              <IconRoute
-                size={14}
-                className={tourSpin ? 'cm-route-spin' : ''}
-                onAnimationEnd={() => setTourSpin(false)}
-              />{' '}
-              Take a tour
-            </Button>
-          )}
-          {gitMode === 'GITHUB' && (
-            <Link to="/import-classroom" data-onboarding="import">
-              <Button>
-                <IconGithub size={14} className="text-ink-0" /> Import from Github Classroom
-              </Button>
-            </Link>
-          )}
-          <Link to="/create-classroom" data-onboarding="new-class">
+          <Link to="/create-classroom">
             <Button variant="primary">
               <IconPlus size={14} /> New class
             </Button>

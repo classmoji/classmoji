@@ -218,7 +218,7 @@ const SignInPage = ({
         return;
       }
       setVerifyAfterSignUp(true);
-      go('verify', `We sent a 6-digit code to ${email}.`);
+      go('verify', `We sent an 8-digit code to ${email}.`);
     });
   };
 
@@ -322,7 +322,7 @@ const SignInPage = ({
   const codeField = (
     <div>
       <label htmlFor="auth-code" className={labelClass}>
-        6-digit code
+        8-digit code
       </label>
       <input
         id="auth-code"
@@ -330,7 +330,7 @@ const SignInPage = ({
         inputMode="numeric"
         autoComplete="one-time-code"
         autoFocus
-        maxLength={6}
+        maxLength={8}
         value={code}
         onChange={e => setCode(e.target.value.replace(/\D/g, ''))}
         required
@@ -555,8 +555,7 @@ const SignInPage = ({
                           {busy ? 'Creating account' : 'Create account'}
                         </button>
                         <p className="text-xs leading-relaxed text-ink-3">
-                          You will connect your Github or Gitlab account before creating or joining
-                          a classroom.
+                          Coding classes use Github or Gitlab; you can connect an account later.
                         </p>
                       </form>
                     )}

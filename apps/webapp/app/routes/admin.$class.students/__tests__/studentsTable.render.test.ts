@@ -66,7 +66,7 @@ vi.mock('@classmoji/auth/client', () => ({
 }));
 vi.mock('~/utils/impersonationReturn', () => ({ rememberImpersonationReturn: vi.fn() }));
 
-const StudentsTable = (await import('../StudentsTable')).default;
+const { default: StudentsTable, undoLinkDescription } = await import('../StudentsTable');
 
 // ─── Row fixtures ───────────────────────────────────────────────────────────
 
@@ -128,6 +128,8 @@ const render = (props: {
   /** Defaults to isOwner — the /admin case, where the two flags agree. */
   canManage?: boolean;
   query?: string;
+  undoableLinks?: string[];
+  blockedUserIds?: string[];
 }) =>
   renderToStaticMarkup(
     createElement(
@@ -144,6 +146,8 @@ const render = (props: {
             query: props.query ?? '',
             isOwner: props.isOwner,
             canManage: props.canManage ?? props.isOwner,
+            undoableLinks: props.undoableLinks,
+            blockedUserIds: props.blockedUserIds,
           }),
         })
       )
@@ -278,5 +282,38 @@ describe('StudentsTable with isOwner=true but canManage=false', () => {
     expect(html()).not.toContain('Remove');
     expect(html()).not.toContain('Resend');
     expect(html()).not.toContain('data-testid="user-thumbnail-view"');
+  });
+});
+
+describe("the plain undo's confirm", () => {
+  it('says it frees the LMS login only for a student a removal block is written for', () => {
+    const plain = undoLinkDescription(false);
+    expect(plain).toBe(
+      'Their next launch from the LMS asks them to link an account again. Their work, grades ' +
+        'and membership stay.'
+    );
+    expect(undoLinkDescription(true)).toBe(
+      `${plain} This also frees that LMS login from their removal block, so whoever uses it ` +
+        'next can link a Classmoji account through it.'
+    );
+  });
+
+  // The LMS actions live in the row's "More" menu, so "Remove" stays inline beside it.
+  it('renders the LMS actions menu beside Remove for the OWNER', () => {
+    const html = render({
+      students: [OWNER_VISIBLE_ROW],
+      isOwner: true,
+      canManage: true,
+      undoableLinks: [OWNER_VISIBLE_ROW.id],
+      blockedUserIds: [OWNER_VISIBLE_ROW.id],
+    });
+    expect(html).toContain('aria-label="LMS link actions"');
+    expect(html).toContain('>Remove<');
+  });
+
+  it('offers no LMS actions menu on a row whose link cannot be undone', () => {
+    const html = render({ students: [OWNER_VISIBLE_ROW], isOwner: true, canManage: true });
+    expect(html).not.toContain('LMS link actions');
+    expect(html).toContain('>Remove<');
   });
 });

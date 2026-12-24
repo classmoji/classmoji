@@ -311,6 +311,7 @@ export function createFailureSentence(reason: string | null | undefined): string
 export const MEMBER_FAILURE_REASONS = [
   'no_login',
   'no_local_user',
+  'not_in_classroom',
   'github_user_not_found',
   'provider_error',
   'db_error',
@@ -319,7 +320,8 @@ export type MemberFailureCode = (typeof MEMBER_FAILURE_REASONS)[number];
 
 const MEMBER_FAILURE_SENTENCES: Record<MemberFailureCode, string> = {
   no_login: 'The account has no GitHub login.',
-  no_local_user: "The GitHub login doesn't match a Classmoji account.",
+  no_local_user: 'No Classmoji account matches them anymore.',
+  not_in_classroom: "They're no longer in this class.",
   github_user_not_found: 'GitHub has no user with that login.',
   provider_error: 'GitHub returned an error.',
   db_error: "The membership wasn't saved.",

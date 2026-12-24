@@ -307,22 +307,32 @@ export const createRepositoriesTask = task({
       );
     }
     const { owner: templateOwner, repo: templateRepo } = templateRef;
-    const students: StudentRecord[] = await ClassmojiService.classroomMembership.findUsersByRole(
-      classroom.id,
-      'STUDENT'
+    // Students with a git login on the classroom's provider, read as such: a
+    // learner an LMS launch enrolled is no row (nobody can name them by login,
+    // and they have no account to own a repo), so they cost this run nothing.
+    const students: StudentRecord[] =
+      await ClassmojiService.classroomMembership.findStudentsWithGitLogin(classroom.id);
+    const studentByLogin = new Map(students.map(student => [student.login, student]));
+    // By slug, for the team recipients: one lookup each, whatever the class
+    // size. A team of learners only (members, none with a git account on the
+    // classroom's provider) can own no repository and is passed over; an
+    // empty team still gets one, ready for its members.
+    const teams: TeamRecord[] =
+      repository.type === 'INDIVIDUAL'
+        ? []
+        : await ClassmojiService.team.findByClassroomId(classroom.id);
+    const withoutGitMember =
+      repository.type === 'INDIVIDUAL'
+        ? new Set<string>()
+        : await ClassmojiService.team.findTeamIdsWithoutGitMember(classroom.id);
+    const teamBySlug = new Map(
+      teams.filter(team => !withoutGitMember.has(team.id)).map(team => [team.slug, team])
     );
-    const teams: TeamRecord[] = await ClassmojiService.team.findByClassroomId(classroom.id);
 
     // GitLab: projects are named after, and shared with, each student's GitLab
-    // username. Callers still identify students by `login`.
+    // username on the classroom's server, which is their `login` here.
     const isGitLab = classroom.git_organization.provider === 'GITLAB';
-    const gitlabUsernames =
-      isGitLab && repository.type === 'INDIVIDUAL'
-        ? await ClassmojiService.user.findProviderUsernames(
-            students.map(student => student.id),
-            'GITLAB'
-          )
-        : null;
+    const gitlabIndividual = isGitLab && repository.type === 'INDIVIDUAL';
 
     // No installation token in the payloads: each run mints its own. One
     // minted here expired an hour later however long the runs queued, and sat
@@ -338,10 +348,18 @@ export const createRepositoriesTask = task({
     // its row (it may be the class-specific one), so a re-run heals that repo
     // and never makes a second one under the usual name.
     const existingRepos = await ClassmojiService.gitRepo.storedNames(classroom.id, repository.id);
+    // The first stored row per owner, as a scan of the rows would find it.
+    const storedByOwner = new Map<string, string>();
+    for (const row of existingRepos) {
+      const key = row.student_id ? `s:${row.student_id}` : row.team_id ? `t:${row.team_id}` : null;
+      if (key && !storedByOwner.has(key)) storedByOwner.set(key, row.name);
+    }
     const storedNameFor = (owner: { student?: StudentRecord; team?: TeamRecord }) =>
-      existingRepos.find(row =>
-        owner.student ? row.student_id === owner.student.id : row.team_id === owner.team?.id
-      )?.name;
+      owner.student
+        ? storedByOwner.get(`s:${owner.student.id}`)
+        : owner.team
+          ? storedByOwner.get(`t:${owner.team.id}`)
+          : undefined;
 
     const reposData = uniqueLogins.flatMap(login => {
       // GitLab lowercases project paths; keep the stored name identical. (A
@@ -353,11 +371,11 @@ export const createRepositoriesTask = task({
       // the team slug.
       let ownerPart = login;
       let gitlabStudent: StudentRecord | undefined;
-      if (gitlabUsernames) {
-        const student = students.find(s => s.login === login);
-        const gitLogin = student ? gitlabUsernames.get(student.id) : undefined;
+      if (gitlabIndividual) {
+        const student = studentByLogin.get(login);
+        const gitLogin = student?.login;
         if (!student || !gitLogin) {
-          logger.warn('Skipping repo creation: student has no Gitlab account connected', {
+          logger.warn('Skipping repo creation for unknown student login', {
             classroomSlug: org,
             repositoryId: repository.id,
             login,
@@ -380,7 +398,7 @@ export const createRepositoriesTask = task({
       };
 
       if (repository.type === 'INDIVIDUAL') {
-        data.student = gitlabStudent ?? students.find(student => student.login === login);
+        data.student = gitlabStudent ?? studentByLogin.get(login);
         if (!data.student) {
           logger.warn('Skipping repo creation for unknown student login', {
             classroomSlug: org,
@@ -391,9 +409,9 @@ export const createRepositoriesTask = task({
           return [];
         }
       } else {
-        data.team = teams.find(team => team.slug === login);
+        data.team = teamBySlug.get(login);
         if (!data.team) {
-          logger.warn('Skipping repo creation for unknown team slug', {
+          logger.warn('Skipping repo creation for unknown team slug, or a team of learners only', {
             classroomSlug: org,
             repositoryId: repository.id,
             repoName,

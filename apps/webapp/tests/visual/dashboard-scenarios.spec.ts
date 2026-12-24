@@ -1,7 +1,7 @@
 /**
- * Dashboard redesign scenario stress test — see
- * docs/plans/2026-11-30-dashboard-redesign-port-spec.md and the dashboard
- * scenario stress-test plan for why this exists.
+ * Dashboard redesign scenario stress test: it loads the dashboard against
+ * the named scenarios seeded by
+ * packages/database/scripts/dev-seed-dashboard-scenarios.js.
  *
  * DEV-ONLY, intentionally NOT part of `npm run web:test:unit`. Its Playwright
  * project (`dashboard-scenarios`, playwright.config.ts) has no env-gate of

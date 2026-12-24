@@ -466,8 +466,9 @@ describe('starting to view as someone', () => {
     ]);
   });
 
-  // The endpoint reads the cookie cache, which a platform admin's browser
-  // keeps after the session row is gone (signed out elsewhere, revoked).
+  // A platform admin's browser keeps the cookie cache after the session row is
+  // gone (signed out elsewhere, revoked); the cache is not trusted without its
+  // row, so the start is refused.
   it("is refused for a platform admin's cache whose session row is gone", async () => {
     const j = await jars();
     mocks.state.sessions = mocks.state.sessions.filter(s => s.token !== ADMIN_TOKEN);
@@ -476,12 +477,12 @@ describe('starting to view as someone', () => {
       headers: new Headers({ cookie: j.own }),
       query: { disableRefresh: true },
     });
-    expect(cached?.user.id).toBe('admin-1');
+    expect(cached).toBeNull();
 
     const res = await post('/admin/impersonate-user', j.own, { userId: 'student-1' });
 
-    expect(res.status).toBe(403);
-    expect(await res.json()).toMatchObject({ message: VIEW_AS_PLATFORM_ADMINS_ONLY_MESSAGE });
+    // No session at all: refused before the platform-admin check.
+    expect(res.status).toBe(401);
     expect(mocks.state.created).toHaveLength(0);
     expect(mocks.client.platformAuditLog.create).not.toHaveBeenCalled();
   });

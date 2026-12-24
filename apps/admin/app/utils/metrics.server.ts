@@ -375,6 +375,19 @@ export async function loadLatestActivity(limit = 10): Promise<ActivityEntry[]> {
 const listPage = (d: Record<string, unknown>) =>
   typeof d.page === 'number' && d.page > 1 ? ` (page ${d.page})` : '';
 
+/** "a Canvas", "a Coursera", "an" (other or unknown): the kind an LTI platform row names. */
+const ltiKind = (d: Record<string, unknown>) =>
+  d.kind === 'canvas' ? 'a Canvas' : d.kind === 'coursera' ? 'a Coursera' : 'an';
+
+/** The words for the platform fields an edit's row names. */
+const PLATFORM_FIELD_WORDS: Record<string, string> = {
+  auth_url: 'authorization URL',
+  keys_url: 'keys URL',
+  token_url: 'token URL',
+  api_origin: 'API origin',
+  multi_tenant: 'multi-tenant',
+};
+
 /** One line for a platform audit row, used by the feed and the activity log. */
 export const describeAdminAction = (action: string, data: unknown): string => {
   const d = (data ?? {}) as Record<string, unknown>;
@@ -438,6 +451,52 @@ export const describeAdminAction = (action: string, data: unknown): string => {
       return `turned the Gitlab instance ${d.host ? `${d.host} ` : ''}${d.disabled ? 'off' : 'on'}`;
     case 'gitlab_instance.credentials':
       return `replaced the credentials of the Gitlab instance ${d.host ?? ''}`.trim();
+    // The LTI registry (routes/_shell.ops.lti*): ids and codes only, so no names.
+    case 'lti.installs.view':
+      return 'opened the LTI installs';
+    case 'lti.course_links.view':
+      return 'opened the LTI course links';
+    case 'lti.platform.create':
+      return `added ${ltiKind(d)} LTI platform`;
+    case 'lti.platform.update': {
+      const changed = Array.isArray(d.changed)
+        ? d.changed.map(field => PLATFORM_FIELD_WORDS[String(field)] ?? field).join(', ')
+        : '';
+      return `edited ${ltiKind(d)} LTI platform${changed ? ` (${changed})` : ''}`;
+    }
+    case 'lti.platform.disable':
+      return `turned ${ltiKind(d)} LTI platform ${d.disabled ? 'off' : 'on'}`;
+    // A person's Classmoji-accounts LMS links (ltiPairing.undoPairingEverywhere,
+    // reportEverywhere): counts only.
+    case 'lti.pairing.undo': {
+      const n = Array.isArray(d.classroom_ids) ? d.classroom_ids.length : 0;
+      return `undid ${n} LMS link${n === 1 ? '' : 's'}`;
+    }
+    case 'lti.linked_account.report':
+      return 'said an LMS identity linked to their account is not theirs';
+    case 'address.support_change.issue':
+      return 'sent a Change address link';
+    case 'address.support_change.confirm':
+      return 'confirmed a new address from a Change address link';
+    case 'lti.install.prove':
+      return 'made the first launch of an LTI install';
+    case 'lti.install.approve':
+      return 'approved an LTI install';
+    case 'lti.install.disable':
+      return `turned an LTI install ${d.disabled ? 'off' : 'on'}`;
+    case 'lti.install.delete':
+      return 'deleted an LTI install';
+    case 'lti.course_link.approve': {
+      const mode = d.mode === 'classmoji' ? 'Classmoji accounts' : 'LMS only';
+      const n = typeof d.removed_pending === 'number' ? d.removed_pending : 0;
+      return `approved an LTI course link (${mode}${n > 0 ? `; ${n} other pending link${n === 1 ? '' : 's'} removed` : ''})`;
+    }
+    case 'lti.course_link.reject':
+      return 'rejected an LTI course link';
+    case 'lti.course_link.disable':
+      return `turned an LTI course link ${d.disabled ? 'off' : 'on'}`;
+    case 'lti.key.create':
+      return d.rotation ? 'rotated the LTI tool key' : 'generated the LTI tool key';
     default:
       return action;
   }

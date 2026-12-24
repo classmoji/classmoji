@@ -1,7 +1,8 @@
+import { studentsWithoutGit } from '@classmoji/utils';
 import { useFetcher, useRouteLoaderData } from 'react-router';
 import { Switch } from 'antd';
-import { requireAuth } from '@classmoji/auth/server';
-import { notificationService } from '@classmoji/services';
+import { requireAccountSession } from '~/utils/confinedSession.server';
+import { ClassmojiService, notificationService } from '@classmoji/services';
 import type { NotificationPreference } from '@classmoji/database/client';
 import type { Route } from './+types/route';
 import { gitTerms } from '~/utils/gitWeb';
@@ -18,10 +19,16 @@ const STUDENT_PREFS: PrefRow[] = [
   { key: 'email_quiz_published', label: 'Quiz published' },
   { key: 'email_assignment_due_date_changed', label: 'Assignment due date changed' },
   { key: 'email_assignment_graded', label: 'Assignment graded' },
+  { key: 'email_submission_comment', label: 'New comment on your submission' },
   { key: 'email_repository_published', label: 'Repository published' },
   { key: 'email_repository_unpublished', label: 'Repository unpublished' },
   { key: 'email_page_published', label: 'Page published' },
   { key: 'email_page_unpublished', label: 'Page unpublished' },
+];
+
+const REPOSITORY_PREFS: EmailPrefKey[] = [
+  'email_repository_published',
+  'email_repository_unpublished',
 ];
 
 const TA_PREFS: PrefRow[] = [
@@ -41,13 +48,20 @@ const ALLOWED_KEYS = new Set<EmailPrefKey>(
 const isAllowedKey = (key: string): key is EmailPrefKey => (ALLOWED_KEYS as Set<string>).has(key);
 
 export const loader = async ({ request }: Route.LoaderArgs) => {
-  const { userId } = await requireAuth(request);
+  const { userId } = await requireAccountSession(request);
   const prefs = await notificationService.getPreferences(userId);
-  return { prefs };
+  // A student whose every class has no student repositories never gets the
+  // repository emails: their two switches are left out.
+  const studentClasses = (await ClassmojiService.classroomMembership.findByUserId(userId)).filter(
+    m => m.role === 'STUDENT'
+  );
+  const hideRepositoryPrefs =
+    studentClasses.length > 0 && studentClasses.every(m => studentsWithoutGit(m.classroom));
+  return { prefs, hideRepositoryPrefs };
 };
 
 export const action = async ({ request }: Route.ActionArgs) => {
-  const { userId } = await requireAuth(request);
+  const { userId } = await requireAccountSession(request);
   const formData = await request.formData();
   const key = String(formData.get('key') ?? '');
   const value = formData.get('value') === 'true';
@@ -62,12 +76,10 @@ const Toggle = ({
   prefKey,
   label,
   checked,
-  onboardingKey,
 }: {
   prefKey: EmailPrefKey;
   label: string;
   checked: boolean;
-  onboardingKey?: string;
 }) => {
   const fetcher = useFetcher();
   const optimistic =
@@ -80,7 +92,6 @@ const Toggle = ({
         size="small"
         checked={optimistic}
         aria-label={label}
-        data-onboarding={onboardingKey}
         onChange={value =>
           fetcher.submit({ key: prefKey, value: String(value) }, { method: 'post' })
         }
@@ -109,13 +120,14 @@ const SettingsNotifications = ({ loaderData }: Route.ComponentProps) => {
       <section className="mb-8">
         <h2 className="text-sm font-semibold text-ink-1 mb-2">As a student</h2>
         <div className="border-t border-line">
-          {STUDENT_PREFS.map((p, i) => (
+          {STUDENT_PREFS.filter(
+            p => !(loaderData.hideRepositoryPrefs && REPOSITORY_PREFS.includes(p.key))
+          ).map(p => (
             <Toggle
               key={p.key}
               prefKey={p.key}
               label={labelFor(p)}
               checked={Boolean(prefs[p.key])}
-              onboardingKey={i === 0 ? 'settings-notifications' : undefined}
             />
           ))}
         </div>

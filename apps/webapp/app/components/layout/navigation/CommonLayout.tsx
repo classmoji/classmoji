@@ -1,8 +1,12 @@
 import { Avatar, Tooltip } from 'antd';
 import { gitContextFor, gitWeb } from '~/utils/gitWeb';
 import { Link, useParams, useLocation, useRouteLoaderData } from 'react-router';
-import { createContext, useEffect, useRef, useState } from 'react';
-import { IconMenu2 } from '@tabler/icons-react';
+import { createContext, useCallback, useEffect, useRef, useState } from 'react';
+import {
+  IconLayoutSidebarLeftCollapse,
+  IconLayoutSidebarLeftExpand,
+  IconMenu2,
+} from '@tabler/icons-react';
 import { IconApple } from '~/components/ui/display/tablerIcons';
 import useLocalStorageState from 'use-local-storage-state';
 import { Logo, Pill } from '@classmoji/ui-components';
@@ -20,9 +24,11 @@ import tokenImage from '~/assets/images/token.png';
 import githubLogo from '~/assets/images/github_logo.svg';
 import { GitlabLogo } from '~/components/ui/display/GitlabLogo';
 import ProfileDropdown from '../../features/profile/ProfileDropdown';
+import { LaunchAccountBar } from '../../features/profile/LaunchAccount';
 import SupportModal from '../../features/support/SupportModal';
 import { FeedbackLaunchBanner } from '../../features/feedback/FeedbackLaunchBanner';
 import { LockedBanner } from '~/components/features/classroom/LockedBanner';
+import { studentViewNoteText } from '@classmoji/utils/lti-notices';
 import ImportProgressBanner, {
   type ImportProgressBannerProps,
 } from '../../features/import/ImportProgressBanner';
@@ -30,6 +36,19 @@ import InstallAppBanner from '../../features/InstallAppBanner';
 import type { loader as rootLoader } from '~/root';
 import { usePagesFromParam } from '~/components/features/pages/usePagesFromParam';
 import { navFromItem } from '~/utils/navFrom';
+import {
+  frameResizeTarget,
+  startCanvasFrameFit,
+  type CanvasFrameFit,
+} from '@classmoji/utils/lti-frame-resize';
+import { ReaderNavigatedContext, scrollReaderTopIntoView } from './readerNavigation';
+import { isPlaceholderAvatar, studentsWithoutGit } from '@classmoji/utils';
+
+/**
+ * What a classroom whose students need no git account has no use for:
+ * repositories and their grading queue. Teams stay (Classmoji rows only).
+ */
+const NO_REPO_HIDDEN_LINKS = ['/repos', '/grading'];
 
 interface Viewer {
   user: { id: string; name?: string | null; login?: string | null; avatar_url?: string | null };
@@ -108,6 +127,21 @@ interface CommonLayoutProps {
    * teacher or assistant it holds no tier.
    */
   isPro?: boolean;
+  /**
+   * A launch session of an embedded course link (the confined session's
+   * `embedded`), in the LMS's frame or in its own tab: no class picker,
+   * account menu, recent viewers or "View as", and no class navigation unless
+   * `launchNav`; a line naming the account, with "This isn't my account" for
+   * a regular one, sits above the page.
+   */
+  embedded?: boolean;
+  /**
+   * With `embedded`: the launch opened the whole class (the confined
+   * session's `wholeClass`), so the class's own navigation stays (the
+   * sidebar, and the menu button on a phone), without the class picker, the
+   * account row or Help & Feedback.
+   */
+  launchNav?: boolean;
 }
 
 const CommonLayout = ({
@@ -119,16 +153,23 @@ const CommonLayout = ({
   importBanner = null,
   installBanner = null,
   isPro,
+  embedded = false,
+  launchNav = false,
 }: CommonLayoutProps) => {
+  // A launch of one item of an embedded course link: the page alone, with no
+  // class navigation.
+  const bare = embedded && !launchNav;
   const [collapsed, setCollapsed] = useLocalStorageState('classmoji-collapsed', {
     defaultValue: false,
   });
   const [mobileOpen, setMobileOpen] = useState(false);
   const [supportOpen, setSupportOpen] = useState(false);
   const { classroom } = useStore();
+  const noRepos = studentsWithoutGit(classroom);
   const params = useParams();
 
   const location = useLocation();
+  const studentViewNote = studentViewNoteText(location.search);
 
   // Links into the pages app carry the page the reader is on, so its top bar
   // can bring them back here.
@@ -152,8 +193,50 @@ const CommonLayout = ({
 
   const { role } = useRole();
   const roleSettings = useRoleSettings();
+  // The role's path prefix. The store sets the role only once mounted; a
+  // launch's embedded layout is only ever the student one, so its links are
+  // right from the server render on.
+  const rolePath = embedded ? '/student' : roleSettings?.path;
   const rootData = useRouteLoaderData<typeof rootLoader>('root');
   const { user, memberships = [], quizzesAvailable = false } = rootData ?? {};
+  // A Canvas launch (`frameResize`: the origins its server trusts for that
+  // launch): when the window is framed, the frame is fitted to Canvas's
+  // window, so Classmoji scrolls inside it. The markup is the same framed or
+  // not; only the messages depend on it.
+  const frameResize =
+    embedded && rootData && 'frameResize' in rootData && Array.isArray(rootData.frameResize)
+      ? (rootData.frameResize as string[])
+      : null;
+  const frameResizeKey = frameResize && frameResize.length > 0 ? frameResize.join(' ') : '';
+  const frameFitRef = useRef<CanvasFrameFit | null>(null);
+  useEffect(() => {
+    if (!frameResizeKey || window.parent === window) return;
+    const target = frameResizeTarget(window, frameResizeKey.split(' '));
+    if (!target) return;
+    const fit = startCanvasFrameFit(window, target);
+    frameFitRef.current = fit;
+    return () => {
+      fit.stop();
+      if (frameFitRef.current === fit) frameFitRef.current = null;
+    };
+  }, [frameResizeKey]);
+  // An in-app navigation fits the frame again and brings its top into view.
+  const firstPathRef = useRef(true);
+  useEffect(() => {
+    if (firstPathRef.current) {
+      firstPathRef.current = false;
+      return;
+    }
+    frameFitRef.current?.navigated();
+  }, [pathname]);
+  // A navigation inside an embedded reader's frame (`useReaderNavigated`):
+  // the reader's top comes into view in the scroll box (a reader drawn over
+  // it, the peek drawer, is not in it), and Canvas's page to the frame's top.
+  const readerNavigated = useCallback((top: HTMLElement | null) => {
+    const box = contentScrollRef.current;
+    if (box && top && box.contains(top)) scrollReaderTopIntoView(box, top);
+    frameFitRef.current?.navigated();
+  }, []);
   // The roles this person holds in this class ("View as").
   const viewAsRows = viewAsRowsFor(memberships as ViewAsMembership[], classroom?.id);
   // The root loader's `askMojiAvailable` for this classroom (for a
@@ -229,7 +312,7 @@ const CommonLayout = ({
   );
 
   const renderNavItem = (item: NavItem, key: string) => {
-    const to = `${roleSettings?.path}/${params.class}${item.link}`;
+    const to = `${rolePath}/${params.class}${item.link}`;
     // Anchored to a whole path SEGMENT: a bare `includes('/staff')` also matches
     // a classroom whose slug starts with "staff", which would light up the wrong
     // nav entry on every page of that class. Deeper paths still count as active
@@ -296,6 +379,7 @@ const CommonLayout = ({
     // one handed out without an assignment.
     if (item.link === '/repos' && role === 'STUDENT' && !hasStandaloneRepos) return null;
     if (item.link === '/ask-moji' && !askMojiAvailable) return null;
+    if (noRepos && NO_REPO_HIDDEN_LINKS.includes(item.link)) return null;
 
     // Gitlab calls repositories projects.
     const displayLabel =
@@ -358,6 +442,9 @@ const CommonLayout = ({
     if (item.link === '/assignments' && role === 'STUDENT' && !hasAssignments) return false;
     if (item.link === '/repos' && role === 'STUDENT' && !hasStandaloneRepos) return false;
     if (item.link === '/ask-moji' && !askMojiAvailable) return false;
+    // Its links lead out of the class, which a launch session cannot open.
+    if (item.link === '/support' && embedded) return false;
+    if (noRepos && NO_REPO_HIDDEN_LINKS.includes(item.link)) return false;
 
     return true;
   };
@@ -464,11 +551,12 @@ const CommonLayout = ({
   ];
 
   const showViewers =
+    !embedded &&
     recentViewers?.length >= 2 &&
     !pathname.endsWith('/assignments') &&
     !isPageEditorPath(pathname) &&
     !pathname.includes('/grading');
-  const showViewAs = viewAsRows.length >= 2 && !isPageEditorPath(pathname);
+  const showViewAs = !embedded && viewAsRows.length >= 2 && !isPageEditorPath(pathname);
 
   return (
     <div
@@ -477,142 +565,164 @@ const CommonLayout = ({
         backgroundColor: tweaksBgActive ? 'var(--paper)' : themeBackground,
       }}
     >
-      {/* Floating Sidebar */}
-      <div
-        data-cm-sidebar
-        className={`fixed top-0 left-0 bottom-0 lg:top-7 lg:left-5 lg:bottom-7 ${
-          tweaksBgActive ? '' : 'bg-sidebar'
-        } rounded-none lg:rounded-2xl ring-1 ring-line z-30 transition-transform duration-300 ease-in-out flex flex-col overflow-hidden lg:translate-x-0 ${
-          mobileOpen ? 'translate-x-0' : '-translate-x-[110%]'
-        }`}
-        style={{
-          width: siderWidth,
-          ...(tweaksBgActive ? { backgroundColor: 'var(--sidebar)' } : {}),
-        }}
-      >
-        {/* Sidebar Header — Logo + collapse toggle */}
+      {/* Floating Sidebar (none when an LMS frames one item) */}
+      {!bare && (
         <div
-          className={`flex items-center px-4 py-3 shrink-0 ${
-            collapsed ? 'flex-col gap-2' : 'justify-between gap-2 h-[53px]'
+          data-cm-sidebar
+          className={`fixed top-0 left-0 bottom-0 lg:top-7 lg:left-5 lg:bottom-7 ${
+            tweaksBgActive ? '' : 'bg-sidebar'
+          } rounded-none lg:rounded-2xl ring-1 ring-line z-30 transition-transform duration-300 ease-in-out flex flex-col overflow-hidden lg:translate-x-0 ${
+            mobileOpen ? 'translate-x-0' : '-translate-x-[110%]'
           }`}
+          style={{
+            width: siderWidth,
+            ...(tweaksBgActive ? { backgroundColor: 'var(--sidebar)' } : {}),
+          }}
         >
-          <Link to="/select-organization" className="flex items-center text-cm-logo-ink">
-            {collapsed ? (
-              <Logo size={28} variant="icon" theme="current" />
-            ) : (
-              <Logo size={28} variant="full" theme="current" />
-            )}
-          </Link>
-          <Tooltip
-            title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-            placement={collapsed ? 'right' : 'bottom'}
+          {/* Sidebar Header — Logo + collapse toggle */}
+          <div
+            className={`flex items-center px-4 py-3 shrink-0 ${
+              collapsed ? 'flex-col gap-2' : 'justify-between gap-2 h-[53px]'
+            }`}
           >
-            <button
-              type="button"
-              onClick={() => setCollapsed(!collapsed)}
-              aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-              className="hidden lg:inline-flex p-1.5 rounded-md text-ink-3 hover:text-ink-0 hover:bg-sidebar-hover transition-colors"
+            <Link
+              // A launch session opens only its own class: its logo leads to
+              // that class's dashboard.
+              to={
+                embedded && params.class
+                  ? `${rolePath}/${params.class}${routes.dashboard.link}`
+                  : '/select-organization'
+              }
+              className="flex items-center text-cm-logo-ink"
             >
-              <svg
-                width="18"
-                height="18"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.75"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <rect x="3" y="3" width="18" height="18" rx="3" />
-                <path d="M9 3L9 21" />
-                {collapsed ? <path d="M15 9L18 12L15 15" /> : <path d="M16 9L13 12L16 15" />}
-              </svg>
-            </button>
-          </Tooltip>
-        </div>
-
-        {/* Class selector */}
-        {!collapsed && memberships.length > 0 && (
-          <div className="px-3 pb-3 shrink-0">
-            <div className="cm-org-trigger rounded-md border border-line hover:border-line-2 transition-colors">
-              <OrgSelect memberships={memberships} />
-            </div>
-          </div>
-        )}
-
-        {/* Token chip (student + pro tier) */}
-        {!collapsed && (
-          <RequireRole roles={['STUDENT']}>
-            <div className="px-3 pb-3 shrink-0">
-              <TokenSection />
-            </div>
-          </RequireRole>
-        )}
-
-        {/* Navigation — the bordered class selector above already separates this
-            zone, so no top divider here (the footer keeps its divider). */}
-        <nav className="flex-1 overflow-y-auto overflow-x-hidden py-0.5 no-scrollbar">
-          <div className="space-y-0.5">{tabs}</div>
-        </nav>
-
-        {/* Bottom row: profile + GitHub + collapse */}
-        <div className="mx-4 h-px bg-line shrink-0" />
-        <div
-          className={`px-2 py-2 shrink-0 flex items-center gap-1 ${collapsed ? 'flex-col' : ''}`}
-        >
-          <ProfileDropdown placement="topLeft">
-            <button
-              type="button"
-              className={`flex items-center gap-2.5 p-1.5 rounded-lg hover:bg-sidebar-hover transition-colors text-left min-w-0 ${collapsed ? 'justify-center' : 'flex-1'}`}
-            >
-              <Avatar
-                src={user?.avatar_url}
-                size={32}
-                className="bg-pink-100 text-pink-700 dark:bg-pink-900/30 dark:text-pink-300 shrink-0 font-semibold"
-              >
-                {user?.name?.[0]?.toUpperCase() ?? '?'}
-              </Avatar>
-              {!collapsed && (
-                <div className="min-w-0 flex-1">
-                  <div className="font-semibold text-sm text-ink-0 truncate leading-tight">
-                    {user?.name}
-                  </div>
-                  {/* Their username on this class's platform (Github or Gitlab). */}
-                  {user?.login && (
-                    <div className="text-xs text-ink-3 truncate leading-tight">@{user.login}</div>
-                  )}
-                </div>
+              {collapsed ? (
+                <Logo size={28} variant="icon" theme="current" />
+              ) : (
+                <Logo size={28} variant="full" theme="current" />
               )}
-            </button>
-          </ProfileDropdown>
-          {classroom?.git_organization?.login && (
-            <Tooltip title={`View on ${gitWeb(gitContextFor(classroom)).label}`}>
+            </Link>
+            <Tooltip
+              title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+              placement={collapsed ? 'right' : 'bottom'}
+            >
               <button
                 type="button"
-                className="p-1.5 rounded-lg hover:bg-sidebar-hover transition-colors shrink-0"
-                onClick={() => window.open(gitWeb(gitContextFor(classroom)).reposIndex(), '_blank')}
+                onClick={() => setCollapsed(!collapsed)}
+                aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+                className="hidden lg:inline-flex p-1.5 rounded-md text-ink-3 hover:text-ink-0 hover:bg-sidebar-hover transition-colors"
               >
-                {gitWeb(gitContextFor(classroom)).isGitLab ? (
-                  <span role="img" aria-label="Gitlab" className="inline-flex">
-                    <GitlabLogo size={18} />
-                  </span>
+                {/* A Tabler icon at the weight of the nav icons below it. */}
+                {collapsed ? (
+                  <IconLayoutSidebarLeftExpand size={20} strokeWidth={1.75} />
                 ) : (
-                  <img src={githubLogo} alt="GitHub" className="w-[18px] h-[18px] dark:invert" />
+                  <IconLayoutSidebarLeftCollapse size={20} strokeWidth={1.75} />
                 )}
               </button>
             </Tooltip>
+          </div>
+
+          {/* Class selector */}
+          {!collapsed && !embedded && memberships.length > 0 && (
+            <div className="px-3 pb-3 shrink-0">
+              <div className="cm-org-trigger rounded-md border border-line hover:border-line-2 transition-colors">
+                <OrgSelect memberships={memberships} />
+              </div>
+            </div>
+          )}
+
+          {/* Token chip (student + pro tier) */}
+          {!collapsed && (
+            <RequireRole roles={['STUDENT']}>
+              <div className="px-3 pb-3 shrink-0">
+                <TokenSection />
+              </div>
+            </RequireRole>
+          )}
+
+          {/* Navigation — the bordered class selector above already separates this
+            zone, so no top divider here (the footer keeps its divider). */}
+          <nav className="flex-1 overflow-y-auto overflow-x-hidden py-0.5 no-scrollbar">
+            <div className="space-y-0.5">{tabs}</div>
+          </nav>
+
+          {/* Bottom row: profile + GitHub + collapse (a launch of an embedded
+              course link names its account above the page instead) */}
+          {!embedded && <div className="mx-4 h-px bg-line shrink-0" />}
+          {!embedded && (
+            <div
+              className={`px-2 py-2 shrink-0 flex items-center gap-1 ${collapsed ? 'flex-col' : ''}`}
+            >
+              <ProfileDropdown placement="topLeft">
+                <button
+                  type="button"
+                  className={`flex items-center gap-2.5 p-1.5 rounded-lg hover:bg-sidebar-hover transition-colors text-left min-w-0 ${collapsed ? 'justify-center' : 'flex-1'}`}
+                >
+                  <Avatar
+                    // The default avatar is Github's mark: someone with no picture
+                    // (an email-only account) gets their initial instead.
+                    src={isPlaceholderAvatar(user?.avatar_url) ? undefined : user?.avatar_url}
+                    size={32}
+                    className="bg-pink-100 text-pink-700 dark:bg-pink-900/30 dark:text-pink-300 shrink-0 font-semibold"
+                  >
+                    {user?.name?.[0]?.toUpperCase() ?? '?'}
+                  </Avatar>
+                  {!collapsed && (
+                    <div className="min-w-0 flex-1">
+                      <div className="font-semibold text-sm text-ink-0 truncate leading-tight">
+                        {user?.name}
+                      </div>
+                      {/* Their username on this class's platform (Github or Gitlab). */}
+                      {user?.login && (
+                        <div className="text-xs text-ink-3 truncate leading-tight">
+                          @{user.login}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </button>
+              </ProfileDropdown>
+              {/* A student with no git account is not in the organization. */}
+              {classroom?.git_organization?.login &&
+                !(noRepos && pathname.startsWith('/student/')) && (
+                  <Tooltip title={`View on ${gitWeb(gitContextFor(classroom)).label}`}>
+                    <button
+                      type="button"
+                      className="p-1.5 rounded-lg hover:bg-sidebar-hover transition-colors shrink-0"
+                      onClick={() =>
+                        window.open(gitWeb(gitContextFor(classroom)).reposIndex(), '_blank')
+                      }
+                    >
+                      {gitWeb(gitContextFor(classroom)).isGitLab ? (
+                        <span role="img" aria-label="Gitlab" className="inline-flex">
+                          <GitlabLogo size={18} />
+                        </span>
+                      ) : (
+                        <img
+                          src={githubLogo}
+                          alt="GitHub"
+                          className="w-[18px] h-[18px] dark:invert"
+                        />
+                      )}
+                    </button>
+                  </Tooltip>
+                )}
+            </div>
           )}
         </div>
-      </div>
+      )}
 
       {/* Main Content Area */}
       <div
         data-cm-main
-        className="flex-1 flex flex-col transition-all duration-300 ease-in-out min-w-0 lg:ml-[calc(var(--sider-width)+1.5rem)]"
+        className={`flex-1 flex flex-col transition-all duration-300 ease-in-out min-w-0 ${
+          bare ? '' : 'lg:ml-[calc(var(--sider-width)+1.5rem)]'
+        }`}
         style={{ '--sider-width': `${siderWidth}px` } as React.CSSProperties}
       >
-        {/* Mobile-only hamburger (when sidebar is closed) */}
-        {!mobileOpen && (
+        {/* Mobile-only hamburger (when sidebar is closed). A launch of an
+            embedded course link has it in its account line instead, so
+            nothing scrolls under it. */}
+        {!embedded && !mobileOpen && (
           <button
             type="button"
             onClick={() => setMobileOpen(true)}
@@ -661,14 +771,42 @@ const CommonLayout = ({
             // own floating card, so without this it would render card-on-card.
             pathname.match(/\/forms(\/|$)/) ||
             pathname.match(/\/grades(\/|$)/) ||
+            // Hand-ins (staff grading and the student's page) bring their own card.
+            pathname.match(/\/handins(\/|$)/) ||
             // The Ask Moji insights page brings its own floating card.
             pathname.match(/\/ask-moji(\/|$)/)
               ? ''
               : 'bg-panel rounded-2xl ring-1 ring-line'
           }`}
         >
+          {/* A launch of an embedded course link has no account menu: this
+              names who is signed in and offers "This isn't my account". It
+              scrolls with the page, and when the class navigation shows, the
+              phone's menu button sits in it. */}
+          {embedded && (
+            <div
+              data-launch-line
+              className={
+                launchNav ? 'flex min-h-12 items-center pl-2 lg:min-h-0 lg:pl-0' : undefined
+              }
+            >
+              {launchNav && (
+                <button
+                  type="button"
+                  onClick={() => setMobileOpen(true)}
+                  aria-label="Open menu"
+                  className="shrink-0 p-2 lg:hidden"
+                >
+                  <IconMenu2 size={24} className="text-ink-1" strokeWidth={1.75} />
+                </button>
+              )}
+              <div className={launchNav ? 'min-w-0 flex-1' : undefined}>
+                <LaunchAccountBar name={user?.name} />
+              </div>
+            </div>
+          )}
           <div
-            className={`px-4 pt-14 pb-4 sm:px-6 lg:px-8 lg:pb-6 min-h-full ${
+            className={`px-4 ${embedded ? 'pt-4' : 'pt-14 min-h-full'} pb-4 sm:px-6 lg:px-8 lg:pb-6 ${
               // The editor window's header lines up with the top of the left menu.
               isPageEditorPath(pathname) ? 'lg:pt-5' : 'lg:pt-6'
             } ${
@@ -683,7 +821,12 @@ const CommonLayout = ({
             }`}
           >
             {classroom?.status === 'LOCKED' && role !== 'OWNER' && <LockedBanner />}
-            <FeedbackLaunchBanner />
+            {studentViewNote && (
+              <div role="status" className="cm-banner cm-banner-amber mb-3">
+                {studentViewNote}
+              </div>
+            )}
+            {!embedded && <FeedbackLaunchBanner />}
             {installBanner && params.class && (
               <InstallAppBanner
                 orgLogin={installBanner.orgLogin}
@@ -722,7 +865,9 @@ const CommonLayout = ({
             <RecentViewersContext.Provider
               value={{ viewers: recentViewers, groupByRole: groupViewersByRole }}
             >
-              {children}
+              <ReaderNavigatedContext.Provider value={readerNavigated}>
+                {children}
+              </ReaderNavigatedContext.Provider>
             </RecentViewersContext.Provider>
           </div>
         </div>
@@ -731,7 +876,7 @@ const CommonLayout = ({
       <SupportModal open={supportOpen} onClose={() => setSupportOpen(false)} />
 
       {/* Mobile Overlay */}
-      {mobileOpen && (
+      {!bare && mobileOpen && (
         <button
           className="fixed inset-0 bg-black/50 z-20 lg:hidden"
           onClick={() => setMobileOpen(false)}

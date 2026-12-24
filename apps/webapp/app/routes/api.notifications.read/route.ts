@@ -1,4 +1,4 @@
-import { requireAuth } from '@classmoji/auth/server';
+import { requireAccountSession } from '~/utils/confinedSession.server';
 import { notificationService } from '@classmoji/services';
 import type { Route } from './+types/route';
 
@@ -13,7 +13,7 @@ const parseIds = (value: FormDataEntryValue | null): string[] => {
 };
 
 export const action = async ({ request }: Route.ActionArgs) => {
-  const { userId } = await requireAuth(request);
+  const { userId } = await requireAccountSession(request);
   const formData = await request.formData();
 
   if (formData.get('all') === 'true') {

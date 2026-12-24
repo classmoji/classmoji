@@ -1,4 +1,4 @@
-import getPrisma from '@classmoji/database';
+import getPrisma, { HAS_GIT_ACCOUNT } from '@classmoji/database';
 import { realStudentMembership } from './classroomStudents.ts';
 import { Prisma } from '@classmoji/database/client';
 import type {
@@ -24,9 +24,11 @@ type EmailPrefKey =
   | 'email_ta_grading_assigned'
   | 'email_ta_regrade_assigned'
   | 'email_feedback_status_changed'
-  | 'email_feedback_reply';
+  | 'email_feedback_reply'
+  | 'email_submission_comment';
 
-const PREF_FIELD_BY_TYPE: Record<NotificationType, EmailPrefKey> = {
+/** The email preference of each type that can send an email (a bell-only type has none). */
+const PREF_FIELD_BY_TYPE: Record<Exclude<NotificationType, BellOnlyType>, EmailPrefKey> = {
   QUIZ_PUBLISHED: 'email_quiz_published',
   PAGE_PUBLISHED: 'email_page_published',
   PAGE_UNPUBLISHED: 'email_page_unpublished',
@@ -38,7 +40,13 @@ const PREF_FIELD_BY_TYPE: Record<NotificationType, EmailPrefKey> = {
   TA_REGRADE_ASSIGNED: 'email_ta_regrade_assigned',
   FEEDBACK_STATUS_CHANGED: 'email_feedback_status_changed',
   FEEDBACK_REPLY: 'email_feedback_reply',
+  SUBMISSION_COMMENT: 'email_submission_comment',
 };
+
+/** Types that only ever reach the bell: their senders pass `email: false`. */
+type BellOnlyType = 'LTI_PAIRING_REPORTED';
+const isBellOnly = (type: NotificationType): type is BellOnlyType =>
+  type === 'LTI_PAIRING_REPORTED';
 
 const DEFAULT_PREFS: Record<EmailPrefKey, boolean> = {
   email_quiz_published: true,
@@ -52,6 +60,7 @@ const DEFAULT_PREFS: Record<EmailPrefKey, boolean> = {
   email_ta_regrade_assigned: true,
   email_feedback_status_changed: true,
   email_feedback_reply: true,
+  email_submission_comment: true,
 };
 
 export interface CreateNotificationsInput {
@@ -115,7 +124,7 @@ export const createNotifications = async (input: CreateNotificationsInput) => {
     return { count: 0 };
   }
 
-  if (!email) return { count: uniqueRecipientUserIds.length };
+  if (!email || isBellOnly(type)) return { count: uniqueRecipientUserIds.length };
 
   void enqueueEmails({
     type,
@@ -164,6 +173,7 @@ const enqueueEmails = async ({
   resourceId: string;
   metadata?: Prisma.InputJsonValue;
 }) => {
+  if (isBellOnly(type)) return;
   const prefField = PREF_FIELD_BY_TYPE[type];
 
   try {
@@ -337,6 +347,27 @@ export const getStudentsInClassroom = async (classroomId: string): Promise<strin
   const rows = await getPrisma().classroomMembership.findMany({
     // Real students only: the test student gets no student notices or emails.
     where: { ...realStudentMembership(classroomId), has_accepted_invite: true },
+    select: { user_id: true },
+  });
+  return [...new Set(rows.map(r => r.user_id))];
+};
+
+/**
+ * The students a repository's publish or unpublish notifies, on every surface
+ * (Publish on the web and the MCP, the release job): `getStudentsInClassroom`,
+ * kept to students with a git account at all (`HAS_GIT_ACCOUNT`, the filter
+ * `countStudentsWithoutGitLogin` counts by), read in the query. A learner an
+ * LMS launch enrolled, with none, gets no notice, however many there are; a
+ * student whose account is on another Gitlab server than the classroom's gets
+ * it, the notice that prompts them to connect.
+ */
+export const getRepositoryNoticeRecipients = async (classroomId: string): Promise<string[]> => {
+  const rows = await getPrisma().classroomMembership.findMany({
+    where: {
+      ...realStudentMembership(classroomId),
+      has_accepted_invite: true,
+      user: HAS_GIT_ACCOUNT,
+    },
     select: { user_id: true },
   });
   return [...new Set(rows.map(r => r.user_id))];

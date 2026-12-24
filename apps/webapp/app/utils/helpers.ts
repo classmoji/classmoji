@@ -6,6 +6,7 @@ import { requestImpersonator, sessionImpersonator } from '@classmoji/auth/reques
 import { ClassmojiService } from '@classmoji/services';
 import { reportError } from '@classmoji/utils/error-report';
 import type { AuditResourceType } from '@classmoji/services/audit-resource-types';
+import { accountSession } from './confinedSession.server';
 
 export const sleep = async (ms: number) => {
   return new Promise(resolve => setTimeout(resolve, ms));
@@ -27,7 +28,8 @@ export const checkAuth = (
   }) => unknown
 ) => {
   return async (args: { request: Request; params: Record<string, string | undefined> }) => {
-    const authData = await getAuthSession(args.request);
+    // A confined launch session is told why (a 403) rather than sent to sign in.
+    const authData = await accountSession(args.request);
 
     if (!authData) {
       throw redirect('/');

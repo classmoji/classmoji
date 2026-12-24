@@ -6,6 +6,7 @@ import type { Route } from './+types/route';
 import { QuizAttemptView } from '~/components';
 import type { QuizDrawerOutletContext } from '../student.$class.quizzes.$quizId/route';
 import { navFromItem } from '~/utils/navFrom';
+import { signedOutAnswer, unlessSignedOut } from '~/utils/sessionEnded';
 import { useAskMojiAttempt } from '~/components/features/ask-moji/viewing';
 import {
   QuizResultProvider,
@@ -368,11 +369,16 @@ export async function action({ params, request }: Route.ActionArgs) {
   const { ClassmojiService, QuizGradeError } = await import('@classmoji/services');
   const quizId = params.quizId!;
   const attemptId = params.attemptId!;
-  const { userId, classroom, membership } = await requireStudentAccess(request, params.class!, {
-    resourceType: 'REGRADE_REQUEST',
-    action: 'request_quiz_regrade',
-    metadata: { quiz_id: quizId, attempt_id: attemptId },
-  });
+  const gate = await unlessSignedOut(
+    requireStudentAccess(request, params.class!, {
+      resourceType: 'REGRADE_REQUEST',
+      action: 'request_quiz_regrade',
+      metadata: { quiz_id: quizId, attempt_id: attemptId },
+    })
+  );
+  // Answered as data, so the modal keeps the comment.
+  if (!gate) return signedOutAnswer();
+  const { userId, classroom, membership } = gate;
   // Read-only classroom: the refusal comes back as data for the request
   // modal; a thrown 403 would replace the drawer with the error page.
   await recordMutationRefusal(

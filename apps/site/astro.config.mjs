@@ -67,6 +67,11 @@ export default defineConfig({
   // the real page): canonical links and og:url on every page, and Starlight's
   // sitemap (dist/client/sitemap-index.xml).
   site: 'https://classmoji.io',
+  // Docs pages that moved: "Build modules" was merged into "Modules &
+  // assignments".
+  redirects: {
+    '/docs/instructors/modules': '/docs/instructors/modules-and-assignments',
+  },
   // Pages are pre-built and served as files; only the contact form
   // (/api/contact) runs code on the server. src/middleware.ts turns off the
   // unused image and island routes Astro adds to any site with an adapter
@@ -147,54 +152,66 @@ export default defineConfig({
             { label: 'Welcome', slug: 'docs' },
             { label: 'Getting started', slug: 'docs/introduction/getting-started' },
             { label: 'Core concepts', slug: 'docs/introduction/fundamentals' },
-            {
-              label: 'Video tutorials',
-              slug: 'docs/video-tutorials',
-              badge: { text: 'New', variant: 'tip' },
-            },
+            { label: 'Video tutorials', slug: 'docs/video-tutorials' },
           ],
         },
         {
-          label: '👨‍🏫 For Instructors',
+          label: '👨\u200d🏫 For Instructors',
           items: [
             { label: 'Create a classroom', slug: 'docs/instructors/create-classroom' },
             {
-              label: 'Github Classroom',
-              slug: 'docs/instructors/import-github-classroom',
+              label: 'Use Gitlab',
+              slug: 'docs/instructors/gitlab',
+              badge: { text: 'New', variant: 'tip' },
+            },
+            {
+              label: 'Classrooms without git accounts',
+              slug: 'docs/instructors/no-git-classrooms',
               badge: { text: 'New', variant: 'tip' },
             },
             { label: 'Manage your roster', slug: 'docs/instructors/roster' },
+            { label: 'Teams & tags', slug: 'docs/instructors/teams' },
+            { label: 'Dashboard, View as and team', slug: 'docs/instructors/staff-tools' },
             { label: 'Repositories', slug: 'docs/instructors/repositories' },
             { label: 'Modules & assignments', slug: 'docs/instructors/modules-and-assignments' },
             {
-              label: 'Autograding',
-              slug: 'docs/instructors/autograding',
+              label: 'File uploads',
+              slug: 'docs/instructors/file-upload-assignments',
               badge: { text: 'New', variant: 'tip' },
             },
+            {
+              label: 'Quizzes',
+              slug: 'docs/instructors/quizzes',
+              badge: { text: 'New', variant: 'tip' },
+            },
+            { label: 'Autograding', slug: 'docs/instructors/autograding' },
             { label: 'Build pages', slug: 'docs/instructors/pages' },
-            { label: 'Build modules', slug: 'docs/instructors/modules' },
+            { label: 'Comments, lexicon and media', slug: 'docs/instructors/pages-extras' },
             {
-              label: 'Class website',
-              slug: 'docs/instructors/class-sites',
+              label: 'Slides',
+              slug: 'docs/instructors/slides',
               badge: { text: 'New', variant: 'tip' },
             },
             {
-              label: 'Custom domain',
-              slug: 'docs/instructors/custom-domains',
+              label: 'Forms',
+              slug: 'docs/instructors/forms',
               badge: { text: 'New', variant: 'tip' },
             },
+            {
+              label: 'Calendar',
+              slug: 'docs/instructors/calendar',
+              badge: { text: 'New', variant: 'tip' },
+            },
+            { label: 'Class website', slug: 'docs/instructors/class-sites' },
+            { label: 'Custom domain', slug: 'docs/instructors/custom-domains' },
             { label: 'Grade assignments', slug: 'docs/instructors/grading' },
+            { label: 'Regrade requests', slug: 'docs/instructors/regrades' },
             { label: 'Configure tokens', slug: 'docs/instructors/tokens' },
-            {
-              label: 'Ask Moji',
-              slug: 'docs/instructors/ask-moji',
-              badge: { text: 'New', variant: 'tip' },
-            },
-            {
-              label: 'MCP server setup',
-              slug: 'docs/instructors/mcp-server',
-              badge: { text: 'New', variant: 'tip' },
-            },
+            { label: 'Ask Moji', slug: 'docs/instructors/ask-moji' },
+            { label: 'MCP server setup', slug: 'docs/instructors/mcp-server' },
+            { label: 'Notifications', slug: 'docs/instructors/notifications' },
+            { label: 'Class settings', slug: 'docs/instructors/class-settings' },
+            { label: 'Plans and billing', slug: 'docs/instructors/plans' },
           ],
         },
         {
@@ -202,13 +219,33 @@ export default defineConfig({
           items: [
             { label: 'Join a classroom', slug: 'docs/students/join-a-classroom' },
             { label: 'Submit assignments', slug: 'docs/students/submit-assignments' },
+            {
+              label: 'Submit a file upload',
+              slug: 'docs/students/file-uploads',
+              badge: { text: 'New', variant: 'tip' },
+            },
+            {
+              label: 'Take a quiz',
+              slug: 'docs/students/quizzes',
+              badge: { text: 'New', variant: 'tip' },
+            },
+            {
+              label: 'Fill in a form',
+              slug: 'docs/students/forms',
+              badge: { text: 'New', variant: 'tip' },
+            },
+            { label: 'Join or form a team', slug: 'docs/students/teams' },
             { label: 'Use tokens', slug: 'docs/students/use-tokens' },
             { label: 'View grades', slug: 'docs/students/view-grades' },
+            { label: 'Regrade requests', slug: 'docs/students/regrade-requests' },
+            { label: 'Calendar and course content', slug: 'docs/students/calendar-and-content' },
+            { label: 'Your account', slug: 'docs/students/account' },
           ],
         },
         {
           label: '🐳 Self-hosting',
           items: [
+            { label: 'Architecture', slug: 'docs/self-hosting/architecture' },
             { label: 'Deploy with Docker', slug: 'docs/self-hosting/docker' },
             { label: 'Environment variables', slug: 'docs/self-hosting/environment-variables' },
           ],
@@ -217,6 +254,7 @@ export default defineConfig({
           label: '🌐 Open Source',
           items: [
             { label: 'Local development', slug: 'docs/open-source/local-development' },
+            { label: 'Contributing', slug: 'docs/open-source/contributing' },
             { label: 'Github repo', link: 'https://github.com/classmoji/classmoji' },
             { label: 'Roadmap', link: 'https://github.com/orgs/classmoji/projects/2' },
           ],

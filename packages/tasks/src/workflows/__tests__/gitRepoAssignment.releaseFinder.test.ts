@@ -11,7 +11,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
-  findUsersByRole: vi.fn(),
+  findStudentsWithGitLogin: vi.fn(),
   findProviderUsernames: vi.fn(),
 }));
 
@@ -26,7 +26,9 @@ vi.mock('@trigger.dev/sdk', () => ({
 
 vi.mock('@classmoji/services', () => ({
   ClassmojiService: {
-    classroomMembership: { findUsersByRole: (...a: unknown[]) => mocks.findUsersByRole(...a) },
+    classroomMembership: {
+      findStudentsWithGitLogin: (...a: unknown[]) => mocks.findStudentsWithGitLogin(...a),
+    },
     user: { findProviderUsernames: (...a: unknown[]) => mocks.findProviderUsernames(...a) },
   },
   HelperService: {},
@@ -65,9 +67,9 @@ const repos = [
 ];
 
 beforeEach(() => {
-  mocks.findUsersByRole.mockReset();
+  mocks.findStudentsWithGitLogin.mockReset();
   mocks.findProviderUsernames.mockReset();
-  mocks.findUsersByRole.mockResolvedValue([
+  mocks.findStudentsWithGitLogin.mockResolvedValue([
     { id: 'u-alice', login: 'alice' },
     { id: 'u-bob', login: 'bob' },
     // A login that reads like Alice's class-specific suffix, with no repo yet.

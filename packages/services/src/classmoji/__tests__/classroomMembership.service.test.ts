@@ -13,6 +13,7 @@ const deleteManyMock = vi.fn();
 const createManyMock = vi.fn();
 const deleteMock = vi.fn();
 const queryRawMock = vi.fn();
+const teamLeaveMock = vi.fn();
 const transactionMock = vi.fn((fn: (tx: unknown) => unknown) => fn(client));
 
 // The transaction client exposes the same model methods, so the assertions below
@@ -34,6 +35,10 @@ const client = {
     findUnique: async () => ({
       git_organization: { provider: 'GITHUB', gitlab_instance_id: null },
     }),
+  },
+  teamMembership: {
+    findMany: async () => [{ team_id: 'team-1' }],
+    deleteMany: (...args: unknown[]) => teamLeaveMock(...args),
   },
   $queryRaw: (...args: unknown[]) => queryRawMock(...args),
   $transaction: (fn: (tx: unknown) => unknown) => transactionMock(fn),
@@ -133,6 +138,14 @@ describe('remove', () => {
     expect(deleteManyMock).toHaveBeenCalledWith({
       where: { classroom_id: 'c1', user_id: 'u1', role: 'STUDENT' },
     });
+    // A student who leaves the class leaves its teams, unless a STUDENT row remains.
+    expect(teamLeaveMock).toHaveBeenCalledWith({
+      where: {
+        user_id: 'u1',
+        team: { classroom_id: 'c1' },
+        user: { classroom_memberships: { none: { classroom_id: 'c1', role: 'STUDENT' } } },
+      },
+    });
   });
 
   it('still protects a targeted owner removal', async () => {
@@ -185,7 +198,7 @@ describe('remove', () => {
     expect(ownerDeletes).toHaveLength(1);
   });
 
-  it("removing an owner also removes their assistant role and test student, never a real STUDENT row", async () => {
+  it('removing an owner also removes their assistant role and test student, never a real STUDENT row', async () => {
     findFirstMock.mockResolvedValue({ id: 'm1', role: 'OWNER' });
     countMock.mockResolvedValue(2);
     deleteManyMock.mockResolvedValue({ count: 1 });
@@ -297,8 +310,20 @@ describe('plan-owner hand-off', () => {
 
     expect(createManyMock).toHaveBeenCalledWith({
       data: [
-        { classroom_id: 'c1', user_id: 'u1', role: 'ASSISTANT', has_accepted_invite: true, is_test_student: false },
-        { classroom_id: 'c1', user_id: 'u1', role: 'STUDENT', has_accepted_invite: true, is_test_student: true },
+        {
+          classroom_id: 'c1',
+          user_id: 'u1',
+          role: 'ASSISTANT',
+          has_accepted_invite: true,
+          is_test_student: false,
+        },
+        {
+          classroom_id: 'c1',
+          user_id: 'u1',
+          role: 'STUDENT',
+          has_accepted_invite: true,
+          is_test_student: true,
+        },
       ],
       skipDuplicates: true,
     });
@@ -541,15 +566,34 @@ describe('findStudentByLoginInClassroom', () => {
 
     await membershipService.findStudentByLoginInClassroom('c1', 'ada');
 
-    expect(findFirstMock).toHaveBeenCalledExactlyOnceWith({
-      where: { classroom_id: 'c1', role: 'STUDENT', user: whereGitUsername('ada', 'GITHUB') },
+    // A student with this user id first, then the username in the classroom.
+    expect(findFirstMock).toHaveBeenCalledTimes(2);
+    expect(findFirstMock).toHaveBeenCalledWith({
+      where: { classroom_id: 'c1', role: 'STUDENT', user_id: 'ada' },
+      select: { id: true },
+    });
+    expect(findFirstMock).toHaveBeenLastCalledWith({
+      where: {
+        classroom_id: 'c1',
+        role: 'STUDENT',
+        user: whereGitUsername('ada', 'GITHUB'),
+      },
       select: {
         id: true,
         comment: true,
         letter_grade: true,
         has_accepted_invite: true,
         is_test_student: true,
-        user: { select: { id: true, name: true, image: true, school_id: true, ...GIT_IDENTITY } },
+        user: {
+          select: {
+            id: true,
+            name: true,
+            image: true,
+            school_id: true,
+            lti_created_at: true,
+            ...GIT_IDENTITY,
+          },
+        },
       },
     });
   });
@@ -564,6 +608,7 @@ describe('findStudentByLoginInClassroom', () => {
         name: 'Ada',
         image: null,
         school_id: null,
+        lti_created_at: null,
         accounts: [{ provider_id: 'github', account_id: '1', username: 'ada' }],
       },
     });
@@ -576,6 +621,7 @@ describe('findStudentByLoginInClassroom', () => {
       image: null,
       school_id: null,
       login: 'ada',
+      launch_only: false,
     });
   });
 

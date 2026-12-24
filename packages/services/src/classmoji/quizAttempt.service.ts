@@ -13,6 +13,7 @@ import { findScaleByClassroomId, quizScaleForClassroom } from './emojiMapping.se
 // Staff grade adjustments: `ClassmojiService.quizAttempt.adjust` / `revert`.
 export { adjust, revert } from './quizGradeAdjust.service.ts';
 import { CONTRACT_VERSION, withoutServerMetadataKeys } from '@classmoji/utils/quiz-agent';
+import { queueAttemptSync, queueGradeSync } from './ltiGradeQueue.ts';
 
 /**
  * Thrown when an attempt id names no row.
@@ -480,7 +481,7 @@ export const completeAttempt = async (
     ...durationUpdate,
   };
 
-  return getPrisma().quizAttempt.update({
+  const completed = await getPrisma().quizAttempt.update({
     where: { id: attemptId },
     data: updateData,
     select: {
@@ -492,6 +493,8 @@ export const completeAttempt = async (
       unfocused_duration_ms: true,
     },
   });
+  await queueAttemptSync(attemptId);
+  return completed;
 };
 
 /**
@@ -900,9 +903,11 @@ export const deleteAttempt = async (attemptId: string) => {
   }
 
   // Then delete the attempt
-  return getPrisma().quizAttempt.delete({
+  const deleted = await getPrisma().quizAttempt.delete({
     where: { id: attemptId },
   });
+  await queueGradeSync({ quizId: deleted.quiz_id, userIds: [deleted.user_id] });
+  return deleted;
 };
 
 /**
@@ -1342,6 +1347,9 @@ export const clearForUser = async (userId: string, classroomId: string) => {
       },
     },
   });
+  if (deleteResult.count > 0) {
+    await queueGradeSync({ classroomId: classroomId.toString(), userIds: [userId.toString()] });
+  }
 
   return {
     success: true,
@@ -1425,6 +1433,9 @@ export const clearForUserAndQuiz = async (userId: string, quizId: string, classr
       quiz_id: quizId,
     },
   });
+  if (deleteResult.count > 0) {
+    await queueGradeSync({ quizId, userIds: [userId.toString()] });
+  }
 
   return {
     success: true,

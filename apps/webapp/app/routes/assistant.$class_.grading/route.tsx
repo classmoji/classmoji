@@ -1,3 +1,4 @@
+import { redirectWithoutRepos } from '~/utils/noRepos.server';
 import type { Route } from './+types/route';
 import { ClassmojiService } from '@classmoji/services';
 import { requireClassroomTeachingTeam } from '~/utils/routeAuth.server';
@@ -7,7 +8,7 @@ import { canMutate } from '~/utils/mutationRefusal.server';
 import RepositoryAssignmentsTable from './RepositoryAssignmentsTable';
 import { GRADING_STATS } from './gradingStats';
 
-export const loader = async ({ request, params }: Route.LoaderArgs) => {
+export const loader = async ({ request, params, url }: Route.LoaderArgs) => {
   const { class: classSlug } = params;
   // Named so a denial is identifiable rather than the shared default
   // 'TEACHING_RESOURCE'/'access'. Served under /assistant and /teacher alike,
@@ -17,6 +18,7 @@ export const loader = async ({ request, params }: Route.LoaderArgs) => {
     action: 'view_grading_queue',
   });
   const { userId, classroom, membership, impersonatedBy } = gate;
+  redirectWithoutRepos(classroom, url);
   const assignedGraderItems = await ClassmojiService.gitRepoAssignmentGrader.findAssignedByGrader(
     userId,
     classroom.id
@@ -27,26 +29,32 @@ export const loader = async ({ request, params }: Route.LoaderArgs) => {
     classroom.id
   );
 
+  const repositoryAssignmentIds = [
+    ...new Set([
+      ...myRepositoryAssignmentsRaw.map(ra => ra.id),
+      ...allRepositoryAssignmentsRaw.map(ra => ra.id),
+    ]),
+  ];
   // The in-app feedback texts, only where an assignment's feedback goes In
-  // Classmoji (a text left from an earlier place is not read); classroom-wide,
-  // since this table spans every assignment at once. Covered by the page's
-  // VIEW row below.
-  const feedbackReads = await ClassmojiService.submissionFeedback.findManyForStaff({
-    classroomId: classroom.id,
-    gitRepoAssignmentIds: [
-      ...new Set([
-        ...myRepositoryAssignmentsRaw.map(ra => ra.id),
-        ...allRepositoryAssignmentsRaw.map(ra => ra.id),
-      ]),
-    ],
-    viewerId: userId,
-  });
+  // Classmoji (a text left from an earlier place is not read), and every
+  // submission's latest regrade request (open or resolved) for the "Regrade"
+  // / "Regraded" button; classroom-wide, since this table
+  // spans every assignment at once. Covered by the page's VIEW row below.
+  const [feedbackReads, regrades] = await Promise.all([
+    ClassmojiService.submissionFeedback.findManyForStaff({
+      classroomId: classroom.id,
+      gitRepoAssignmentIds: repositoryAssignmentIds,
+      viewerId: userId,
+    }),
+    ClassmojiService.regradeRequest.findLatestByGitRepoAssignmentIds(repositoryAssignmentIds),
+  ]);
   function withFeedback<T extends { id: string; assignment: { feedback_place: string | null } }>(
     rows: T[]
   ) {
     return rows.map(row => ({
       ...row,
       staff_feedback: staffFeedbackView(row.assignment.feedback_place, feedbackReads.get(row.id)),
+      regrade: regrades.get(row.id) ?? null,
     }));
   }
   const myRepositoryAssignments = withFeedback(myRepositoryAssignmentsRaw);
@@ -77,7 +85,9 @@ export const loader = async ({ request, params }: Route.LoaderArgs) => {
             ClassmojiService.dashboard.assignmentHealth(classroom.id),
             ClassmojiService.dashboard.taOps(classroom.id),
             ClassmojiService.gitRepoAssignmentGrader.findGradersProgress(classroom.id),
-            ClassmojiService.dashboard.classGradeSummary(classroom),
+            ClassmojiService.dashboard.classGradeSummary(classroom, {
+              viewerId: userId,
+            }),
             // The dashboard's own Late tile, same source and formula.
             ClassmojiService.gitRepoAssignment.getLateCount(classSlug!),
           ]);

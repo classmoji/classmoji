@@ -19,7 +19,7 @@ const ITEMS: Item[] = [
     icon: LayersIcon,
     title: 'Modules',
     description: 'Group repos, pages, quizzes, and slides into an ordered path for students.',
-    href: '/docs/instructors/modules',
+    href: '/docs/instructors/modules-and-assignments',
   },
   {
     icon: FileTextIcon,

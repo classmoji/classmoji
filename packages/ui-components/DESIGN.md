@@ -179,6 +179,10 @@ regardless of how accurate its content is; shorten it instead of fixing it in pl
 - **`RolePill`** (`packages/ui-components/src/RolePill`) — a membership role as a `Pill`, with the
   role→hue mapping built in. A handful of admin screens use a generic categorical pill instead,
   with their own per-screen hue lookup.
+- **`LetterGradePill`** (`packages/ui-components/src/LetterGradePill`) — a letter grade as a
+  `Pill`, with the letter→hue mapping built in (by base letter, so a plus or minus keeps its
+  letter's hue). Use it wherever a letter grade is shown, so the gradebook and the letter grade
+  mapping settings agree; `letterGradeHue` gives the hue alone.
 - **`Button`** — any button outside a genuine antd surface (a Modal, Form, Drawer, Popconfirm,
   Popover, Table, or Select). Variants: default, primary, ghost, danger — danger only for a
   standalone destructive action with no antd surface to carry it.
@@ -280,3 +284,82 @@ regardless of how accurate its content is; shorten it instead of fixing it in pl
 - `.dot` — a small status dot.
 - `.cm-banner` / `.cm-banner-{amber,accent,rose}` — a standing, page-level condition, not a
   transient one. Distinct from `InlineNotice` above, which is smaller and form/page-local.
+
+## Theme readiness: token inventory and open decisions
+
+Reference for whoever designs a swappable colour-theme system. Today the whole customization
+surface is the webapp's Tweaks panel (`apps/webapp/app/components/features/tweaks/
+TweaksSection.tsx`): light, dark or system appearance, and one accent colour. Nothing else is
+swappable, and no theme mechanism exists.
+
+### Token inventory
+
+Counted against `styles/tokens.css`, the one source of values (`theme.css` only maps tokens onto
+Tailwind utility names). A light and dark value of one token is one colour. A **base** colour is
+one a theme would have to supply; a **derived** one is an alias or a step of a base.
+
+| Category | Base tokens | Count |
+| --- | --- | --- |
+| Brand and status | `--accent`, `--danger` | 2 |
+| Logo | `--cm-logo-ink` (deliberately off-system) | 1 |
+| Neutral surfaces | `--paper`, `--paper-2`, `--panel`, `--panel-tint`, `--panel-hover`, `--sidebar` | 6 |
+| Page surfaces | `--bg-page`, `--bg-page-over` | 2 |
+| Lines | `--line`, `--line-2`, `--line-strong`, `--line-cool` | 4 |
+| Ink | `--ink-0` … `--ink-4`, `--ink-ghost`, `--ink-ghost-hover` | 7 |
+| Button chrome | `--btn-bg`, `--btn-border`, `--btn-text`, `--btn-primary-text` | 4 |
+| Misc surfaces | `--nav-hover`, `--bar-track` | 2 |
+| Neutral chip | `--chip-neutral-bg`, `--chip-neutral-border`, `--chip-neutral-ink` | 3 |
+| Quoted code and question text | `--code-quote-bg`, `--code-quote-border`, `--code-quote-inline-bg`, `--code-quote-inline-ink`, `--question-body-ink` | 5 |
+| Seven hues | `--{mint,honey,amber,rose,indigo,orchid,teal}-{bg,bord,ink}` | 21 |
+| Amber's emphasized fill | `--amber-bg-strong` | 1 |
+| Categorical (identity) palette | `--cat-{mint,honey,amber,rose,indigo,orchid}` | 6 |
+
+Derived, so not something a theme supplies separately:
+
+- `--accent-hover`, `--accent-soft`, `--accent-soft-2`, `--accent-ink`, `--danger-hover`: steps of
+  their base.
+- `--burst-color` (aliases `--accent`; `.btn-primary` and `.btn-danger` override it with literals
+  tuned to read against the button's own fill, one pair per mode).
+- `--btn-hover-bg`, `--btn-hover-border`, `--mint`, `--rose`, `--amber`, `--bg-0`…`--bg-2`,
+  `--shadow-sm`/`-md`/`-lg`: plain aliases.
+- `--sidebar-hover`: an alpha wash of `--ink-0`'s own RGB.
+- Aliases in one mode only, on purpose: `--line-cool` (aliases `--line` here; `apps/admin`
+  overrides it), `--chip-neutral-bg-strong` (aliases `--chip-neutral-bg` in light,
+  `--chip-neutral-border` in dark), `--amber-bg-strong` (a literal in light, `--amber-bord` in
+  dark), `--code-quote-ink` (`inherit` in light).
+
+### Colour sources outside `tokens.css`
+
+A theme swap that only replaces `tokens.css` values does not reach these.
+
+- **antd seed colours.** `apps/webapp/app/config/antd.ts` and `antdDark.ts` hold literal hex for
+  antd's seed colours (primary, success, link, warning, error, info) and for the neutrals antd
+  needs, because antd derives ramps from a seed and breaks on a CSS variable.
+  `apps/webapp/app/config/__tests__/antdSeedColors.test.ts` guards the seeds against `tokens.css`.
+  antd's dark neutral scale (`--cm-antd-neutral-*` in the webapp's `global.css`) is close to, but
+  not equal to, the `--panel`/`--ink-*` scale; reconciling them is undecided.
+- **`apps/admin`'s neutral override.** `apps/admin/app/styles/tailwind.css` overrides `--bg-page`,
+  `--paper`, `--nav-hover`, `--line`, `--line-cool` and `--line-strong` (and `--panel` in dark)
+  for a gray look. It adds no tokens. It is a working example of "a block that overrides a named token
+  subset", the shape a theme file would likely take.
+- **`apps/pages` and `apps/slides`.** Neither loads `theme.css`. Slides is built on stock Tailwind
+  colours; pages has its own neutral palette and a hand copy of some shared tokens, guarded by
+  `apps/pages/tests/unit/shared-token-copy.spec.ts`. Slides' presenter surfaces are fixed dark by
+  design.
+- **Identity colours.** Avatars, cursor colours and contributor bars pick a hue by hashing a seed
+  (`categoricalHue`, `CATEGORICAL_HEX` in `@classmoji/utils`; `CATEGORICAL_FILL_BG` here;
+  `packages/collab/src/color.ts`). Cursor colours are one hex per hue in both modes on purpose.
+  `apps/slides`' `PLACEHOLDER_ACCENTS` is a separate palette on purpose.
+
+### Decisions needed before a theme system is built
+
+1. **What a theme swaps.** Accent and neutrals only (today's Tweaks panel, widened), or the 21-value
+   hue system too. This decides what a theme file must contain and how much of pages and slides
+   comes into scope.
+2. **Whether `apps/admin`'s override block is the mechanism.** Build on "a `:root` / `html.dark`
+   block overriding a named token subset", or design something else.
+3. **antd's dark neutrals.** Keep the separate `--cm-antd-neutral-*` scale or move antd onto
+   `--panel`/`--ink-*` (a visible change across every antd surface in dark mode).
+
+Already decided: antd's seed values stay hand-synced literals under the test above, not generated
+from `tokens.css`.

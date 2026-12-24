@@ -1,15 +1,18 @@
 import getPrisma from '@classmoji/database';
-import { parseGitlabId } from '@classmoji/utils';
+import { parseGitlabId, studentsWithoutGit } from '@classmoji/utils';
 import { normalizeEmail } from '@classmoji/utils/email';
 import { appUrl, escapeVars, inviteLandingUrl } from '../emails/escape.ts';
 import * as classroomService from './classroom.service.ts';
 import * as classroomInviteService from './classroomInvite.service.ts';
 import {
   NO_SERVICE_AUDIT,
+  addServiceAudit,
   recordForActor,
   type AuditActor,
   type ServiceAudit,
 } from './audit.service.ts';
+import { LaunchOnlyRefusal } from './launchOnly.ts';
+import { liftBlockInTx, recordLift } from './ltiBlock.service.ts';
 
 export interface RosterStudentInput {
   email: string;
@@ -20,7 +23,7 @@ export interface RosterEmail {
   payload: {
     to: string;
     template: {
-      id: 'roster-added' | 'roster-invited';
+      id: 'roster-added' | 'roster-invited' | 'roster-invited-email';
       variables: Record<string, string | number>;
     };
   };
@@ -56,7 +59,10 @@ export interface AddStudentsResult {
    * triggering `activate_membership` with each entry.
    */
   activations: Array<{ login: string; gitOrganizationId: string }>;
-  /** The roster row this call owed (none when it enrolled and invited nobody). */
+  /**
+   * The rows this call owed: the roster row (none when it enrolled and invited
+   * nobody) and one per student whose removal block it lifted.
+   */
   audit: ServiceAudit;
 }
 
@@ -77,6 +83,12 @@ export interface AddStudentsResult {
  * job, after this resolves.
  * Shared by the web "Add Students" action and the MCP roster_add_student tool
  * so both take one code path.
+ *
+ * Adding a student back lifts their removal block in this classroom
+ * (`ltiBlock`): every existing user the call names, enrolled now or already,
+ * in the same transaction, recorded for `actor` once it commits. An account
+ * an LTI launch made (launch-only) is refused with `LaunchOnlyRefusal`, before
+ * anything is written.
  *
  * Does NOT touch GitHub or provision repos — activation stays student-driven
  * (self-join / member_added webhook → activate_membership).
@@ -127,8 +139,9 @@ export const addStudents = async ({
     // Only a verified address identifies a person; an unverified one gets an
     // invite like any unknown address, claimed once they verify it.
     where: { email: { in: emails }, emailVerified: true },
-    select: { id: true, email: true, name: true },
+    select: { id: true, email: true, name: true, lti_created_at: true },
   });
+  if (existingUsers.some(user => user.lti_created_at != null)) throw new LaunchOnlyRefusal();
 
   // Gitlab has no org invite to accept: a student who already has a Gitlab
   // account on this classroom's instance is enrolled active, and their
@@ -138,7 +151,9 @@ export const addStudents = async ({
   // Users with a Gitlab account on this classroom's instance, by id → their
   // Gitlab username (what activation looks them up by).
   const readyOnGitLab = new Map<string, string>();
-  if (org?.provider === 'GITLAB' && existingUsers.length > 0) {
+  // Not where students need no git account: joining is their decision (they
+  // click Accept), and nothing is activated on Gitlab for them.
+  if (org?.provider === 'GITLAB' && existingUsers.length > 0 && !studentsWithoutGit(classroom)) {
     const instanceId = org.gitlab_instance_id ?? null;
     const accounts = await getPrisma().account.findMany({
       where: { user_id: { in: existingUsers.map(u => u.id) }, provider_id: 'gitlab' },
@@ -180,7 +195,15 @@ export const addStudents = async ({
   // actually inserted count as newly enrolled: a student already here, or one
   // a concurrent add enrolled first, is skipped by the unique key and is
   // neither re-enrolled, re-emailed nor re-counted.
-  const insertedUserIds = await getPrisma().$transaction(async tx => {
+  const { insertedUserIds, lifted } = await getPrisma().$transaction(async tx => {
+    // The removal block first, under the locks a launch's enrolment takes,
+    // before any membership row is written (the launch takes them in that
+    // order too). Users in a fixed order, so two adds never wait on each other.
+    const lifted: Array<{ userId: string; rows: number }> = [];
+    for (const userId of [...new Set(toAddDirectly.map(s => s.userId))].sort()) {
+      const rows = await liftBlockInTx(tx, classroomId, userId);
+      if (rows > 0) lifted.push({ userId, rows });
+    }
     let inserted = new Set<string>();
     if (toAddDirectly.length > 0) {
       const rows = await tx.classroomMembership.createManyAndReturn({
@@ -198,7 +221,7 @@ export const addStudents = async ({
     if (invites.length > 0) {
       await classroomInviteService.createManyInvites(invites, tx);
     }
-    return inserted;
+    return { insertedUserIds: inserted, lifted };
   });
 
   const newlyEnrolled = toAddDirectly.filter(s => insertedUserIds.has(s.userId));
@@ -233,19 +256,27 @@ export const addStudents = async ({
     });
   }
 
-  // Unknown emails were invited above (claimed when they register).
+  // Unknown emails were invited above (claimed when they register). Where
+  // students need no git account they sign in with their email, so they get
+  // the template that says so, with no provider to name.
+  const emailOnly = studentsWithoutGit(classroom);
   for (const student of toInvite) {
     emailsOut.push({
       payload: {
         to: student.email,
         template: {
-          id: 'roster-invited',
+          id: emailOnly ? 'roster-invited-email' : 'roster-invited',
           // `student.name` is optional and teacher-typed: it previously
           // rendered "Hi undefined!" when omitted, and was never escaped.
           variables: escapeVars({
             STUDENT_NAME: student.name || 'there',
             CLASSROOM_NAME: classroom.name,
-            PROVIDER_LABEL: classroom.git_organization?.provider === 'GITLAB' ? 'Gitlab' : 'Github',
+            ...(emailOnly
+              ? {}
+              : {
+                  PROVIDER_LABEL:
+                    classroom.git_organization?.provider === 'GITLAB' ? 'Gitlab' : 'Github',
+                }),
             // Carries a signed token for the invited address, which sign-up
             // accepts as proof of it: the link used to be the same for
             // everyone, and students retyping a different address at
@@ -271,6 +302,10 @@ export const addStudents = async ({
           },
         })
       : NO_SERVICE_AUDIT;
+  let owed = audit;
+  for (const { userId, rows } of lifted) {
+    owed = addServiceAudit(owed, await recordLift(actor, { classroomId, userId, rows }));
+  }
 
   return {
     addedExistingUsers: newlyEnrolled.length,
@@ -279,6 +314,6 @@ export const addStudents = async ({
     invalid,
     emails: emailsOut,
     activations,
-    audit,
+    audit: owed,
   };
 };

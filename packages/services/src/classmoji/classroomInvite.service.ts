@@ -8,6 +8,8 @@ import {
   type AuditActor,
   type ServiceAudit,
 } from './audit.service.ts';
+import { LaunchOnlyRefusal } from './launchOnly.ts';
+import { inviteIsStale, liftBlockInTx, recordLift } from './ltiBlock.service.ts';
 
 /**
  * Who a person's own invite claim is recorded for: the surface (`tool`) and
@@ -24,7 +26,11 @@ export interface InviteClaimAudit {
  * @param {Object[]} invites - Array of { school_email, student_name, student_id, classroom_id }
  * @param db - a transaction client, so a caller can commit the invites together
  *   with its other writes (roster.addStudents writes them with the memberships)
- * @returns {Promise<{count: number}>}
+ * @returns {Promise<{count: number}>} the invites inserted
+ *
+ * An address the classroom has invited already (in any casing) keeps its row,
+ * sent again: its `created_at` moves to now, since a claim honours only an
+ * invite sent after the person's last removal (`ltiBlock.inviteIsStale`).
  */
 export const createManyInvites = async (
   invites: {
@@ -35,10 +41,23 @@ export const createManyInvites = async (
   }[],
   db: Prisma.TransactionClient = getPrisma()
 ): Promise<{ count: number }> => {
-  return db.classroomInvite.createMany({
+  if (invites.length === 0) return { count: 0 };
+  const result = await db.classroomInvite.createMany({
     data: invites,
     skipDuplicates: true,
   });
+  // A Date Prisma writes, as it fills the block rows' `created_at` (a raw
+  // `now()` would be stored in the session's time zone).
+  await db.classroomInvite.updateMany({
+    where: {
+      OR: invites.map(invite => ({
+        classroom_id: invite.classroom_id,
+        school_email: equalsIgnoringCase(invite.school_email),
+      })),
+    },
+    data: { created_at: new Date() },
+  });
+  return result;
 };
 
 /**
@@ -142,6 +161,16 @@ export const deleteInviteInClassroom = async (
  * an invite consumed for a classroom they were already in records nothing,
  * nor does `audit: null`. `exceptClassroomId`: a classroom whose membership
  * the caller records itself (the join link records its own join).
+ *
+ * A roster invite is the staff adding the student back: the claim lifts the
+ * person's removal block in each classroom whose invite it consumes
+ * (`ltiBlock`, in the same transaction, before the membership is written),
+ * recorded for the person as their claim is. A classroom whose newest invite
+ * to the person was sent before their removal there (`ltiBlock.inviteIsStale`)
+ * is skipped: no membership, nothing lifted, its invites left in place, and
+ * it is not in `claimed` or `classroomIds`. An account an LTI launch made
+ * (launch-only) is refused with `LaunchOnlyRefusal` once there is an invite to
+ * claim, and nothing is written.
  */
 export const claimPendingInvites = async (
   userId: string,
@@ -156,6 +185,7 @@ export const claimPendingInvites = async (
       email: true,
       emailVerified: true,
       name: true,
+      lti_created_at: true,
       accounts: { where: { provider_id: 'github' }, select: { username: true } },
     },
   });
@@ -165,6 +195,7 @@ export const claimPendingInvites = async (
   // take the invite by entering someone else's address.
   const invites = await findInvitesByAnyEmail([user.emailVerified ? user.email : null]);
   if (invites.length === 0) return { claimed: 0, classroomIds: [], audit: NO_SERVICE_AUDIT };
+  if (user.lti_created_at != null) throw new LaunchOnlyRefusal();
 
   // One membership per classroom even if the same classroom invited the same
   // address under two casings — `school_email` is stored as typed and its
@@ -178,12 +209,32 @@ export const claimPendingInvites = async (
   const hasOwnName =
     !!user.name?.trim() && !user.accounts.some(account => account.username === user.name);
 
-  const created = await prisma.$transaction(async tx => {
+  // The newest invite each classroom sent this person.
+  const invitedAt = new Map<string, Date>();
+  for (const invite of invites) {
+    const seen = invitedAt.get(invite.classroom_id);
+    if (!seen || invite.created_at > seen) invitedAt.set(invite.classroom_id, invite.created_at);
+  }
+
+  const { created, lifted, claimedIds } = await prisma.$transaction(async tx => {
+    // The removal block first, under the locks a launch's enrolment takes,
+    // before any membership row is written. Classrooms in a fixed order. An
+    // invite sent before the person's removal is not honoured: no membership,
+    // nothing lifted, and the invite stays for the staff to send again.
+    const lifted: Array<{ classroomId: string; rows: number }> = [];
+    const claimedIds: string[] = [];
+    for (const classroomId of [...classroomIds].sort()) {
+      if (await inviteIsStale(tx, classroomId, userId, invitedAt.get(classroomId)!)) continue;
+      claimedIds.push(classroomId);
+      const rows = await liftBlockInTx(tx, classroomId, userId);
+      if (rows > 0) lifted.push({ classroomId, rows });
+    }
+    if (claimedIds.length === 0) return { created: [], lifted, claimedIds };
     if (rosterName && !hasOwnName) {
       await tx.user.update({ where: { id: userId }, data: { name: rosterName } });
     }
     const rows = await tx.classroomMembership.createManyAndReturn({
-      data: classroomIds.map(classroom_id => ({
+      data: claimedIds.map(classroom_id => ({
         classroom_id,
         user_id: userId,
         role: 'STUDENT' as const,
@@ -192,10 +243,13 @@ export const claimPendingInvites = async (
       skipDuplicates: true,
       select: { id: true, classroom_id: true },
     });
+    const claimed = new Set(claimedIds);
     await tx.classroomInvite.deleteMany({
-      where: { id: { in: invites.map(invite => invite.id) } },
+      where: {
+        id: { in: invites.filter(invite => claimed.has(invite.classroom_id)).map(i => i.id) },
+      },
     });
-    return rows;
+    return { created: rows, lifted, claimedIds };
   });
 
   const actor: AuditActor | null = audit
@@ -216,8 +270,11 @@ export const claimPendingInvites = async (
       })
     );
   }
+  for (const { classroomId, rows } of lifted) {
+    owed = addServiceAudit(owed, await recordLift(actor, { classroomId, userId, rows }));
+  }
 
-  return { claimed: classroomIds.length, classroomIds, audit: owed };
+  return { claimed: claimedIds.length, classroomIds: claimedIds, audit: owed };
 };
 
 /**
@@ -235,12 +292,21 @@ export const claimPendingInvites = async (
  * two concurrent claims cannot both win. The caller verifies the token, gates
  * impersonation and audits.
  *
+ * Like `claimPendingInvites`, the claim lifts the person's removal block in
+ * that classroom (`blocksLifted`: the rows deleted, for the caller to record
+ * with `ltiBlock.recordLift`), an invite sent before the person's removal
+ * there claims nothing and stays, and an account an LTI launch made is
+ * refused with `LaunchOnlyRefusal` before the invite is consumed.
+ *
  * Returns the classroom and new membership's id when this call claimed it.
  */
 export const claimInviteByToken = async (
   userId: string,
   invite: { email: string; classroomId: string }
-): Promise<{ claimed: false } | { claimed: true; classroomId: string; membershipId: string }> => {
+): Promise<
+  | { claimed: false }
+  | { claimed: true; classroomId: string; membershipId: string; blocksLifted: number }
+> => {
   const prisma = getPrisma();
   const email = invite.email.trim();
   if (!email || !invite.classroomId) return { claimed: false };
@@ -253,9 +319,29 @@ export const claimInviteByToken = async (
         classroom_id: invite.classroomId,
         school_email: equalsIgnoringCase(email),
       },
-      select: { id: true, student_name: true },
+      select: { id: true, student_name: true, created_at: true },
     });
     if (rows.length === 0) return { claimed: false as const };
+
+    const user = await tx.user.findUnique({
+      where: { id: userId },
+      select: {
+        name: true,
+        lti_created_at: true,
+        accounts: { where: { provider_id: 'github' }, select: { username: true } },
+      },
+    });
+    if (!user) throw new Error('User not found');
+    if (user.lti_created_at != null) throw new LaunchOnlyRefusal();
+
+    // An invite sent before the person's removal is not honoured, and stays.
+    const invitedAt = rows.reduce(
+      (newest, row) => (row.created_at > newest ? row.created_at : newest),
+      rows[0].created_at
+    );
+    if (await inviteIsStale(tx, invite.classroomId, userId, invitedAt)) {
+      return { claimed: false as const };
+    }
 
     // Delete first: a concurrent claim that read the same rows deletes none
     // and stops here.
@@ -264,14 +350,8 @@ export const claimInviteByToken = async (
     });
     if (count === 0) return { claimed: false as const };
 
-    const user = await tx.user.findUnique({
-      where: { id: userId },
-      select: {
-        name: true,
-        accounts: { where: { provider_id: 'github' }, select: { username: true } },
-      },
-    });
-    if (!user) throw new Error('User not found');
+    // The removal block before the membership, under a launch's locks.
+    const blocksLifted = await liftBlockInTx(tx, invite.classroomId, userId);
 
     // Same naming rule as claimPendingInvites.
     const rosterName = rows.map(row => row.student_name.trim()).find(Boolean);
@@ -305,6 +385,7 @@ export const claimInviteByToken = async (
       claimed: true as const,
       classroomId: invite.classroomId,
       membershipId: membership.id,
+      blocksLifted,
     };
   });
 };

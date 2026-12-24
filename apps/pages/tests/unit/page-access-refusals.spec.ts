@@ -71,4 +71,17 @@ test.describe('the page actions record a role refusal before answering it', () =
     expect(recorded).toBeGreaterThan(-1);
     expect(PAGE_ROUTE.slice(recorded, refusal)).toContain('role: null');
   });
+
+  test('a confined session of another classroom is recorded as its person, not as signed out', () => {
+    // The reader treats it as no session (`sessionInClassroom`); the refusal
+    // row names the user of the session as read.
+    expect(PAGE_ROUTE).toContain(
+      'const authData = sessionInClassroom(session, page.classroom.id);'
+    );
+    const refusal = PAGE_ROUTE.indexOf(
+      "throw new Response('Page is not public', { status: 403 });"
+    );
+    const recorded = PAGE_ROUTE.lastIndexOf('await recordMemberOrNonMemberRefusal(', refusal);
+    expect(PAGE_ROUTE.slice(recorded, refusal)).toContain('userId: session?.userId ?? null');
+  });
 });

@@ -24,6 +24,7 @@ import {
   routerUrl,
   stubModule,
 } from '../helpers/dataRequest.helpers.ts';
+import { rootLoaderArgs } from '../helpers/rootArgs.helpers.ts';
 
 type Fakes = {
   session: { userId: string } | null;
@@ -40,6 +41,7 @@ const fakes: Fakes = {
 (globalThis as unknown as { __dataRequestFakes: Fakes }).__dataRequestFakes = fakes;
 
 const DB_SERVER = stubModule(`
+export const frameCookieMiddleware = async (_args, next) => next();
 const f = () => globalThis.__dataRequestFakes;
 export const GIT_IDENTITY = {};
 export const getAuthSession = async () => f().session;
@@ -119,7 +121,7 @@ test.describe('root gate', () => {
     }));
   });
 
-  const load = (raw: string) => loader(routerArgs(`http://localhost${raw}`));
+  const load = (raw: string) => loader(rootLoaderArgs(`http://localhost${raw}`));
 
   test('lets a stranger reach the landing page', async () => {
     expect(await load('/_.data?_routes=root')).toMatchObject({ user: null });

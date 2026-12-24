@@ -1,3 +1,6 @@
+/* eslint-disable jsx-a11y/no-redundant-roles, jsx-a11y/no-interactive-element-to-noninteractive-role --
+   the table's own roles, said outright: stacked (`cm-stacked-rows`), none of it
+   is laid out as a table, and browsers then stop reading it as one. */
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import dayjs from 'dayjs';
 import { Link, useNavigate, useParams } from 'react-router';
@@ -13,12 +16,16 @@ import RowActionButton from '~/components/ui/buttons/RowActionButton';
 import QuizGradeEmoji, { CountedEmoji } from '~/components/features/quiz/QuizGradeEmoji';
 import TokenExtensionPopover from '~/components/features/TokenExtensionPopover';
 import { ASSIGNMENT_TYPE_META } from '~/components/features/assignments/AssignmentsTable';
-import { CourseworkStatusPill, opensLabel } from '~/components/features/assignments/CourseworkTags';
+import {
+  CourseworkStatusPill,
+  courseworkStatus,
+} from '~/components/features/assignments/CourseworkTags';
 import { StudentFeedbackLine } from '~/components/features/assignments/SubmissionFeedback';
 import { POP_SPRING } from '~/utils/motion';
 import { formatDeadline } from './formatDeadline';
 import { useGitWeb } from '~/hooks/useGitWeb';
 import { extensionNote } from './extensionNote';
+import { NEEDS_GIT_ACCOUNT_MESSAGE } from '~/utils/repoAccess';
 
 const NOTE_HUE = { info: 'indigo', good: 'mint' } as const;
 
@@ -43,6 +50,11 @@ export type AssignmentRow = CourseworkRow & {
    * student page, and for non-REPO rows.
    */
   repositoryId?: string | null;
+  /**
+   * A REPO row for a learner with no Github or Gitlab account: no link, no
+   * repository step, only `NEEDS_GIT_ACCOUNT_MESSAGE` (`withRepoAccess`).
+   */
+  needsGitAccount?: boolean;
 };
 
 interface AssignmentsTabsCardProps {
@@ -102,6 +114,11 @@ interface AssignmentsTabsCardProps {
    * its date instead.
    */
   narrowDue?: boolean;
+  /**
+   * The student page's: under about 1000px of the table's own width, each row
+   * stacks (its title on a line of its own) rather than squeezing the title.
+   */
+  stacksWhenNarrow?: boolean;
 }
 
 const TAB_LABEL: Record<TabKey, string> = {
@@ -183,6 +200,7 @@ const AssignmentsTabsCard = ({
   showActions = true,
   renderRowAction,
   narrowDue = false,
+  stacksWhenNarrow = false,
 }: AssignmentsTabsCardProps) => {
   const reducedMotion = useReducedMotion();
   const { class: classSlug } = useParams();
@@ -274,7 +292,6 @@ const AssignmentsTabsCard = ({
         onChange={setActive}
         ariaLabel="Filter assignments"
         className="mb-3 w-fit"
-        dataTour="assignments-tabs"
       />
 
       <Panel as="section" className="flex-1 min-h-[calc(100vh-22rem)] flex flex-col">
@@ -283,7 +300,11 @@ const AssignmentsTabsCard = ({
             {copy[active]}
           </div>
         ) : (
-          <div className="overflow-x-auto">
+          // The student's page: its fixed columns leave the title no room in a
+          // narrow one (a small window, or an LMS frame, whose own width
+          // decides), so there each assignment reads as a title line with the
+          // rest under it (`cm-stacked-rows`, in global.css).
+          <div className={`overflow-x-auto ${stacksWhenNarrow ? 'cm-stacked-rows' : ''}`}>
             {/*
               Fixed layout + an explicit width on every column but
               Assignment: that one column absorbs whatever is left, so
@@ -292,30 +313,46 @@ const AssignmentsTabsCard = ({
               every visible row's content and visibly resizes columns on
               every tab switch otherwise.
             */}
-            <table className="w-full text-sm [table-layout:fixed]">
-              <thead className="text-xs font-semibold tracking-[0.08em] uppercase text-ink-3">
-                <tr className="border-b border-line">
-                  <th className="text-left px-4 py-3 font-semibold">Assignment</th>
-                  <th className="text-left px-4 py-3 font-semibold w-48">Status</th>
-                  <th className="text-left px-4 py-3 font-semibold hidden lg:table-cell w-40">
+            <table role="table" className="w-full text-sm [table-layout:fixed]">
+              <thead
+                role="rowgroup"
+                className="text-xs font-semibold tracking-[0.08em] uppercase text-ink-3"
+              >
+                <tr role="row" className="border-b border-line">
+                  <th role="columnheader" className="text-left px-4 py-3 font-semibold">
+                    Assignment
+                  </th>
+                  <th role="columnheader" className="text-left px-4 py-3 font-semibold w-48">
+                    Status
+                  </th>
+                  <th
+                    role="columnheader"
+                    className="text-left px-4 py-3 font-semibold hidden lg:table-cell w-40"
+                  >
                     {gradeColumnLabel}
                   </th>
                   {showGraders && (
-                    <th className="text-left px-4 py-3 font-semibold hidden lg:table-cell w-28">
+                    <th
+                      role="columnheader"
+                      className="text-left px-4 py-3 font-semibold hidden lg:table-cell w-28"
+                    >
                       Graders
                     </th>
                   )}
                   <th
+                    role="columnheader"
                     className={`text-left px-4 py-3 font-semibold hidden sm:table-cell ${narrowDue ? 'w-48' : 'w-44'}`}
                   >
                     Due
                   </th>
                   {showActions && (
-                    <th className="text-left pl-4 pr-6 py-3 font-semibold w-44">Actions</th>
+                    <th role="columnheader" className="text-left pl-4 pr-6 py-3 font-semibold w-44">
+                      Actions
+                    </th>
                   )}
                 </tr>
               </thead>
-              <tbody>
+              <tbody role="rowgroup">
                 {filtered.map(row => {
                   // Only a row still to do counts down to (or past) its date.
                   // One that has not opened, or is not in the student's repo
@@ -323,8 +360,15 @@ const AssignmentsTabsCard = ({
                   const unopened = row.status === 'SCHEDULED' || row.status === 'PREPARING';
                   const tab: AssignmentStatus =
                     !unopened && tabOf(row) === 'current' ? 'current' : 'completed';
+                  const status = courseworkStatus(row);
                   const isFocused = row.assignmentId === focusAssignmentId;
                   const repo = row.repo;
+                  // The grade cell holds more than a dash.
+                  const hasGrade = repo
+                    ? row.done ||
+                      repo.feedback !== null ||
+                      (repo.gradesReleased && repo.grades.length > 0)
+                    : Boolean(row.scoreEmoji);
                   const canRequestRegrade =
                     !!repo && row.done && repo.gradesReleased && !!classSlug;
                   // Late by the hours left after any the student bought: a
@@ -349,6 +393,11 @@ const AssignmentsTabsCard = ({
                           isLateOverride: row.isLateOverride,
                           closedAt: row.submittedAt,
                         });
+                  const dueText = !row.deadline
+                    ? ''
+                    : note?.inWindow
+                      ? dayjs(row.deadline).format('ddd MMM D, h:mm A')
+                      : formatDeadline(row.deadline, tab);
                   // REPO: the module name (and Extra credit) only — the repo
                   // name, commit count and Individual/Group used to repeat
                   // here too, all of it already on the row (and, once a repo
@@ -364,12 +413,13 @@ const AssignmentsTabsCard = ({
                   return (
                     <tr
                       key={row.assignmentId}
+                      role="row"
                       ref={isFocused ? focusedRow : undefined}
                       className={`border-b last:border-b-0 border-line row-hover align-middle ${
                         isFocused ? 'bg-indigo-50/70 dark:bg-indigo-500/10' : ''
                       }`}
                     >
-                      <td className="px-4 py-3 align-middle">
+                      <td role="cell" className="px-4 py-3 align-middle">
                         <CenteredCell
                           main={
                             <div className="flex items-center gap-3 min-w-0">
@@ -392,36 +442,41 @@ const AssignmentsTabsCard = ({
                           }
                         />
                       </td>
-                      <td className="px-4 py-3">
-                        {row.status === null ? (
+                      <td role="cell" className="px-4 py-3">
+                        {row.needsGitAccount ? (
+                          <span
+                            className="text-xs text-ink-2"
+                            data-testid="assignment-needs-git-account"
+                          >
+                            {NEEDS_GIT_ACCOUNT_MESSAGE}
+                          </span>
+                        ) : status === null ? (
                           <Dash />
                         ) : (
                           <div className="flex flex-wrap items-center gap-1.5">
-                            {row.status === 'SUBMITTED' ? (
+                            {status.status === 'SUBMITTED' ? (
                               <motion.span
                                 initial={reducedMotion ? false : { scale: 0.6, opacity: 0 }}
                                 animate={{ scale: 1, opacity: 1 }}
                                 transition={POP_SPRING}
                                 className="inline-flex"
                               >
-                                <CourseworkStatusPill status={row.status} />
+                                <CourseworkStatusPill {...status} />
                               </motion.span>
-                            ) : row.status === 'SCHEDULED' ? (
-                              <CourseworkStatusPill
-                                status={row.status}
-                                label={opensLabel(row.opensAt)}
-                              />
-                            ) : row.status === 'PREPARING' && row.teamHref ? (
-                              <CourseworkStatusPill status={row.status} label="Needs a team" />
                             ) : (
-                              <CourseworkStatusPill status={row.status} />
+                              <CourseworkStatusPill {...status} />
                             )}
                             {isLate && <Pill hue="amber">{row.numLateHours}h late</Pill>}
                             {row.missing && <Pill hue="rose">Missing</Pill>}
                           </div>
                         )}
                       </td>
-                      <td className="px-4 py-3 hidden lg:table-cell">
+                      <td
+                        role="cell"
+                        className="px-4 py-3 hidden lg:table-cell"
+                        data-stacked-label={gradeColumnLabel}
+                        data-stacked-empty={hasGrade ? undefined : ''}
+                      >
                         {row.gradesReleasedState !== undefined ? (
                           // Classroom-wide viewer: whether this assignment's
                           // grades are released, not any one student's.
@@ -481,7 +536,12 @@ const AssignmentsTabsCard = ({
                         )}
                       </td>
                       {showGraders && (
-                        <td className="px-4 py-3 hidden lg:table-cell text-ink-2">
+                        <td
+                          role="cell"
+                          className="px-4 py-3 hidden lg:table-cell text-ink-2"
+                          data-stacked-label="Graders"
+                          data-stacked-empty={repo?.gradersSummary ? undefined : ''}
+                        >
                           {repo?.gradersSummary ? (
                             <span className="block truncate max-w-[10rem]">
                               {repo.gradersSummary}
@@ -491,13 +551,19 @@ const AssignmentsTabsCard = ({
                           )}
                         </td>
                       )}
-                      <td className="px-4 py-3 hidden sm:table-cell text-ink-2">
+                      <td
+                        role="cell"
+                        className="px-4 py-3 hidden sm:table-cell text-ink-2"
+                        data-stacked-empty={row.deadline ? undefined : ''}
+                      >
                         {row.deadline ? (
-                          <div className="flex flex-col items-start gap-1">
+                          <div className="cm-stacked-due flex flex-col items-start gap-1">
                             <span>
-                              {note?.inWindow
-                                ? dayjs(row.deadline).format('ddd MMM D, h:mm A')
-                                : formatDeadline(row.deadline, tab)}
+                              {!/due/i.test(dueText) && (
+                                // Under the column's own header there is no need to say it.
+                                <span className="cm-stacked-only">Due </span>
+                              )}
+                              {dueText}
                             </span>
                             {note && <Pill hue={NOTE_HUE[note.tone]}>{note.text}</Pill>}
                           </div>
@@ -506,7 +572,7 @@ const AssignmentsTabsCard = ({
                         )}
                       </td>
                       {showActions && (
-                        <td className="pl-4 pr-6 py-3">
+                        <td role="cell" className="pl-4 pr-6 py-3 cm-stacked-actions">
                           {
                             renderRowAction ? (
                               renderRowAction(row)
