@@ -12,7 +12,7 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:
 import { authSecret } from './authSecret.ts';
 
 /** A JSON Web Key, as stored (the RSA private members included). */
-export type ToolKeyJwk = { [member: string]: unknown };
+export type ToolKeyJwk = { kty: string; [member: string]: unknown };
 
 const CIPHER_VERSION = 'v1';
 

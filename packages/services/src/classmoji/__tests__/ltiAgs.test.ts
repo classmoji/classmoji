@@ -120,8 +120,13 @@ beforeEach(() => clearTokenCache());
 describe('signClientAssertion', () => {
   const now = new Date('2026-12-14T12:00:00Z');
 
-  it('verifies with the public key, iss = sub = client id, aud the token URL, 300 s, kid', () => {
-    const jwt = signClientAssertion({ clientId: 'client-123', tokenUrl: TOKEN_URL, key: KEY, now });
+  it('verifies with the public key, iss = sub = client id, aud the token URL, 300 s, kid', async () => {
+    const jwt = await signClientAssertion({
+      clientId: 'client-123',
+      tokenUrl: TOKEN_URL,
+      key: KEY,
+      now,
+    });
     expect(verifies(jwt, KEY.publicKey)).toBe(true);
     const { header, payload } = decodeJwt(jwt);
     expect(header).toEqual({ alg: 'RS256', typ: 'JWT', kid: 'kid-current' });
@@ -133,15 +138,19 @@ describe('signClientAssertion', () => {
     expect(payload.jti).toMatch(/^[0-9a-f-]{36}$/);
   });
 
-  it('does not verify with another key', () => {
+  it('does not verify with another key', async () => {
     const other = rsaKey('other');
-    const jwt = signClientAssertion({ clientId: 'c', tokenUrl: TOKEN_URL, key: KEY, now });
+    const jwt = await signClientAssertion({ clientId: 'c', tokenUrl: TOKEN_URL, key: KEY, now });
     expect(verifies(jwt, other.publicKey)).toBe(false);
   });
 
-  it('a fresh jti each time', () => {
-    const a = decodeJwt(signClientAssertion({ clientId: 'c', tokenUrl: TOKEN_URL, key: KEY, now }));
-    const b = decodeJwt(signClientAssertion({ clientId: 'c', tokenUrl: TOKEN_URL, key: KEY, now }));
+  it('a fresh jti each time', async () => {
+    const a = decodeJwt(
+      await signClientAssertion({ clientId: 'c', tokenUrl: TOKEN_URL, key: KEY, now })
+    );
+    const b = decodeJwt(
+      await signClientAssertion({ clientId: 'c', tokenUrl: TOKEN_URL, key: KEY, now })
+    );
     expect(a.payload.jti).not.toBe(b.payload.jti);
   });
 });

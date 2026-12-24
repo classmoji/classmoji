@@ -33,7 +33,7 @@ describe.skipIf(!RUN)('signingKey (real database)', async () => {
     const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
     return {
       public_jwk: publicKey.export({ format: 'jwk' }) as object,
-      private_jwk: privateKey.export({ format: 'jwk' }) as Record<string, unknown>,
+      private_jwk: privateKey.export({ format: 'jwk' }) as { kty: string },
     };
   };
   const good = jwkPair();

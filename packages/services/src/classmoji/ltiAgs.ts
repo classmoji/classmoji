@@ -13,8 +13,9 @@
  * fixed code and, for an HTTP answer, its status.
  */
 
-import { createPrivateKey, randomUUID, sign } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import getPrisma from '@classmoji/database';
+import { importJWK, SignJWT } from 'jose';
 import { AGS_SCORE_SCOPE } from './ltiClaims.ts';
 import {
   LTI_PAGE_LIMIT,
@@ -108,17 +109,14 @@ export async function signingKey(
   return null;
 }
 
-const b64url = (value: string | Buffer) => Buffer.from(value).toString('base64url');
-
 /** A JWT of `payload`, signed RS256 with the tool key `key` (header `kid` names it). */
-export function signWithToolKey(
+export async function signWithToolKey(
   payload: Record<string, unknown>,
   key: { kid: string; jwk: ToolKeyJwk }
-): string {
-  const header = { alg: 'RS256', typ: 'JWT', kid: key.kid };
-  const input = `${b64url(JSON.stringify(header))}.${b64url(JSON.stringify(payload))}`;
-  const privateKey = createPrivateKey({ key: key.jwk as never, format: 'jwk' });
-  return `${input}.${b64url(sign('RSA-SHA256', Buffer.from(input), privateKey))}`;
+): Promise<string> {
+  return new SignJWT(payload)
+    .setProtectedHeader({ alg: 'RS256', typ: 'JWT', kid: key.kid })
+    .sign(await importJWK(key.jwk, 'RS256'));
 }
 
 /**
@@ -126,7 +124,7 @@ export function signWithToolKey(
  * LTI's security framework asks): RS256, `iss` and `sub` the client ID, `aud`
  * the token URL, a short `exp` and a fresh `jti`.
  */
-export function signClientAssertion({
+export async function signClientAssertion({
   clientId,
   tokenUrl,
   key,
@@ -136,7 +134,7 @@ export function signClientAssertion({
   tokenUrl: string;
   key: { kid: string; jwk: ToolKeyJwk };
   now?: Date;
-}): string {
+}): Promise<string> {
   const iat = Math.floor(now.getTime() / 1000);
   return signWithToolKey(
     {
@@ -224,7 +222,7 @@ export async function serviceToken(
   const body = new URLSearchParams({
     grant_type: 'client_credentials',
     client_assertion_type: 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer',
-    client_assertion: signClientAssertion({
+    client_assertion: await signClientAssertion({
       clientId: install.client_id,
       tokenUrl: install.token_url,
       key,
