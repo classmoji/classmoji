@@ -2178,7 +2178,6 @@ const removeLocalTeamMember = async ({
     throw new TeamServiceError('user_not_found', '[team] no such member in this classroom');
   }
   const { count } = await teamMembershipService.removeMemberFromTeam(team, user.id, null);
-  const recordedLogin = user.login ?? user.id;
   const audit =
     count > 0
       ? await recordForActor(actor, {
@@ -2188,7 +2187,7 @@ const removeLocalTeamMember = async ({
           action: 'UPDATE',
           data: {
             team_id: team.id,
-            login: recordedLogin,
+            login: user.login,
             removed: true,
             user_id: user.id,
           },
@@ -2196,7 +2195,7 @@ const removeLocalTeamMember = async ({
       : NO_SERVICE_AUDIT;
   return {
     teamId: team.id,
-    login: recordedLogin,
+    login: user.login,
     userId: user.id,
     removed: count > 0,
     providerSkipped: null,

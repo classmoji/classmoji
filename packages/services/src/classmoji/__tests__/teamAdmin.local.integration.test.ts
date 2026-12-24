@@ -336,12 +336,13 @@ describe.skipIf(!RUN)('Classmoji-only teams (integration)', () => {
         actor: actor(X, 'web:teams.remove_member'),
       })
     );
-    expect(removed.value).toMatchObject({ removed: true, login: X.studentId });
+    // Named by their user id: there is no login to show, so none is given.
+    expect(removed.value).toMatchObject({ removed: true, login: null });
     expect(removed.rows).toEqual([
       row(X, team.id, 'UPDATE', {
         tool: 'web:teams.remove_member',
         team_id: team.id,
-        login: X.studentId,
+        login: null,
         removed: true,
         user_id: X.studentId,
       }),
