@@ -1438,7 +1438,6 @@ const GradesTable = (props: GradesTableProps) => {
             }}
             placeholder={isTeams ? 'Search teams' : 'Search students'}
             className="w-52"
-            data-tour="grades-search"
           />
           <Select<RowFilter>
             value={rowFilter}
@@ -1448,7 +1447,6 @@ const GradesTable = (props: GradesTableProps) => {
               setRowFilter(next);
             }}
             className="w-52"
-            data-tour="grades-filter"
             options={[
               { value: 'all', label: 'Everyone' },
               { value: 'ungraded', label: 'Has something to grade' },
@@ -1485,12 +1483,7 @@ const GradesTable = (props: GradesTableProps) => {
               </button>
             </Popover>
             {/* A plain link, so the browser downloads the file the route returns. */}
-            <a
-              href={`${base}/grades/export`}
-              download
-              data-tour="grades-export"
-              className="btn btn-sm"
-            >
+            <a href={`${base}/grades/export`} download className="btn btn-sm">
               <IconDownload size={16} />
               Export CSV
             </a>

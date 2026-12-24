@@ -444,7 +444,7 @@ export default function AdminPages({ loaderData }: Route.ComponentProps) {
             width="260px"
           />
           {canEdit && (
-            <Link to={`/${rolePrefix}/${classSlug}/pages/new`} data-tour="pages-new">
+            <Link to={`/${rolePrefix}/${classSlug}/pages/new`}>
               <Button variant="primary">
                 <IconPlus size={16} />
                 New page
@@ -458,10 +458,9 @@ export default function AdminPages({ loaderData }: Route.ComponentProps) {
         <div {...containerProps}>
           <Table
             columns={
-              pickActiveColumns(
-                columns,
-                activePagesColumnKeys
-              ) as Parameters<typeof Table>[0]['columns']
+              pickActiveColumns(columns, activePagesColumnKeys) as Parameters<
+                typeof Table
+              >[0]['columns']
             }
             dataSource={filteredPages}
             rowKey="id"
@@ -476,7 +475,9 @@ export default function AdminPages({ loaderData }: Route.ComponentProps) {
             locale={{
               emptyText: searchText ? (
                 <div className="text-center py-12 text-ink-3">
-                  <div className="font-medium">No pages found matching &quot;{searchText}&quot;</div>
+                  <div className="font-medium">
+                    No pages found matching &quot;{searchText}&quot;
+                  </div>
                   <div className="text-sm">Try adjusting your search terms</div>
                 </div>
               ) : (

@@ -84,7 +84,6 @@ const TweaksSection = () => {
         <div>
           <Eyebrow className="mb-2">Theme</Eyebrow>
           <div
-            data-tour="settings-theme"
             role="radiogroup"
             aria-label="Theme"
             className="@container grid grid-cols-3 w-full max-w-sm p-1 rounded-xl bg-nav-hover gap-1"
@@ -128,7 +127,7 @@ const TweaksSection = () => {
         {/* Accent swatches */}
         <div>
           <Eyebrow className="mb-2">Accent</Eyebrow>
-          <div data-tour="settings-accent" className="flex flex-wrap gap-3">
+          <div className="flex flex-wrap gap-3">
             {ACCENTS.map(a => {
               const isActive = !isCustom && accent.toLowerCase() === a.hex.toLowerCase();
               return (
@@ -231,7 +230,6 @@ const TweaksSection = () => {
         <div className="flex items-center justify-between gap-4">
           <div className="text-sm text-ink-1">Translucent sidebar</div>
           <Switch
-            data-tour="settings-translucent-sidebar"
             aria-label="Translucent sidebar"
             checked={translucentSidebar}
             onChange={setTranslucentSidebar}

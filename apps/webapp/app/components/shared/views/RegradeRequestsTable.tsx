@@ -435,7 +435,6 @@ const RegradeRequestsTable = ({
           <Button
             onClick={() => navigate(`/student/${classSlug}/regrade-requests/new`)}
             variant="primary"
-            data-tour="regrade-new"
           >
             Request regrade/resubmit
           </Button>

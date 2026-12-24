@@ -197,12 +197,7 @@ const FeedbackResubmitCard = ({ feedback, resubmits }: FeedbackResubmitCardProps
   const [active, setActive] = useState<TabKey>('feedback');
 
   return (
-    <TabbedCardShell
-      tabs={TAB_ORDER}
-      activeKey={active}
-      onChange={setActive}
-      dataTour="dashboard-feedback-tabs"
-    >
+    <TabbedCardShell tabs={TAB_ORDER} activeKey={active} onChange={setActive}>
       {active === 'feedback' && <FeedbackPanel items={feedback} />}
       {active === 'resubmits' && <ResubmitsPanel items={resubmits} />}
     </TabbedCardShell>

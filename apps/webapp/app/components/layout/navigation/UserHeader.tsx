@@ -64,7 +64,7 @@ const UserHeader = () => {
                 window.open('https://classmoji.io/docs', '_blank', 'noopener,noreferrer')
               }
             />
-            <span data-onboarding="bell" className="inline-flex">
+            <span className="inline-flex">
               <NotificationBell
                 initialItems={layoutData?.notifications ?? []}
                 initialUnreadCount={layoutData?.unreadCount ?? 0}
@@ -77,7 +77,6 @@ const UserHeader = () => {
                 avatarUrl={user?.avatar_url}
                 avatarAlt={user?.name ?? user?.login ?? 'User'}
                 initials={initials}
-                dataOnboarding="profile"
               />
             </ProfileDropdown>
           </div>

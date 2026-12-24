@@ -75,12 +75,10 @@ const Toggle = ({
   prefKey,
   label,
   checked,
-  onboardingKey,
 }: {
   prefKey: EmailPrefKey;
   label: string;
   checked: boolean;
-  onboardingKey?: string;
 }) => {
   const fetcher = useFetcher();
   const optimistic =
@@ -93,7 +91,6 @@ const Toggle = ({
         size="small"
         checked={optimistic}
         aria-label={label}
-        data-onboarding={onboardingKey}
         onChange={value =>
           fetcher.submit({ key: prefKey, value: String(value) }, { method: 'post' })
         }
@@ -124,13 +121,12 @@ const SettingsNotifications = ({ loaderData }: Route.ComponentProps) => {
         <div className="border-t border-line">
           {STUDENT_PREFS.filter(
             p => !(loaderData.hideRepositoryPrefs && REPOSITORY_PREFS.includes(p.key))
-          ).map((p, i) => (
+          ).map(p => (
             <Toggle
               key={p.key}
               prefKey={p.key}
               label={labelFor(p)}
               checked={Boolean(prefs[p.key])}
-              onboardingKey={i === 0 ? 'settings-notifications' : undefined}
             />
           ))}
         </div>

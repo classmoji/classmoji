@@ -97,7 +97,7 @@ const SettingsGeneral = ({ loaderData }: Route.ComponentProps) => {
             label="Recent Viewers"
             extra="Show who has recently viewed each page in the navbar"
           >
-            <span data-tour="settings-recent-viewers">
+            <span>
               <Switch
                 checked={classroom.settings?.recent_viewers_enabled ?? true}
                 onChange={handleRecentViewersToggle}
@@ -108,7 +108,7 @@ const SettingsGeneral = ({ loaderData }: Route.ComponentProps) => {
             label="Recently Viewed"
             extra="Show each member their own 'Recently Viewed' list on the dashboard"
           >
-            <span data-tour="settings-recently-viewed">
+            <span>
               <Switch
                 checked={classroom.settings?.recently_viewed_enabled ?? true}
                 onChange={handleRecentlyViewedToggle}

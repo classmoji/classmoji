@@ -184,7 +184,7 @@ const ProBilling = ({
       <Group title="Your plan">
         <Item
           label={
-            <span data-onboarding="settings-billing">
+            <span>
               Pro
               <ProBadge ending={Boolean(billing.endsAt)}>
                 {billing.endsAt ? 'Ending' : 'Active'}

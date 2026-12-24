@@ -1,8 +1,8 @@
 /**
  * Whether the signed-in user administers a Github organization, asked of
- * Github with the user's own token. "New classroom" and the Github Classroom
- * import both decide with these queries: one organization by its login, or
- * every organization the user belongs to (each with its id).
+ * Github with the user's own token. "New classroom" decides with these
+ * queries: one organization by its login, or every organization the user
+ * belongs to (each with its id).
  */
 
 /** How long one check may take before it counts as Github not answering. */

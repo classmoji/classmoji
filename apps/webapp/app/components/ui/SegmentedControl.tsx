@@ -34,8 +34,6 @@ export interface SegmentedControlProps<K extends string = string> {
   ariaLabel?: string;
   /** Extra classes appended to the wrapper (spacing, width). */
   className?: string;
-  /** An onboarding-tour hook on the wrapper (e.g. the assignments tabs'). */
-  dataTour?: string;
 }
 
 const WRAPPER_BASE: Record<'tabs' | 'toggle', string> = {
@@ -66,12 +64,10 @@ const SegmentedControl = <K extends string = string>({
   variant = 'tabs',
   ariaLabel,
   className,
-  dataTour,
 }: SegmentedControlProps<K>) => {
   const isTabs = variant === 'tabs';
   return (
     <div
-      data-tour={dataTour}
       role={isTabs ? 'tablist' : undefined}
       aria-label={isTabs ? ariaLabel : undefined}
       className={`${WRAPPER_BASE[variant]}${className ? ` ${className}` : ''}`}

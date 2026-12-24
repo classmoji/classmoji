@@ -60,7 +60,6 @@ import { isAskMojiEmbedPath } from './components/features/ask-moji/paths';
 import type { AskMojiRootConfig } from './components/features/ask-moji/AskMojiRoot';
 import { askMojiHostUrls } from '~/utils/askMojiHosts.server';
 import { isSetupPath, setupWizardEnabled } from '~/utils/setupWizard.server';
-import { OnboardingTour, InClassroomTour } from './components/features/onboarding';
 import ImpersonationBanner from './components/features/admin/ImpersonationBanner';
 import NavigationProgress from './components/layout/NavigationProgress';
 import { captureRouteError, setSentryUser } from '~/utils/sentry.client';
@@ -669,8 +668,6 @@ const App = ({ loaderData }: Route.ComponentProps) => {
                         <AskMojiRoot config={askMoji} />
                       </Suspense>
                     )}
-                    {!embed && <OnboardingTour />}
-                    {!embed && <InClassroomTour />}
                     <ScrollRestoration />
                     <Scripts />
                   </FetcherProvider>

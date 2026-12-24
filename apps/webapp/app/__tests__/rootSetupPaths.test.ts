@@ -34,10 +34,6 @@ vi.mock('@classmoji/ui-components', () => ({
 }));
 vi.mock('~/components/features/operations/OperationProgress', () => ({ default: () => null }));
 vi.mock('~/components/ErrorBoundary', () => ({ default: () => null }));
-vi.mock('~/components/features/onboarding', () => ({
-  OnboardingTour: () => null,
-  InClassroomTour: () => null,
-}));
 vi.mock('~/components/features/admin/ImpersonationBanner', () => ({ default: () => null }));
 vi.mock('~/components/layout/NavigationProgress', () => ({ default: () => null }));
 vi.mock('~/hooks', () => ({ useNotifiedFetcher: vi.fn(), useDarkMode: vi.fn() }));

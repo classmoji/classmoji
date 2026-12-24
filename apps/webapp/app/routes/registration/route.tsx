@@ -732,10 +732,6 @@ export const action = async ({ request }: Route.ActionArgs) => {
     impersonatedBy: await requestImpersonator(request),
   });
 
-  // The "Example Course" sandbox is no longer provisioned here: it is created
-  // on demand when someone starts the tour (POST /api/example-classroom).
-  // Most accounts are students, who never needed one.
-
   return redirect(safeNext(formData.next));
 };
 

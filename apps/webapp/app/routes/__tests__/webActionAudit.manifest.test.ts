@@ -78,7 +78,6 @@ const ACTIONS: Record<string, Entry> = {
   // swap its own, under the tools the route names (SERVICE_TOOLS below).
   '_user.create-classroom#create-gitlab': 'service:classroomCreate.createGitlab',
   '_user.create-classroom#*': 'service:classroomCreate.createGithub',
-  '_user.import-classroom#*': 'route:web:github_classroom.import',
   '_user.select-organization#*': 'route:select-organization',
   '_user.settings.billing#createCheckoutSession':
     'exempt:billing checkout session (the billing service keeps its own events)',
@@ -100,14 +99,11 @@ const ACTIONS: Record<string, Entry> = {
   'reset-fetcher#*': 'exempt:clears a form helper, stores nothing',
   'api.auth.$#*': 'exempt:the sign-in service (sessions, sign-out)',
   'api.auth.clear-cache#*': 'exempt:development-only token cache reset',
-  'api.classroom-tour.complete#*': 'exempt:own tour flag',
-  'api.onboarding.complete#*': 'exempt:own onboarding flag',
   'api.notifications.dismiss#*': 'exempt:own notification state',
   'api.notifications.read#*': 'exempt:own notification read state',
   'api.survey.answer#*': 'exempt:own survey answers',
   'api.unsplash#*': 'exempt:read-only image search',
   'api.content.token#*': 'exempt:read-only content token',
-  'api.example-classroom#*': 'service:provisionExampleClassroom',
   'api.classrooms.$id.pin#*': OWN_PINS,
   'api.classrooms.reorder-pins#*': OWN_PINS,
   'api.classrooms.$id.archive#*': 'service:classroomLifecycle.setLifecycle',

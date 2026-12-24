@@ -88,7 +88,7 @@ const AdminAssignments = ({ loaderData }: Route.ComponentProps) => {
           />
 
           <RequireRole roles={['OWNER']}>
-            <NavLink to={`${pathname}/form`} data-tour="repos-new">
+            <NavLink to={`${pathname}/form`}>
               <ButtonNew>New {terms.repo}</ButtonNew>
             </NavLink>
           </RequireRole>

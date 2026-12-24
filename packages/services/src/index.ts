@@ -654,9 +654,8 @@ export {
   verifyAutogradeCallbackToken,
 } from './autograding/callbackToken.ts';
 
-// Example-classroom provisioning (server-only; touches Prisma)
+// Example-classroom cleanup (server-only; touches Prisma)
 export {
-  provisionExampleClassroom,
   deleteAbandonedExampleClassrooms,
   ABANDONED_EXAMPLE_AGE_DAYS,
   type ExampleCleanupReport,

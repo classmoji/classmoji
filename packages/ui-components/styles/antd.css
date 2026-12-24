@@ -262,7 +262,7 @@
   padding-inline-start: 14px;
 }
 
-/* Small horizontal Steps (the create- and import-classroom wizards). antd 6
+/* Small horizontal Steps (the create-classroom wizard). antd 6
    sizes each step to its content, so steps with longer titles are wider and
    the icons no longer sit at even intervals; draws the line to an upcoming
    step in the disabled-text grey (darker), 8px after the title; fills an

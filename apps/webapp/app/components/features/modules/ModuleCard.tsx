@@ -859,7 +859,6 @@ const ModuleCard = ({
             >
               <button
                 type="button"
-                data-tour={index === 0 ? 'modules-add-item' : undefined}
                 className="flex w-full items-center gap-3 py-2 text-sm text-ink-3 hover:text-ink-1"
               >
                 <span className="h-px flex-1 border-t border-dashed border-line" />

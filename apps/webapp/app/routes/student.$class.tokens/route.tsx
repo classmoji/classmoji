@@ -25,7 +25,7 @@ const StudentTokensLog = ({ loaderData }: Route.ComponentProps) => {
         <PageTitle>Extension Tokens</PageTitle>
       </div>
 
-      <Panel data-tour="tokens-log" className="p-5 sm:p-6 min-h-[calc(100vh-10rem)]">
+      <Panel className="p-5 sm:p-6 min-h-[calc(100vh-10rem)]">
         <TokensLog transactions={transactions} />
       </Panel>
     </div>

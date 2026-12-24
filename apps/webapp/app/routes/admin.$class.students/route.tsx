@@ -222,7 +222,7 @@ const StudentsScreen = ({ loaderData }: Route.ComponentProps) => {
 
         {/* items-start keeps the button level with the input, not the input + hint. */}
         <div className="flex flex-wrap items-start gap-3 w-full sm:w-auto">
-          <div data-tour="students-search" className="flex flex-col gap-1 w-full sm:w-[340px]">
+          <div className="flex flex-col gap-1 w-full sm:w-[340px]">
             <SearchInput
               query={query}
               setQuery={setQuery}
@@ -251,11 +251,7 @@ const StudentsScreen = ({ loaderData }: Route.ComponentProps) => {
           )}
 
           {canManage && (
-            <Button
-              onClick={() => navigate(`/admin/${classSlug}/students/add`)}
-              variant="primary"
-              data-tour="students-add"
-            >
+            <Button onClick={() => navigate(`/admin/${classSlug}/students/add`)} variant="primary">
               <IconPlus size={16} />
               Add students
             </Button>

@@ -95,7 +95,7 @@ const StepBasicInfo = ({
             control={control}
             rules={{ required: 'Please select a Github organization' }}
             render={({ field }) => (
-              <span data-onboarding="create-class">
+              <span>
                 <Select
                   {...field}
                   placeholder="Select Github Organization"

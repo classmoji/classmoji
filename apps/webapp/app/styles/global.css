@@ -951,10 +951,17 @@ label {
 .cm-proportional-table .ant-table-tbody > tr.ant-table-row:not(.ant-table-expanded-row table *) {
   transition: background-color 150ms ease;
 }
-.cm-proportional-table .ant-table-tbody > tr.ant-table-row:not(.ant-table-expanded-row table *):hover > td {
+.cm-proportional-table
+  .ant-table-tbody
+  > tr.ant-table-row:not(.ant-table-expanded-row table *):hover
+  > td {
   background: color-mix(in oklab, var(--color-stone-50) 70%, transparent);
 }
-.dark .cm-proportional-table .ant-table-tbody > tr.ant-table-row:not(.ant-table-expanded-row table *):hover > td {
+.dark
+  .cm-proportional-table
+  .ant-table-tbody
+  > tr.ant-table-row:not(.ant-table-expanded-row table *):hover
+  > td {
   background: color-mix(in oklab, var(--color-neutral-800) 40%, transparent);
 }
 /* The pinned first column paints its own opaque background (`!important`,
@@ -963,10 +970,17 @@ label {
    that same background color instead, so the sticky cell still visibly
    joins the row's hover without hard-coding a color that could drift from
    `--panel`/`--panel-tint`. */
-.cm-proportional-table .ant-table-tbody > tr.ant-table-row:not(.ant-table-expanded-row table *):hover > td:first-child {
+.cm-proportional-table
+  .ant-table-tbody
+  > tr.ant-table-row:not(.ant-table-expanded-row table *):hover
+  > td:first-child {
   background: color-mix(in srgb, var(--panel), rgba(0, 0, 0, 0.06)) !important;
 }
-.dark .cm-proportional-table .ant-table-tbody > tr.ant-table-row:not(.ant-table-expanded-row table *):hover > td:first-child {
+.dark
+  .cm-proportional-table
+  .ant-table-tbody
+  > tr.ant-table-row:not(.ant-table-expanded-row table *):hover
+  > td:first-child {
   background: color-mix(in srgb, var(--panel-tint), rgba(255, 255, 255, 0.06)) !important;
 }
 /* A grouped two-row header (admin.$class.repos_.$title's SubmissionsTable,
@@ -1009,14 +1023,21 @@ label {
    written). Harmless for every other ported table, which only ever has one
    header row, where `tr:first-child` is simply its only row. */
 .cm-proportional-table thead tr:first-child > th:first-child:not(.ant-table-expanded-row table *),
-.cm-proportional-table tbody tr.ant-table-row > td:first-child:not(.ant-table-expanded-row table *) {
+.cm-proportional-table
+  tbody
+  tr.ant-table-row
+  > td:first-child:not(.ant-table-expanded-row table *) {
   position: sticky;
   left: 0;
   z-index: 2;
   will-change: left;
   background: var(--panel) !important;
 }
-.dark .cm-proportional-table thead tr:first-child > th:first-child:not(.ant-table-expanded-row table *) {
+.dark
+  .cm-proportional-table
+  thead
+  tr:first-child
+  > th:first-child:not(.ant-table-expanded-row table *) {
   background: var(--panel-tint) !important;
 }
 /* Opt-out for a table whose first column isn't an identity column worth
@@ -1025,8 +1046,14 @@ label {
    wrapper for the sake of one rule. The caller also leaves out the shadow
    overlay div: without a pinned column for it to cast onto, it would just be
    a floating, unaligned rectangle once scrolled. */
-.cm-proportional-table.cm-proportional-table--no-sticky thead tr:first-child > th:first-child:not(.ant-table-expanded-row table *),
-.cm-proportional-table.cm-proportional-table--no-sticky tbody tr.ant-table-row > td:first-child:not(.ant-table-expanded-row table *) {
+.cm-proportional-table.cm-proportional-table--no-sticky
+  thead
+  tr:first-child
+  > th:first-child:not(.ant-table-expanded-row table *),
+.cm-proportional-table.cm-proportional-table--no-sticky
+  tbody
+  tr.ant-table-row
+  > td:first-child:not(.ant-table-expanded-row table *) {
   position: static;
   background: none !important;
   z-index: auto;
@@ -1313,100 +1340,6 @@ label {
   padding: 10px 14px;
   border-top: 1px solid var(--line-cool);
   background: var(--panel-tint);
-}
-
-/* ============ ONBOARDING TOUR FOOTER ============ */
-/* Stack the antd Tour footer: full-width progress bar on top, nav buttons on
-   their own row below (default is bar-left / buttons-right on a single line). */
-.cm-tour .ant-tour-footer {
-  flex-direction: column;
-  align-items: stretch;
-  gap: 14px;
-}
-.cm-tour .ant-tour-indicators {
-  width: 100%;
-}
-.cm-tour .ant-tour-actions {
-  display: flex;
-  justify-content: flex-end;
-  margin: 0;
-}
-
-/* Tip callout — a soft accent card below a step's paragraph. Uses the accent
-   tokens so it picks up the user's chosen accent and adapts to light/dark. */
-.cm-tour-tip {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  margin-top: 14px;
-  margin-bottom: 10px;
-  padding: 10px 12px;
-  border-radius: 10px;
-  background: var(--accent-soft);
-  color: var(--accent-ink);
-  border: 1px solid var(--accent-soft-2);
-  font-size: 13px;
-  line-height: 1.5;
-}
-.cm-tour-key {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 20px;
-  height: 20px;
-  padding: 0 5px;
-  margin: 0 1px;
-  border-radius: 6px;
-  background: var(--panel);
-  border: 1px solid var(--accent-soft-2);
-  box-shadow: 0 1px 0 var(--accent-soft-2);
-  font-size: 12px;
-  font-weight: 600;
-  font-family: var(--font-sans);
-  color: var(--accent-ink);
-  vertical-align: baseline;
-}
-
-/* Smooth, delightful step-to-step movement. The spotlight cutout is an SVG path,
-   which Chromium can animate via `transition: d`, so it glides between targets;
-   the popover eases to its new position instead of snapping. */
-.cm-tour .ant-tour-mask path {
-  transition: d 0.45s cubic-bezier(0.22, 1, 0.36, 1);
-}
-.cm-tour .ant-tour {
-  transition:
-    transform 0.4s cubic-bezier(0.22, 1, 0.36, 1),
-    top 0.4s cubic-bezier(0.22, 1, 0.36, 1),
-    left 0.4s cubic-bezier(0.22, 1, 0.36, 1),
-    inset-inline-start 0.4s cubic-bezier(0.22, 1, 0.36, 1),
-    inset-inline-end 0.4s cubic-bezier(0.22, 1, 0.36, 1);
-}
-/* Keep the tour popover inside the viewport with a gutter to the screen edges.
-   Unconditional: on desktop the natural width is far below this cap, so it only
-   bites on narrow/phone screens, where antd's default width would otherwise run
-   flush to (or past) the borders. */
-.cm-tour .ant-tour,
-.cm-tour .ant-tour-section {
-  max-width: calc(100vw - 2rem);
-}
-
-/* "Take a tour" button: lift the route icon on hover, spin it on click. */
-.cm-take-tour svg {
-  transition: transform 0.2s ease;
-}
-.cm-take-tour:hover svg {
-  transform: scale(1.18) rotate(-8deg);
-}
-@keyframes cm-route-spin {
-  from {
-    transform: rotate(0deg);
-  }
-  to {
-    transform: rotate(360deg);
-  }
-}
-.cm-route-spin {
-  animation: cm-route-spin 0.45s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 /* A table that is its own surface (no Panel round it): rounded corners, with

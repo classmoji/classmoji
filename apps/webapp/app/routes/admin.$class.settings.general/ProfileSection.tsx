@@ -33,7 +33,7 @@ const ProfileSection = ({ organization }: ProfileSectionProps) => {
           <Input value={name} onChange={e => setName(e.target.value)} />
         </Form.Item>
 
-        <Button type="primary" onClick={saveProfile} data-tour="settings-save-profile">
+        <Button type="primary" onClick={saveProfile}>
           Save
         </Button>
       </Form>

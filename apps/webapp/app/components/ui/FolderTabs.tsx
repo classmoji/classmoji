@@ -19,9 +19,6 @@ export interface FolderTabDef<K extends string = string> {
   count?: number;
   /** Renders the tab in a destructive (red) style, e.g. a "Danger Zone" tab. */
   danger?: boolean;
-  /** This tab button's own `data-tour` attribute, for an onboarding-tour
-   * anchor that targets one specific tab rather than the whole row. */
-  dataTour?: string;
 }
 
 interface FolderTabBarProps<K extends string> {
@@ -29,9 +26,6 @@ interface FolderTabBarProps<K extends string> {
   activeKey: K;
   onChange: (key: K) => void;
   className?: string;
-  /** The tab row's own `data-tour` attribute, for an onboarding-tour anchor
-   * that targets the whole row rather than one tab. */
-  dataTour?: string;
 }
 
 export function FolderTabBar<K extends string>({
@@ -39,10 +33,9 @@ export function FolderTabBar<K extends string>({
   activeKey,
   onChange,
   className = '',
-  dataTour,
 }: FolderTabBarProps<K>) {
   return (
-    <div data-tour={dataTour} className={`flex -mb-px relative overflow-x-auto ${className}`}>
+    <div className={`flex -mb-px relative overflow-x-auto ${className}`}>
       {tabs.map((tab, idx) => {
         const isActive = tab.key === activeKey;
         const baseZ = tabs.length - idx;
@@ -63,7 +56,6 @@ export function FolderTabBar<K extends string>({
           <button
             key={tab.key}
             type="button"
-            data-tour={tab.dataTour}
             onClick={() => onChange(tab.key)}
             style={style}
             className={`relative px-4 py-2 text-sm font-medium rounded-t-2xl border whitespace-nowrap transition-colors ${

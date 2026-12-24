@@ -180,10 +180,6 @@ vi.mock('~/components/features/operations/OperationProgress', () => ({ default: 
 vi.mock('~/components/ErrorBoundary', () => ({ default: () => null }));
 // The root reads only the pure path check and lazy-loads AskMojiRoot (never
 // rendered here), so nothing of Ask Moji's panel needs mocking.
-vi.mock('~/components/features/onboarding', () => ({
-  OnboardingTour: () => null,
-  InClassroomTour: () => null,
-}));
 vi.mock('~/components/features/admin/ImpersonationBanner', () => ({ default: () => null }));
 vi.mock('~/components/layout/NavigationProgress', () => ({ default: () => null }));
 vi.mock('~/hooks', () => ({ useNotifiedFetcher: vi.fn(), useDarkMode: vi.fn() }));

@@ -666,7 +666,7 @@ const SelectOrganization = ({
     acceptUrls,
   } = loaderData;
   const { user } = useUser();
-  const { classroom, setClassroom, startFullTour } = useStore();
+  const { classroom, setClassroom } = useStore();
   // Joining uses its own fetcher, not the global one: the global fetcher turns
   // every `{ error }` into a toast, and a failed join belongs above the cards.
   const joinFetcher = useFetcher<{
@@ -1053,13 +1053,6 @@ const SelectOrganization = ({
     navigate(`${roleSettings[c.role].path}/${c.organization.login}${suffix}`);
   };
 
-  // The Example Course is hidden from the grid and the org switcher; the
-  // "Take a tour" button is the only way it's reached. Clicking it starts the
-  // guided sequence: the landing tour runs here, then hands off into the Example
-  // Course (provisioned on demand at that point) for the instructor and student
-  // tours, then returns here.
-  const onTakeTour = () => startFullTour();
-
   const modalClassroom = pendingMembership?.organization ?? classroom;
   const modalName = modalClassroom?.name || modalClassroom?.login;
   // Staff accepted already; only the git side is left.
@@ -1069,7 +1062,7 @@ const SelectOrganization = ({
 
   return (
     <>
-      {/* Asked once per user, before the first-sign-in tour (which waits on it). */}
+      {/* Asked once per user. */}
       {surveyQuestions.length > 0 && !openInvite && <SurveyPrompt questions={surveyQuestions} />}
 
       {openInvite && joinFetcher.state === 'idle' && (
@@ -1144,7 +1137,6 @@ const SelectOrganization = ({
       </Modal>
 
       <ClassroomsLandingScreen
-        gitMode={loaderData.gitMode}
         notice={notice}
         user={
           user
@@ -1176,7 +1168,6 @@ const SelectOrganization = ({
               : { ...c, needsConnect: true };
           })}
         onOpenClass={onOpenClass}
-        onTakeTour={onTakeTour}
         notifications={notifications}
         unreadCount={unreadCount}
         membershipRoles={membershipRoles}

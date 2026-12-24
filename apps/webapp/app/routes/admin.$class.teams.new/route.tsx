@@ -2,7 +2,6 @@ import { useState, useEffect, useMemo, useRef } from 'react';
 import { useFetcher, useNavigate } from 'react-router';
 import { namedAction } from '~/utils/namedAction.server';
 import { Button, Input, Modal, Form, Radio, Select } from 'antd';
-import type { ButtonProps } from 'antd';
 
 import { useGlobalFetcher, useDisclosure } from '~/hooks';
 import { ClassmojiService, TeamServiceError, teamServiceErrorText } from '@classmoji/services';
@@ -131,7 +130,6 @@ const AdminNewTeam = ({ loaderData }: Route.ComponentProps) => {
         open={visible}
         title="Create new team"
         okText="Create"
-        okButtonProps={{ 'data-tour': 'teams-new-submit' } as unknown as ButtonProps}
         onOk={createTeam}
         onCancel={() => {
           close();
@@ -217,7 +215,6 @@ const AdminNewTeam = ({ loaderData }: Route.ComponentProps) => {
             <p className="font-medium pb-2">Team visibility</p>
 
             <Radio.Group
-              data-tour="teams-new-visibility"
               value={visibility}
               onChange={e => setVisibility(e.target.value)}
               className="flex flex-col gap-2"

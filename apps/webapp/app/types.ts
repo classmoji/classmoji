@@ -161,19 +161,7 @@ export interface StoreState {
   askMojiHideCount: number;
   addAskMojiHide: () => void;
   removeAskMojiHide: () => void;
-
-  // Guided tour orchestration: a single "Take a tour" runs the landing tour,
-  // then the instructor class tour, then the student class tour, in sequence.
-  // Phase + step are persisted so a refresh resumes the tour where it left off.
-  tourPhase: TourPhase;
-  tourStep: number;
-  startFullTour: () => void;
-  setTourPhase: (phase: TourPhase) => void;
-  setTourStep: (step: number) => void;
-  endTour: () => void;
 }
-
-export type TourPhase = 'idle' | 'landing' | 'instructor' | 'student';
 
 /**
  * What a route says the user has open, for Ask Moji (useAskMojiViewing).

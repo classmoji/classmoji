@@ -128,7 +128,7 @@ const StudentCalendar = ({ loaderData }: Route.ComponentProps) => {
     <div className="min-h-full">
       <div className="flex items-center justify-between gap-3 mt-2 mb-4">
         <PageTitle>Calendar</PageTitle>
-        <span data-tour="calendar-subscribe">
+        <span>
           <CalendarSubscriptionCard subscriptionUrl={subscriptionUrl} />
         </span>
       </div>

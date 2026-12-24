@@ -186,7 +186,7 @@ The short rules every change must follow live in `AGENTS.md`, "Writing audit row
 
 ### Classrooms, quiz attempts, dispatches
 
-- A new classroom's first row is CLASSROOM / CREATE in it, for its creator as OWNER (`web:classroom.create`); the example sandbox's is written by `provisionExampleClassroom`, only when it builds one.
+- A new classroom's first row is CLASSROOM / CREATE in it, for its creator as OWNER (`web:classroom.create`).
 - A new quiz attempt's is QUIZ_ATTEMPT / CREATE (`web:quiz.start` / `web:quiz.restart`); the attempt timing actions write none.
 - Dispatches that queue a run (autograde, the Github project backfill, the Gitlab webhook repair, an import retry) write one row with counts once the run is queued, except an autograde or project backfill whose count is 0 (the run has nothing to do; an unknown count is still recorded).
 - A batch import's setup writes one only when it made the content repository (REPOSITORIES / CREATE on the classroom, `content_repo_created: true`).
