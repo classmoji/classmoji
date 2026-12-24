@@ -5755,25 +5755,6 @@ function memberFailureReason(failure: {
   return failure.error === 'db_error' ? 'db_error' : 'provider_error';
 }
 
-/**
- * classifyMemberFailures for Classmoji-only teams, whose members are added by
- * user id: `not_found` there means the person is no longer in the classroom.
- */
-function localMemberFailures(
-  failures: { login: string; error: string }[]
-): Map<string, CreateMemberFailureReason> {
-  return new Map(
-    failures.map(f => [
-      f.login.toLowerCase(),
-      f.error === 'not_found'
-        ? 'no_local_user'
-        : f.error === 'db_error'
-          ? 'db_error'
-          : 'provider_error',
-    ])
-  );
-}
-
 /** A failed team, in the closed vocabulary: a rule refusal keeps its code. */
 function teamFailureReason(error: unknown): CreateFailureReason {
   if (error instanceof TeamServiceError) return error.code;
