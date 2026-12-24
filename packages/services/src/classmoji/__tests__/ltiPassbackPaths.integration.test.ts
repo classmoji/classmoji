@@ -10,7 +10,10 @@
  *     as the drawer and MCP `regrade_resolve` resolve it);
  *   - a quiz attempt's score adjusted (`adjust`);
  *   - a quiz regrade request resolved with a new score (`resolveQuiz`);
- *   - a quiz late penalty waived (`setQuizLateWaiver`).
+ *   - a quiz late penalty waived (`setQuizLateWaiver`);
+ *   - a hand-in's grade, late waiver and grade release, a team's hand-in to
+ *     every member of the team, and a team's members and hours changing;
+ *     nothing before the grades are released.
  * The two platform kinds differ where passback reads them: Canvas's API origin
  * is the install's own host under a wildcard platform origin; Coursera's is
  * not its issuer, and its token service is on another host.
@@ -62,6 +65,11 @@ describe.skipIf(!RUN)('every grade-changing path posts the new score (real datab
   const quizAttempt = await import('../quizAttempt.service.ts');
   const regradeRequest = await import('../regradeRequest.service.ts');
   const { setQuizLateWaiver } = await import('../quizLateWaiver.service.ts');
+  const handIns = await import('../assignmentSubmission.service.ts');
+  const assignments = await import('../assignment.service.ts');
+  const teams = await import('../team.service.ts');
+  const teamMembers = await import('../teamMembership.service.ts');
+  const memberships = await import('../classroomMembership.service.ts');
   const db = getPrisma();
   const suite = `pp${randomUUID().slice(0, 8)}`;
   const savedKey = process.env.TRIGGER_SECRET_KEY;
@@ -491,5 +499,245 @@ describe.skipIf(!RUN)('every grade-changing path posts the new score (real datab
     const synced = await syncQueued();
     expect(synced.pairs).toEqual([{ assignmentId, userId: student }]);
     expect({ canvas: synced.canvas, coursera: synced.coursera }).toEqual(both(90));
+  });
+
+  // ─── A hand-in ─────────────────────────────────────────────────────────────
+
+  const asTeacher = () => ({ userId: teacher, role: 'TEACHER' as const, tool: 'test' });
+
+  /** A published hand-in assignment, a team one when `tagId` names a team set. */
+  async function handInAssignment({
+    released = true,
+    deadline = new Date(Date.now() + 24 * H),
+    tagId = null,
+  }: { released?: boolean; deadline?: Date | null; tagId?: string | null } = {}) {
+    const tag = next();
+    const row = await db.assignment.create({
+      data: {
+        module_id: moduleId,
+        type: 'SUBMISSION',
+        title: `Essay ${tag}`,
+        slug: `essay-${tag}`,
+        weight: 10,
+        is_published: true,
+        grades_released: released,
+        student_deadline: deadline,
+        team_tag_id: tagId,
+      },
+    });
+    return row.id;
+  }
+
+  /** `studentId` hands in on it; the row's id. The syncs it queued are dropped. */
+  async function handIn(studentId: string, assignmentId: string, at = new Date()) {
+    const result = await handIns.submitOwn({
+      classroomId,
+      assignmentId,
+      studentId,
+      body: 'My essay.',
+      actor: null,
+      now: at,
+    });
+    if (!result.ok) throw new Error(result.reason);
+    trigger.calls.length = 0;
+    return result.submissionId;
+  }
+
+  const grade = (submissionId: string, emoji: string | null) =>
+    handIns.setGrade({ classroomId, submissionId, graderId: teacher, emoji, actor: asTeacher() });
+
+  /** A team set (tag) of the class with one team of these members, joined in order. */
+  async function teamOf(memberIds: string[]) {
+    const tag = next();
+    const { id: tagId } = await db.tag.create({
+      data: { classroom_id: classroomId, name: `set ${tag}` },
+    });
+    const team = await db.team.create({
+      data: { classroom_id: classroomId, name: `Team ${tag}`, slug: `team-${tag}` },
+    });
+    await db.teamTag.create({ data: { team_id: team.id, tag_id: tagId } });
+    for (const user_id of memberIds) {
+      await db.teamMembership.create({ data: { team_id: team.id, user_id } });
+    }
+    return { tagId, teamId: team.id, slug: team.slug };
+  }
+
+  const buyHours = (studentId: string, assignmentId: string, hours: number) =>
+    db.tokenTransaction.create({
+      data: {
+        classroom_id: classroomId,
+        student_id: studentId,
+        assignment_id: assignmentId,
+        type: 'PURCHASE',
+        amount: -1,
+        hours_purchased: hours,
+        balance_after: 0,
+      },
+    });
+
+  it('a hand-in graded posts its score; a changed one the new score', async () => {
+    const student = await user('essay', 'STUDENT');
+    const assignmentId = await handInAssignment();
+    await targets(student, assignmentId);
+    const submissionId = await handIn(student, assignmentId);
+
+    await grade(submissionId, '👍');
+    let synced = await syncQueued();
+    expect(synced.pairs).toEqual([{ assignmentId, userId: student }]);
+    expect({ canvas: synced.canvas, coursera: synced.coursera }).toEqual(both(80));
+
+    trigger.calls.length = 0;
+    post.mockClear();
+    await grade(submissionId, '🔥');
+    synced = await syncQueued();
+    expect({ canvas: synced.canvas, coursera: synced.coursera }).toEqual(both(100));
+  });
+
+  it('a hand-in grade reaches no LMS before its grades are released, and does with the release', async () => {
+    const student = await user('essay-unreleased', 'STUDENT');
+    const assignmentId = await handInAssignment({ released: false });
+    await targets(student, assignmentId);
+    await grade(await handIn(student, assignmentId), '👍');
+    await syncQueued();
+    expect(post).not.toHaveBeenCalled();
+
+    trigger.calls.length = 0;
+    await assignments.setGradesReleased({
+      classroomId,
+      assignmentId,
+      released: true,
+      actor: asTeacher(),
+    });
+    const synced = await syncQueued();
+    expect({ canvas: synced.canvas, coursera: synced.coursera }).toEqual(both(80));
+  });
+
+  it('a hand-in grade removed clears the score the LMSs hold', async () => {
+    const student = await user('essay-cleared', 'STUDENT');
+    const assignmentId = await handInAssignment();
+    const submissionId = await handIn(student, assignmentId);
+    await grade(submissionId, '👍');
+    await targets(student, assignmentId, 80);
+
+    trigger.calls.length = 0;
+    await grade(submissionId, null);
+    const synced = await syncQueued();
+    expect(synced.canvas.map(p => p.score)).toEqual([null]);
+    expect(synced.coursera.map(p => p.score)).toEqual([null]);
+  });
+
+  it('a late hand-in posts with its penalty, and without it once waived', async () => {
+    const student = await user('essay-late', 'STUDENT');
+    const assignmentId = await handInAssignment({ deadline: new Date(Date.now() - 2.5 * H) });
+    await targets(student, assignmentId);
+    const submissionId = await handIn(student, assignmentId, new Date(Date.now() - 1000));
+    await grade(submissionId, '🔥');
+    let synced = await syncQueued();
+    expect({ canvas: synced.canvas, coursera: synced.coursera }).toEqual(both(90));
+
+    trigger.calls.length = 0;
+    post.mockClear();
+    await handIns.setLateOverride({
+      classroomId,
+      submissionId,
+      callerId: teacher,
+      value: true,
+      actor: asTeacher(),
+    });
+    synced = await syncQueued();
+    expect({ canvas: synced.canvas, coursera: synced.coursera }).toEqual(both(100));
+  });
+
+  it('nothing handed in posts 0 once past the due date and the hours bought, not before', async () => {
+    const student = await user('essay-missing', 'STUDENT');
+    const extended = await user('essay-extended', 'STUDENT');
+    const assignmentId = await handInAssignment({ deadline: new Date(Date.now() - H) });
+    for (const who of [student, extended]) await targets(who, assignmentId);
+    await buyHours(extended, assignmentId, 5);
+    for (const userId of [student, extended]) {
+      await passback.syncGradePair({ assignmentId, userId }, { post: post as never });
+    }
+    expect(post.mock.calls.map(c => c[0].score)).toEqual([0, 0]);
+    const sentTo = await db.ltiGradeTarget.findMany({
+      where: { user_id: student },
+      select: { lms_user_id: true },
+    });
+    expect(post.mock.calls.map(c => c[0].lmsUserId).sort()).toEqual(
+      sentTo.map(t => t.lms_user_id).sort()
+    );
+  });
+
+  it("a team's hand-in posts its grade to every member, whoever handed it in", async () => {
+    const [ann, ben, other] = [
+      await user('team-ann', 'STUDENT'),
+      await user('team-ben', 'STUDENT'),
+      await user('team-other', 'STUDENT'),
+    ];
+    const { tagId } = await teamOf([ann, ben]);
+    const assignmentId = await handInAssignment({ tagId });
+    for (const who of [ann, ben, other]) await targets(who, assignmentId);
+    await grade(await handIn(ann, assignmentId), '👍');
+
+    const synced = await syncQueued();
+    expect(synced.pairs.map(p => p.userId).sort()).toEqual([ann, ben].sort());
+    expect(synced.canvas.map(p => p.score)).toEqual([80, 80]);
+    expect(synced.coursera.map(p => p.score)).toEqual([80, 80]);
+  });
+
+  it('a member who leaves a team loses its grade in the LMS, and one who joins gets it', async () => {
+    const [ann, ben, cat] = [
+      await user('move-ann', 'STUDENT'),
+      await user('move-ben', 'STUDENT'),
+      await user('move-cat', 'STUDENT'),
+    ];
+    const { tagId, teamId } = await teamOf([ann, ben]);
+    const assignmentId = await handInAssignment({ tagId });
+    await grade(await handIn(ann, assignmentId), '👍');
+    await targets(ben, assignmentId, 80);
+    await targets(cat, assignmentId);
+
+    trigger.calls.length = 0;
+    await teamMembers.removeMemberFromTeam({ id: teamId, classroom_id: classroomId }, ben, null);
+    let synced = await syncQueued();
+    expect(synced.canvas.map(p => p.score)).toEqual([null]);
+
+    trigger.calls.length = 0;
+    post.mockClear();
+    await teamMembers.addMemberToTeam({ id: teamId, classroom_id: classroomId }, cat, null);
+    synced = await syncQueued();
+    expect(synced.pairs).toEqual([{ assignmentId, userId: cat }]);
+    expect({ canvas: synced.canvas, coursera: synced.coursera }).toEqual(both(80));
+  });
+
+  it("a member removed from the class takes the hours they bought from the team's score", async () => {
+    const ann = await user('hours-ann', 'STUDENT');
+    const ben = await user('hours-ben', 'STUDENT');
+    const { tagId } = await teamOf([ann, ben]);
+    const assignmentId = await handInAssignment({
+      tagId,
+      deadline: new Date(Date.now() - 2.5 * H),
+    });
+    await buyHours(ben, assignmentId, 5);
+    await grade(await handIn(ann, assignmentId, new Date(Date.now() - 1000)), '🔥');
+    await targets(ann, assignmentId, 100);
+
+    trigger.calls.length = 0;
+    await memberships.remove(classroomId, ben, 'STUDENT');
+    const synced = await syncQueued();
+    expect({ canvas: synced.canvas, coursera: synced.coursera }).toEqual(both(90));
+  });
+
+  it("a team deleted clears its members' score", async () => {
+    const ann = await user('gone-ann', 'STUDENT');
+    const { tagId, slug } = await teamOf([ann]);
+    const assignmentId = await handInAssignment({ tagId });
+    await grade(await handIn(ann, assignmentId), '👍');
+    await targets(ann, assignmentId, 80);
+
+    trigger.calls.length = 0;
+    await teams.deleteBySlug(classroomId, slug);
+    const synced = await syncQueued();
+    expect(synced.canvas.map(p => p.score)).toEqual([null]);
+    expect(synced.coursera.map(p => p.score)).toEqual([null]);
   });
 });

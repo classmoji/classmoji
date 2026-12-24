@@ -78,6 +78,14 @@ const SITES: Record<string, Entry> = {
   [`${S}/gitRepo.service.ts#deleteInClassroom`]: 'queues',
   [`${S}/gitRepo.service.ts#deleteInClassroomWithSnapshot`]: 'queues',
 
+  // ── Hand-ins ──
+  [`${S}/assignmentSubmission.service.ts#submitOwn`]: 'queues',
+  [`${S}/assignmentSubmission.service.ts#setGrade`]: 'queues',
+  [`${S}/assignmentSubmission.service.ts#setLateOverride`]: 'queues',
+  [`${S}/assignmentSubmission.service.ts#setFeedback`]: {
+    exempt: 'the feedback text: no score reads it, and none is sent to an LMS',
+  },
+
   // ── Extension hours ──
   [`${S}/token.service.ts#updateExtension`]: 'queues',
   [`${S}/token.service.ts#cancelPurchase`]: 'queues',
@@ -188,6 +196,11 @@ const SITES: Record<string, Entry> = {
 
   // ── Teams and pages ──
   [`${S}/team.service.ts#deleteBySlug`]: 'queues',
+  [`${S}/teamAdmin.service.ts#removeTeamTag`]: 'queues',
+  [`${S}/teamTag.service.ts#create`]: {
+    callers: [`${S}/teamAdmin.service.ts#addTeamTags`],
+  },
+  [`${S}/classroomMembership.service.ts#remove`]: 'queues',
   [`${S}/teamMembership.service.ts#addMemberToTeam`]: 'queues',
   [`${S}/teamMembership.service.ts#removeMemberFromTeam`]: 'queues',
   [`${S}/pageSections.service.ts#setChecked`]: 'queues',

@@ -16,6 +16,7 @@ import {
   type AuditActor,
 } from './audit.service.ts';
 import { auditSender } from './auditLabel.ts';
+import { queueTeamSync } from './ltiGradeQueue.ts';
 import type { Prisma, Role } from '@classmoji/database/client';
 
 interface ClassroomMembershipUpsertData {
@@ -785,6 +786,9 @@ export const remove = async (
   // so removing an owner ends their access as it did before creators held
   // every role. A real STUDENT row stays.
   let otherRowsRemoved = 0;
+  // The teams they leave: their teammates' scores can move with them (a team
+  // hand-in counts the most hours any member bought).
+  let leftTeamIds: string[] = [];
   const deleteRows = async (db: Prisma.TransactionClient) => {
     const deleted = await db.classroomMembership.deleteMany({
       where: { classroom_id: classroomId, user_id: userId, ...(role ? { role } : {}) },
@@ -801,15 +805,17 @@ export const remove = async (
     // provider's team is the removal task's.) Someone who still holds a
     // STUDENT row, or was never a student, keeps their teams.
     if (deleted.count > 0 && (!role || role === 'STUDENT' || role === 'OWNER')) {
-      await db.teamMembership.deleteMany({
-        where: {
-          user_id: userId,
-          team: { classroom_id: classroomId },
-          user: {
-            classroom_memberships: { none: { classroom_id: classroomId, role: 'STUDENT' } },
-          },
+      const leaving = {
+        user_id: userId,
+        team: { classroom_id: classroomId },
+        user: {
+          classroom_memberships: { none: { classroom_id: classroomId, role: 'STUDENT' as const } },
         },
-      });
+      };
+      leftTeamIds = (
+        await db.teamMembership.findMany({ where: leaving, select: { team_id: true } })
+      ).map(m => m.team_id);
+      if (leftTeamIds.length > 0) await db.teamMembership.deleteMany({ where: leaving });
     }
     return deleted;
   };
@@ -831,6 +837,8 @@ export const remove = async (
       tool: actor.tool ?? actor.audit?.tool,
     });
   })();
+
+  for (const teamId of leftTeamIds) await queueTeamSync(teamId);
 
   // Recorded after the delete has committed, and only when it deleted a row.
   const audit =
