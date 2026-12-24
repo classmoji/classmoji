@@ -142,6 +142,38 @@ export function buildHeightMessage({
 }
 
 /**
+ * The height to frame this document at, in px, or null when there is none worth
+ * reporting.
+ *
+ * The body's, never the root's `scrollHeight`: that one is at least the frame's
+ * own height, so a frame sized from it could grow but never get shorter.
+ *
+ * What hangs below the page counts (a menu, the Define form), or its end would
+ * be out of reach. The controls placed by the host's scrolling do not
+ * (`publishViewportSlice`): they would hold the frame open where the reader is.
+ * So whatever hangs over is measured with those controls at the top.
+ *
+ * Null while the frame has no width, as a browser may lay it out at first: every
+ * word then sits on a line of its own.
+ *
+ * At least 420, the height the host gives the frame before the first report: a
+ * dialog needs the room on a page of a few words.
+ */
+export function contentHeight(doc: Document): number | null {
+  const { body, documentElement: root } = doc;
+  if (root.clientWidth === 0) return null;
+  let height = body.offsetHeight;
+  if (body.scrollHeight > height) {
+    const slice = ['top', 'center', 'bottom'].map(edge => `--embed-viewport-${edge}`);
+    const placed = slice.map(name => root.style.getPropertyValue(name));
+    for (const name of slice) root.style.setProperty(name, '0px');
+    height = Math.max(height, body.scrollHeight);
+    slice.forEach((name, n) => root.style.setProperty(name, placed[n]));
+  }
+  return Math.max(420, height);
+}
+
+/**
  * Ask the host to scroll so that `top` — a position in THIS document's own
  * pixel coordinates, the same space `EmbedHeightMessage` and
  * `parseViewportMessage` use — lands near the top of the real browser
@@ -202,9 +234,9 @@ export const PAGE_VIEWPORT_MESSAGE = 'classmoji:page-viewport';
  * launcher, the live-sync pill) uses it to track where the user is actually
  * looking, since `position: fixed` in here is fixed to OUR rendering box —
  * which the host's own scrolling now carries bodily, there being no internal
- * viewport left inside the frame to be fixed within. Clamped to this
- * document's real height: a stale message from a frame this host has since
- * resized away from must not place a control past where the page ends.
+ * viewport left inside the frame to be fixed within. Clamped to the height this
+ * document is framed at (`contentHeight`): a stale message from a frame this host
+ * has since resized away from must not place a control past where the page ends.
  */
 export function parseViewportMessage(
   data: unknown,
@@ -217,7 +249,7 @@ export function parseViewportMessage(
   const top = Number(raw.visibleTop);
   const bottom = Number(raw.visibleBottom);
   if (!Number.isFinite(top) || !Number.isFinite(bottom)) return null;
-  const max = typeof document !== 'undefined' ? document.documentElement.scrollHeight : Infinity;
+  const max = (typeof document !== 'undefined' && contentHeight(document)) || Infinity;
   return {
     visibleTop: Math.min(max, Math.max(0, top)),
     visibleBottom: Math.min(max, Math.max(0, bottom)),
