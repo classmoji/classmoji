@@ -1,5 +1,5 @@
 import getPrisma from '@classmoji/database';
-import { verifyInviteToken } from '@classmoji/auth/invite-token';
+import { verifyInviteToken, verifyStaffInviteToken } from '@classmoji/auth/invite-token';
 import { ClassmojiService } from '@classmoji/services';
 
 /** A GitLab the sign-in page can send someone to. `id` null is the default instance. */
@@ -21,11 +21,11 @@ export interface GitLabSignInOptions {
   pendingHost: string | null;
 }
 
-/** The instance of the classroom a roster invite (inside `?redirect=`) is for. */
+/** The instance of the classroom an invitation link (inside `?redirect=`) is for. */
 async function instanceFromInvite(redirectPath: string | null): Promise<GitLabChoice | null> {
   if (!redirectPath) return null;
   const token = new URL(redirectPath, 'http://placeholder').searchParams.get('invite');
-  const invite = token ? verifyInviteToken(token) : null;
+  const invite = token ? (verifyInviteToken(token) ?? verifyStaffInviteToken(token)) : null;
   if (!invite) return null;
   const classroom = await getPrisma().classroom.findUnique({
     where: { id: invite.classroomId },

@@ -1,8 +1,9 @@
 import { useNavigate, useParams, Outlet } from 'react-router';
 import { useState } from 'react';
 
-import { IconUserSearch, IconTrash } from '@tabler/icons-react';
-import { Table, Radio, Modal } from 'antd';
+import dayjs from 'dayjs';
+import { IconMailForward, IconUserSearch, IconTrash, IconX } from '@tabler/icons-react';
+import { Table, Radio, Modal, Checkbox } from 'antd';
 
 import { authClient } from '@classmoji/auth/client';
 import { rememberImpersonationReturn } from '~/utils/impersonationReturn';
@@ -14,16 +15,23 @@ import {
   RowActionButton,
   PageTitle,
 } from '~/components';
-import { ClassmojiService, type UngradedChoice as UngradedChoiceValue } from '@classmoji/services';
-import { useCallout, Panel, Pill, RolePill } from '@classmoji/ui-components';
+import {
+  ClassmojiService,
+  type StaffInviteState,
+  type UngradedChoice as UngradedChoiceValue,
+} from '@classmoji/services';
+import { readsAsSamePerson, STAFF_ROLES, type StaffRole } from '@classmoji/utils';
+import { Avatar, useCallout, Panel, Pill, RolePill } from '@classmoji/ui-components';
 export { action } from './action';
 import FormStaff from './FormStaff';
 import UngradedChoice from './UngradedChoice';
 
 import { useGlobalFetcher, useDisclosure, useProportionalTable } from '~/hooks';
+import { useGitWeb } from '~/hooks/useGitWeb';
 import { pickActiveColumns } from '~/utils/proportionalColumns';
 import { ActionTypes } from '~/constants';
 import { mayViewAs, requireClassroomTeachingTeam } from '~/utils/routeAuth.server';
+import { recordView } from '~/utils/viewAudit.server';
 import type { Route } from './+types/route';
 
 /**
@@ -31,9 +39,7 @@ import type { Route } from './+types/route';
  * unique on (classroom, user, role), so one person may hold more than one and
  * appears once per role they hold. Listed highest-first.
  */
-const STAFF_ROLES = ['OWNER', 'TEACHER', 'ASSISTANT'] as const;
-
-type StaffRole = (typeof STAFF_ROLES)[number];
+const LISTED_ROLES = [...STAFF_ROLES].reverse();
 
 /**
  * A staff row as it leaves the loader — an EXPLICIT allowlist, and it must stay
@@ -47,9 +53,8 @@ type StaffRole = (typeof STAFF_ROLES)[number];
  * field instead. Note there is deliberately NO index signature here — an
  * `[key: string]: unknown` is what let the spread typecheck in the first place.
  *
- * Nothing on this screen needs a contact field, so unlike the roster there is no
- * owner-only branch: those keys are absent from EVERY viewer's payload,
- * including an owner's. Pinned by __tests__/staffRoster.test.ts.
+ * A member's contact fields are absent from EVERY viewer's payload, including an
+ * owner's. Pinned by __tests__/staffRoster.test.ts.
  */
 interface StaffMember {
   id: string;
@@ -66,6 +71,25 @@ interface StaffMember {
   is_grader: boolean;
   has_accepted_invite: boolean;
 }
+
+/**
+ * Someone invited who has not accepted, field by field like a member. `email`
+ * is the address the owner typed, sent to an owner who manages staff only.
+ * Nothing here says whether that address has a Classmoji account.
+ */
+interface StaffInvitation {
+  id: string;
+  name: string | null;
+  role: StaffRole;
+  state: StaffInviteState;
+  sent_at: Date | null;
+  email?: string;
+}
+
+/** One row of the table: a member, or an open invitation. */
+type StaffRow = (StaffMember & { invitation?: undefined }) | { invitation: StaffInvitation };
+
+const roleOf = (row: StaffRow): StaffRole => (row.invitation ? row.invitation.role : row.role);
 
 // Owner=Rose, Teacher=Orchid, Assistant=Indigo — rendered via the shared
 // RolePill component, the same role-color system already migrated in the
@@ -85,10 +109,11 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
   // MUTATIONS in this route stay OWNER-only and carry their own gate — see
   // ./action.ts. A layout loader never gates a leaf action, so widening this
   // read must not be read as widening anything else.
-  const { classroom, membership, userId } = await requireClassroomTeachingTeam(request, classSlug, {
+  const gate = await requireClassroomTeachingTeam(request, classSlug, {
     resourceType: 'STAFF',
     action: 'view_staff',
   });
+  const { classroom, membership, userId } = gate;
 
   // Management authority is derived HERE, from role AND path — never from the
   // client-side role store, which is seeded from the URL prefix and is
@@ -110,7 +135,7 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
   // One query per role rather than findUsersByRoles: that helper de-duplicates
   // by user id and drops the role, and this screen needs the role on every row.
   const staffByRole = await Promise.all(
-    STAFF_ROLES.map(async role =>
+    LISTED_ROLES.map(async role =>
       (await ClassmojiService.classroomMembership.findUsersByRole(classroom.id, role)).map(
         (user): StaffMember => ({
           id: user.id,
@@ -136,7 +161,26 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     ? await ClassmojiService.gitRepoAssignmentGrader.countUngradedSlotsByGrader(classroom.id)
     : {};
 
-  return { staff: staffByRole.flat(), canManage, canViewAs, ungradedByUser };
+  const invitations = (await ClassmojiService.staffInvite.listInvites(classroom.id)).map(
+    (invite): StaffInvitation => ({
+      id: invite.id,
+      name: invite.name,
+      role: invite.role,
+      state: invite.state,
+      sent_at: invite.sentAt,
+      ...(canManage ? { email: invite.email } : {}),
+    })
+  );
+  // The owner is about to read addresses people were invited at.
+  if (canManage && invitations.length > 0) {
+    await recordView(request, gate, {
+      resourceType: 'STAFF',
+      tool: 'web:staff.invitations',
+      data: { invitations: invitations.length },
+    });
+  }
+
+  return { staff: staffByRole.flat(), invitations, canManage, canViewAs, ungradedByUser };
 };
 
 const GRADER_ROLES: readonly StaffRole[] = ['ASSISTANT', 'TEACHER'];
@@ -174,10 +218,20 @@ const removalDescription = (member: StaffMember): string =>
     ? 'Remove this person as a co-owner of this classroom? Their other roles here, if any, are untouched.'
     : 'Are you sure you want to remove this staff member? This action cannot be undone.';
 
+const INVITE_STATE: Record<StaffInviteState, { label: string; hue: 'neutral' | 'honey' | 'rose' }> =
+  {
+    invited: { label: 'Invited', hue: 'neutral' },
+    expired: { label: 'Expired', hue: 'honey' },
+    not_sent: { label: 'Not sent', hue: 'rose' },
+  };
+
 interface PendingRemoval {
   member: StaffMember;
+  /** Their ungraded submissions, when the removal has to settle them. */
   count: number;
   canReassign: boolean;
+  /** Open invitations here that read as theirs, to cancel with one tick each. */
+  invitations: StaffInvitation[];
 }
 
 type StaffColumnKey = 'name' | 'role' | 'is_grader' | 'has_accepted_invite' | 'actions';
@@ -202,14 +256,16 @@ const STAFF_COLUMN_MINS: Record<StaffColumnKey, number> = {
   // Two inline radio buttons, each with its own label ("Yes"/"No").
   is_grader: 140,
   has_accepted_invite: 100,
-  // Remove, plus View as for a platform admin — both real-word buttons.
+  // Remove, plus View as for a platform admin; Resend and Cancel on an
+  // invitation — all real-word buttons.
   actions: 160,
 };
 
 const AdminStaff = ({ loaderData }: Route.ComponentProps) => {
-  const { staff, canManage, canViewAs = false, ungradedByUser = {} } = loaderData;
+  const { staff, invitations = [], canManage, canViewAs = false, ungradedByUser = {} } = loaderData;
   const { fetcher, notify } = useGlobalFetcher();
   const [pendingRemoval, setPendingRemoval] = useState<PendingRemoval | null>(null);
+  const [cancelInviteIds, setCancelInviteIds] = useState<string[]>([]);
   const [ungradedChoice, setUngradedChoice] = useState<UngradedChoiceValue>('reassign');
   const navigate = useNavigate();
   const { class: classSlug } = useParams();
@@ -217,6 +273,7 @@ const AdminStaff = ({ loaderData }: Route.ComponentProps) => {
   const [query, setQuery] = useState('');
   const [impersonating, setImpersonating] = useState(false);
   const callout = useCallout();
+  const notConnected = `This staff member has not connected a ${useGitWeb().isGitLab ? 'Gitlab' : 'Github'} account yet.`;
 
   // The Actions column has nothing in it for a role that may not manage
   // staff — left out of `activeKeys` entirely rather than rendered empty, so
@@ -232,7 +289,7 @@ const AdminStaff = ({ loaderData }: Route.ComponentProps) => {
 
   const handleImpersonate = async (member: StaffMember) => {
     if (!member.login) {
-      callout.show({ variant: 'error', title: 'This staff member has not accepted their invite.' });
+      callout.show({ variant: 'error', title: notConnected });
       return;
     }
 
@@ -281,16 +338,16 @@ const AdminStaff = ({ loaderData }: Route.ComponentProps) => {
     );
   };
 
-  // Only the login, the role and — when the dialog asked — what happens to
-  // their ungraded submissions. The row itself is not the server's input.
-  const removeStaffMember = (member: StaffMember, ungradedSubmissions?: UngradedChoiceValue) => {
+  // Only the login, the role and, when the dialog asked, what happens to their
+  // ungraded submissions and which invitations go too. The row itself is not
+  // the server's input.
+  const removeStaffMember = (
+    member: StaffMember,
+    choices: { ungradedSubmissions?: UngradedChoiceValue; cancelInviteIds?: string[] } = {}
+  ) => {
     notify(ActionTypes.REMOVE_USER, 'Removing staff member...');
     fetcher!.submit(
-      {
-        login: member.login,
-        role: member.role,
-        ...(ungradedSubmissions ? { ungradedSubmissions } : {}),
-      },
+      { login: member.login, role: member.role, ...choices },
       {
         method: 'delete',
         action: '?/removeStaff',
@@ -299,24 +356,51 @@ const AdminStaff = ({ loaderData }: Route.ComponentProps) => {
     );
   };
 
-  const openRemovalDialog = (member: StaffMember, count: number) => {
-    const canReassign = hasOtherGraders(member, staff);
+  const resendInvitation = ({ email, role }: StaffInvitation) => {
+    notify(ActionTypes.SAVE_USER, 'Sending the invitation again...');
+    fetcher!.submit(
+      { email: email ?? '', role },
+      { method: 'post', action: '?/inviteStaff', encType: 'application/json' }
+    );
+  };
+
+  const cancelInvitation = (inviteId: string) => {
+    notify(ActionTypes.SAVE_USER, 'Cancelling the invitation...');
+    fetcher!.submit(
+      { inviteId },
+      { method: 'post', action: '?/cancelInvite', encType: 'application/json' }
+    );
+  };
+
+  const openRemovalDialog = (removal: Omit<PendingRemoval, 'canReassign'>) => {
+    const canReassign = hasOtherGraders(removal.member, staff);
     setUngradedChoice(canReassign ? 'reassign' : 'unassign');
-    setPendingRemoval({ member, count, canReassign });
+    // A shared name is no proof: only one at their own-looking address is ticked.
+    setCancelInviteIds(
+      removal.invitations
+        .filter(invitation => readsAsSamePerson(removal.member, invitation) === 'address')
+        .map(({ id }) => id)
+    );
+    setPendingRemoval({ ...removal, canReassign });
   };
 
   const confirmRemoval = () => {
     if (!pendingRemoval) return;
-    removeStaffMember(pendingRemoval.member, ungradedChoice);
+    const { member, count } = pendingRemoval;
+    removeStaffMember(member, {
+      ...(count > 0 ? { ungradedSubmissions: ungradedChoice } : {}),
+      ...(cancelInviteIds.length > 0 ? { cancelInviteIds } : {}),
+    });
     setPendingRemoval(null);
   };
 
+  const rows: StaffRow[] = [...invitations.map(invitation => ({ invitation })), ...staff];
   const filteredStaff = !query
-    ? staff
-    : staff.filter(
-        (member: StaffMember) =>
-          member.name?.toLowerCase().includes(query.toLowerCase()) ||
-          member?.login?.toLowerCase().includes(query.toLowerCase())
+    ? rows
+    : rows.filter(row =>
+        (row.invitation ? [row.invitation.name, row.invitation.email] : [row.name, row.login]).some(
+          field => field?.toLowerCase().includes(query.toLowerCase())
+        )
       );
 
   const columns = [
@@ -325,7 +409,21 @@ const AdminStaff = ({ loaderData }: Route.ComponentProps) => {
       dataIndex: 'name',
       key: 'name',
       width: columnWidths.name,
-      render: (_: unknown, member: StaffMember) => {
+      render: (_: unknown, member: StaffRow) => {
+        if (member.invitation) {
+          const { name, email } = member.invitation;
+          return (
+            <div className="flex items-center gap-3 w-full">
+              <Avatar name={name ?? email} size={40} />
+              <div className="flex flex-col gap-[2px] min-w-0">
+                <div className="text-xs font-bold text-ink-0 break-words">
+                  {name ?? email ?? 'No name given'}
+                </div>
+                {name && email && <div className="text-xs text-ink-3 break-all">{email}</div>}
+              </div>
+            </div>
+          );
+        }
         // The detail drawer is a grading-progress view, offered for the
         // roles that grade only, and only to someone who can manage staff.
         return (
@@ -339,7 +437,7 @@ const AdminStaff = ({ loaderData }: Route.ComponentProps) => {
                     } else {
                       callout.show({
                         variant: 'error',
-                        title: 'This staff member has not accepted their invite.',
+                        title: notConnected,
                       });
                     }
                   }
@@ -354,9 +452,9 @@ const AdminStaff = ({ loaderData }: Route.ComponentProps) => {
       dataIndex: 'role',
       key: 'role',
       width: columnWidths.role,
-      render: (_: unknown, member: StaffMember) => {
-        const { label } = ROLE_LABEL[member.role];
-        return <RolePill role={member.role} label={label} />;
+      render: (_: unknown, member: StaffRow) => {
+        const role = roleOf(member);
+        return <RolePill role={role} label={ROLE_LABEL[role].label} />;
       },
     },
     {
@@ -364,12 +462,12 @@ const AdminStaff = ({ loaderData }: Route.ComponentProps) => {
       dataIndex: 'is_grader',
       key: 'is_grader',
       width: columnWidths.is_grader,
-      render: (_: unknown, member: StaffMember) => {
+      render: (_: unknown, member: StaffRow) => {
         // is_grader is only meaningful for the roles that grade — the RANDOM
         // grader pool draws from ASSISTANT and TEACHER rows, and the service
         // refuses the flag on an OWNER membership (grader_flag_invalid). So the
-        // toggle simply does not exist on an owner row.
-        if (member.role === 'OWNER') {
+        // toggle simply does not exist on an owner row, nor on an invitation.
+        if (member.invitation || member.role === 'OWNER') {
           return <span className="text-ink-3">—</span>;
         }
         if (!canManage) {
@@ -392,7 +490,20 @@ const AdminStaff = ({ loaderData }: Route.ComponentProps) => {
       dataIndex: 'has_accepted_invite',
       key: 'has_accepted_invite',
       width: columnWidths.has_accepted_invite,
-      render: (_: unknown, member: StaffMember) => {
+      render: (_: unknown, member: StaffRow) => {
+        if (member.invitation) {
+          const { state, sent_at } = member.invitation;
+          return (
+            <div className="flex flex-col items-start gap-1">
+              <Pill hue={INVITE_STATE[state].hue}>{INVITE_STATE[state].label}</Pill>
+              {sent_at && (
+                <span className="text-xs text-ink-3" suppressHydrationWarning>
+                  {dayjs(sent_at).format('MMM D')}
+                </span>
+              )}
+            </div>
+          );
+        }
         return member.has_accepted_invite ? (
           <Pill hue="mint">Active</Pill>
         ) : (
@@ -409,15 +520,46 @@ const AdminStaff = ({ loaderData }: Route.ComponentProps) => {
       dataIndex: 'actions',
       key: 'actions',
       width: columnWidths.actions,
-      render: (_: unknown, member: StaffMember) => {
-        // With ungraded submissions at stake the removal needs a
-        // decision, which a popover has no room for — open the
-        // dialog instead. Otherwise TableActionButtons' own Popconfirm
+      render: (_: unknown, member: StaffRow) => {
+        if (member.invitation) {
+          const { invitation } = member;
+          const who = invitation.name ?? invitation.email;
+          // On a phone the pinned name covers this column's left half.
+          return (
+            <div className="flex flex-wrap max-sm:justify-end gap-x-4 gap-y-2 items-center whitespace-nowrap">
+              <RowActionButton
+                icon={IconMailForward}
+                label="Resend"
+                ariaLabel={`Resend the invitation to ${who}`}
+                onClick={() => resendInvitation(invitation)}
+              />
+              <RowActionButton
+                icon={IconX}
+                label="Cancel"
+                ariaLabel={`Cancel the invitation to ${who}`}
+                color="danger"
+                popconfirmProps={{
+                  title: 'Cancel invitation',
+                  description:
+                    'The link in their email will stop working. You can invite them again later.',
+                  okText: 'Cancel invitation',
+                  cancelText: 'Keep it',
+                  onConfirm: () => cancelInvitation(invitation.id),
+                }}
+              />
+            </div>
+          );
+        }
+        // With ungraded submissions or open invitations at stake the
+        // removal needs a decision, which a popover has no room for: open
+        // the dialog instead. Otherwise TableActionButtons' own Popconfirm
         // handles the confirm.
-        const atStake = ungradedAtStake(member, staff, ungradedByUser);
+        const count = ungradedAtStake(member, staff, ungradedByUser);
+        const theirs = invitations.filter(invitation => readsAsSamePerson(member, invitation));
+        const needsDialog = count > 0 || theirs.length > 0;
         return (
           <TableActionButtons
-            onDelete={atStake > 0 ? undefined : () => removeStaffMember(member)}
+            onDelete={needsDialog ? undefined : () => removeStaffMember(member)}
             deleteLabel="Remove"
             deleteConfirmTitle={`Remove ${ROLE_LABEL[member.role].label}`}
             deleteConfirmDescription={removalDescription(member)}
@@ -434,12 +576,12 @@ const AdminStaff = ({ loaderData }: Route.ComponentProps) => {
                 disabled={impersonating}
               />
             )}
-            {atStake > 0 && (
+            {needsDialog && (
               <RowActionButton
                 icon={IconTrash}
                 label="Remove"
                 color="danger"
-                onClick={() => openRemovalDialog(member, atStake)}
+                onClick={() => openRemovalDialog({ member, count, invitations: theirs })}
               />
             )}
           </TableActionButtons>
@@ -464,7 +606,7 @@ const AdminStaff = ({ loaderData }: Route.ComponentProps) => {
           />
           {canManage && (
             <span data-tour="staff-new" className="shrink-0">
-              <ButtonNew action={show}>New staff member</ButtonNew>
+              <ButtonNew action={show}>Invite staff</ButtonNew>
             </span>
           )}
         </div>
@@ -472,12 +614,14 @@ const AdminStaff = ({ loaderData }: Route.ComponentProps) => {
 
       {canManage && (
         <Modal
-          title="Add Teaching Staff"
+          title="Invite teaching staff"
           open={visible}
           onOk={close}
           onCancel={close}
           footer={null}
           className="rounded-lg"
+          // The next invitation starts from an empty form.
+          destroyOnHidden
         >
           <FormStaff close={close} />
         </Modal>
@@ -499,13 +643,26 @@ const AdminStaff = ({ loaderData }: Route.ComponentProps) => {
           {pendingRemoval && (
             <div className="space-y-4">
               <p className="text-sm text-ink-2">{removalDescription(pendingRemoval.member)}</p>
-              <UngradedChoice
-                name={pendingRemoval.member.name || pendingRemoval.member.login || 'This person'}
-                count={pendingRemoval.count}
-                canReassign={pendingRemoval.canReassign}
-                value={ungradedChoice}
-                onChange={setUngradedChoice}
-              />
+              {pendingRemoval.count > 0 && (
+                <UngradedChoice
+                  name={pendingRemoval.member.name || pendingRemoval.member.login || 'This person'}
+                  count={pendingRemoval.count}
+                  canReassign={pendingRemoval.canReassign}
+                  value={ungradedChoice}
+                  onChange={setUngradedChoice}
+                />
+              )}
+              {pendingRemoval.invitations.length > 0 && (
+                <Checkbox.Group
+                  className="flex flex-col gap-2"
+                  value={cancelInviteIds}
+                  onChange={ids => setCancelInviteIds(ids)}
+                  options={pendingRemoval.invitations.map(({ id, name, email, role }) => ({
+                    value: id,
+                    label: `Also cancel an open invitation for ${name ? `${name}: ` : ''}${email} (${ROLE_LABEL[role].label})`,
+                  }))}
+                />
+              )}
             </div>
           )}
         </Modal>
@@ -518,12 +675,19 @@ const AdminStaff = ({ loaderData }: Route.ComponentProps) => {
             dataSource={filteredStaff}
             // A person holding two roles here has one row per role, so the user id
             // alone is not unique across the table.
-            rowKey={(member: StaffMember) => `${member.id}-${member.role}`}
+            rowKey={(row: StaffRow) =>
+              row.invitation ? row.invitation.id : `${row.id}-${row.role}`
+            }
             rowHoverable={false}
             pagination={{
               pageSize: 25,
               showSizeChanger: true,
-              showTotal: (total, range) => `${range[0]}-${range[1]} of ${total} staff`,
+              // The search narrows both; the count is of what is listed.
+              showTotal: () => {
+                const invited = filteredStaff.filter(row => row.invitation).length;
+                const members = `${filteredStaff.length - invited} staff`;
+                return invited > 0 ? `${members}, ${invited} invited` : members;
+              },
             }}
             size="middle"
             tableLayout="fixed"
@@ -537,8 +701,8 @@ const AdminStaff = ({ loaderData }: Route.ComponentProps) => {
                 </div>
               ) : (
                 <div className="text-center py-12 text-ink-3">
-                  <div className="font-medium">No teaching staff added yet</div>
-                  <div className="text-sm">Add your first staff member to get started!</div>
+                  <div className="font-medium">No teaching staff yet</div>
+                  <div className="text-sm">Invite the people who help you run this class.</div>
                 </div>
               ),
             }}

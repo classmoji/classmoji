@@ -33,6 +33,7 @@ const stars = await getStarCount();
 
 const links = [
   { label: 'Docs', href: '/docs' },
+  { label: 'Blog', href: '/blog' },
   { label: 'Changelog', href: '/changelog' },
   { label: 'Feedback', href: 'https://app.classmoji.io/feedback' },
   { label: 'Roadmap', href: 'https://app.classmoji.io/feedback/roadmap' },
@@ -53,7 +54,7 @@ const focusRing = 'focus-visible:outline-none focus-visible:ring-2 focus-visible
       <span class="text-[22px] font-extrabold leading-none tracking-[-0.035em] text-[#1A1A1A] dark:text-inkd-0">classmoji</span>
     </a>
 
-    <div class="hidden items-center gap-5 md:flex">
+    <div class="hidden items-center gap-5 lg:flex">
       {
         links.map(link => (
           <a
@@ -95,7 +96,7 @@ const focusRing = 'focus-visible:outline-none focus-visible:ring-2 focus-visible
       <a
         href="https://app.classmoji.io"
         class:list={[
-          'hidden h-9 items-center whitespace-nowrap rounded-lg bg-accent px-5 text-sm font-semibold text-white shadow-card transition-colors duration-150 hover:bg-accent-hover md:inline-flex',
+          'hidden h-9 items-center whitespace-nowrap rounded-lg bg-accent px-5 text-sm font-semibold text-white shadow-card transition-colors duration-150 hover:bg-accent-hover lg:inline-flex',
           focusRing,
         ]}
       >
@@ -108,7 +109,7 @@ const focusRing = 'focus-visible:outline-none focus-visible:ring-2 focus-visible
         aria-label="Toggle menu"
         aria-expanded="false"
         aria-controls="mobile-site-menu"
-        class="grid h-9 w-9 place-items-center rounded-lg border border-gray-200 bg-white text-gray-600 shadow-card transition-colors duration-150 hover:bg-gray-50 hover:text-gray-900 dark:border-line-dark dark:bg-panel-dark dark:text-inkd-2 dark:hover:bg-panel-hover-dark dark:hover:text-inkd-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent md:hidden"
+        class="grid h-9 w-9 place-items-center rounded-lg border border-gray-200 bg-white text-gray-600 shadow-card transition-colors duration-150 hover:bg-gray-50 hover:text-gray-900 dark:border-line-dark dark:bg-panel-dark dark:text-inkd-2 dark:hover:bg-panel-hover-dark dark:hover:text-inkd-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent lg:hidden"
       >
         <svg id="icon-menu" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
           <path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h16"></path>
@@ -122,7 +123,7 @@ const focusRing = 'focus-visible:outline-none focus-visible:ring-2 focus-visible
 
   <div
     id="mobile-site-menu"
-    class="absolute inset-x-0 top-full hidden border-b border-gray-100 bg-white/95 px-4 pb-4 pt-2 shadow-float backdrop-blur-md md:hidden dark:border-line-dark dark:bg-page-dark/95"
+    class="absolute inset-x-0 top-full hidden border-b border-gray-100 bg-white/95 px-4 pb-4 pt-2 shadow-float backdrop-blur-md lg:hidden dark:border-line-dark dark:bg-page-dark/95"
   >
     <div class="mx-auto max-w-7xl rounded-xl border border-gray-100 bg-gray-50 p-2 dark:border-line-dark dark:bg-panel-dark">
       <div class="flex flex-col">

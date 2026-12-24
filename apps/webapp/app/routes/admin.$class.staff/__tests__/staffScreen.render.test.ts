@@ -8,7 +8,7 @@
  *    /assistant/:class/staff and /teacher/:class/staff, where `canManage` is
  *    false and every management affordance has to be absent, not merely
  *    disabled. Absent is the claim, so the markup is the evidence.
- * 2. The add form can grant OWNER, which must never be one click.
+ * 2. The invite form can offer OWNER, which must never be one click.
  *
  * apps/webapp has NO @testing-library/react — see package.json. Rather than fake
  * a render, this mounts the components for real with `react-dom/server`, which
@@ -98,6 +98,7 @@ const ALL_ROWS = [OWNER_ROW, TEACHER_ROW, ASSISTANT_ROW];
 
 const renderScreen = (props: {
   staff: Record<string, unknown>[];
+  invitations?: Record<string, unknown>[];
   canManage: boolean;
   canViewAs?: boolean;
 }) =>
@@ -140,10 +141,10 @@ describe('Teaching Staff screen with canManage=false', () => {
   it('offers no way in to the add form', () => {
     const html = renderScreen({ staff: ALL_ROWS, canManage: false });
 
-    expect(html).not.toContain('New staff member');
+    expect(html).not.toContain('Invite staff');
     // The modal that holds the role selector is not mounted at all, so the
     // selector is unreachable rather than merely hidden.
-    expect(html).not.toContain('Add Teaching Staff');
+    expect(html).not.toContain('Invite teaching staff');
   });
 
   it('drops the whole Actions column, not just its buttons', () => {
@@ -168,7 +169,7 @@ describe('Teaching Staff screen with canManage=true', () => {
   it('offers the add form and the actions column', () => {
     const html = renderScreen({ staff: ALL_ROWS, canManage: true });
 
-    expect(html).toContain('New staff member');
+    expect(html).toContain('Invite staff');
     expect(html).toContain('Actions');
     expect(html).toContain('Remove');
   });
@@ -230,6 +231,75 @@ describe('Teaching Staff screen with canManage=true', () => {
   });
 });
 
+// ─── Open invitations ───────────────────────────────────────────────────────
+
+describe('Teaching Staff screen with someone invited', () => {
+  const INVITATION = {
+    id: 'inv-1',
+    name: 'Alan Turing',
+    role: 'TEACHER',
+    state: 'invited',
+    sent_at: new Date('2026-12-22T12:00:00Z'),
+    email: 'alan@invited.test',
+  };
+
+  it('lists them as invited, with their role, Resend and Cancel, for an owner', () => {
+    const html = renderScreen({ staff: [], invitations: [INVITATION], canManage: true });
+
+    for (const text of [
+      'Alan Turing',
+      'alan@invited.test',
+      'Teacher',
+      'Invited',
+      'Resend',
+      'Cancel',
+    ])
+      expect(html).toContain(text);
+    // A screen reader hears whose invitation each button is about.
+    expect(html).toContain('aria-label="Resend the invitation to Alan Turing"');
+    expect(html).toContain('aria-label="Cancel the invitation to Alan Turing"');
+    expect(html).not.toContain('Remove');
+    expect(html).not.toContain('type="radio"');
+    expect(html).not.toContain('View as');
+  });
+
+  it('lists them above the staff, and says which expired or never left', () => {
+    const html = renderScreen({
+      staff: [ASSISTANT_ROW],
+      invitations: [
+        { ...INVITATION, state: 'expired' },
+        { ...INVITATION, id: 'inv-2', state: 'not_sent', sent_at: null },
+      ],
+      canManage: true,
+    });
+    expect(html).toContain('Expired');
+    expect(html).toContain('Not sent');
+    expect(html.indexOf('Alan Turing')).toBeLessThan(html.indexOf(ASSISTANT_ROW.name));
+  });
+
+  it('shows the address when no name was given', () => {
+    const html = renderScreen({
+      staff: [],
+      invitations: [{ ...INVITATION, name: null }],
+      canManage: true,
+    });
+    expect(html).toContain('alan@invited.test');
+  });
+
+  it('shows the rest of the staff who was invited, with nothing to act on', () => {
+    const { email: _email, ...withoutAddress } = INVITATION;
+    const html = renderScreen({
+      staff: [],
+      invitations: [withoutAddress, { ...withoutAddress, id: 'inv-2', name: null }],
+      canManage: false,
+    });
+    expect(html).toContain('Alan Turing');
+    expect(html).toContain('No name given');
+    expect(html).not.toContain('Resend');
+    expect(html).not.toContain('Cancel');
+  });
+});
+
 // ─── The add form ───────────────────────────────────────────────────────────
 
 describe('FormStaff — the role selector', () => {
@@ -251,31 +321,20 @@ describe('FormStaff — the role selector', () => {
   it('submits directly for a non-owner role', () => {
     // Nothing to confirm: a submit button that posts on click.
     expect(renderForm('TEACHER')).toContain('type="submit"');
-    expect(renderForm('TEACHER')).toContain('Add staff member');
+    expect(renderForm('TEACHER')).toContain('Send invitation');
   });
 });
 
 describe('FormStaff — what the instructor has to type', () => {
-  it('demands the username and nothing else', () => {
-    // The form used to require a name and an email because it filled them in
-    // itself from a client-side GitHub lookup. That lookup is gone and addStaff
-    // falls back to the git profile for both, so requiring them only blocked an
-    // invite. antd marks a required field's label with this class, so the count
-    // is the evidence that exactly one field is mandatory.
+  it('demands the email and nothing else, and never a username', () => {
+    // antd marks a required field's label with this class, so the count is the
+    // evidence that exactly one field is mandatory.
     const html = renderForm();
 
     expect(html.match(/ant-form-item-required/g) ?? []).toHaveLength(1);
-    // The label names the classroom's provider; a Github classroom by default.
-    expect(html).toMatch(/ant-form-item-required[^>]*>Github Username/);
-  });
-
-  it('labels name and email as optional and says what they default to', () => {
-    const html = renderForm();
-
+    expect(html).toMatch(/ant-form-item-required[^>]*>Email/);
     expect(html).toContain('Name (optional)');
-    expect(html).toContain('Email (optional)');
-    expect(html).toContain('Defaults to their GitHub name');
-    expect(html).toContain('Defaults to their GitHub email');
+    expect(html).not.toMatch(/username/i);
   });
 });
 
@@ -286,7 +345,7 @@ describe('FormStaff — granting OWNER', () => {
     // ever reads type="submit" again, granting ownership became one click.
     const html = renderForm('OWNER');
 
-    expect(html).toContain('Add co-owner');
+    expect(html).toContain('Invite co-owner');
     expect(html).not.toContain('type="submit"');
     expect(html).toContain('type="button"');
   });
@@ -298,14 +357,14 @@ describe('FormStaff — granting OWNER', () => {
     expect(html).toContain('deleting');
   });
 
-  it('says a co-owner is a Classmoji role, not a GitHub organization admin', () => {
+  it('says a co-owner is a Classmoji role, not a Github organization admin', () => {
     // The distinction is load-bearing: the danger-zone GitHub cleanup runs with
     // the requester's own credentials and will fail for a co-owner who is not
     // an org admin.
     const html = renderForm('OWNER');
 
-    expect(html).toContain('not a GitHub organization admin');
-    expect(html).toContain('GitHub credentials');
+    expect(html).toContain('not a Github organization admin');
+    expect(html).toContain('Github credentials');
   });
 });
 

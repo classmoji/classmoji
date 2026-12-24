@@ -10,6 +10,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   requireAuth: vi.fn(),
+  isSessionOpen: vi.fn(),
   oauthClient: vi.fn(),
   exchangeCode: vi.fn(),
   fetchTokenUser: vi.fn(),
@@ -22,6 +23,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('@classmoji/auth/server', () => ({
   requireAuth: (...a: unknown[]) => mocks.requireAuth(...a),
+  isSessionOpen: (...a: unknown[]) => mocks.isSessionOpen(...a),
 }));
 vi.mock('@classmoji/services', () => ({
   ClassmojiService: {
@@ -84,6 +86,7 @@ beforeEach(() => {
     instanceId: null,
   });
   mocks.findForUser.mockResolvedValue(null);
+  mocks.isSessionOpen.mockResolvedValue(true);
   mocks.exchangeCode.mockResolvedValue({ accessToken: 't', scope: 'api read_user' });
   mocks.fetchTokenUser.mockResolvedValue({ id: 1, username: 'someone' });
 });
@@ -119,6 +122,16 @@ describe('/connect/gitlab/callback', () => {
     expect(await res.text()).toBe(GITLAB_CONNECT_IMPERSONATION_MESSAGE);
     expect(res.headers.get('set-cookie')).toBeNull();
     expect(mocks.exchangeCode).not.toHaveBeenCalled();
+    expect(mocks.saveConnection).not.toHaveBeenCalled();
+  });
+
+  it('stores nothing when the session ended during the round trip', async () => {
+    mocks.requireAuth.mockResolvedValue(OWN);
+    mocks.isSessionOpen.mockResolvedValue(false);
+    const res = await outcome(callbackLoader());
+
+    expect(res.headers.get('location')).toContain('gitlab=error');
+    expect(mocks.exchangeCode).toHaveBeenCalled();
     expect(mocks.saveConnection).not.toHaveBeenCalled();
   });
 

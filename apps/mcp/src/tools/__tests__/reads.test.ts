@@ -28,6 +28,7 @@ const mocks = vi.hoisted(() => ({
   gradingReport: vi.fn(), // gitRepoAssignmentGrader.gradingReport
   findBySlug: vi.fn(), // classroom.findBySlug
   calculateClassLeaderboard: vi.fn(), // helper.calculateClassLeaderboard
+  listStaffInvites: vi.fn(), // staffInvite.listInvites
   membershipsByClassroom: vi.fn(), // classroomMembership.findByClassroomId
   tagsWithCounts: vi.fn(), // organizationTag.findByClassroomIdWithCounts
   getRecentlyViewedByUser: vi.fn(),
@@ -61,6 +62,7 @@ vi.mock('@classmoji/services', () => ({
     classroomMembership: {
       findByClassroomId: (...a: unknown[]) => mocks.membershipsByClassroom(...a),
     },
+    staffInvite: { listInvites: (...a: unknown[]) => mocks.listStaffInvites(...a) },
     organizationTag: {
       findByClassroomIdWithCounts: (...a: unknown[]) => mocks.tagsWithCounts(...a),
     },
@@ -164,6 +166,7 @@ const EMOJI_SCALE = [{ emoji: '🟢', grade: 100, extra_tokens: 0, description: 
 beforeEach(() => {
   for (const m of Object.values(mocks)) m.mockReset();
   mocks.findByClassroomId.mockResolvedValue(seededSubmissions());
+  mocks.listStaffInvites.mockResolvedValue([]);
   mocks.findEmojiByClassroomId.mockResolvedValue(EMOJI_SCALE);
   mocks.findAssignedByGrader.mockResolvedValue([]);
 });
@@ -345,6 +348,41 @@ describe('list_teaching_team', () => {
       'name',
       'roles',
     ]);
+  });
+
+  it('lists open invitations apart from the staff, with the address for an owner only', async () => {
+    mocks.membershipsByClassroom.mockResolvedValue([]);
+    mocks.listStaffInvites.mockResolvedValue([
+      {
+        id: 'inv-1',
+        role: 'TEACHER',
+        name: null,
+        email: 'alan@invited.test',
+        state: 'expired',
+        sentAt: new Date('2026-12-22T00:00:00Z'),
+      },
+    ]);
+    const open = {
+      role: 'TEACHER',
+      name: null,
+      state: 'expired',
+      sent_at: '2026-12-22T00:00:00.000Z',
+    };
+    const asRole = (role: string) => {
+      const ctx = staffCtx();
+      return { ...ctx, classroom: { ...ctx.classroom!, role } } as typeof ctx;
+    };
+    const read = async (role: string) =>
+      parse(await listTeachingTeamTool.handler({ classroom: CLASSROOM }, asRole(role)));
+
+    expect(await read('OWNER')).toEqual({
+      count: 0,
+      members: [],
+      invitations: [{ ...open, email: 'alan@invited.test' }],
+    });
+    for (const role of ['TEACHER', 'ASSISTANT']) {
+      expect((await read(role)).invitations).toEqual([open]);
+    }
   });
 
   it('marks grader_eligible exactly as grader_assign decides it', async () => {

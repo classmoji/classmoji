@@ -92,6 +92,7 @@ const ACTIONS: Record<string, Entry> = {
   '_user.settings.notifications#*': 'exempt:own notification preferences',
   'registration#send-code': OWN_ACCOUNT,
   'registration#verify-code': OWN_ACCOUNT,
+  'registration#set-name': OWN_ACCOUNT,
   // The account's own fields; the classroom memberships its invites hold are
   // recorded by the invite claim.
   'registration#*': 'service:classroomInvite.claimPendingInvites',
@@ -264,7 +265,8 @@ const ACTIONS: Record<string, Entry> = {
   'student.$class.regrade-requests.new#*': 'task:request_regrade',
 
   // ── people and tokens ──
-  'admin.$class.staff#createStaff': 'service:staff.addStaff',
+  'admin.$class.staff#inviteStaff': 'service:staffInvite.inviteStaff',
+  'admin.$class.staff#cancelInvite': 'service:staffInvite.cancelInvites',
   'admin.$class.staff#updateStaff': 'service:staff.updateStaff',
   'admin.$class.staff#removeStaff': 'service:staff.recordStaffRemoval',
   'admin.$class.students#removeStudent': 'task:remove_user_from_organization',

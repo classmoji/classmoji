@@ -11,10 +11,11 @@ const mocks = vi.hoisted(() => ({
   auditCreate: vi.fn(),
   membershipUpdateById: vi.fn(),
   taskTrigger: vi.fn(),
+  grantGitLabStaffAccess: vi.fn(),
   getTeam: vi.fn(),
   membershipState: vi.fn(),
   addTeamMember: vi.fn(),
-  getUserByLogin: vi.fn(),
+  currentGithubLogin: vi.fn(),
   inviteToOrganization: vi.fn(),
 }));
 
@@ -25,8 +26,19 @@ vi.mock('@classmoji/database', async () => ({
   default: () => ({ user: { findUnique: (...a: unknown[]) => mocks.userFindUnique(...a) } }),
 }));
 
+class FakeStaffServiceError extends Error {
+  code: string;
+  constructor(code: string) {
+    super(code);
+    this.code = code;
+  }
+}
+
 vi.mock('@classmoji/services', () => ({
+  StaffServiceError: FakeStaffServiceError,
   ClassmojiService: {
+    user: { currentGithubLogin: (...a: unknown[]) => mocks.currentGithubLogin(...a) },
+    staff: { grantGitLabStaffAccess: (...a: unknown[]) => mocks.grantGitLabStaffAccess(...a) },
     audit: {
       create: (...a: unknown[]) => mocks.auditCreate(...a),
       record: (row: unknown) =>
@@ -41,7 +53,6 @@ vi.mock('@classmoji/services', () => ({
   getGitProvider: () => ({
     orgMembershipState: (...a: unknown[]) => mocks.membershipState(...a),
     addTeamMember: (...a: unknown[]) => mocks.addTeamMember(...a),
-    getUserByLogin: (...a: unknown[]) => mocks.getUserByLogin(...a),
     inviteToOrganization: (...a: unknown[]) => mocks.inviteToOrganization(...a),
   }),
   ensureClassroomTeam: (...a: unknown[]) => mocks.getTeam(...a),
@@ -67,6 +78,7 @@ const classroom = (provider: 'GITHUB' | 'GITLAB') => ({
   id: 'class-x',
   slug: 'cs10',
   name: 'CS 10',
+  git_namespace: 'cs10-org/cs10',
   git_organization: { id: 'org-1', provider, login: 'cs10-org' } as never,
 });
 
@@ -89,7 +101,8 @@ beforeEach(() => {
   for (const m of Object.values(mocks)) m.mockReset();
   mocks.auditCreate.mockResolvedValue(undefined);
   mocks.getTeam.mockResolvedValue({ id: 7, slug: 'cs10-students' });
-  mocks.getUserByLogin.mockResolvedValue({ id: 42 });
+  // Github still knows the stored account under the stored name.
+  mocks.currentGithubLogin.mockResolvedValue('ada');
 });
 
 describe('joinGitOrganization', () => {
@@ -310,6 +323,96 @@ describe('joinGitOrganization', () => {
       expect.objectContaining({ slug: 'cs10' }),
       role
     );
+  });
+
+  describe.each(['STUDENT', 'TEACHER'])(
+    'a %s whose Github account was renamed or is gone',
+    role => {
+      // Somebody else may hold `ada`, the stored name, by now.
+      beforeEach(() => mocks.userFindUnique.mockResolvedValue(githubIdentity));
+
+      it.each(['none', 'pending', 'active'])('goes by the new name (%s)', async state => {
+        mocks.currentGithubLogin.mockResolvedValue('ada-renamed');
+        mocks.membershipState.mockResolvedValue(state);
+
+        expect(await run('GITHUB', role)).toMatchObject({ ok: true });
+
+        expect(mocks.currentGithubLogin).toHaveBeenCalledWith(expect.anything(), 'user-a', 'ada');
+        expect(mocks.membershipState).toHaveBeenCalledExactlyOnceWith('cs10-org', 'ada-renamed');
+        const named = [...mocks.addTeamMember.mock.calls, ...mocks.taskTrigger.mock.calls];
+        expect(JSON.stringify(named)).not.toContain('"ada"');
+        if (state === 'none') {
+          // By the stored account id, which never changes hands.
+          expect(mocks.inviteToOrganization).toHaveBeenCalledExactlyOnceWith('cs10-org', '42', [7]);
+        }
+      });
+
+      it('is told, and nothing is done, when Github no longer has the account', async () => {
+        mocks.currentGithubLogin.mockResolvedValue(null);
+        mocks.membershipState.mockResolvedValue('active');
+
+        expect(await run('GITHUB', role)).toEqual({
+          ok: false,
+          reason: 'failed',
+          message:
+            'Github cannot find the account you connected: it may be deleted or suspended. Nothing was sent. Write to hello@classmoji.io to connect another one.',
+        });
+        for (const m of ['membershipState', 'inviteToOrganization', 'addTeamMember'] as const) {
+          expect(mocks[m]).not.toHaveBeenCalled();
+        }
+        expect(mocks.taskTrigger).not.toHaveBeenCalled();
+        expect(mocks.membershipUpdateById).not.toHaveBeenCalled();
+        expect(mocks.auditCreate).not.toHaveBeenCalled();
+      });
+    }
+  );
+
+  it('puts staff in this class’s team while another class’s Github invitation is open', async () => {
+    mocks.userFindUnique.mockResolvedValue(githubIdentity);
+    mocks.membershipState.mockResolvedValue('pending');
+    mocks.getTeam.mockResolvedValue({ id: 9, slug: 'cs10-assistants' });
+
+    expect(await run('GITHUB', 'TEACHER')).toMatchObject({
+      ok: true,
+      outcome: 'already_invited',
+      message: 'Your invite is waiting. Accept it on Github to finish joining.',
+    });
+    expect(mocks.inviteToOrganization).not.toHaveBeenCalled();
+    expect(mocks.addTeamMember).toHaveBeenCalledExactlyOnceWith(
+      'cs10-org',
+      'cs10-assistants',
+      'ada'
+    );
+  });
+
+  describe('staff on Gitlab', () => {
+    beforeEach(() => mocks.userFindUnique.mockResolvedValue(gitlabIdentity));
+
+    it('join the class’s group, then are accepted; no student activation runs', async () => {
+      expect(await run('GITLAB', 'TEACHER')).toMatchObject({ ok: true, message: "You're in." });
+      expect(mocks.grantGitLabStaffAccess).toHaveBeenCalledExactlyOnceWith(
+        classroom('GITLAB'),
+        'user-a'
+      );
+      expect(mocks.membershipUpdateById).toHaveBeenCalledExactlyOnceWith(
+        'mem-a',
+        { has_accepted_invite: true },
+        { actorUserId: 'user-a', impersonatedBy: null }
+      );
+      expect(mocks.taskTrigger).not.toHaveBeenCalled();
+    });
+
+    it('stay pending when the group does not take them, to try again', async () => {
+      const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+      mocks.grantGitLabStaffAccess.mockRejectedValue(new Error('gitlab is down'));
+      expect(await run('GITLAB', 'TEACHER')).toMatchObject({ ok: false, reason: 'failed' });
+      mocks.grantGitLabStaffAccess.mockRejectedValue(
+        new FakeStaffServiceError('git_account_changed')
+      );
+      expect(await run('GITLAB', 'TEACHER')).toMatchObject({ ok: false, reason: 'needs_connect' });
+      logged.mockRestore();
+      expect(mocks.membershipUpdateById).not.toHaveBeenCalled();
+    });
   });
 
   it('sends nothing while Github still holds an open invitation, and writes no row', async () => {

@@ -11,6 +11,6 @@ const ROLE_KEY: Record<LandingRole, MembershipRole> = {
   'PENDING INVITE': 'PENDING',
 };
 
-export function RolePill({ role }: { role: LandingRole }) {
-  return <SharedRolePill role={ROLE_KEY[role]} />;
+export function RolePill({ role, label }: { role: LandingRole; label?: string }) {
+  return <SharedRolePill role={ROLE_KEY[role]} {...(label ? { label } : {})} />;
 }

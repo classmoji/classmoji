@@ -210,6 +210,35 @@ Need help, email us at hello@classmoji.io`,
   },
 
   {
+    name: 'Teaching staff — Invited',
+    alias: 'staff-invited',
+    subject: '[Classmoji] {{{INVITED_BY}}} invited you to join {{{CLASSROOM_NAME}}} as {{{ROLE}}}',
+    variables: [
+      { key: 'PERSON_NAME', type: 'string', fallbackValue: 'there' },
+      { key: 'INVITED_BY', type: 'string' },
+      { key: 'CLASSROOM_NAME', type: 'string' },
+      // With its article: 'an assistant', 'a teacher', 'a co-owner'.
+      { key: 'ROLE', type: 'string' },
+      { key: 'APP_URL', type: 'string' },
+    ],
+    html: shell({
+      title: 'You are invited to join the teaching staff',
+      preheader: '{{{INVITED_BY}}} invited you to join {{{CLASSROOM_NAME}}} as {{{ROLE}}}.',
+      rows: [
+        heading('{{{INVITED_BY}}} invited you to join {{{CLASSROOM_NAME}}} as {{{ROLE}}}'),
+        text(
+          'Hi {{{PERSON_NAME}}}, sign in to Classmoji with any account, or create one, then accept the invitation.'
+        ),
+        button('{{{APP_URL}}}', 'See the invitation'),
+        text(
+          'The invitation is open for two weeks. If you did not expect this email, you can ignore it.',
+          { size: 13, lh: 20, color: MUTED }
+        ),
+      ],
+    }),
+  },
+
+  {
     name: 'Form — Verify link',
     alias: 'form-verify-link',
     // "Verify your email", not "confirm your response": this mail now goes out

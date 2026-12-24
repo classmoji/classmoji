@@ -14,6 +14,9 @@
  * rows below are the ones the tool writes. Every audit row carries the ROLE,
  * which is the point of the record.
  *
+ * Staff are invited by email: no answer may say whether the address has an
+ * account, and none of the invitation calls is allowed under View as.
+ *
  * `@classmoji/services` is mocked (factory idiom) INCLUDING StaffServiceError,
  * so the handlers' `instanceof` mapping runs against the same class the test
  * throws — no real GitHub invites and no Trigger.dev runs.
@@ -23,7 +26,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ToolContext } from '../../mcp/registry.ts';
 
 const mocks = vi.hoisted(() => ({
-  addStaff: vi.fn(),
+  inviteStaff: vi.fn(),
+  cancelInvites: vi.fn(),
+  listInvites: vi.fn(),
   updateStaff: vi.fn(),
   removeStaff: vi.fn(),
   auditCreate: vi.fn(),
@@ -49,8 +54,12 @@ vi.mock('@classmoji/services', () => {
   return {
     StaffServiceError,
     ClassmojiService: {
+      staffInvite: {
+        inviteStaff: (...a: unknown[]) => mocks.inviteStaff(...a),
+        cancelInvites: (...a: unknown[]) => mocks.cancelInvites(...a),
+        listInvites: (...a: unknown[]) => mocks.listInvites(...a),
+      },
       staff: {
-        addStaff: (...a: unknown[]) => mocks.addStaff(...a),
         updateStaff: (...a: unknown[]) => mocks.updateStaff(...a),
         previewLeftoverSlots: (...a: unknown[]) => mocks.previewLeftoverSlots(...a),
         countStrandedSlots: (...a: unknown[]) => mocks.countStrandedSlots(...a),
@@ -138,237 +147,129 @@ function auditRow() {
 beforeEach(() => {
   for (const m of Object.values(mocks)) m.mockReset();
   mocks.auditCreate.mockResolvedValue(undefined);
+  mocks.listInvites.mockResolvedValue([]);
 });
+
+const INVITE_ID = '11111111-1111-4111-8111-111111111111';
+const VIEWED_AS: ToolContext = {
+  ...CTX,
+  viewer: { ...CTX.viewer, impersonatedBy: 'admin-1' },
+} as ToolContext;
 
 describe('staff_add', () => {
   const ARGS = {
     classroom: 'org/w26',
-    login: 'ta-ann',
+    email: 'ann@x.edu',
     role: 'ASSISTANT' as const,
     name: 'Ann',
-    email: 'ann@x.edu',
   };
 
-  it('adds via the service using ctx classroomId and reports the pending org invite', async () => {
-    mocks.addStaff.mockResolvedValue({
-      created: true,
-      alreadyExists: false,
-      userId: 'ta-1',
-      login: 'ta-ann',
-      name: 'Ann',
-      role: 'ASSISTANT',
-      alreadyOrgMember: false,
+  beforeEach(() => {
+    mocks.inviteStaff.mockResolvedValue({
+      status: 'invited',
+      inviteId: INVITE_ID,
+      emailSent: true,
       audit: WRITTEN,
     });
-
-    const payload = parse(await staffAddTool.handler(ARGS, CTX));
-    expect(payload).toMatchObject({
-      success: true,
-      created: true,
-      already_exists: false,
-      login: 'ta-ann',
-      user_id: 'ta-1',
-      role: 'ASSISTANT',
-      github: 'invited',
-      invite_pending: true,
-    });
-    // Allow-list the response shape: the service result carries more than this
-    // (alreadyExists, alreadyOrgMember...), so pin the exact keys rather than
-    // letting an internal field ride along into the tool surface unnoticed.
-    expect(Object.keys(payload).sort()).toEqual([
-      'already_exists',
-      'created',
-      'github',
-      'invite_pending',
-      'login',
-      'message',
-      'name',
-      'role',
-      'success',
-      'user_id',
-    ]);
-
-    // classroomId comes from ctx, never from args.
-    expect(mocks.addStaff).toHaveBeenCalledWith({
-      classroomId: 'class-1',
-      login: 'ta-ann',
-      role: 'ASSISTANT',
-      name: 'Ann',
-      email: 'ann@x.edu',
-      // The service records the new membership for the caller.
-      actor: ACTOR('staff_add'),
-    });
-    // ...and the tool writes no row of its own.
-    expect(mocks.auditCreate).not.toHaveBeenCalled();
   });
 
-  it.each(['TEACHER', 'OWNER'] as const)(
-    'passes role %s through to the service and records it in the audit row',
+  it.each(['ASSISTANT', 'TEACHER', 'OWNER'] as const)(
+    'invites %s in the ctx classroom',
     async role => {
-      mocks.addStaff.mockResolvedValue({
-        created: true,
-        alreadyExists: false,
-        userId: 'u-9',
-        login: 'pat',
-        name: 'Pat',
-        role,
-        alreadyOrgMember: false,
-        audit: WRITTEN,
-      });
-
       const payload = parse(
-        await staffAddTool.handler(
-          { classroom: 'org/w26', login: 'pat', role, confirm: true as const },
-          CTX
-        )
+        await staffAddTool.handler({ ...ARGS, role, confirm: true as const }, CTX)
       );
-
-      // The role reaches the service, which records it on the row.
-      expect(mocks.addStaff).toHaveBeenCalledWith(
-        expect.objectContaining({
-          classroomId: 'class-1',
-          login: 'pat',
-          role,
-          actor: ACTOR('staff_add'),
-        })
-      );
-      expect(payload).toMatchObject({ success: true, created: true, role });
+      expect(payload).toEqual({
+        success: true,
+        status: 'invited',
+        role,
+        email_sent: true,
+        message: expect.any(String),
+      });
+      // classroomId comes from ctx, never from args.
+      expect(mocks.inviteStaff).toHaveBeenCalledExactlyOnceWith({
+        classroomId: 'class-1',
+        email: 'ann@x.edu',
+        role,
+        name: 'Ann',
+        signLink: expect.any(Function),
+        actor: ACTOR('staff_add'),
+      });
+      expect(mocks.auditCreate).not.toHaveBeenCalled();
     }
   );
 
-  it('reports a team add (no pending invite) when they were already in the org', async () => {
-    mocks.addStaff.mockResolvedValue({
-      created: true,
-      alreadyExists: false,
-      userId: 'ta-1',
-      login: 'ta-ann',
-      name: 'Ann',
-      role: 'ASSISTANT',
-      alreadyOrgMember: true,
+  it('inviting an address again resends; a member at that role is named', async () => {
+    mocks.inviteStaff.mockResolvedValueOnce({
+      status: 'resent',
+      inviteId: INVITE_ID,
+      emailSent: true,
       audit: WRITTEN,
     });
-
-    const payload = parse(await staffAddTool.handler(ARGS, CTX));
-    expect(payload).toMatchObject({ github: 'team_added', invite_pending: false });
-    expect(payload).not.toHaveProperty('activation_queued');
-    expect(payload.message).not.toContain('pending');
+    expect(parse(await staffAddTool.handler(ARGS, CTX))).toMatchObject({
+      status: 'resent',
+      email_sent: true,
+    });
+    mocks.inviteStaff.mockResolvedValueOnce({ status: 'already_member', member: 'Ann Lee' });
+    const named = parse(await staffAddTool.handler(ARGS, CTX));
+    expect(named).toMatchObject({ status: 'already_member' });
+    expect(named.message).toContain('Ann Lee already holds the ASSISTANT role');
   });
 
-  it('says the membership is still pending when its activation could not be queued', async () => {
-    mocks.addStaff.mockResolvedValue({
-      created: true,
-      alreadyExists: false,
-      userId: 'ta-1',
-      login: 'ta-ann',
-      name: 'Ann',
-      role: 'ASSISTANT',
-      alreadyOrgMember: true,
-      activationQueued: false,
+  it('says the invitation is saved when its email could not be queued', async () => {
+    mocks.inviteStaff.mockResolvedValue({
+      status: 'invited',
+      inviteId: INVITE_ID,
+      emailSent: false,
       audit: WRITTEN,
     });
-
     const payload = parse(await staffAddTool.handler(ARGS, CTX));
-    expect(payload).toMatchObject({
-      created: true,
-      github: 'team_added',
-      invite_pending: false,
-      activation_queued: false,
-    });
-    expect(payload.message).toContain('still pending');
-    expect(Object.keys(payload).sort()).toEqual([
-      'activation_queued',
-      'already_exists',
-      'created',
-      'github',
-      'invite_pending',
-      'login',
-      'message',
-      'name',
-      'role',
-      'success',
-      'user_id',
-    ]);
+    expect(payload).toMatchObject({ status: 'invited', email_sent: false });
+    expect(payload.message).toContain('could not be sent');
   });
 
-  it('is idempotent per role: an existing membership is a no-op and writes NO audit row', async () => {
-    mocks.addStaff.mockResolvedValue({
-      created: false,
-      alreadyExists: true,
-      userId: 'ta-1',
-      login: 'ta-ann',
-      name: 'Ann',
-      role: 'ASSISTANT',
-      alreadyOrgMember: true,
-      audit: NONE,
-    });
-
-    const payload = parse(await staffAddTool.handler(ARGS, CTX));
-    expect(payload).toMatchObject({
-      success: true,
-      created: false,
-      already_exists: true,
-      role: 'ASSISTANT',
-    });
-    // The no-op path reports no GitHub outcome — there was none.
-    expect(Object.keys(payload).sort()).toEqual([
-      'already_exists',
-      'created',
-      'login',
-      'message',
-      'role',
-      'success',
-      'user_id',
-    ]);
-    // Nothing was mutated (the service short-circuits before any write), so
-    // there is no mutation to audit.
-    expect(mocks.auditCreate).not.toHaveBeenCalled();
-  });
-
-  it('maps git_user_not_found to a not_found error and audits nothing', async () => {
-    mocks.addStaff.mockRejectedValue(
-      new StaffServiceError('git_user_not_found', '[staff] git user nope not found')
-    );
-
-    await expect(staffAddTool.handler(ARGS, CTX)).rejects.toMatchObject({
-      kind: 'not_found',
-      message: 'No user with that username on the classroom’s Github/Gitlab',
-    });
-    expect(mocks.auditCreate).not.toHaveBeenCalled();
-  });
-
-  it('maps no_org_configured to invalid_params', async () => {
-    mocks.addStaff.mockRejectedValue(
-      new StaffServiceError('no_org_configured', '[staff] no git organization')
-    );
-
+  it.each([
+    ['invite_too_soon', 'INVITE_TOO_SOON'],
+    ['classroom_closed', 'CLASSROOM_CLOSED'],
+    ['too_many_invites', 'TOO_MANY_INVITATIONS'],
+  ] as const)('maps %s to invalid_params', async (code, toolCode) => {
+    mocks.inviteStaff.mockRejectedValue(new StaffServiceError(code, '[staff] raw'));
     await expect(staffAddTool.handler(ARGS, CTX)).rejects.toMatchObject({
       kind: 'invalid_params',
+      code: toolCode,
+      message: expect.not.stringContaining('[staff]'),
     });
   });
 
-  it('maps login_conflict to invalid_params with a neutral message', async () => {
-    mocks.addStaff.mockRejectedValue(
-      new StaffServiceError('login_conflict', '[staff] login resolves elsewhere')
-    );
-
-    await expect(staffAddTool.handler(ARGS, CTX)).rejects.toMatchObject({
-      kind: 'invalid_params',
-      message: 'This login is associated with a different account — contact support',
-    });
-    expect(mocks.auditCreate).not.toHaveBeenCalled();
+  it.each(['ann', '', 'a@x.edu, b@x.edu'])('refuses %s as an address', email => {
+    expect(staffAddArgsSchema.safeParse({ ...ARGS, email }).success).toBe(false);
   });
 
-  it('carries a tighter rate-limit bucket than the default (each call can invite)', () => {
+  it('takes no username any more', () => {
+    expect(staffAddArgsSchema.safeParse({ ...ARGS, login: 'ann' }).success).toBe(false);
+    expect(Object.keys(staffAddTool.inputSchema)).not.toContain('login');
+  });
+
+  it('is refused under View as', async () => {
+    await expect(staffAddTool.handler(ARGS, VIEWED_AS)).rejects.toMatchObject({
+      kind: 'forbidden',
+      code: 'IMPERSONATED',
+      refusal: 'impersonating',
+    });
+    expect(mocks.inviteStaff).not.toHaveBeenCalled();
+  });
+
+  it('carries a tighter rate-limit bucket than the default (each call can email)', () => {
     expect(staffAddTool.rateLimit).toEqual({ capacity: 5, refillPerSecond: 0.05 });
   });
 
   it('lets an unexpected service failure through for the generic wrapper', async () => {
-    mocks.addStaff.mockRejectedValue(new Error('boom'));
+    mocks.inviteStaff.mockRejectedValue(new Error('boom'));
     await expect(staffAddTool.handler(ARGS, CTX)).rejects.toThrow('boom');
   });
 
   describe('the OWNER confirm gate', () => {
-    const base = { classroom: 'org/w26', login: 'pat' };
+    const base = { classroom: 'org/w26', email: 'pat@x.edu' };
 
     it('requires confirm:true in the schema when — and only when — role is OWNER', () => {
       // Granting OWNER hands over full control of the classroom, including
@@ -390,7 +291,7 @@ describe('staff_add', () => {
       await expect(
         staffAddTool.handler({ ...base, role: 'OWNER' } as never, CTX)
       ).rejects.toMatchObject({ kind: 'invalid_params' });
-      expect(mocks.addStaff).not.toHaveBeenCalled();
+      expect(mocks.inviteStaff).not.toHaveBeenCalled();
       expect(mocks.auditCreate).not.toHaveBeenCalled();
     });
   });
@@ -485,6 +386,103 @@ describe('staff_update', () => {
       message: 'Staff member not found in this classroom',
     });
     expect(mocks.auditCreate).not.toHaveBeenCalled();
+  });
+});
+
+describe('staff_remove on an open invitation', () => {
+  const CANCEL = {
+    classroom: 'org/w26',
+    email: 'ann@x.edu',
+    role: 'TEACHER' as const,
+    confirm: true as const,
+  };
+
+  it('cancels it, and removes nobody', async () => {
+    mocks.cancelInvites.mockResolvedValue({ cancelled: 1, audit: WRITTEN });
+    expect(parse(await staffRemoveTool.handler(CANCEL, CTX))).toMatchObject({
+      success: true,
+      invitation_cancelled: true,
+      role: 'TEACHER',
+    });
+    expect(mocks.cancelInvites).toHaveBeenCalledExactlyOnceWith(
+      'class-1',
+      { email: 'ann@x.edu', role: 'TEACHER' },
+      ACTOR('staff_remove')
+    );
+    expect(mocks.removeStaff).not.toHaveBeenCalled();
+  });
+
+  it('answers the uniform not-found when there is none', async () => {
+    mocks.cancelInvites.mockResolvedValue({ cancelled: 0, audit: NONE });
+    await expect(staffRemoveTool.handler(CANCEL, CTX)).rejects.toMatchObject({
+      kind: 'not_found',
+      message: 'Invitation not found in this classroom',
+    });
+  });
+
+  it('is refused under View as', async () => {
+    await expect(staffRemoveTool.handler(CANCEL, VIEWED_AS)).rejects.toMatchObject({
+      code: 'IMPERSONATED',
+    });
+    expect(mocks.cancelInvites).not.toHaveBeenCalled();
+  });
+
+  it('takes a member or an invitation, never both or neither', () => {
+    const { email: _email, ...rest } = CANCEL;
+    expect(staffRemoveArgsSchema.safeParse(CANCEL).success).toBe(true);
+    expect(staffRemoveArgsSchema.safeParse({ ...rest, login: 'ann' }).success).toBe(true);
+    expect(staffRemoveArgsSchema.safeParse({ ...CANCEL, login: 'ann' }).success).toBe(false);
+    expect(staffRemoveArgsSchema.safeParse(rest).success).toBe(false);
+  });
+
+  it('a removal names the open invitations that read as that person’s', async () => {
+    mocks.removeStaff.mockResolvedValue({
+      runId: 'run-1',
+      userId: 'ta-1',
+      login: 'ann-lee',
+      name: 'Ann Lee',
+      role: 'ASSISTANT',
+      choice: null,
+      heldUngradedCount: 0,
+      ungradedCount: 0,
+    });
+    const invite = { role: 'TEACHER', name: null, state: 'invited', sentAt: null };
+    mocks.listInvites.mockResolvedValue([
+      { id: 'i-1', email: 'ann.lee@x.edu', ...invite },
+      { id: 'i-2', email: 'someone@x.edu', ...invite, name: 'Ann Lee' },
+      { id: 'i-3', email: 'bob@x.edu', ...invite },
+    ]);
+    const payload = parse(
+      await staffRemoveTool.handler(
+        { classroom: 'org/w26', login: 'ann-lee', role: 'ASSISTANT', confirm: true },
+        CTX
+      )
+    );
+    expect(payload.open_invitations).toEqual([
+      {
+        name: null,
+        email: 'ann.lee@x.edu',
+        role: 'TEACHER',
+        state: 'invited',
+        matched_by: 'address',
+      },
+      {
+        name: 'Ann Lee',
+        email: 'someone@x.edu',
+        role: 'TEACHER',
+        state: 'invited',
+        matched_by: 'name',
+      },
+    ]);
+    // Those addresses are the owner's read: one VIEW row, by count.
+    const views = mocks.auditCreate.mock.calls.filter(([r]) => r.action === 'VIEW');
+    expect(views).toHaveLength(1);
+    expect(views[0][0]).toMatchObject({
+      resource_type: 'STAFF',
+      data: { tool: 'staff_remove', invitations: 2 },
+    });
+    expect(JSON.stringify(views)).not.toContain('x.edu');
+    expect(mocks.cancelInvites).not.toHaveBeenCalled();
   });
 });
 

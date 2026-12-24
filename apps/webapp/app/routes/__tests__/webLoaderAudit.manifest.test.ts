@@ -65,8 +65,9 @@ const LOADERS: Record<string, Entry> = {
   'admin.$class.students.add#loader':
     'none:the add-students modal, nested under the Students page whose own load records the roster',
   'admin.$class.students_.$login#loader': 'view:web:student.view',
-  'admin.$class.staff#loader':
-    'none:the teaching team (the MCP’s list_teaching_team writes no row either)',
+  // For an owner with invitations open, whose addresses it shows; the rest of
+  // the teaching team is not recorded.
+  'admin.$class.staff#loader': 'view:web:staff.invitations',
   'admin.$class.staff.$login#loader': 'view:web:staff.view',
   'admin.$class.teams#loader': 'view:web:teams.view',
   'admin.$class.teams.$slug.edit#loader': 'view:web:team.view',

@@ -1,7 +1,7 @@
 /**
  * Unit tests for classroomInvite.claimPendingInvites — the shared claim now run
  * on login, on an email change, and at registration. Prisma is mocked; the test
- * pins the two addresses that are matched, the exact membership payload, the
+ * pins the one address that is matched, the exact membership payload, the
  * transactional pairing of "create membership" with "delete invite", and the
  * idempotency the repeated callers depend on. With `audit: null` it records
  * nothing (the rows it writes for a person are pinned by
@@ -74,7 +74,7 @@ beforeEach(() => {
 });
 
 describe('claimPendingInvites', () => {
-  it('matches against both the verified app email and the Github account email', async () => {
+  it('matches the confirmed address, and never one a git account reports', async () => {
     userFindUnique.mockResolvedValue({
       email: 'a@school.edu',
       emailVerified: true,
@@ -85,10 +85,20 @@ describe('claimPendingInvites', () => {
     await invites.claimPendingInvites('user-1', null);
 
     const where = inviteFindMany.mock.calls[0][0].where;
-    expect(where.OR).toEqual([
-      { school_email: { equals: 'a@school.edu', mode: 'insensitive' } },
-      { school_email: { equals: 'b@gmail.com', mode: 'insensitive' } },
-    ]);
+    expect(where.OR).toEqual([{ school_email: { equals: 'a@school.edu', mode: 'insensitive' } }]);
+  });
+
+  it('looks nothing up for an address that is typed and not confirmed', async () => {
+    userFindUnique.mockResolvedValue({
+      email: 'a@school.edu',
+      emailVerified: false,
+      accounts: [{ email: 'a@school.edu' }],
+    });
+
+    expect(await invites.claimPendingInvites('user-1', null)).toMatchObject({ claimed: 0 });
+
+    expect(inviteFindMany).not.toHaveBeenCalled();
+    expect(transaction).not.toHaveBeenCalled();
   });
 
   it('writes the membership and deletes the invite in one transaction', async () => {

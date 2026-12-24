@@ -5,6 +5,7 @@ import * as classroomMembershipService from './classroomMembership.service.ts';
 import * as rosterService from './roster.service.ts';
 import * as joinLinkService from './joinLink.service.ts';
 import * as staffService from './staff.service.ts';
+import * as staffInviteService from './staffInvite.service.ts';
 import * as teamAdminService from './teamAdmin.service.ts';
 import * as resourceLinkService from './resourceLink.service.ts';
 import * as moduleService from './module.service.ts';
@@ -154,6 +155,7 @@ const ClassmojiService = {
   // The shareable class invite link (`/join/<code>`).
   joinLink: joinLinkService,
   staff: staffService,
+  staffInvite: staffInviteService,
   resourceLink: resourceLinkService,
   module: moduleService,
   repository: repositoryService,
@@ -313,6 +315,7 @@ export {
   rosterService,
   joinLinkService,
   staffService,
+  staffInviteService,
   resourceLinkService,
   moduleService,
   repositoryService,

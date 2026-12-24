@@ -13,6 +13,10 @@
  *    survives;
  *  - only the membership row at the named role is deleted.
  *
+ * Where the person stands on Github decides what happens there, not only our
+ * `has_accepted_invite`: the team goes either way, an invitation still open is
+ * withdrawn, and only a member we counted as joined leaves the organization.
+ *
  * `@trigger.dev/sdk` and `@classmoji/services` are mocked, so `run` is invoked
  * directly and nothing reaches GitHub.
  */
@@ -25,13 +29,22 @@ const mocks = vi.hoisted(() => ({
   removeMembership: vi.fn(),
   removeTeamMember: vi.fn(),
   removeFromOrganization: vi.fn(),
+  withdrawOrganizationInvitation: vi.fn(),
+  orgMembership: vi.fn(),
   currentGithubLogin: vi.fn(),
 }));
+
+const runMetadata = vi.hoisted(() => new Map<string, unknown>());
 
 // `task()` normally returns a trigger handle; return the config so the test can
 // call `run` directly.
 vi.mock('@trigger.dev/sdk', () => ({
   task: (config: unknown) => config,
+  // The run's own, which its later attempts start with.
+  metadata: {
+    get: (key: string) => runMetadata.get(key),
+    set: (key: string, value: unknown) => runMetadata.set(key, value),
+  },
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
 
@@ -41,14 +54,15 @@ vi.mock('@classmoji/services', () => ({
       hasRole: (...a: unknown[]) => mocks.hasRole(...a),
       shouldRemoveFromGitOrg: (...a: unknown[]) => mocks.shouldRemoveFromGitOrg(...a),
       remove: (...a: unknown[]) => mocks.removeMembership(...a),
-      rolesLeavingWith: (role: string) =>
-        role === 'OWNER' ? ['OWNER', 'ASSISTANT'] : [role],
+      rolesLeavingWith: (role: string) => (role === 'OWNER' ? ['OWNER', 'ASSISTANT'] : [role]),
     },
     user: { currentGithubLogin: (...a: unknown[]) => mocks.currentGithubLogin(...a) },
   },
   getGitProvider: () => ({
     removeTeamMember: (...a: unknown[]) => mocks.removeTeamMember(...a),
     removeFromOrganization: (...a: unknown[]) => mocks.removeFromOrganization(...a),
+    withdrawOrganizationInvitation: (...a: unknown[]) => mocks.withdrawOrganizationInvitation(...a),
+    orgMembership: (...a: unknown[]) => mocks.orgMembership(...a),
   }),
   // Mirrors packages/services/src/git/index.ts: the mapping is binary, STUDENT
   // to the students team and EVERY non-student role to the one staff team.
@@ -56,19 +70,7 @@ vi.mock('@classmoji/services', () => ({
     `${classroom.slug}-${role === 'STUDENT' ? 'students' : 'assistants'}`,
 }));
 
-// The username removed is read from the user's stored Github account.
-vi.mock('@classmoji/database', async () => ({
-  ...(await vi.importActual<typeof import('@classmoji/database/gitIdentity')>(
-    '@classmoji/database/gitIdentity'
-  )),
-  default: () => ({
-    user: {
-      findUnique: async () => ({
-        accounts: [{ provider_id: 'github', account_id: '1', username: 'ada' }],
-      }),
-    },
-  }),
-}));
+vi.mock('@classmoji/database', () => ({ default: vi.fn() }));
 
 // organization.ts imports the repo-provisioning pipeline at module scope; this
 // path never reaches it, so it is stubbed wholesale (same as the sibling test).
@@ -79,8 +81,16 @@ vi.mock('../gitRepo.ts', () => ({
 const { removeUserFromOrganizationTask } = await import('../organization.ts');
 
 const CLASSROOM = { id: 'class-1', slug: 'cs52-26f' };
-const GIT_ORG = { id: 'git-org-1', login: 'dev-org', provider: 'GITHUB' };
+const GIT_ORG = {
+  id: 'git-org-1',
+  login: 'dev-org',
+  provider: 'GITHUB',
+  github_installation_id: '7' as string | null,
+};
 const STAFF_TEAM = 'cs52-26f-assistants';
+/** Where someone stands in the organization, as Github answers it. */
+const ACTIVE = { state: 'active', role: 'member' };
+const PENDING = { state: 'pending', role: 'member' };
 
 type RemovePayload = {
   user: { id: string; login: string; has_accepted_invite: boolean };
@@ -109,6 +119,7 @@ const run = (overrides: Partial<RemovePayload> = {}) =>
 
 beforeEach(() => {
   for (const m of Object.values(mocks)) m.mockReset();
+  runMetadata.clear();
 
   mocks.hasRole.mockResolvedValue(false);
   mocks.shouldRemoveFromGitOrg.mockResolvedValue(true);
@@ -116,6 +127,8 @@ beforeEach(() => {
   mocks.removeTeamMember.mockResolvedValue(undefined);
   mocks.removeFromOrganization.mockResolvedValue(undefined);
   mocks.currentGithubLogin.mockResolvedValue('ada');
+  mocks.orgMembership.mockResolvedValue(ACTIVE);
+  mocks.withdrawOrganizationInvitation.mockResolvedValue(undefined);
 });
 
 describe('remove_user_from_organization — the shared staff team', () => {
@@ -227,19 +240,6 @@ describe('remove_user_from_organization — the shared staff team', () => {
     expect(mocks.removeFromOrganization).not.toHaveBeenCalled();
   });
 
-  it('touches nothing on GitHub for a member who never accepted the invite', async () => {
-    await run({ user: { id: 'user-1', login: 'ada', has_accepted_invite: false } });
-
-    expect(mocks.hasRole).not.toHaveBeenCalled();
-    expect(mocks.removeTeamMember).not.toHaveBeenCalled();
-    expect(mocks.removeFromOrganization).not.toHaveBeenCalled();
-    expect(mocks.removeMembership).toHaveBeenCalledWith('class-1', 'user-1', 'ASSISTANT', {
-      actorUserId: undefined,
-      audit: null,
-      hadAcceptedInvite: false,
-    });
-  });
-
   it('continues to the org check when the team removal fails', async () => {
     mocks.removeTeamMember.mockRejectedValue(
       Object.assign(new Error('Not Found'), { status: 404 })
@@ -256,53 +256,216 @@ describe('remove_user_from_organization — the shared staff team', () => {
   });
 });
 
-describe('remove_user_from_organization — a stale Github login', () => {
-  const cannotFind = () => Object.assign(new Error('Cannot find ada'), { status: 404 });
+describe.each(['STUDENT', 'ASSISTANT', 'TEACHER', 'OWNER'] as const)(
+  'remove_user_from_organization — a %s who has not finished joining',
+  role => {
+    const team = role === 'STUDENT' ? 'cs52-26f-students' : STAFF_TEAM;
+    const pending = { id: 'user-1', login: 'ada', has_accepted_invite: false };
+    const removed = () =>
+      expect(mocks.removeMembership).toHaveBeenCalledExactlyOnceWith('class-1', 'user-1', role, {
+        actorUserId: undefined,
+        audit: null,
+        hadAcceptedInvite: false,
+      });
 
-  it('makes no lookup when the stored login works', async () => {
-    await run({ role: 'STUDENT' });
+    it('leaves the team, and their open invitation is withdrawn', async () => {
+      mocks.orgMembership.mockResolvedValue(PENDING);
+      await run({ role, user: pending });
 
-    expect(mocks.currentGithubLogin).not.toHaveBeenCalled();
-    expect(mocks.removeFromOrganization).toHaveBeenCalledWith('dev-org', 'ada');
-  });
+      expect(mocks.removeTeamMember).toHaveBeenCalledExactlyOnceWith('dev-org', team, 'ada');
+      expect(mocks.withdrawOrganizationInvitation).toHaveBeenCalledExactlyOnceWith(
+        'dev-org',
+        'ada'
+      );
+      expect(mocks.removeFromOrganization).not.toHaveBeenCalled();
+      removed();
+    });
 
-  it('removes them under their current login when the stored one is gone', async () => {
-    mocks.removeFromOrganization.mockRejectedValueOnce(cannotFind());
+    it('keeps the invitation another class of theirs needs, and still leaves the team', async () => {
+      mocks.orgMembership.mockResolvedValue(PENDING);
+      mocks.shouldRemoveFromGitOrg.mockResolvedValue(false);
+      await run({ role, user: pending });
+
+      expect(mocks.removeTeamMember).toHaveBeenCalledExactlyOnceWith('dev-org', team, 'ada');
+      expect(mocks.withdrawOrganizationInvitation).not.toHaveBeenCalled();
+      expect(mocks.removeFromOrganization).not.toHaveBeenCalled();
+      removed();
+    });
+
+    it('stays in an organization they are an active member of', async () => {
+      await run({ role, user: pending });
+
+      expect(mocks.removeTeamMember).toHaveBeenCalledExactlyOnceWith('dev-org', team, 'ada');
+      expect(mocks.withdrawOrganizationInvitation).not.toHaveBeenCalled();
+      expect(mocks.removeFromOrganization).not.toHaveBeenCalled();
+      removed();
+    });
+
+    it('is removed when Github has nothing of theirs', async () => {
+      mocks.orgMembership.mockResolvedValue(null);
+      mocks.removeTeamMember.mockRejectedValue(
+        Object.assign(new Error('Not Found'), { status: 404 })
+      );
+      await run({ role, user: pending });
+
+      expect(mocks.withdrawOrganizationInvitation).not.toHaveBeenCalled();
+      removed();
+    });
+  }
+);
+
+describe('remove_user_from_organization — who is removed on Github', () => {
+  const failure = (status: number) => Object.assign(new Error(`Github ${status}`), { status });
+  const accepted = {
+    actorUserId: undefined,
+    audit: null,
+    hadAcceptedInvite: true,
+  };
+
+  it('goes by the account id: a renamed account is removed under its current name', async () => {
     mocks.currentGithubLogin.mockResolvedValue('ada-renamed');
-
     await run({ role: 'STUDENT' });
 
     expect(mocks.currentGithubLogin).toHaveBeenCalledWith(expect.anything(), 'user-1', 'ada');
-    expect(mocks.removeFromOrganization).toHaveBeenLastCalledWith('dev-org', 'ada-renamed');
-    expect(mocks.removeMembership).toHaveBeenCalledWith('class-1', 'user-1', 'STUDENT', {
-      actorUserId: undefined,
-      audit: null,
-      hadAcceptedInvite: true,
-    });
+    expect(mocks.removeTeamMember).toHaveBeenCalledWith(
+      'dev-org',
+      'cs52-26f-students',
+      'ada-renamed'
+    );
+    expect(mocks.orgMembership).toHaveBeenCalledWith('dev-org', 'ada-renamed');
+    expect(mocks.removeFromOrganization).toHaveBeenCalledExactlyOnceWith('dev-org', 'ada-renamed');
   });
 
-  it('still removes the membership when Github no longer has the account', async () => {
-    mocks.removeFromOrganization.mockRejectedValue(cannotFind());
+  it('only the membership goes when Github no longer has the account, or there is none', async () => {
     mocks.currentGithubLogin.mockResolvedValue(null);
-
     await run({ role: 'STUDENT' });
 
-    expect(mocks.removeFromOrganization).toHaveBeenCalledTimes(1);
-    expect(mocks.removeMembership).toHaveBeenCalledWith('class-1', 'user-1', 'STUDENT', {
-      actorUserId: undefined,
-      audit: null,
-      hadAcceptedInvite: true,
+    for (const m of ['removeTeamMember', 'orgMembership', 'removeFromOrganization'] as const) {
+      expect(mocks[m]).not.toHaveBeenCalled();
+    }
+    expect(mocks.removeMembership).toHaveBeenCalledWith('class-1', 'user-1', 'STUDENT', accepted);
+  });
+
+  it('an accepted member whose invitation is open on Github has it withdrawn', async () => {
+    mocks.orgMembership.mockResolvedValue(PENDING);
+    await run({ role: 'STUDENT' });
+    expect(mocks.withdrawOrganizationInvitation).toHaveBeenCalledWith('dev-org', 'ada');
+    expect(mocks.removeFromOrganization).not.toHaveBeenCalled();
+  });
+
+  it('one gone from the organization in between is no failure', async () => {
+    mocks.removeFromOrganization.mockRejectedValue(failure(404));
+    await run({ role: 'STUDENT' });
+    mocks.orgMembership.mockResolvedValue(PENDING);
+    mocks.withdrawOrganizationInvitation.mockRejectedValue(failure(404));
+    await run({ role: 'STUDENT' });
+    expect(mocks.removeMembership).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([true, false])(
+    'an outage, a rate limit or a fault of ours fails the run before the row goes (accepted: %s)',
+    async has_accepted_invite => {
+      const user = { id: 'user-1', login: 'ada', has_accepted_invite };
+      const throttled = Object.assign(failure(403), {
+        response: { headers: { 'x-ratelimit-remaining': '0' } },
+      });
+      const faults = [
+        failure(502),
+        throttled,
+        failure(429),
+        // The database, dropped mid-run and slow to answer; then a plain bug.
+        new Error('Connection terminated unexpectedly'),
+        Object.assign(new Error('Timed out fetching a connection'), { code: 'P2024' }),
+        new TypeError('x is not a function'),
+      ];
+      mocks.orgMembership.mockResolvedValue(PENDING);
+      for (const step of [
+        'currentGithubLogin',
+        'shouldRemoveFromGitOrg',
+        'orgMembership',
+        'removeTeamMember',
+        'withdrawOrganizationInvitation',
+      ] as const) {
+        for (const fault of faults) {
+          mocks[step].mockRejectedValueOnce(fault);
+          await expect(run({ role: 'STUDENT', user })).rejects.toBe(fault);
+        }
+      }
+      expect(mocks.removeMembership).not.toHaveBeenCalled();
+    }
+  );
+
+  describe('a refusal by Github', () => {
+    const pending = { id: 'user-1', login: 'ada', has_accepted_invite: false };
+
+    it.each(['orgMembership', 'withdrawOrganizationInvitation'] as const)(
+      'lets a pending member go, and says so (%s)',
+      async step => {
+        mocks.orgMembership.mockResolvedValue(PENDING);
+        mocks[step].mockRejectedValue(failure(403));
+
+        const output = await run({ role: 'STUDENT', user: pending });
+
+        expect(output).toMatchObject({ count: 1, provider_skipped: 'github_refused' });
+        expect(mocks.removeMembership.mock.calls[0][3]).toMatchObject({
+          providerSkipped: 'github_refused',
+        });
+      }
+    );
+
+    it('stops an accepted member’s removal', async () => {
+      mocks.orgMembership.mockRejectedValue(failure(403));
+      await expect(run({ role: 'STUDENT' })).rejects.toThrow('Github 403');
+      expect(mocks.removeMembership).not.toHaveBeenCalled();
+    });
+
+    it('about the team alone stops nobody’s, and is said too', async () => {
+      mocks.removeTeamMember.mockRejectedValue(failure(403));
+      expect(await run({ role: 'STUDENT' })).toMatchObject({
+        provider_skipped: 'github_team_refused',
+      });
+      expect(mocks.removeFromOrganization).toHaveBeenCalledTimes(1);
+    });
+
+    it('an organization the app is not installed in has nothing to ask', async () => {
+      const gitOrganization = { ...GIT_ORG, github_installation_id: null };
+      expect(await run({ role: 'STUDENT', user: pending, gitOrganization })).toMatchObject({
+        provider_skipped: 'github_not_installed',
+      });
+      expect(mocks.currentGithubLogin).not.toHaveBeenCalled();
+    });
+
+    it('says nothing when Github did its part', async () => {
+      expect(await run({ role: 'STUDENT' })).toEqual({ count: 1 });
+      expect(mocks.removeMembership.mock.calls[0][3]).not.toHaveProperty('providerSkipped');
     });
   });
 
-  it('still fails on any other Github error', async () => {
-    mocks.removeFromOrganization.mockRejectedValue(
-      Object.assign(new Error('Server Error'), { status: 500 })
-    );
+  it.each([
+    ['active', true],
+    ['active', false],
+    ['pending', true],
+    ['pending', false],
+  ])('an owner of the organization only leaves the team (%s, accepted: %s)', async (...of) => {
+    const [state, has_accepted_invite] = of as [string, boolean];
+    mocks.orgMembership.mockResolvedValue({ state, role: 'admin' });
+    await run({ role: 'OWNER', user: { id: 'user-1', login: 'ada', has_accepted_invite } });
 
-    await expect(run({ role: 'STUDENT' })).rejects.toThrow('Server Error');
-    expect(mocks.currentGithubLogin).not.toHaveBeenCalled();
-    expect(mocks.removeMembership).not.toHaveBeenCalled();
+    expect(mocks.removeTeamMember).toHaveBeenCalledTimes(1);
+    expect(mocks.withdrawOrganizationInvitation).not.toHaveBeenCalled();
+    expect(mocks.removeFromOrganization).not.toHaveBeenCalled();
+    expect(mocks.removeMembership).toHaveBeenCalledTimes(1);
+  });
+
+  it('removes a pending member who accepted between two attempts of the run', async () => {
+    const user = { id: 'user-1', login: 'ada', has_accepted_invite: false };
+    mocks.orgMembership.mockResolvedValueOnce(PENDING);
+    mocks.removeTeamMember.mockRejectedValueOnce(failure(502));
+    await expect(run({ role: 'STUDENT', user })).rejects.toThrow('Github 502');
+
+    mocks.orgMembership.mockResolvedValueOnce(ACTIVE);
+    await run({ role: 'STUDENT', user });
+    expect(mocks.removeFromOrganization).toHaveBeenCalledExactlyOnceWith('dev-org', 'ada');
   });
 });
 

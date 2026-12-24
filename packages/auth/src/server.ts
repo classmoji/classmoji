@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { betterAuth } from "better-auth";
 import {
   APIError,
@@ -27,6 +27,7 @@ import * as githubUserTokenService from "@classmoji/services/github-user-token";
 import * as subscriptionService from "@classmoji/services/subscription";
 import { clientIpHeader } from "@classmoji/utils";
 import { noteSeen } from "./lastSeen.ts";
+import { addressOutcome, applyProvenAddress } from "./addressProof.ts";
 import { onAuthApiError } from "./apiErrorHook.ts";
 import {
   rememberSessionImpersonator,
@@ -447,6 +448,29 @@ export async function isViewingAsAnotherUser(
 }
 
 /**
+ * Whether `userId`'s own session is still open, read from its row: an ended
+ * session can stay in the cookie cache for up to its maxAge. For a change that
+ * finishes something begun earlier. Never true for a "View as" session.
+ */
+export async function isSessionOpen(
+  request: Request,
+  userId: string,
+): Promise<boolean> {
+  const stored = await auth.api.getSession({
+    headers: request.headers,
+    query: { disableRefresh: true, disableCookieCache: true },
+  });
+  if (!stored && process.env.NODE_ENV === "development") {
+    // test-login's cookie is unsigned, so better-auth finds no session for it.
+    return (await getAuthSession(request))?.userId === userId;
+  }
+  return (
+    stored?.user.id === userId &&
+    !(stored.session as { impersonatedBy?: unknown }).impersonatedBy
+  );
+}
+
+/**
  * The signed query an authorization sent the browser with (to the consent
  * page, or to sign in), read from that page's address: the parameters its
  * `ba_param` entries name, plus `sig` and `ba_param`. That is what the auth
@@ -506,7 +530,8 @@ function viewAsEndRowId(sessionId: string): string {
  * (the row's actor stays the platform admin, as on the start row):
  *   - 'system': the row had expired; better-auth removes an expired row when
  *     a request reads it. Or a sign-up for the viewed user's unverified
- *     address ended it (resetUnverifiedPasswordAccount).
+ *     address ended it (resetUnverifiedPasswordAccount), or a code entered
+ *     for that address did (settleProvenAddress).
  *   - 'admin': the platform admin, who holds the viewing session. Stop
  *     (/admin/stop-impersonating) and /sign-out delete the session the
  *     request was made with, and any request made with a viewing session is
@@ -587,12 +612,15 @@ async function recordViewAs(
   session: ViewAsSessionRow,
   path: string | undefined,
   endedBy: ViewAsEndedBy = null,
+  viewedName?: string,
 ): Promise<void> {
   const targetId = String(session.userId);
-  const target = await getPrisma().user.findUnique({
-    where: { id: targetId },
-    select: { name: true, email: true },
-  });
+  const target = viewedName
+    ? { name: viewedName, email: null }
+    : await getPrisma().user.findUnique({
+        where: { id: targetId },
+        select: { name: true, email: true },
+      });
   const expiresAt = session.expiresAt
     ? new Date(session.expiresAt).toISOString()
     : null;
@@ -1060,6 +1088,73 @@ async function resetUnverifiedPasswordAccount(user: {
   });
 }
 
+/** The emailOTP plugin's endpoints an emailed code is entered at. */
+const VERIFY_EMAIL_CODE_PATH = "/email-otp/verify-email";
+const RESET_PASSWORD_CODE_PATH = "/email-otp/reset-password";
+
+/**
+ * Before an emailed code verifies an address or resets a password: settles
+ * which account the address is on (./addressProof.ts has the rule), so that
+ * the endpoint then finds, verifies and signs in to that one.
+ *
+ * Nothing changes for a request with a session of the account itself, read
+ * from the database row and not a "View as" session. The code is checked
+ * first, by the plugin's own check, which leaves a right code usable for the
+ * endpoint and counts and refuses a wrong one as the endpoint does.
+ *
+ * One PlatformAuditLog row (`address.proven`) on the account the address was
+ * on: the outcome, the new account's id and counts, never the address.
+ */
+async function settleProvenAddress(ctx: BeforeHookContext): Promise<void> {
+  const { email: typed, otp } = isRecord(ctx.body) ? ctx.body : {};
+  if (typeof typed !== "string" || typeof otp !== "string") return;
+  const email = typed.toLowerCase();
+  if (!z.email().safeParse(email).success) return;
+
+  const prisma = getPrisma();
+  const holder = await addressOutcome(prisma, email);
+  if (!holder || holder.outcome === "stays") return;
+  const own = await lookupSessionForHook(
+    ctx as Parameters<typeof lookupSessionForHook>[0],
+    { fromDatabase: true },
+  );
+  if (own?.user?.id === holder.id && !own.session?.impersonatedBy) return;
+
+  const type =
+    ctx.path === RESET_PASSWORD_CODE_PATH
+      ? "forget-password"
+      : "email-verification";
+  await auth.api.checkVerificationOTP({ body: { email, otp, type } });
+  const applied = await applyProvenAddress(prisma, email, DEFAULT_USER_ROLE);
+  if (!applied) return;
+  await auditService.recordPlatformAudit({
+    actor_id: null,
+    action: "address.proven",
+    target_type: "user",
+    target_id: applied.id,
+    classroom_id: null,
+    data: {
+      tool: "auth:address.proven",
+      path: ctx.path ?? null,
+      ...applied.changes,
+    },
+  });
+  for (const { id, impersonatedBy, expires_at: expiresAt } of applied.viewAs) {
+    const row = { id, userId: applied.id, impersonatedBy, expiresAt };
+    // The name before the change, never the address.
+    const viewed = applied.name ?? applied.id;
+    await recordViewAs(
+      "impersonate.end",
+      row,
+      ctx.path,
+      "system",
+      viewed,
+    ).catch((error) =>
+      console.error("[auth] View as end not recorded", error),
+    );
+  }
+}
+
 /** The parts of the `hooks.before` context the rules in BEFORE_HOOK_RULES read. */
 export interface BeforeHookContext extends OAuthRuleContext {
   path?: string;
@@ -1239,6 +1334,14 @@ export const BEFORE_HOOK_RULES: readonly BeforeHookRule[] = [
         }
       }
     },
+  },
+  {
+    // Which account a proven address is on (settleProvenAddress).
+    name: "address-proof",
+    paths: {
+      only: new Set([VERIFY_EMAIL_CODE_PATH, RESET_PASSWORD_CODE_PATH]),
+    },
+    run: (ctx) => settleProvenAddress(ctx),
   },
   {
     // Connecting apps: the consent page is always shown, and no app is
@@ -1674,6 +1777,12 @@ export const auth = betterAuth({
     cookieCache: {
       enabled: true,
       maxAge: 60 * 60 * 24, // 24 hours
+      // A cached session is used only when its version matches. For an
+      // account whose address is not verified it never does: each read goes
+      // to the session row, so a session that ends (settleProvenAddress,
+      // resetUnverifiedPasswordAccount) is over at once. "1" is better-auth's
+      // own default.
+      version: (_session, user) => (user.emailVerified ? "1" : randomUUID()),
     },
     modelName: "Session",
     fields: {
@@ -1920,7 +2029,9 @@ export const auth = betterAuth({
    * viewing as someone), and the authorizing endpoints /oauth2/authorize,
    * /oauth2/consent (when approving) and /oauth2/continue. Each of these
    * reads it from the cookie cache and from the database
-   * (lookupBothSessionsForHook). /oauth2/authorize also reads the client
+   * (lookupBothSessionsForHook). The two paths that take an emailed code read
+   * it from the database, when the address may change accounts
+   * (settleProvenAddress). /oauth2/authorize also reads the client
    * (oauth-offline-access), and /oauth2/token the presented refresh token
    * (oauth-resource).
    *

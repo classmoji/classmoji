@@ -1,6 +1,7 @@
 import { AbortTaskRunError, logger, task } from '@trigger.dev/sdk';
 import { Resend } from 'resend';
 import getPrisma from '@classmoji/database';
+import { ClassmojiService } from '@classmoji/services';
 import { isValidEmail } from '@classmoji/utils/email';
 
 /**
@@ -27,6 +28,8 @@ interface SendEmailCorrelation {
    * overloading this one into meaning "some row somewhere".
    */
   formMagicTokenId?: string;
+  /** The staff invitation this message carries the link for, and which send it is. */
+  staffInvite?: { id: string; sentAt: string };
 }
 
 export interface SendEmailTaskPayload extends SendEmailCorrelation {
@@ -189,7 +192,16 @@ export const sendEmailTask = task({
    * remains the backstop for them.
    */
   onFailure: async ({ payload, error }: { payload: SendEmailTaskInput; error: unknown }) => {
-    await recordDispatchFailure(extractPayload(payload), error);
+    const email = extractPayload(payload);
+    await recordDispatchFailure(email, error);
+    // Its owner sees "Not sent" beside the person, and can send it again.
+    if (email.staffInvite) {
+      await ClassmojiService.staffInvite
+        .markNotSent(email.staffInvite)
+        .catch(e =>
+          logger.warn('Could not mark a staff invitation not sent', { error: String(e) })
+        );
+    }
   },
 });
 

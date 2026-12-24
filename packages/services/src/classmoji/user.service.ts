@@ -91,9 +91,9 @@ interface UserWithMemberships {
 }
 
 /**
- * Which of these addresses belong to an existing account, under EITHER address
- * we hold (the user's `email` or the email their Github account gave us),
- * compared case-insensitively.
+ * Which of these addresses are the `email` of an existing account, compared
+ * case-insensitively. The one a Github account reports does not count: it
+ * claims no invitation (`classroomInvite.claimPendingInvites`).
  *
  * Answers one question for the roster: is a pending invite waiting on someone
  * who has simply not signed up yet, or on an address nobody on Classmoji uses?
@@ -110,33 +110,10 @@ export const findRegisteredEmails = async (emails: string[]): Promise<Set<string
   if (candidates.length === 0) return new Set();
 
   const users = await getPrisma().user.findMany({
-    where: {
-      OR: candidates.flatMap(email => [
-        { email: equalsIgnoringCase(email) },
-        {
-          accounts: {
-            some: {
-              provider_id: 'github',
-              email: equalsIgnoringCase(email),
-            },
-          },
-        },
-      ]),
-    },
-    select: {
-      email: true,
-      accounts: { where: { provider_id: 'github' }, select: { email: true } },
-    },
+    where: { OR: candidates.map(email => ({ email: equalsIgnoringCase(email) })) },
+    select: { email: true },
   });
-
-  const registered = new Set<string>();
-  for (const user of users) {
-    for (const address of [user.email, ...user.accounts.map(account => account.email)]) {
-      const normalized = address?.trim().toLowerCase();
-      if (normalized && candidates.includes(normalized)) registered.add(normalized);
-    }
-  }
-  return registered;
+  return new Set(users.flatMap(user => (user.email ? [user.email.trim().toLowerCase()] : [])));
 };
 
 export const findBy = ({ where }: { where: Prisma.UserWhereUniqueInput }) => {

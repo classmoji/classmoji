@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   isCodeValid: vi.fn(),
   consumeCode: vi.fn(),
   userFindFirst: vi.fn(),
+  userFindUnique: vi.fn(),
   userUpdate: vi.fn(),
   subscriptionCount: vi.fn(),
   claimPendingInvites: vi.fn(),
@@ -30,6 +31,7 @@ vi.mock('@classmoji/database', () => ({
   default: () => ({
     user: {
       findFirst: (...a: unknown[]) => mocks.userFindFirst(...a),
+      findUnique: (...a: unknown[]) => mocks.userFindUnique(...a),
       update: (...a: unknown[]) => mocks.userUpdate(...a),
     },
     subscription: { count: (...a: unknown[]) => mocks.subscriptionCount(...a) },
@@ -53,6 +55,7 @@ vi.mock('@classmoji/auth/request-impersonator', () => ({
 }));
 vi.mock('@classmoji/auth/invite-token', () => ({
   verifyInviteToken: vi.fn(() => null),
+  verifyStaffInviteToken: vi.fn(() => null),
   inviteTokenMatchesEmail: vi.fn(() => false),
 }));
 vi.mock('~/utils/emailVerification.server', () => ({
@@ -61,7 +64,7 @@ vi.mock('~/utils/emailVerification.server', () => ({
   consumeEmailVerificationCode: (...a: unknown[]) => mocks.consumeCode(...a),
 }));
 
-const { action } = await import('../registration/route');
+const { action, loader } = await import('../registration/route');
 const { ACCOUNT_DETAILS_IMPERSONATION_MESSAGE } = await import('~/utils/impersonationSession');
 
 const post = (body: Record<string, unknown>) =>
@@ -240,5 +243,73 @@ describe('registration action: while viewing as another user', () => {
     expect(mocks.consumeCode).not.toHaveBeenCalled();
     expect(mocks.userUpdate).not.toHaveBeenCalled();
     expect(mocks.subscriptionCount).not.toHaveBeenCalled();
+  });
+});
+
+describe('an address another account already has', () => {
+  beforeEach(() => mocks.userFindFirst.mockResolvedValue({ id: 'someone-else' }));
+
+  it('is said as soon as the code is right, before the rest of the form', async () => {
+    expect(
+      await post({ intent: 'verify-code', email: 'student@school.edu', code: '123456' })
+    ).toEqual({ emailInUse: true });
+  });
+
+  it('is not said for a wrong code', async () => {
+    mocks.isCodeValid.mockResolvedValue(false);
+    expect(
+      await post({ intent: 'verify-code', email: 'student@school.edu', code: '000000' })
+    ).toEqual({ verifyError: 'Invalid or expired code. Try resending.' });
+    expect(mocks.userFindFirst).not.toHaveBeenCalled();
+  });
+
+  it('is said again when the form is sent, with nothing saved', async () => {
+    expect(
+      await post({ intent: 'register', email: 'student@school.edu', code: '123456', name: 'S' })
+    ).toEqual({ emailInUse: true });
+    expect(mocks.userUpdate).not.toHaveBeenCalled();
+  });
+});
+
+describe('an account with a confirmed address and no name', () => {
+  const account = { id: 'me', email: 'me@school.edu', emailVerified: true, name: null };
+  const load = () => {
+    const url = 'http://localhost/registration?next=%2Ffeedback';
+    return loader({ request: new Request(url), params: {}, context: {} } as never);
+  };
+  const location = (res: unknown) => (res instanceof Response ? res.headers.get('Location') : null);
+
+  it('is asked for the name only', async () => {
+    mocks.userFindUnique.mockResolvedValue(account);
+    expect(await load()).toMatchObject({ confirmedEmail: 'me@school.edu', name: null });
+  });
+
+  it('with a name, goes on', async () => {
+    mocks.userFindUnique.mockResolvedValue({ ...account, name: 'Me' });
+    expect(location(await load())).toBe('/feedback');
+  });
+
+  it('saves the name on the signed-in account, trimmed, and goes on', async () => {
+    mocks.userFindUnique.mockResolvedValue(account);
+    const res = await post({ intent: 'set-name', name: '  Ada Lovelace ', next: '/feedback' });
+    expect(location(res)).toBe('/feedback');
+    expect(mocks.userUpdate).toHaveBeenCalledExactlyOnceWith({
+      where: { id: 'me' },
+      data: { name: 'Ada Lovelace' },
+    });
+  });
+
+  it.each([['   '], [undefined], [42], ['x'.repeat(201)]])('refuses %j', async name => {
+    mocks.userFindUnique.mockResolvedValue(account);
+    expect(await post({ intent: 'set-name', name })).toEqual({ error: 'Enter your full name.' });
+    expect(mocks.userUpdate).not.toHaveBeenCalled();
+  });
+
+  it('does not take a name for an address that is not confirmed', async () => {
+    mocks.userFindUnique.mockResolvedValue({ ...account, emailVerified: false });
+    expect(await post({ intent: 'set-name', name: 'Ada' })).toEqual({
+      error: 'Confirm your email first.',
+    });
+    expect(mocks.userUpdate).not.toHaveBeenCalled();
   });
 });
