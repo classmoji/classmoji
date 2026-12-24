@@ -53,12 +53,15 @@ describe('autogradeCallbackUrl', () => {
     expect(autogradeCallbackUrl({})).toBeNull();
   });
 
-  it('returns the hook-station URL, and insists on https in production', () => {
-    expect(autogradeCallbackUrl({ AUTOGRADE_CALLBACK_URL: 'https://hooks.classmoji.io/x' })).toBe(
-      'https://hooks.classmoji.io/x'
-    );
+  it("returns the web app route's URL, and insists on https in production", () => {
+    expect(
+      autogradeCallbackUrl({ AUTOGRADE_CALLBACK_URL: 'https://app.example.test/api/autograde' })
+    ).toBe('https://app.example.test/api/autograde');
     expect(() =>
-      autogradeCallbackUrl({ AUTOGRADE_CALLBACK_URL: 'http://hooks/x', NODE_ENV: 'production' })
+      autogradeCallbackUrl({
+        AUTOGRADE_CALLBACK_URL: 'http://app.example.test/api/autograde',
+        NODE_ENV: 'production',
+      })
     ).toThrow(/https/);
     expect(
       autogradeCallbackUrl({ AUTOGRADE_CALLBACK_URL: 'http://host.docker.internal:4001/x' })

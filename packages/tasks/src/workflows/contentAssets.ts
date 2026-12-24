@@ -11,9 +11,9 @@ import { ClassmojiService } from '@classmoji/services';
  * anything by hand, and both are safe to run again for the same push.
  *
  * ── Why a task rather than doing it in the webhook ─────────────────────────
- * A push webhook has to be answered fast, and a sync is a few GitHub calls
- * plus a transaction. hook-station decides the push is for a content repo and
- * hands the work here.
+ * The webhook's own run stays small and short, and a sync is a few GitHub
+ * calls plus a transaction. The push handler (src/webhooks/github.ts) decides
+ * the push is for a content repo and hands the work here.
  *
  * ── What a run does ────────────────────────────────────────────────────────
  * Reads the branch head (never the push's `after`: a later push may already
@@ -83,8 +83,9 @@ const BATCH_SIZE = 20;
 /**
  * Nightly backstop for a push webhook that never arrived.
  *
- * Delivery is not guaranteed — hook-station can be down, GitHub can drop a
- * delivery, a repo can be pushed to before its App install finishes. Without
+ * Delivery is not guaranteed — an endpoint can be paused or unreachable,
+ * GitHub can drop a delivery, a repo can be pushed to before its App install
+ * finishes. Without
  * this, a missed delivery means a permanently wrong map; with it, the cost is
  * staleness bounded by `MAX_AGE_MS`.
  *

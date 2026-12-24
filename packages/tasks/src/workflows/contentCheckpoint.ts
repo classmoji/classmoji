@@ -185,7 +185,7 @@ export function realCheckpointDeps(): CheckpointDeps {
     },
     commitFiles: commitFilesToRemote,
     notifyOutsideEdit: async payload => {
-      // Same key shape and concurrency as hook-station's trigger, so the same
+      // Same key shape and concurrency as the push handler's trigger, so the same
       // outside edit seen by both (or by this run's retries) is one run.
       const idempotencyKey = await idempotencyKeys.create(
         `collab-external:${payload.kind}:${payload.docId}:${payload.before ?? ''}..${payload.sha}`,

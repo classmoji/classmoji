@@ -50,7 +50,7 @@ jobs:
           SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
         run: |
           case "$SERVICE" in
-            webapp|hook-station|collab|mcp|pages|slides|admin) ;;
+            webapp|collab|mcp|pages|slides|admin) ;;
             *) echo "Unsupported staging service: $SERVICE" >&2; exit 1 ;;
           esac
           APP="classmoji-${SERVICE}-staging"

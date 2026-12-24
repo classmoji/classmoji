@@ -1,6 +1,6 @@
 /**
  * The internal HTTP API (`${COLLAB_URL}/internal`), for the apps, MCP,
- * hook-station — never browsers. Every route needs `x-collab-secret`
+ * Trigger.dev tasks — never browsers. Every route needs `x-collab-secret`
  * (COLLAB_INTERNAL_SECRET; see @classmoji/collab/env).
  *
  *   GET  /internal/:kind/:id/snapshot       → { epoch, version, live, content }

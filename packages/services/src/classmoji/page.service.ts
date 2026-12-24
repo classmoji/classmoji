@@ -406,7 +406,9 @@ async function ensureContentRepoExists({
   // the way the Github App's push events do. Checked on every call (it is
   // idempotent) so a project created before the hook existed picks it up.
   if (classroom.git_organization?.provider === 'GITLAB') {
-    const url = gitlabInstanceService.webhookUrl();
+    const url = await gitlabInstanceService.webhookUrl(
+      classroom.git_organization.gitlab_instance_id
+    );
     const secret = gitlabInstanceService.webhookSecret(
       classroom.git_organization.gitlab_instance_id
     );

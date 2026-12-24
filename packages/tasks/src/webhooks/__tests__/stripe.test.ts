@@ -1,5 +1,7 @@
 /**
- * Stripe webhook route tests.
+ * Stripe subscription events, as the `webhook-stripe` task hands them to
+ * `handleStripeEvent`. Trigger.dev has checked `Stripe-Signature` against the
+ * endpoint's secret before a run starts, so there is no signature to test.
  *
  * These handlers are the only writers of the billing state that gates PRO
  * features, so most of what is pinned here is a refusal: an unrecognized price
@@ -9,16 +11,15 @@
  * Every subscription payload therefore carries `items.data[].price.id`, because
  * a payload without the Pro price is now a no-op by design.
  *
- * The other axis these tests pin is DELIVERY, and the distinction is the whole
- * point: a refusal is an answer (200, recorded, never retried), while a failure
- * is not (5xx, NOT recorded, so Stripe redelivers and the handler runs again).
- * Recording an event the handler did not complete is unrecoverable — the
- * redelivery short-circuits as a duplicate and a paid grant is lost in silence.
+ * The other axis these tests pin is what becomes of the EVENT, and the
+ * distinction is the whole point: a refusal is an answer ('processed',
+ * recorded, never run again), while a failure is not (the handler throws,
+ * NOTHING is recorded, so the run's retry runs the handler again). Recording
+ * an event the handler did not complete is unrecoverable: the retry
+ * short-circuits as a duplicate and a paid grant is lost in silence.
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import Fastify, { type FastifyInstance } from 'fastify';
-import fastifyRawBody from 'fastify-raw-body';
 import dayjs from 'dayjs';
 import { setErrorReporter, type ReportContext } from '@classmoji/utils/error-report';
 
@@ -33,27 +34,30 @@ const proSub = (overrides: Record<string, unknown> = {}) => ({
   ...overrides,
 });
 
-const constructWebhookEvent = vi.fn();
 const userFindBy = vi.fn();
 const subGetCurrent = vi.fn();
 const subUpdate = vi.fn();
 const subCreate = vi.fn();
 const subFindBy = vi.fn();
 const processedFindUnique = vi.fn();
-const processedCreate = vi.fn();
+const processedUpsert = vi.fn();
+const loggerError = vi.fn();
 const billingRecord = vi.fn();
+
+vi.mock('@trigger.dev/sdk', () => ({
+  logger: { info: vi.fn(), warn: vi.fn(), error: (...a: unknown[]) => loggerError(...a) },
+}));
 
 vi.mock('@classmoji/database', () => ({
   getPrisma: () => ({
     processedWebhookEvent: {
       findUnique: processedFindUnique,
-      create: processedCreate,
+      upsert: processedUpsert,
     },
   }),
 }));
 
 vi.mock('@classmoji/services', () => ({
-  StripeService: { constructWebhookEvent },
   ClassmojiService: {
     user: { findBy: userFindBy },
     subscription: {
@@ -66,55 +70,71 @@ vi.mock('@classmoji/services', () => ({
   },
 }));
 
-const buildApp = async (): Promise<FastifyInstance> => {
-  const app = Fastify();
-  await app.register(fastifyRawBody, {
-    field: 'rawBody',
-    global: false,
-    encoding: 'utf8',
-    runFirst: true,
-  });
-  const { default: stripeRoutes } = await import('../src/routes/stripe.ts');
-  await app.register(stripeRoutes, { prefix: '/webhooks/callback' });
-  return app;
+const { handleStripeEvent } = await import('../stripe.ts');
+
+type Outcome = Awaited<ReturnType<typeof handleStripeEvent>> | 'failed';
+
+/** The event the next `deliver()` hands over. */
+let event: Record<string, unknown>;
+/** What the handler threw, when `deliver()` answered 'failed'. */
+let thrown: unknown;
+
+/** An event as Stripe sends it; one with no id of its own gets one. */
+const stripeEvent = (fields: Record<string, unknown>) => {
+  event = { id: 'evt_test', ...fields };
 };
 
-const post = async (
-  app: FastifyInstance,
-  body: object | string,
-  headers: Record<string, string> = {}
-) =>
-  app.inject({
-    method: 'POST',
-    url: '/webhooks/callback/stripe',
-    headers: { 'content-type': 'application/json', ...headers },
-    payload: typeof body === 'string' ? body : JSON.stringify(body),
-  });
+/**
+ * One run of the handler on `event`: its outcome, or 'failed' when it threw
+ * (the run fails and Trigger.dev retries it; `thrown` holds the error).
+ */
+const deliver = async (): Promise<Outcome> => {
+  thrown = undefined;
+  try {
+    return await handleStripeEvent(event as never);
+  } catch (error) {
+    thrown = error;
+    return 'failed';
+  }
+};
 
-describe('stripe webhook route', () => {
-  let errorSpy: ReturnType<typeof vi.spyOn>;
-  let warnSpy: ReturnType<typeof vi.spyOn>;
+/** `processed_webhook_events` as a set: the unique `event_id` the real table has. */
+const rememberProcessed = () => {
+  const processed = new Set<string>();
+  processedFindUnique.mockImplementation(async ({ where }: { where: { event_id: string } }) =>
+    processed.has(where.event_id) ? { event_id: where.event_id } : null
+  );
+  processedUpsert.mockImplementation(
+    async ({ create }: { create: { event_id: string; source: string } }) => {
+      processed.add(create.event_id);
+      return create;
+    }
+  );
+  return processed;
+};
 
+const markedProcessed = (eventId: string) => ({
+  where: { event_id: eventId },
+  create: { event_id: eventId, source: 'stripe' },
+  update: {},
+});
+
+describe('handleStripeEvent', () => {
   beforeEach(() => {
     process.env.STRIPE_PRO_PRICE_ID = PRO_PRICE_ID;
     [
-      constructWebhookEvent,
       userFindBy,
       subGetCurrent,
       subUpdate,
       subCreate,
       subFindBy,
       processedFindUnique,
-      processedCreate,
+      processedUpsert,
       billingRecord,
+      loggerError,
     ].forEach(m => m.mockReset());
     processedFindUnique.mockResolvedValue(null);
-    processedCreate.mockResolvedValue({});
-    // Captured so exception-path tests can assert it fired, and RESTORED in
-    // afterEach — a leaked console.error spy would otherwise accumulate across
-    // every suite in the process and swallow real diagnostics.
-    errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-    warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    processedUpsert.mockResolvedValue({});
   });
 
   afterEach(() => {
@@ -122,65 +142,107 @@ describe('stripe webhook route', () => {
     vi.restoreAllMocks();
   });
 
-  it('returns 401 when signature header is missing', async () => {
-    const app = await buildApp();
-    const res = await post(app, { foo: 'bar' });
-    expect(res.statusCode).toBe(401);
-    expect(constructWebhookEvent).not.toHaveBeenCalled();
-  });
-
-  it('returns 401 when the body is missing despite a valid-looking signature header', async () => {
-    const app = await buildApp();
-    const res = await app.inject({
-      method: 'POST',
-      url: '/webhooks/callback/stripe',
-      // text/plain + empty payload avoids fastify's JSON parse 400 so we exercise
-      // the route's own missing-rawBody guard, not the body parser.
-      headers: { 'content-type': 'text/plain', 'stripe-signature': 't=1,v1=abc' },
-      payload: '',
-    });
-    expect(res.statusCode).toBe(401);
-    expect(constructWebhookEvent).not.toHaveBeenCalled();
-  });
-
-  it('returns 401 when signature verification throws', async () => {
-    constructWebhookEvent.mockImplementation(() => {
-      throw new Error('bad sig');
-    });
-    const app = await buildApp();
-    const res = await post(app, { foo: 'bar' }, { 'stripe-signature': 't=1,v1=bad' });
-    expect(res.statusCode).toBe(401);
-  });
-
-  it('returns 200 and skips for unrecognized event types', async () => {
-    constructWebhookEvent.mockReturnValue({
+  it('ignores an event type it has no handler for, and records it', async () => {
+    stripeEvent({
+      id: 'evt_invoice',
       type: 'invoice.paid',
       data: { object: { customer: 'cus_1' } },
     });
-    const app = await buildApp();
-    const res = await post(app, {}, { 'stripe-signature': 'sig' });
-    expect(res.statusCode).toBe(200);
+    const res = await deliver();
+    expect(res).toBe('ignored');
     expect(userFindBy).not.toHaveBeenCalled();
+    expect(subFindBy).not.toHaveBeenCalled();
     // A skipped (unhandled) event is not an error and must still be recorded for
-    // idempotency so Stripe retries of it short-circuit as duplicates.
-    expect(errorSpy).not.toHaveBeenCalled();
-    expect(processedCreate).toHaveBeenCalledWith(
-      expect.objectContaining({ data: expect.objectContaining({ source: 'stripe' }) })
+    // idempotency so a later delivery of it short-circuits as a duplicate.
+    expect(loggerError).not.toHaveBeenCalled();
+    expect(processedUpsert).toHaveBeenCalledTimes(1);
+    expect(processedUpsert).toHaveBeenCalledWith(markedProcessed('evt_invoice'));
+  });
+
+  it.each([
+    ['no id', { type: 'customer.subscription.created', data: { object: proSub() } }],
+    ['an id that is not a string', { id: 7, type: 'customer.subscription.created' }],
+    ['no type', { id: 'evt_x', data: { object: proSub() } }],
+    ['a type that is not a string', { id: 'evt_x', type: ['customer.subscription.created'] }],
+  ])('ignores a body with %s, reading and writing nothing', async (_label, body) => {
+    event = body;
+    await expect(deliver()).resolves.toBe('ignored');
+
+    expect(processedFindUnique).not.toHaveBeenCalled();
+    expect(processedUpsert).not.toHaveBeenCalled();
+    expect(userFindBy).not.toHaveBeenCalled();
+    expect(subCreate).not.toHaveBeenCalled();
+  });
+
+  it.each([[null], [undefined], ['evt'], [42]])(
+    'ignores a body that is %j, without throwing',
+    async body => {
+      event = body as never;
+      await expect(deliver()).resolves.toBe('ignored');
+      expect(processedUpsert).not.toHaveBeenCalled();
+    }
+  );
+
+  it('records a handled event as processed only after its handler has run', async () => {
+    stripeEvent({
+      id: 'evt_order',
+      type: 'customer.subscription.created',
+      data: { object: proSub() },
+    });
+    userFindBy.mockResolvedValue({ id: 'user-1' });
+    subGetCurrent.mockResolvedValue(null);
+
+    await expect(deliver()).resolves.toBe('processed');
+
+    expect(processedUpsert).toHaveBeenCalledTimes(1);
+    expect(processedUpsert).toHaveBeenCalledWith(markedProcessed('evt_order'));
+    expect(subCreate.mock.invocationCallOrder[0]).toBeLessThan(
+      processedUpsert.mock.invocationCallOrder[0]
+    );
+    expect(billingRecord.mock.invocationCallOrder[0]).toBeLessThan(
+      processedUpsert.mock.invocationCallOrder[0]
     );
   });
 
+  it('looks the user up by the Stripe customer id, given as a string or an expanded object', async () => {
+    subFindBy.mockResolvedValue({ id: 'sub-existing' });
+    userFindBy.mockResolvedValue({ id: 'user-1' });
+
+    stripeEvent({ type: 'customer.subscription.created', data: { object: proSub() } });
+    await deliver();
+    stripeEvent({
+      id: 'evt_expanded',
+      type: 'customer.subscription.created',
+      data: { object: proSub({ customer: { id: 'cus_2', object: 'customer' } }) },
+    });
+    await deliver();
+
+    expect(userFindBy).toHaveBeenNthCalledWith(1, { where: { stripe_customer_id: 'cus_1' } });
+    expect(userFindBy).toHaveBeenNthCalledWith(2, { where: { stripe_customer_id: 'cus_2' } });
+  });
+
+  it('looks no user up, and grants nothing, for a subscription with no customer', async () => {
+    stripeEvent({
+      type: 'customer.subscription.created',
+      data: { object: proSub({ customer: null }) },
+    });
+
+    await expect(deliver()).resolves.toBe('processed');
+
+    expect(userFindBy).not.toHaveBeenCalled();
+    expect(subCreate).not.toHaveBeenCalled();
+  });
+
   it('subscription.created: cancels prior subscription and creates a new PRO one', async () => {
-    constructWebhookEvent.mockReturnValue({
+    stripeEvent({
       type: 'customer.subscription.created',
       data: { object: proSub() },
     });
     userFindBy.mockResolvedValue({ id: 'user-1' });
     subGetCurrent.mockResolvedValue({ id: 'sub-old' });
+    const res = await deliver();
 
-    const app = await buildApp();
-    const res = await post(app, {}, { 'stripe-signature': 'sig' });
-
-    expect(res.statusCode).toBe(200);
+    expect(res).toBe('processed');
     expect(subUpdate).toHaveBeenCalledWith(
       'sub-old',
       expect.objectContaining({ ends_at: expect.any(Date) })
@@ -198,31 +260,27 @@ describe('stripe webhook route', () => {
   });
 
   it('subscription.created: skips when no user matches the customer', async () => {
-    constructWebhookEvent.mockReturnValue({
+    stripeEvent({
       type: 'customer.subscription.created',
       data: { object: proSub({ customer: 'cus_unknown' }) },
     });
     userFindBy.mockResolvedValue(null);
+    const res = await deliver();
 
-    const app = await buildApp();
-    const res = await post(app, {}, { 'stripe-signature': 'sig' });
-
-    expect(res.statusCode).toBe(200);
+    expect(res).toBe('processed');
     expect(subCreate).not.toHaveBeenCalled();
   });
 
   describe('billing events', () => {
     it('records PRO_GRANTED for the paying user, with the Stripe ids', async () => {
-      constructWebhookEvent.mockReturnValue({
+      stripeEvent({
         id: 'evt_grant',
         type: 'customer.subscription.created',
         data: { object: proSub() },
       });
       userFindBy.mockResolvedValue({ id: 'user-1' });
       subGetCurrent.mockResolvedValue(null);
-
-      const app = await buildApp();
-      await post(app, {}, { 'stripe-signature': 'sig' });
+      await deliver();
 
       expect(billingRecord).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -238,30 +296,30 @@ describe('stripe webhook route', () => {
     });
 
     it('records nothing when a price is refused', async () => {
-      constructWebhookEvent.mockReturnValue({
+      stripeEvent({
         id: 'evt_refused',
         type: 'customer.subscription.created',
-        data: { object: proSub({ items: { data: [{ price: { id: 'price_other' } }] } }) },
+        data: {
+          object: proSub({
+            items: { data: [{ price: { id: 'price_other' } }] },
+          }),
+        },
       });
       userFindBy.mockResolvedValue({ id: 'user-1' });
-
-      const app = await buildApp();
-      await post(app, {}, { 'stripe-signature': 'sig' });
+      await deliver();
 
       expect(billingRecord).not.toHaveBeenCalled();
     });
 
     it('records PLAN_UPDATED against the row owner, not the event customer', async () => {
-      constructWebhookEvent.mockReturnValue({
+      stripeEvent({
         id: 'evt_update',
         type: 'customer.subscription.updated',
         data: { object: proSub({ cancel_at: dayjs('2026-11-21').unix() }) },
       });
       userFindBy.mockResolvedValue({ id: 'someone-else' });
       subFindBy.mockResolvedValue({ id: 'row-1', user_id: 'owner-1' });
-
-      const app = await buildApp();
-      await post(app, {}, { 'stripe-signature': 'sig' });
+      await deliver();
 
       expect(billingRecord).toHaveBeenCalledWith(
         expect.objectContaining({ userId: 'owner-1', action: 'PLAN_UPDATED' })
@@ -269,15 +327,13 @@ describe('stripe webhook route', () => {
     });
 
     it('records MOVED_TO_FREE when the subscription ends', async () => {
-      constructWebhookEvent.mockReturnValue({
+      stripeEvent({
         id: 'evt_deleted',
         type: 'customer.subscription.deleted',
         data: { object: proSub() },
       });
       subFindBy.mockResolvedValue({ id: 'row-1', user_id: 'owner-1' });
-
-      const app = await buildApp();
-      await post(app, {}, { 'stripe-signature': 'sig' });
+      await deliver();
 
       expect(billingRecord).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -290,20 +346,20 @@ describe('stripe webhook route', () => {
 
     it('reads the period end from the subscription item (newer Stripe API)', async () => {
       const periodEnd = dayjs('2026-11-21').unix();
-      constructWebhookEvent.mockReturnValue({
+      stripeEvent({
         id: 'evt_cancel_period_end',
         type: 'customer.subscription.updated',
         data: {
           object: proSub({
             cancel_at_period_end: true,
-            items: { data: [{ price: { id: PRO_PRICE_ID }, current_period_end: periodEnd }] },
+            items: {
+              data: [{ price: { id: PRO_PRICE_ID }, current_period_end: periodEnd }],
+            },
           }),
         },
       });
       subFindBy.mockResolvedValue({ id: 'row-1', user_id: 'owner-1' });
-
-      const app = await buildApp();
-      await post(app, {}, { 'stripe-signature': 'sig' });
+      await deliver();
 
       expect(subUpdate).toHaveBeenCalledWith(
         'row-1',
@@ -314,38 +370,34 @@ describe('stripe webhook route', () => {
 
   describe('subscription status', () => {
     it('created: grants nothing while the first payment is incomplete', async () => {
-      constructWebhookEvent.mockReturnValue({
+      stripeEvent({
         id: 'evt_incomplete',
         type: 'customer.subscription.created',
         data: { object: proSub({ status: 'incomplete' }) },
       });
       userFindBy.mockResolvedValue({ id: 'user-1' });
+      const res = await deliver();
 
-      const app = await buildApp();
-      const res = await post(app, {}, { 'stripe-signature': 'sig' });
-
-      expect(res.statusCode).toBe(200);
+      expect(res).toBe('processed');
       expect(subCreate).not.toHaveBeenCalled();
       expect(subUpdate).not.toHaveBeenCalled();
     });
 
     it('created: grants a trial', async () => {
-      constructWebhookEvent.mockReturnValue({
+      stripeEvent({
         id: 'evt_trial',
         type: 'customer.subscription.created',
         data: { object: proSub({ status: 'trialing' }) },
       });
       userFindBy.mockResolvedValue({ id: 'user-1' });
       subGetCurrent.mockResolvedValue(null);
-
-      const app = await buildApp();
-      await post(app, {}, { 'stripe-signature': 'sig' });
+      await deliver();
 
       expect(subCreate).toHaveBeenCalledWith(expect.objectContaining({ tier: 'PRO' }));
     });
 
     it('updated: grants once an incomplete subscription becomes active', async () => {
-      constructWebhookEvent.mockReturnValue({
+      stripeEvent({
         id: 'evt_now_active',
         type: 'customer.subscription.updated',
         data: { object: proSub({ status: 'active' }) },
@@ -353,11 +405,9 @@ describe('stripe webhook route', () => {
       userFindBy.mockResolvedValue({ id: 'user-1' });
       subFindBy.mockResolvedValue(null);
       subGetCurrent.mockResolvedValue(null);
+      const res = await deliver();
 
-      const app = await buildApp();
-      const res = await post(app, {}, { 'stripe-signature': 'sig' });
-
-      expect(res.statusCode).toBe(200);
+      expect(res).toBe('processed');
       expect(subCreate).toHaveBeenCalledWith(
         expect.objectContaining({
           user_id: 'user-1',
@@ -368,31 +418,27 @@ describe('stripe webhook route', () => {
     });
 
     it('updated: still grants nothing while the subscription is unpaid', async () => {
-      constructWebhookEvent.mockReturnValue({
+      stripeEvent({
         id: 'evt_still_incomplete',
         type: 'customer.subscription.updated',
         data: { object: proSub({ status: 'incomplete_expired' }) },
       });
       userFindBy.mockResolvedValue({ id: 'user-1' });
       subFindBy.mockResolvedValue(null);
-
-      const app = await buildApp();
-      await post(app, {}, { 'stripe-signature': 'sig' });
+      await deliver();
 
       expect(subCreate).not.toHaveBeenCalled();
     });
 
     it('updated: never grants a customer nobody here owns', async () => {
-      constructWebhookEvent.mockReturnValue({
+      stripeEvent({
         id: 'evt_unknown_customer',
         type: 'customer.subscription.updated',
         data: { object: proSub({ customer: 'cus_unknown' }) },
       });
       userFindBy.mockResolvedValue(null);
       subFindBy.mockResolvedValue(null);
-
-      const app = await buildApp();
-      await post(app, {}, { 'stripe-signature': 'sig' });
+      await deliver();
 
       expect(subCreate).not.toHaveBeenCalled();
     });
@@ -401,48 +447,42 @@ describe('stripe webhook route', () => {
   describe('several Pro prices', () => {
     it('grants a subscriber on an older Pro price listed after the current one', async () => {
       process.env.STRIPE_PRO_PRICE_ID = `price_current, ${PRO_PRICE_ID}`;
-      constructWebhookEvent.mockReturnValue({
+      stripeEvent({
         id: 'evt_old_price',
         type: 'customer.subscription.created',
         data: { object: proSub() },
       });
       userFindBy.mockResolvedValue({ id: 'user-1' });
       subGetCurrent.mockResolvedValue(null);
-
-      const app = await buildApp();
-      await post(app, {}, { 'stripe-signature': 'sig' });
+      await deliver();
 
       expect(subCreate).toHaveBeenCalledWith(expect.objectContaining({ tier: 'PRO' }));
     });
 
     it('still refuses a price that is not in the list', async () => {
       process.env.STRIPE_PRO_PRICE_ID = 'price_current,price_older';
-      constructWebhookEvent.mockReturnValue({
+      stripeEvent({
         id: 'evt_foreign_price',
         type: 'customer.subscription.created',
         data: { object: proSub() },
       });
       userFindBy.mockResolvedValue({ id: 'user-1' });
-
-      const app = await buildApp();
-      await post(app, {}, { 'stripe-signature': 'sig' });
+      await deliver();
 
       expect(subCreate).not.toHaveBeenCalled();
     });
 
-    it('treats a list of only commas as unset and asks for a redelivery', async () => {
+    it('treats a list of only commas as unset and fails the run, so it is retried', async () => {
       process.env.STRIPE_PRO_PRICE_ID = ' , ';
-      constructWebhookEvent.mockReturnValue({
+      stripeEvent({
         id: 'evt_empty_list',
         type: 'customer.subscription.created',
         data: { object: proSub() },
       });
       userFindBy.mockResolvedValue({ id: 'user-1' });
+      const res = await deliver();
 
-      const app = await buildApp();
-      const res = await post(app, {}, { 'stripe-signature': 'sig' });
-
-      expect(res.statusCode).toBe(500);
+      expect(res).toBe('failed');
       expect(subCreate).not.toHaveBeenCalled();
     });
   });
@@ -451,45 +491,48 @@ describe('stripe webhook route', () => {
     // Checkout is a customer-facing flow; without this assertion a subscription
     // to ANY price mints a PRO row. An unrecognized price writes nothing.
     it('grants nothing when the subscription carries a different price', async () => {
-      constructWebhookEvent.mockReturnValue({
+      stripeEvent({
         type: 'customer.subscription.created',
-        data: { object: proSub({ items: { data: [{ price: { id: 'price_something_else' } }] } }) },
+        data: {
+          object: proSub({
+            items: { data: [{ price: { id: 'price_something_else' } }] },
+          }),
+        },
       });
       userFindBy.mockResolvedValue({ id: 'user-1' });
+      const res = await deliver();
 
-      const app = await buildApp();
-      const res = await post(app, {}, { 'stripe-signature': 'sig' });
-
-      expect(res.statusCode).toBe(200);
+      expect(res).toBe('processed');
       expect(subCreate).not.toHaveBeenCalled();
       expect(subUpdate).not.toHaveBeenCalled();
-      expect(warnSpy).toHaveBeenCalled();
-      // A refusal is an ANSWER, not a failure: recorded, 200'd, never retried.
-      // Redelivering it would produce the same answer forever.
-      expect(processedCreate).toHaveBeenCalled();
+      expect(loggerError).toHaveBeenCalledTimes(1);
+      // A refusal is an ANSWER, not a failure: recorded, never run again.
+      // Retrying it would produce the same answer forever.
+      expect(processedUpsert).toHaveBeenCalledWith(markedProcessed('evt_test'));
     });
 
-    it('FAILS CLOSED and asks for a REDELIVERY when STRIPE_PRO_PRICE_ID is unset', async () => {
+    it('FAILS CLOSED and fails the run (to be RETRIED) when STRIPE_PRO_PRICE_ID is unset', async () => {
       // A deployment that forgot the variable must stop granting PRO, not grant
       // it to every price — the failure mode of an assertion decides whether it
       // is one. But the delivery is not the customer's fault and nothing about
-      // it is wrong: hook-station is a separate Fly app with its own secrets, so
-      // a 5xx here means the grant lands by itself once the secret is set,
-      // instead of being lost the moment the event is marked processed.
+      // it is wrong: the worker has its own environment, so a failed run here
+      // means the grant lands by itself (a retry, or a replay of the delivery)
+      // once the variable is set, instead of being lost the moment the event
+      // is marked processed.
       delete process.env.STRIPE_PRO_PRICE_ID;
-      constructWebhookEvent.mockReturnValue({
+      stripeEvent({
         id: 'evt_no_price_env',
         type: 'customer.subscription.created',
         data: { object: proSub() },
       });
       userFindBy.mockResolvedValue({ id: 'user-1' });
+      const res = await deliver();
 
-      const app = await buildApp();
-      const res = await post(app, {}, { 'stripe-signature': 'sig' });
-
-      expect(res.statusCode).toBe(500);
+      expect(res).toBe('failed');
+      expect((thrown as Error).message).toMatch(/STRIPE_PRO_PRICE_ID is not set/);
       expect(subCreate).not.toHaveBeenCalled();
-      expect(processedCreate).not.toHaveBeenCalled();
+      expect(subFindBy).not.toHaveBeenCalled();
+      expect(processedUpsert).not.toHaveBeenCalled();
     });
   });
 
@@ -499,7 +542,7 @@ describe('stripe webhook route', () => {
       // moment of the CLICK and keeps the subscription usable until the period
       // ends; writing `new Date()` here ended the paid term weeks early.
       const periodEnd = dayjs().add(21, 'day');
-      constructWebhookEvent.mockReturnValue({
+      stripeEvent({
         type: 'customer.subscription.updated',
         data: {
           object: proSub({
@@ -512,12 +555,12 @@ describe('stripe webhook route', () => {
         },
       });
       subFindBy.mockResolvedValue({ id: 'sub-cur', user_id: 'user-1' });
+      const res = await deliver();
+      expect(res).toBe('processed');
 
-      const app = await buildApp();
-      const res = await post(app, {}, { 'stripe-signature': 'sig' });
-      expect(res.statusCode).toBe(200);
-
-      expect(subFindBy).toHaveBeenCalledWith({ where: { stripe_subscription_id: 'sub_x' } });
+      expect(subFindBy).toHaveBeenCalledWith({
+        where: { stripe_subscription_id: 'sub_x' },
+      });
       const [, patch] = subUpdate.mock.calls[0] as [string, { ends_at: Date }];
       // Stripe timestamps are whole seconds — compare on that grid, not on ms.
       expect(patch.ends_at.getTime()).toBe(periodEnd.unix() * 1000);
@@ -527,7 +570,7 @@ describe('stripe webhook route', () => {
 
     it('prefers an explicit cancel_at over the period end', async () => {
       const cancelAt = dayjs().add(3, 'day');
-      constructWebhookEvent.mockReturnValue({
+      stripeEvent({
         type: 'customer.subscription.updated',
         data: {
           object: proSub({
@@ -540,9 +583,7 @@ describe('stripe webhook route', () => {
         },
       });
       subFindBy.mockResolvedValue({ id: 'sub-cur', user_id: 'user-1' });
-
-      const app = await buildApp();
-      await post(app, {}, { 'stripe-signature': 'sig' });
+      await deliver();
 
       const [, patch] = subUpdate.mock.calls[0] as [string, { ends_at: Date }];
       expect(patch.ends_at.getTime()).toBe(cancelAt.unix() * 1000);
@@ -552,7 +593,7 @@ describe('stripe webhook route', () => {
       // Stripe drops cancel_at/cancel_at_period_end when a customer changes
       // their mind. The old handler early-returned unless `canceled_at` was
       // set, so an un-cancelled account stayed scheduled for expiry forever.
-      constructWebhookEvent.mockReturnValue({
+      stripeEvent({
         type: 'customer.subscription.updated',
         data: {
           object: proSub({
@@ -565,9 +606,7 @@ describe('stripe webhook route', () => {
         },
       });
       subFindBy.mockResolvedValue({ id: 'sub-cur', user_id: 'user-1' });
-
-      const app = await buildApp();
-      await post(app, {}, { 'stripe-signature': 'sig' });
+      await deliver();
 
       expect(subUpdate).toHaveBeenCalledWith('sub-cur', {
         ends_at: null,
@@ -577,15 +616,13 @@ describe('stripe webhook route', () => {
     });
 
     it('skips when no local row matches the stripe subscription id', async () => {
-      constructWebhookEvent.mockReturnValue({
+      stripeEvent({
         type: 'customer.subscription.updated',
         data: { object: proSub({ id: 'sub_unknown' }) },
       });
       subFindBy.mockResolvedValue(null);
-
-      const app = await buildApp();
-      const res = await post(app, {}, { 'stripe-signature': 'sig' });
-      expect(res.statusCode).toBe(200);
+      const res = await deliver();
+      expect(res).toBe('processed');
 
       expect(subUpdate).not.toHaveBeenCalled();
       expect(subCreate).not.toHaveBeenCalled();
@@ -600,7 +637,11 @@ describe('stripe webhook route', () => {
     const flexSub = (periodEnd: number, overrides: Record<string, unknown> = {}) =>
       proSub({
         id: 'sub_flex',
-        billing_mode: { type: 'flexible', flexible: null, updated_at: periodEnd - 30 * 86400 },
+        billing_mode: {
+          type: 'flexible',
+          flexible: null,
+          updated_at: periodEnd - 30 * 86400,
+        },
         cancel_at: null,
         cancel_at_period_end: false,
         canceled_at: null,
@@ -608,14 +649,20 @@ describe('stripe webhook route', () => {
         cancellation_details: { comment: null, feedback: null, reason: null },
         items: {
           object: 'list',
-          data: [{ id: 'si_1', price: { id: PRO_PRICE_ID }, current_period_end: periodEnd }],
+          data: [
+            {
+              id: 'si_1',
+              price: { id: PRO_PRICE_ID },
+              current_period_end: periodEnd,
+            },
+          ],
         },
         ...overrides,
       });
 
     it('created: grants open-ended PRO', async () => {
       const periodEnd = dayjs().add(30, 'day').unix();
-      constructWebhookEvent.mockReturnValue({
+      stripeEvent({
         id: 'evt_flex_created',
         type: 'customer.subscription.created',
         data: { object: flexSub(periodEnd) },
@@ -623,11 +670,9 @@ describe('stripe webhook route', () => {
       userFindBy.mockResolvedValue({ id: 'user-1' });
       subFindBy.mockResolvedValue(null);
       subGetCurrent.mockResolvedValue(null);
+      const res = await deliver();
 
-      const app = await buildApp();
-      const res = await post(app, {}, { 'stripe-signature': 'sig' });
-
-      expect(res.statusCode).toBe(200);
+      expect(res).toBe('processed');
       expect(subCreate).toHaveBeenCalledWith(
         expect.objectContaining({
           user_id: 'user-1',
@@ -641,7 +686,7 @@ describe('stripe webhook route', () => {
     it('updated: a portal cancel (cancel_at set, cancel_at_period_end false) ends at cancel_at', async () => {
       const periodEnd = dayjs().add(21, 'day').unix();
       const canceledAt = dayjs().unix();
-      constructWebhookEvent.mockReturnValue({
+      stripeEvent({
         id: 'evt_flex_cancel',
         type: 'customer.subscription.updated',
         data: {
@@ -657,11 +702,9 @@ describe('stripe webhook route', () => {
         },
       });
       subFindBy.mockResolvedValue({ id: 'sub-cur', user_id: 'user-1' });
+      const res = await deliver();
 
-      const app = await buildApp();
-      const res = await post(app, {}, { 'stripe-signature': 'sig' });
-
-      expect(res.statusCode).toBe(200);
+      expect(res).toBe('processed');
       expect(subUpdate).toHaveBeenCalledWith('sub-cur', {
         ends_at: dayjs.unix(periodEnd).toDate(),
         cancelled_at: dayjs.unix(canceledAt).toDate(),
@@ -670,7 +713,9 @@ describe('stripe webhook route', () => {
       expect(billingRecord).toHaveBeenCalledWith(
         expect.objectContaining({
           action: 'PLAN_UPDATED',
-          data: expect.objectContaining({ ends_at: dayjs.unix(periodEnd).toDate().toISOString() }),
+          data: expect.objectContaining({
+            ends_at: dayjs.unix(periodEnd).toDate().toISOString(),
+          }),
         })
       );
       // Still PRO until the term runs out: `deleted` is what demotes.
@@ -678,15 +723,13 @@ describe('stripe webhook route', () => {
     });
 
     it('updated: undoing the cancel clears the end date', async () => {
-      constructWebhookEvent.mockReturnValue({
+      stripeEvent({
         id: 'evt_flex_uncancel',
         type: 'customer.subscription.updated',
         data: { object: flexSub(dayjs().add(21, 'day').unix()) },
       });
       subFindBy.mockResolvedValue({ id: 'sub-cur', user_id: 'user-1' });
-
-      const app = await buildApp();
-      await post(app, {}, { 'stripe-signature': 'sig' });
+      await deliver();
 
       expect(subUpdate).toHaveBeenCalledWith('sub-cur', {
         ends_at: null,
@@ -697,7 +740,7 @@ describe('stripe webhook route', () => {
 
     it('deleted: closes the row at ended_at and creates the FREE successor', async () => {
       const periodEnd = dayjs().subtract(1, 'hour').unix();
-      constructWebhookEvent.mockReturnValue({
+      stripeEvent({
         id: 'evt_flex_deleted',
         type: 'customer.subscription.deleted',
         data: {
@@ -710,14 +753,15 @@ describe('stripe webhook route', () => {
         },
       });
       subFindBy.mockResolvedValue({ id: 'sub-internal', user_id: 'user-1' });
-
-      const app = await buildApp();
-      await post(app, {}, { 'stripe-signature': 'sig' });
+      await deliver();
 
       expect(subUpdate).toHaveBeenCalledWith('sub-internal', {
         ends_at: dayjs.unix(periodEnd).toDate(),
       });
-      expect(subCreate).toHaveBeenCalledWith({ user_id: 'user-1', tier: 'FREE' });
+      expect(subCreate).toHaveBeenCalledWith({
+        user_id: 'user-1',
+        tier: 'FREE',
+      });
     });
   });
 
@@ -725,32 +769,30 @@ describe('stripe webhook route', () => {
     // The successor is what actually demotes the account: `getCurrent` returns
     // the newest row, so without it the newest row stays {tier:'PRO'} forever.
     const endedAt = dayjs().subtract(1, 'hour');
-    constructWebhookEvent.mockReturnValue({
+    stripeEvent({
       type: 'customer.subscription.deleted',
       data: { object: proSub({ id: 'sub_z', ended_at: endedAt.unix() }) },
     });
     userFindBy.mockResolvedValue(null);
     subFindBy.mockResolvedValue({ id: 'sub-internal', user_id: 'user-1' });
+    const res = await deliver();
 
-    const app = await buildApp();
-    const res = await post(app, {}, { 'stripe-signature': 'sig' });
-
-    expect(res.statusCode).toBe(200);
-    expect(subFindBy).toHaveBeenCalledWith({ where: { stripe_subscription_id: 'sub_z' } });
+    expect(res).toBe('processed');
+    expect(subFindBy).toHaveBeenCalledWith({
+      where: { stripe_subscription_id: 'sub_z' },
+    });
     const [, patch] = subUpdate.mock.calls[0] as [string, { ends_at: Date }];
     expect(patch.ends_at.getTime()).toBe(endedAt.unix() * 1000);
     expect(subCreate).toHaveBeenCalledWith({ user_id: 'user-1', tier: 'FREE' });
   });
 
   it('subscription.deleted: falls back to now when Stripe reports no ended_at', async () => {
-    constructWebhookEvent.mockReturnValue({
+    stripeEvent({
       type: 'customer.subscription.deleted',
       data: { object: proSub({ id: 'sub_z' }) },
     });
     subFindBy.mockResolvedValue({ id: 'sub-internal', user_id: 'user-1' });
-
-    const app = await buildApp();
-    await post(app, {}, { 'stripe-signature': 'sig' });
+    await deliver();
 
     expect(subUpdate).toHaveBeenCalledWith(
       'sub-internal',
@@ -759,28 +801,25 @@ describe('stripe webhook route', () => {
   });
 
   it('subscription.deleted: silent when no matching internal subscription', async () => {
-    constructWebhookEvent.mockReturnValue({
+    stripeEvent({
       type: 'customer.subscription.deleted',
       data: { object: proSub({ id: 'sub_z' }) },
     });
     subFindBy.mockResolvedValue(null);
+    const res = await deliver();
 
-    const app = await buildApp();
-    const res = await post(app, {}, { 'stripe-signature': 'sig' });
-
-    expect(res.statusCode).toBe(200);
+    expect(res).toBe('processed');
     expect(subUpdate).not.toHaveBeenCalled();
     expect(subCreate).not.toHaveBeenCalled();
   });
 
-  describe('handler failures ask Stripe to redeliver', () => {
+  describe('a handler failure fails the run, so it is retried', () => {
     // A failed handler must NOT be recorded as processed. It used to be, and the
-    // consequence was silent and permanent: the redelivery short-circuits as a
-    // duplicate without running anything, so a transient database blip during a
-    // PRO grant left a charged customer on the free tier with a 200 in Stripe's
-    // dashboard and nothing to retry.
-    it('created: 5xx and NO processed row when the grant write fails', async () => {
-      constructWebhookEvent.mockReturnValue({
+    // consequence was silent and permanent: the next delivery short-circuits as
+    // a duplicate without running anything, so a transient database blip during
+    // a PRO grant left a charged customer on the free tier with nothing to retry.
+    it('created: throws and NO processed row when the grant write fails', async () => {
+      stripeEvent({
         id: 'evt_err_created',
         type: 'customer.subscription.created',
         data: { object: proSub() },
@@ -788,16 +827,14 @@ describe('stripe webhook route', () => {
       userFindBy.mockResolvedValue({ id: 'user-1' });
       subGetCurrent.mockResolvedValue(null);
       subCreate.mockRejectedValue(new Error('db down'));
+      const res = await deliver();
 
-      const app = await buildApp();
-      const res = await post(app, {}, { 'stripe-signature': 'sig' });
-
-      expect(res.statusCode).toBe(500);
-      expect(processedCreate).not.toHaveBeenCalled();
+      expect(res).toBe('failed');
+      expect(processedUpsert).not.toHaveBeenCalled();
     });
 
-    it('updated: 5xx and NO processed row when the write fails', async () => {
-      constructWebhookEvent.mockReturnValue({
+    it('updated: throws and NO processed row when the write fails', async () => {
+      stripeEvent({
         id: 'evt_err_updated',
         type: 'customer.subscription.updated',
         data: {
@@ -811,33 +848,29 @@ describe('stripe webhook route', () => {
       userFindBy.mockResolvedValue({ id: 'user-1' });
       subFindBy.mockResolvedValue({ id: 'sub-cur', user_id: 'user-1' });
       subUpdate.mockRejectedValue(new Error('db down'));
+      const res = await deliver();
 
-      const app = await buildApp();
-      const res = await post(app, {}, { 'stripe-signature': 'sig' });
-
-      expect(res.statusCode).toBe(500);
-      expect(processedCreate).not.toHaveBeenCalled();
+      expect(res).toBe('failed');
+      expect(processedUpsert).not.toHaveBeenCalled();
     });
 
-    it('deleted: 5xx and NO processed row when the read fails', async () => {
-      constructWebhookEvent.mockReturnValue({
+    it('deleted: throws and NO processed row when the read fails', async () => {
+      stripeEvent({
         id: 'evt_err_deleted',
         type: 'customer.subscription.deleted',
         data: { object: proSub({ id: 'sub_z' }) },
       });
       subFindBy.mockRejectedValue(new Error('db down'));
+      const res = await deliver();
 
-      const app = await buildApp();
-      const res = await post(app, {}, { 'stripe-signature': 'sig' });
-
-      expect(res.statusCode).toBe(500);
-      expect(processedCreate).not.toHaveBeenCalled();
+      expect(res).toBe('failed');
+      expect(processedUpsert).not.toHaveBeenCalled();
     });
 
-    it('a redelivery after a failure RUNS the handler again', async () => {
+    it('a retry after a failure RUNS the handler again', async () => {
       // The property the processed row must not defeat. Recording a failed
-      // delivery is what turns a retryable blip into a permanent loss.
-      constructWebhookEvent.mockReturnValue({
+      // event is what turns a retryable blip into a permanent loss.
+      stripeEvent({
         id: 'evt_retry_me',
         type: 'customer.subscription.created',
         data: { object: proSub() },
@@ -845,56 +878,93 @@ describe('stripe webhook route', () => {
       userFindBy.mockResolvedValue({ id: 'user-1' });
       subGetCurrent.mockResolvedValue(null);
 
-      const processed = new Set<string>();
-      processedFindUnique.mockImplementation(async ({ where }: { where: { event_id: string } }) =>
-        processed.has(where.event_id) ? { event_id: where.event_id } : null
-      );
-      processedCreate.mockImplementation(async ({ data }: { data: { event_id: string } }) => {
-        processed.add(data.event_id);
-        return data;
-      });
-      subCreate.mockRejectedValueOnce(new Error('deadlock detected')).mockResolvedValue({});
+      const processed = rememberProcessed();
+      const failure = new Error('deadlock detected');
+      subCreate.mockRejectedValueOnce(failure).mockResolvedValue({});
 
-      const app = await buildApp();
+      const first = await deliver();
+      expect(first).toBe('failed');
+      // The error itself, so the failed run shows the cause.
+      expect(thrown).toBe(failure);
+      expect(processed.size).toBe(0);
 
-      const first = await post(app, {}, { 'stripe-signature': 'sig' });
-      expect(first.statusCode).toBe(500);
-
-      const second = await post(app, {}, { 'stripe-signature': 'sig' });
-      expect(second.statusCode).toBe(200);
+      const second = await deliver();
+      expect(second).toBe('processed');
       expect(subCreate).toHaveBeenCalledTimes(2);
-      expect(JSON.parse(second.body)).not.toHaveProperty('duplicate');
+      expect([...processed]).toEqual(['evt_retry_me']);
+    });
+
+    it('fails the run when the event cannot be marked processed, and the retry grants nothing twice', async () => {
+      stripeEvent({
+        id: 'evt_mark_fails',
+        type: 'customer.subscription.created',
+        data: { object: proSub() },
+      });
+      userFindBy.mockResolvedValue({ id: 'user-1' });
+      subGetCurrent.mockResolvedValue(null);
+      // The grant's own idempotency: the row exists once it has been created.
+      subFindBy.mockImplementation(async () =>
+        subCreate.mock.calls.length ? { id: 'sub-row', stripe_subscription_id: 'sub_new' } : null
+      );
+      const processed = rememberProcessed();
+      const write = processedUpsert.getMockImplementation();
+      processedUpsert.mockRejectedValueOnce(new Error('db down'));
+
+      await expect(deliver()).resolves.toBe('failed');
+      expect(subCreate).toHaveBeenCalledTimes(1);
+      expect(processed.size).toBe(0);
+
+      processedUpsert.mockImplementation(write as never);
+      await expect(deliver()).resolves.toBe('processed');
+      expect(subCreate).toHaveBeenCalledTimes(1);
+      expect(billingRecord).toHaveBeenCalledTimes(1);
+      expect([...processed]).toEqual(['evt_mark_fails']);
+    });
+
+    it('fails the run when the processed lookup itself fails, before any handler runs', async () => {
+      stripeEvent({
+        id: 'evt_lookup_fails',
+        type: 'customer.subscription.created',
+        data: { object: proSub() },
+      });
+      processedFindUnique.mockRejectedValue(new Error('db down'));
+
+      await expect(deliver()).resolves.toBe('failed');
+      expect(userFindBy).not.toHaveBeenCalled();
+      expect(subCreate).not.toHaveBeenCalled();
     });
 
     it('created: a redelivery never mints a SECOND PRO row for the same stripe id', async () => {
       // Retries are only safe because `created` is idempotent. A retry after a
       // partial success (row written, processed-write failed) would otherwise
       // expire the fresh row and mint a duplicate.
-      constructWebhookEvent.mockReturnValue({
+      stripeEvent({
         id: 'evt_partial',
         type: 'customer.subscription.created',
         data: { object: proSub() },
       });
       userFindBy.mockResolvedValue({ id: 'user-1' });
-      subFindBy.mockResolvedValue({ id: 'sub-existing', stripe_subscription_id: 'sub_new' });
+      subFindBy.mockResolvedValue({
+        id: 'sub-existing',
+        stripe_subscription_id: 'sub_new',
+      });
+      const res = await deliver();
 
-      const app = await buildApp();
-      const res = await post(app, {}, { 'stripe-signature': 'sig' });
-
-      expect(res.statusCode).toBe(200);
+      expect(res).toBe('processed');
       expect(subCreate).not.toHaveBeenCalled();
       expect(subUpdate).not.toHaveBeenCalled();
-      expect(processedCreate).toHaveBeenCalled();
+      expect(billingRecord).not.toHaveBeenCalled();
+      expect(processedUpsert).toHaveBeenCalledWith(markedProcessed('evt_partial'));
     });
   });
 
   // NOTE: idempotency is verified here against an in-memory Set that simulates the
   // processed_webhook_event.event_id unique constraint. It does NOT exercise the
-  // real Postgres unique index or a concurrent double-delivery race. A follow-up
-  // integration test against a real/SQLite DB should cover constraint enforcement.
-  describe('REGRESSION: Stripe webhook idempotency still works after TS migration', () => {
+  // real Postgres unique index or two runs of one event at once (the task's
+  // queue runs one event at a time).
+  describe('idempotency: an event already handled is not handled again', () => {
     it('a duplicate delivery of the same event.id is processed once', async () => {
-      constructWebhookEvent.mockReturnValue({
+      stripeEvent({
         id: 'evt_dup_1',
         type: 'customer.subscription.created',
         data: { object: proSub() },
@@ -902,41 +972,51 @@ describe('stripe webhook route', () => {
       userFindBy.mockResolvedValue({ id: 'user-1' });
       subGetCurrent.mockResolvedValue(null);
 
-      // Mirrors the table's unique constraint: findUnique returns a row once create has run.
-      const processed = new Set<string>();
-      processedFindUnique.mockImplementation(async ({ where }: { where: { event_id: string } }) =>
-        processed.has(where.event_id) ? { event_id: where.event_id } : null
-      );
-      processedCreate.mockImplementation(async ({ data }: { data: { event_id: string } }) => {
-        processed.add(data.event_id);
-        return data;
-      });
+      // Mirrors the table's unique constraint: findUnique returns a row once the event is marked.
+      rememberProcessed();
 
-      const app = await buildApp();
-
-      const first = await post(app, {}, { 'stripe-signature': 'sig' });
-      expect(first.statusCode).toBe(200);
-      expect(JSON.parse(first.body)).not.toHaveProperty('duplicate');
+      const first = await deliver();
+      expect(first).toBe('processed');
       expect(subCreate).toHaveBeenCalledTimes(1);
 
-      const second = await post(app, {}, { 'stripe-signature': 'sig' });
-      expect(second.statusCode).toBe(200);
-      expect(JSON.parse(second.body)).toMatchObject({ duplicate: true });
+      const second = await deliver();
+      expect(second).toBe('duplicate');
       expect(subCreate).toHaveBeenCalledTimes(1);
+      expect(billingRecord).toHaveBeenCalledTimes(1);
+      // A duplicate reads the processed row and nothing else.
+      expect(userFindBy).toHaveBeenCalledTimes(1);
+      expect(processedUpsert).toHaveBeenCalledTimes(1);
+    });
+
+    it('an ignored event type is a duplicate the second time, too', async () => {
+      stripeEvent({ id: 'evt_dup_ignored', type: 'invoice.paid', data: { object: {} } });
+      rememberProcessed();
+
+      await expect(deliver()).resolves.toBe('ignored');
+      await expect(deliver()).resolves.toBe('duplicate');
+      expect(processedUpsert).toHaveBeenCalledTimes(1);
     });
   });
 });
 
-describe('stripe webhook error reports', () => {
+describe('handleStripeEvent error reports', () => {
   let captured: Array<{ error: unknown; context: ReportContext }>;
 
   beforeEach(() => {
     process.env.STRIPE_PRO_PRICE_ID = PRO_PRICE_ID;
-    [constructWebhookEvent, userFindBy, subGetCurrent, subCreate, subFindBy].forEach(m =>
-      m.mockReset()
-    );
+    [
+      userFindBy,
+      subGetCurrent,
+      subUpdate,
+      subCreate,
+      subFindBy,
+      processedFindUnique,
+      processedUpsert,
+      billingRecord,
+      loggerError,
+    ].forEach(m => m.mockReset());
     processedFindUnique.mockResolvedValue(null);
-    processedCreate.mockResolvedValue({});
+    processedUpsert.mockResolvedValue({});
     captured = [];
     setErrorReporter({
       capture: (error, context) => {
@@ -944,8 +1024,6 @@ describe('stripe webhook error reports', () => {
       },
       flush: async () => true,
     });
-    vi.spyOn(console, 'error').mockImplementation(() => {});
-    vi.spyOn(console, 'warn').mockImplementation(() => {});
   });
 
   afterEach(() => {
@@ -954,17 +1032,19 @@ describe('stripe webhook error reports', () => {
     vi.restoreAllMocks();
   });
 
-  it('reports a price mismatch as an error, still answering 200', async () => {
-    constructWebhookEvent.mockReturnValue({
+  it('reports a price mismatch as an error, the event still processed', async () => {
+    stripeEvent({
       id: 'evt_mismatch',
       type: 'customer.subscription.created',
-      data: { object: proSub({ items: { data: [{ price: { id: 'price_other' } }] } }) },
+      data: {
+        object: proSub({ items: { data: [{ price: { id: 'price_other' } }] } }),
+      },
     });
     userFindBy.mockResolvedValue({ id: 'user-1' });
 
-    const res = await post(await buildApp(), {}, { 'stripe-signature': 'sig' });
+    const res = await deliver();
 
-    expect(res.statusCode).toBe(200);
+    expect(res).toBe('processed');
     expect(captured).toHaveLength(1);
     expect(captured[0].context).toEqual({
       surface: 'stripe.price_mismatch',
@@ -978,9 +1058,9 @@ describe('stripe webhook error reports', () => {
     });
   });
 
-  it('reports a failed handler once (the 500 Stripe retries), with the event type and id only', async () => {
+  it('reports a failed handler once (the run that is retried), with the event type and id only', async () => {
     const failure = new Error('db down');
-    constructWebhookEvent.mockReturnValue({
+    stripeEvent({
       id: 'evt_err',
       type: 'customer.subscription.created',
       data: { object: proSub() },
@@ -990,9 +1070,9 @@ describe('stripe webhook error reports', () => {
     subFindBy.mockResolvedValue(null);
     subCreate.mockRejectedValue(failure);
 
-    const res = await post(await buildApp(), {}, { 'stripe-signature': 'sig' });
+    const res = await deliver();
 
-    expect(res.statusCode).toBe(500);
+    expect(res).toBe('failed');
     expect(captured).toHaveLength(1);
     expect(captured[0].error).toBe(failure);
     expect(captured[0].context).toEqual({
@@ -1006,7 +1086,7 @@ describe('stripe webhook error reports', () => {
   });
 
   it('reports nothing for a grant that succeeds', async () => {
-    constructWebhookEvent.mockReturnValue({
+    stripeEvent({
       id: 'evt_ok',
       type: 'customer.subscription.created',
       data: { object: proSub() },
@@ -1016,9 +1096,9 @@ describe('stripe webhook error reports', () => {
     subFindBy.mockResolvedValue(null);
     subCreate.mockResolvedValue({});
 
-    const res = await post(await buildApp(), {}, { 'stripe-signature': 'sig' });
+    const res = await deliver();
 
-    expect(res.statusCode).toBe(200);
+    expect(res).toBe('processed');
     expect(captured).toEqual([]);
   });
 });

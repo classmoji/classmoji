@@ -11,7 +11,7 @@ import keyImg from './key.png';
 import neonDashboardImg from './neon_dashboard.png';
 import installAppImg from './install_app.png';
 import webhookImg from './webhook.png';
-import newSmeeImg from './new_app.png';
+import newAppImg from './new_app.png';
 
 :::note
 You clone the repo, copy the env file, run two commands, and you're in 🎉. 
@@ -105,7 +105,7 @@ Open `http://localhost:3000` — you'll be taken to a setup wizard because `SETU
 
 <Screenshot src={wizardImg} alt="Classmoji setup wizard" frame url="localhost:3000/setup" />
 
-<Screenshot src={newSmeeImg} alt="GitHub App creation page on GitHub" />
+<Screenshot src={newAppImg} alt="GitHub App creation page on GitHub" />
 
 After the wizard completes, the GitHub App values are automatically written to your `.env` and the setup flag is cleared. Restart the dev server as prompted, then sign in with your GitHub account. With `ENABLE_DEV_AUTO_REGISTER="true"` (step 2), you'll be automatically added to the dev classroom as Owner, TA, and Student.
 
@@ -160,28 +160,33 @@ export default defineConfig({
   ...rest,
 });
 ```
-### Set up the webhook tunnel
+### Set up webhooks
 
-GitHub needs a public URL to send webhook events to. But your local server isn't reachable from the internet — that's where [Smee](https://smee.io) comes in.
+GitHub sends webhook events to a public URL. Classmoji receives them on Trigger.dev hosted webhook endpoints, and your Trigger.dev **Development** environment has its own endpoint URLs that GitHub reaches directly, so there is no tunnel to run.
 
-Smee is a free webhook proxy. It gives you a public URL that receives events and forwards them to your local machine in real time.
+1. Start the Trigger.dev worker once so the endpoints exist in your Development environment:
 
-1. Go to [smee.io/new](https://smee.io/new) — it'll generate a unique channel URL for you (e.g. `https://smee.io/abc123`)
-2. Open [apps/hook-station/package.json](https://github.com/classmoji/classmoji/blob/main/apps/hook-station/package.json) and replace the `hook:github` URL with your channel URL:
-
-```json
-"hook:github": "smee -u https://smee.io/your-channel -p 4000 --path /webhooks/callback/github"
+```bash
+npm run trigger:dev
 ```
 
-3. Go to your GitHub App settings at `https://github.com/settings/apps/YOUR_APP_NAME` — replace `YOUR_APP_NAME` with the value of `GITHUB_APP_NAME` in your `.env`. Set the **Webhook URL** to your Smee channel URL.
+2. In the Trigger.dev dashboard, open **Webhooks** in the Development environment and copy the URL of the `github` endpoint. Add it to your `.env`:
+
+```env
+GITHUB_WEBHOOK_URL="https://your-github-endpoint-url"
+```
+
+3. Go to your GitHub App settings at `https://github.com/settings/apps/YOUR_APP_NAME` — replace `YOUR_APP_NAME` with the value of `GITHUB_APP_NAME` in your `.env`. Set the **Webhook URL** to the endpoint URL and tick **Active**.
 
 <Screenshot src={webhookImg} alt="GitHub App settings showing the Webhook URL field" />
 
 4. Copy the value of `GITHUB_WEBHOOK_SECRET` from your `.env` into the **Webhook secret** field in the GitHub App settings.
 
-5. Under **Subscribe to events**, make sure the App is subscribed to **Push**, **Issues**, and **Organization**. The setup wizard requests these when it creates the App, so a fresh App already has them.
+5. Under **Permissions & events → Subscribe to events**, subscribe the App to **Push**, **Issues**, and **Organization**. An App the setup wizard created before `GITHUB_WEBHOOK_URL` was set has webhooks off and no events.
 
-hook-station handles these events: `push` records push-mode submissions (pushes by bots and branch deletions are ignored), `issues` closed / reopened / deleted drive issue-mode submissions, and `organization` membership and `installation` events keep the roster and the App installation in sync.
+6. Put the same secret on the endpoint. Trigger.dev checks every delivery against the secret stored on the endpoint and refuses all of them until one is set. The script [packages/tasks/src/scripts/setWebhookSecrets.ts](https://github.com/classmoji/classmoji/blob/main/packages/tasks/src/scripts/setWebhookSecrets.ts) copies the secrets from your `.env` onto the endpoints; its header says how to run it for the `dev` environment.
+
+The `webhook-github` task handles these events: `push` records push-mode submissions (pushes by bots and branch deletions are ignored), `issues` closed / reopened / deleted drive issue-mode submissions, and `organization` membership and `installation` events keep the roster and the App installation in sync. Deliveries that arrive while the worker is not running wait for it. Stripe, Resend, Gitlab and autograding results have endpoints of their own: see [packages/tasks/README.md](https://github.com/classmoji/classmoji/blob/main/packages/tasks/README.md).
 
 :::caution
 A GitHub App created before push-mode submissions existed is not subscribed to `push`. Add it by hand under **Permissions & events → Subscribe to events**, or push-mode submissions never get recorded.
@@ -192,7 +197,7 @@ A GitHub App created before push-mode submissions existed is not subscribed to `
 Before doing the steps below, make sure to stop running the webapp service and run:
 
 ```bash
-npm run dev # starts all services: webapp, slides, pages, hook, Trigger.dev worker, and the Smee tunnel
+npm run dev # starts all services: webapp, slides, pages, admin, MCP, collab, and the Trigger.dev worker
 ```
 
 1. [Create a free GitHub organization](https://docs.github.com/en/organizations/collaborating-with-groups-in-organizations/creating-a-new-organization-from-scratch) to use for testing.
@@ -208,7 +213,7 @@ npm run dev # starts all services: webapp, slides, pages, hook, Trigger.dev work
 5. Follow the [create a classroom guide](/docs/instructors/create-classroom) to set up your first classroom. After that, you're fully set up and ready to work on any part of the app.
 
 :::note
-You wired up a GitHub App, tunneled webhooks through the internet, and created a fake org just to test a button. You're not just a contributor — you're a legend 🏆.
+You wired up a GitHub App, pointed its webhooks at your own endpoint, and created a fake org just to test a button. You're not just a contributor — you're a legend 🏆.
 
 Now go break something (and fix it).
 :::

@@ -448,7 +448,9 @@ export const addAssignmentToRepo = async (
 
     // Projects created before issue mode existed on GitLab have a push-only
     // hook; make sure close/reopen events reach Classmoji too.
-    const url = ClassmojiService.gitlabInstance.webhookUrl(organization.gitlab_instance_id);
+    const url = await ClassmojiService.gitlabInstance.webhookUrl(
+      organization.gitlab_instance_id
+    );
     const secret = ClassmojiService.gitlabInstance.webhookSecret(organization.gitlab_instance_id);
     if (url && secret) {
       try {
@@ -549,7 +551,7 @@ export const addAssignmentToRepo = async (
 
   const { number: issueNumber } = issue;
   // A self-managed GitLab's issue ids are stored instance-scoped, the same
-  // form hook-station looks them up by.
+  // form the Gitlab webhook handler looks them up by.
   const id =
     provider === 'GITLAB' ? scopeGitlabId(organization.gitlab_instance_id, issue.id) : issue.id;
 

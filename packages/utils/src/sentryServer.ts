@@ -107,7 +107,6 @@ export type ServerApp =
   | 'admin'
   | 'mcp'
   | 'collab'
-  | 'hook-station'
   | 'content';
 
 /**

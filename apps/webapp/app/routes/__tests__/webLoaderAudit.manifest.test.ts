@@ -155,6 +155,7 @@ const LOADERS: Record<string, Entry> = {
   'api.auth.$#loader': 'none:the auth handler',
   'api.calendar.$slug.$signature[.ics]#loader': 'none:the class calendar feed',
   'api.classrooms.availability#loader': 'none:whether a slug is free',
+  'api.autograde#loader': 'none:answers 405; the route only takes CI reports',
   'api.content.token#loader': 'own:a content token for the caller',
   'api.feedback#loader': 'none:the feedback board writes no audit rows (decided for #739)',
   'api.github-repo-issues#loader':

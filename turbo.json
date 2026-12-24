@@ -35,26 +35,6 @@
       "persistent": true,
       "cache": false
     },
-    "hook:stripe": {
-      "persistent": true,
-      "cache": false
-    },
-    "hook:github": {
-      "persistent": true,
-      "cache": false
-    },
-    "hook:gitlab": {
-      "persistent": true,
-      "cache": false
-    },
-    "hook:dev": {
-      "dependsOn": ["^db:ensure"],
-      "persistent": true,
-      "cache": false
-    },
-    "hook:start": {
-      "dependsOn": ["^db:ensure"]
-    },
     "mcp:dev": {
       "dependsOn": ["^db:ensure"],
       "persistent": true,
@@ -220,6 +200,7 @@
     "GITHUB_PRIVATE_KEY_BASE64",
     "GITHUB_PRIVATE_KEY",
     "GITHUB_WEBHOOK_SECRET",
+    "GITHUB_WEBHOOK_URL",
     "AUTOGRADE_CALLBACK_SECRET",
     "AUTOGRADE_CALLBACK_URL",
     "AUTOGRADE_LEGACY_TOKENS_UNTIL",
@@ -235,10 +216,9 @@
     "GITLAB_CLIENT_ID",
     "GITLAB_CLIENT_SECRET",
     "GITLAB_WEBHOOK_URL",
+    "GITLAB_CLASSMOJI_WEBHOOK_URL",
     "GITLAB_WEBHOOK_SECRET",
     "GITLAB_ALLOW_PRIVATE_HOSTS",
-    "GITLAB_LEGACY_WEBHOOK_SECRET_UNTIL",
-    "GITLAB_SMEE_URL",
     "DATABASE_URL",
     "DATABASE_URL_UNPOOLED",
     "REDIS_URL",

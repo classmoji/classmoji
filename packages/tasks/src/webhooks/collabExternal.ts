@@ -43,7 +43,7 @@ import { reportError } from '@classmoji/utils/error-report';
 
 /**
  * The checkpoint worker's commit trailer. `COLLAB_COMMIT_TRAILER` in
- * `@classmoji/collab`, repeated here so hook-station doesn't load that
+ * `@classmoji/collab`, repeated here so the webhook handler doesn't load that
  * package's root (yjs, the deck converter); a test pins the two together.
  */
 export const COLLAB_TRAILER = 'Classmoji-Collab';
@@ -356,16 +356,23 @@ type TasksTrigger = (
 ) => Promise<unknown>;
 
 /**
- * The real trigger, by task id through `@trigger.dev/sdk` (loaded lazily, as
- * apps/collab does; the SDK is already in hook-station's process through
- * `@classmoji/tasks`). `concurrencyKey: classroomId` with the task's
+ * The real trigger, by task id through `@trigger.dev/sdk` (loaded lazily, so
+ * tests can stand in for it). `concurrencyKey: classroomId` with the task's
  * concurrency-1 queue applies one classroom's notifications in order; the
  * idempotency key makes a redelivered webhook a no-op.
  */
 export function createCollabExternalTrigger(
   loadTrigger: () => Promise<TasksTrigger> = async () => {
-    const { tasks } = await import('@trigger.dev/sdk');
-    return (id, payload, options) => tasks.trigger(id, payload, options);
+    const { tasks, idempotencyKeys } = await import('@trigger.dev/sdk');
+    // Global scope: inside a run a plain string key is scoped to that run,
+    // and a replayed or redelivered webhook is a different run.
+    return async (id, payload, options) =>
+      tasks.trigger(id, payload, {
+        ...options,
+        idempotencyKey: options?.idempotencyKey
+          ? await idempotencyKeys.create(options.idempotencyKey, { scope: 'global' })
+          : undefined,
+      });
   }
 ): CollabNotifyDeps['trigger'] {
   let trigger: Promise<TasksTrigger> | null = null;

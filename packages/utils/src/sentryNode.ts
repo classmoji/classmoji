@@ -1,6 +1,6 @@
 /**
  * Server-side error tracking (Sentry) for the Fly Node servers: webapp,
- * pages, slides, admin (Fly), mcp, collab, hook-station.
+ * pages, slides, admin (Fly), mcp, collab.
  *
  * NODE ONLY: imports `@sentry/node`. Reachable only by its subpath
  * (`@classmoji/utils/sentry-node`), never from the package barrel, so it can
@@ -42,10 +42,9 @@
  *   (`tracing:fastify.request.handler:error`, published whatever
  *   `enableRuntimeChannelInjection` says) and captures a route's error before
  *   the app's own `onError` hook or error handler runs, marking it captured:
- *   hook-station's `hook_station.route` and the mcp server's `mcp.http`
- *   reports (surface, route, status, provider tags) were then dropped as
- *   duplicates. Those hooks report 5xx only; without the integration a 4xx
- *   is never sent (its own default skipped 4xx too).
+ *   the mcp server's `mcp.http` reports (surface, route, status tags) were
+ *   then dropped as duplicates. That hook reports 5xx only; without the
+ *   integration a 4xx is never sent (its own default skipped 4xx too).
  * - the other framework integrations stay, inert: Express, Hapi, Koa and
  *   Hono only subscribe once orchestrion has injected their module (runtime
  *   injection is off and no bundle is built with Sentry's plugin), and Nitro

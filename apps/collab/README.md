@@ -2,7 +2,7 @@
 
 Hocuspocus 4.7 server for live collaborative editing of pages and decks
 (`@classmoji/collab-server`). Browsers connect over WebSocket; the apps, MCP
-and hook-station call its internal HTTP API (`src/internal.ts`); a debounced
+and Trigger.dev tasks call its internal HTTP API (`src/internal.ts`); a debounced
 Trigger.dev task (`content-checkpoint`) pushes the buffered documents to git.
 
 ## Run it

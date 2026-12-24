@@ -2,7 +2,8 @@
  * `collab-external`: tell the collab service an outside push changed a live
  * page or deck, durably.
  *
- * hook-station triggers this by id (never imports it) for every page/deck file
+ * The Github push handler (src/webhooks/collabExternal.ts) triggers this by id
+ * (never imports it) for every page/deck file
  * an outside push to a content repo changed: a GitHub web edit, an agent
  * committing directly, anything but the checkpoint worker. The run POSTs
  * `${COLLAB_URL}/internal/:kind/:id/external { sha, before }`; collab reads the
@@ -12,7 +13,7 @@
  * `no-merge-base`) and 429 retry with exponential backoff; any other 4xx is
  * final (bad id, legacy page, wrong secret — another
  * attempt gets the same answer). The queue runs one notification per
- * classroom at a time (hook-station passes `concurrencyKey: classroomId`), so
+ * classroom at a time (the handler passes `concurrencyKey: classroomId`), so
  * a classroom's pushes reach collab in delivery order.
  *
  * Not in the `@classmoji/tasks` index: Trigger finds it through `dirs`, and

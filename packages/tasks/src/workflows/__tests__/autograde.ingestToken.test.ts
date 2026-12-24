@@ -119,14 +119,31 @@ describe('the ingest token in a student workflow', () => {
     expect(claims.exp - claims.iat).toBeGreaterThan(360 * 24 * 60 * 60);
   });
 
-  it('is not minted when workflows post to hook-station (AUTOGRADE_CALLBACK_URL)', async () => {
-    process.env.AUTOGRADE_CALLBACK_URL = 'https://hooks.example.test/webhooks/callback/autograde';
+  it('is not minted when workflows post to the web app (AUTOGRADE_CALLBACK_URL)', async () => {
+    process.env.AUTOGRADE_CALLBACK_URL = 'https://app.example.test/api/autograde';
 
     await buildClassroomWorkflowYaml([], 'cs52-26f', 'GITHUB', 'cs52-26f/hw1-ada');
 
+    // No request at all: nothing is minted, by the server or locally.
+    expect(requests).toEqual([]);
+    expect(mocks.generate).toHaveBeenCalledTimes(1);
+    expect(mocks.generate.mock.calls[0][1]).toEqual({
+      triggerUrl: 'https://app.example.test/api/autograde',
+      // The workflow carries no credential but its own repo's callback token.
+      triggerToken: null,
+      classroomSlug: 'cs52-26f',
+      hmacToken: 'repo-token',
+    });
+  });
+
+  it('is not minted for a caller that passes a token of its own, which is not used either', async () => {
+    process.env.AUTOGRADE_CALLBACK_URL = 'https://app.example.test/api/autograde';
+
+    await buildClassroomWorkflowYaml([], 'cs52-26f', 'GITLAB', 'cs52-26f/hw1-ada', 'tr_pat_given');
+
     expect(requests).toEqual([]);
     expect(mocks.generate.mock.calls[0][1]).toMatchObject({
-      triggerUrl: 'https://hooks.example.test/webhooks/callback/autograde',
+      triggerUrl: 'https://app.example.test/api/autograde',
       triggerToken: null,
     });
   });

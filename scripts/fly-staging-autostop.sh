@@ -22,7 +22,6 @@ DRY_RUN=false
 # stop.
 APPS=(
   "classmoji-webapp-staging:stop"
-  "classmoji-hook-station-staging:stop"
   "classmoji-mcp-staging:stop"
   "classmoji-pages-staging:stop"
   "classmoji-slides-staging:stop"

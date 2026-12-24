@@ -10,7 +10,7 @@
 # app the way the image's CMD does, and checks its first HTTP answer.
 #
 # Usage: scripts/image-boot-check.sh [--skip-build] [app ...]
-#   apps: webapp pages slides admin mcp hook-station collab (default: all)
+#   apps: webapp pages slides admin mcp collab (default: all)
 #   --skip-build   use the existing apps/<app>/build output
 # Environment:
 #   IMAGE_CHECK_PORT  first port to use (default 19100; one per app, in order)
@@ -37,14 +37,14 @@ APPS=()
 for arg in "$@"; do
   case "$arg" in
     --skip-build) SKIP_BUILD=1 ;;
-    webapp | pages | slides | admin | mcp | hook-station | collab) APPS+=("$arg") ;;
+    webapp | pages | slides | admin | mcp | collab) APPS+=("$arg") ;;
     *)
       echo "unknown argument: $arg" >&2
       exit 2
       ;;
   esac
 done
-[ ${#APPS[@]} -eq 0 ] && APPS=(webapp pages slides admin mcp hook-station collab)
+[ ${#APPS[@]} -eq 0 ] && APPS=(webapp pages slides admin mcp collab)
 
 PORT_BASE="${IMAGE_CHECK_PORT:-19100}"
 WAIT="${IMAGE_CHECK_WAIT:-180}"
@@ -125,7 +125,7 @@ export NODE_ENV=production
 export HOST=127.0.0.1
 
 i=0
-for app in webapp pages slides admin mcp hook-station collab; do
+for app in webapp pages slides admin mcp collab; do
   export "PORT_$(echo "$app" | tr 'a-z-' 'A-Z_')=$((PORT_BASE + i))"
   i=$((i + 1))
 done
@@ -182,11 +182,10 @@ for app in "${APPS[@]}"; do
       workdir="$STAGE/apps/slides"
       cmd=(node --experimental-strip-types server.ts)
       ;;
-    mcp | hook-station | collab)
+    mcp | collab)
       clone "apps/$app" "$STAGE/apps/$app"
       rm -rf "$STAGE/apps/$app/build"
       cmd=(node --experimental-strip-types "apps/$app/src/index.ts")
-      [ "$app" = hook-station ] && health=/
       ;;
   esac
 

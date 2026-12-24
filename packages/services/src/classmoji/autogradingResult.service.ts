@@ -5,6 +5,7 @@ export interface RecordResultInput {
   gitRepoId: string;
   commitSha: string;
   runId?: string | null;
+  runAttempt?: string | null;
   conclusion: string;
   totalTests?: number | null;
   passedTests?: number | null;
@@ -21,6 +22,7 @@ export const recordResult = async (data: RecordResultInput) => {
       git_repo_id: data.gitRepoId,
       commit_sha: data.commitSha,
       run_id: data.runId ?? null,
+      run_attempt: data.runAttempt ?? null,
       conclusion: data.conclusion,
       total_tests: data.totalTests ?? null,
       passed_tests: data.passedTests ?? null,

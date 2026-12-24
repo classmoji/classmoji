@@ -13,9 +13,12 @@ import {
  *
  * Hooks break silently, and a broken hook means pushes and issue closes stop
  * counting as submissions: GitLab wipes a hook's secret token when its URL
- * changes, a moved hook-station or rotated relay leaves hooks on an old URL,
- * and GitLab disables a hook after repeated failed deliveries.
- * `ensureProjectPushHook` fixes all of those; this runs it across classrooms.
+ * changes, a moved endpoint leaves hooks on an old URL (hook-station's, before
+ * hooks went to Trigger.dev's hosted endpoints), and GitLab disables a hook
+ * after repeated failed deliveries. `ensureProjectPushHook` fixes all of
+ * those; this runs it across classrooms, pointing each project at the endpoint
+ * of its own Gitlab (gitlabInstance.webhookUrl). A classroom on a Gitlab with
+ * no endpoint is skipped: its pushes come in through the poll below.
  */
 
 interface RepairResult {
@@ -24,15 +27,31 @@ interface RepairResult {
   created: number;
   updated: number;
   failed: number;
+  /** Projects of classrooms whose Gitlab has no webhook endpoint. */
+  skipped: number;
 }
 
 async function repairClassrooms(classroomIds?: string[]): Promise<RepairResult> {
-  const result: RepairResult = { classrooms: 0, projects: 0, created: 0, updated: 0, failed: 0 };
-  const url = ClassmojiService.gitlabInstance.webhookUrl();
-  if (!url || !process.env.GITLAB_WEBHOOK_SECRET) {
-    logger.warn('GITLAB_WEBHOOK_URL/SECRET not set: nothing to repair');
+  const result: RepairResult = {
+    classrooms: 0,
+    projects: 0,
+    created: 0,
+    updated: 0,
+    failed: 0,
+    skipped: 0,
+  };
+  if (!process.env.GITLAB_WEBHOOK_SECRET) {
+    logger.warn('GITLAB_WEBHOOK_SECRET not set: nothing to repair');
     return result;
   }
+  // One lookup per Gitlab, not per classroom.
+  const urls = new Map<string | null, string | null>();
+  const urlFor = async (instanceId: string | null): Promise<string | null> => {
+    if (!urls.has(instanceId)) {
+      urls.set(instanceId, await ClassmojiService.gitlabInstance.webhookUrl(instanceId));
+    }
+    return urls.get(instanceId) ?? null;
+  };
 
   const classrooms = await getPrisma().classroom.findMany({
     where: {
@@ -54,6 +73,16 @@ async function repairClassrooms(classroomIds?: string[]): Promise<RepairResult> 
 
   for (const classroom of classrooms) {
     result.classrooms += 1;
+    const instanceId = classroom.git_organization.gitlab_instance_id;
+    const url = await urlFor(instanceId);
+    const secret = ClassmojiService.gitlabInstance.webhookSecret(instanceId);
+    if (!url || !secret) {
+      result.skipped += classroom.git_repos.length + (classroom.content_repo ? 1 : 0);
+      logger.warn('No webhook endpoint for this Gitlab: its hooks are left as they are', {
+        classroom: classroom.slug,
+      });
+      continue;
+    }
     let provider: GitLabProvider;
     try {
       provider = getGitProvider(classroom.git_organization) as GitLabProvider;
@@ -83,9 +112,7 @@ async function repairClassrooms(classroomIds?: string[]): Promise<RepairResult> 
           target.group,
           target.project,
           url,
-          ClassmojiService.gitlabInstance.webhookSecret(
-            classroom.git_organization.gitlab_instance_id
-          ) as string
+          secret
         );
         result[outcome] += 1;
       } catch (error: unknown) {
@@ -123,7 +150,7 @@ export const repairGitlabWebhooksNightly = schedules.task({
 
 /**
  * Catch up on GitLab pushes whose webhook never arrived: a school GitLab that
- * can't reach hook-station, a hook GitLab disabled, a delivery lost in
+ * has no webhook endpoint or can't reach it, a hook GitLab disabled, a delivery lost in
  * transit. Reads each active student project's push events (GitLab's
  * server-side times) since the last push Classmoji recorded, and records them
  * the way the webhook would have. Harmless when webhooks work: a push already

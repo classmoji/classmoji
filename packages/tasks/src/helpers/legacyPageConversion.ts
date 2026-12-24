@@ -12,7 +12,7 @@
  * as for any page nobody has open. But collab used to seed a legacy page's
  * room from its own conversion of `index.html`, and such rows may remain. A
  * `content.json` written by anything but the checkpoint worker is an OUTSIDE
- * edit: hook-station (Github) or the checkpoint worker's `expectBase`
+ * edit: the push webhook (Github) or the checkpoint worker's `expectBase`
  * backstop (any provider) triggers `collab-external`, and for a row that is
  * open or dirty collab's `mergeExternal` 3-way merges theirs (the new
  * `content.json`) into the live document (seeded from that conversion). So

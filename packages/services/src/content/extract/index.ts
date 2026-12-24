@@ -10,7 +10,7 @@
  * NOT exported from the services barrel (`packages/services/src/index.ts`), and
  * that is load-bearing: this module parses HTML with cheerio, and
  * `packages/services/src/slides/index.ts:1-9` records that cheerio must not load
- * through the root barrel, because the webapp, mcp, hook-station and tasks all
+ * through the root barrel, because the webapp, mcp and tasks all
  * import that barrel at startup. Own subpath, own blast radius —
  * `import { extractText } from '@classmoji/services/content/extract'`.
  *

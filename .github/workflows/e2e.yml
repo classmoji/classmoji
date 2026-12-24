@@ -1,7 +1,7 @@
 name: E2E Tests
 
 # End-to-end + integration suite (Playwright for the webapp, Vitest for the
-# hook-station webhook verification). Runs against a throwaway Postgres service
+# webhook handlers in packages/tasks). Runs against a throwaway Postgres service
 # container and a production build of the webapp served with the dev-only
 # /test-login route enabled, so no real GitHub OAuth is needed — the test users
 # are pre-seeded with their tokens (DB-first /test-login lookup).
@@ -177,9 +177,9 @@ jobs:
           --project=auth-tests --project=access-control-tests --project=regression-tests
           --project=mobile-tests
 
-      - name: Run hook-station webhook tests (Vitest)
-        working-directory: apps/hook-station
-        run: npx vitest run
+      - name: Run webhook handler tests (Vitest)
+        working-directory: packages/tasks
+        run: npx vitest run src/webhooks
 
       - name: Stop webapp
         if: always()

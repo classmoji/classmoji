@@ -1,11 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import crypto from 'node:crypto';
-import Fastify, { type FastifyInstance } from 'fastify';
-import fastifyRawBody from 'fastify-raw-body';
 
 /**
- * The `push` branch of the GitHub webhook: which pushes reach the sync task,
- * and what they tell it.
+ * The `push` branch of the Github handler: which pushes reach a task, and
+ * what they tell it.
  *
  * ── Why this is its own file ───────────────────────────────────────────────
  * Every other GitHub event dispatches off `payload.action`. A push has no
@@ -19,44 +16,31 @@ import fastifyRawBody from 'fastify-raw-body';
  * "no classroom" is the ordinary case, not an error.
  */
 
-// Must match the secret set in tests/setup.ts before any route import.
-const GITHUB_SECRET = 'test-gh-secret';
-
 const contentAssetsSync = vi.fn().mockResolvedValue(undefined);
 const pushHandler = vi.fn().mockResolvedValue(undefined);
 const findFirst = vi.fn();
 const gitRepoFindUnique = vi.fn();
+const collabDocFindMany = vi.fn();
 
-vi.mock('@classmoji/tasks', () => ({
+vi.mock('../../index.ts', () => ({
   default: {
     contentAssetsSyncTask: { trigger: contentAssetsSync },
     repositoryPushHandlerTask: { trigger: pushHandler },
   },
 }));
 
-vi.mock('@classmoji/database', () => ({
-  getPrisma: () => ({ classroom: { findFirst }, gitRepo: { findUnique: gitRepoFindUnique } }),
-  default: () => ({ classroom: { findFirst }, gitRepo: { findUnique: gitRepoFindUnique } }),
-}));
-
-const sign = (body: string): string => {
-  const hmac = crypto.createHmac('sha256', GITHUB_SECRET);
-  hmac.update(body);
-  return `sha256=${hmac.digest('hex')}`;
-};
-
-const buildApp = async (): Promise<FastifyInstance> => {
-  const app = Fastify();
-  await app.register(fastifyRawBody, {
-    field: 'rawBody',
-    global: false,
-    encoding: 'utf8',
-    runFirst: true,
+vi.mock('@classmoji/database', () => {
+  const prisma = () => ({
+    classroom: { findFirst },
+    gitRepo: { findUnique: gitRepoFindUnique },
+    collabDoc: { findMany: collabDocFindMany },
+    page: { findMany: vi.fn().mockResolvedValue([]) },
+    slide: { findMany: vi.fn().mockResolvedValue([]) },
   });
-  const { default: githubRoutes } = await import('../src/routes/github.ts');
-  await app.register(githubRoutes, { prefix: '/webhooks/callback' });
-  return app;
-};
+  return { getPrisma: prisma, default: prisma };
+});
+
+const { handleGithubEvent } = await import('../github.ts');
 
 interface PushOverrides {
   ref?: string;
@@ -72,8 +56,8 @@ interface PushOverrides {
   defaultBranch?: string;
   senderType?: string;
   commits?: { added?: string[]; modified?: string[]; removed?: string[] }[];
-  /** repository.pushed_at: when GitHub received the push (epoch seconds). */
-  pushedAt?: number;
+  /** repository.pushed_at: when GitHub received the push (epoch seconds, or ISO). */
+  pushedAt?: number | string;
 }
 
 const pushBody = ({
@@ -90,48 +74,39 @@ const pushBody = ({
   senderType = 'User',
   commits = [{ added: ['images/one.png'], modified: [], removed: [] }],
   pushedAt,
-}: PushOverrides = {}): string =>
-  JSON.stringify({
-    ref,
-    before,
-    after,
-    created,
-    deleted,
-    forced,
-    commits,
-    repository: {
-      ...(repoId !== undefined ? { id: repoId } : {}),
-      name: repo,
-      default_branch: defaultBranch,
-      owner: { login: owner, name: owner },
-      ...(pushedAt !== undefined ? { pushed_at: pushedAt } : {}),
-    },
-    sender: { login: 'someone', type: senderType },
-  });
+}: PushOverrides = {}): Record<string, unknown> => ({
+  ref,
+  before,
+  after,
+  created,
+  deleted,
+  forced,
+  commits,
+  repository: {
+    ...(repoId !== undefined ? { id: repoId } : {}),
+    name: repo,
+    default_branch: defaultBranch,
+    owner: { login: owner, name: owner },
+    ...(pushedAt !== undefined ? { pushed_at: pushedAt } : {}),
+  },
+  sender: { login: 'someone', type: senderType },
+});
 
-const post = async (app: FastifyInstance, body: string) =>
-  app.inject({
-    method: 'POST',
-    url: '/webhooks/callback/github',
-    headers: {
-      'x-hub-signature-256': sign(body),
-      'x-github-event': 'push',
-      'content-type': 'application/json',
-    },
-    payload: body,
-  });
+/** When Trigger.dev took the delivery in: well before "now", so the two differ. */
+const RECEIVED_AT = new Date('2026-09-01T10:00:00.000Z');
 
-let app: FastifyInstance;
+const push = (body: Record<string, unknown>, receivedAt: Date = RECEIVED_AT) =>
+  handleGithubEvent('push', body, receivedAt);
 
-beforeEach(async () => {
+beforeEach(() => {
   contentAssetsSync.mockClear();
   pushHandler.mockClear();
   findFirst.mockReset();
   gitRepoFindUnique.mockReset();
+  collabDocFindMany.mockReset().mockResolvedValue([]);
   // The default: this repo IS a classroom's content repo, and no student repo.
   findFirst.mockResolvedValue({ id: 'classroom-1' });
   gitRepoFindUnique.mockResolvedValue(null);
-  app = await buildApp();
 });
 
 /**
@@ -146,16 +121,26 @@ describe('a push to a student repo is a submission', () => {
     gitRepoFindUnique.mockResolvedValue({ id: 'gitrepo-1' });
     const pushedAtSeconds = Math.floor(Date.now() / 1000) - 3 * 3600; // 3h ago
 
-    await post(app, pushBody({ ...STUDENT, pushedAt: pushedAtSeconds }));
+    // Received just now: the push's own time still wins.
+    await push(pushBody({ ...STUDENT, pushedAt: pushedAtSeconds }), new Date());
 
     const [payload] = pushHandler.mock.calls[0] as [{ pushedAt: string }];
     expect(new Date(payload.pushedAt).getTime()).toBe(pushedAtSeconds * 1000);
   });
 
+  it('reads a pushed_at given as an ISO string', async () => {
+    gitRepoFindUnique.mockResolvedValue({ id: 'gitrepo-1' });
+
+    await push(pushBody({ ...STUDENT, pushedAt: '2026-08-30T08:15:00Z' }));
+
+    const [payload] = pushHandler.mock.calls[0] as [{ pushedAt: string }];
+    expect(payload.pushedAt).toBe('2026-08-30T08:15:00.000Z');
+  });
+
   it("passes the push's Github sender login (and nothing else of it) on to the handler", async () => {
     gitRepoFindUnique.mockResolvedValue({ id: 'gitrepo-1' });
 
-    await post(app, pushBody(STUDENT));
+    await push(pushBody(STUDENT));
 
     const [payload] = pushHandler.mock.calls[0] as [Record<string, unknown>];
     expect(payload).toEqual({
@@ -165,38 +150,85 @@ describe('a push to a student repo is a submission', () => {
     });
   });
 
-  it('ignores a pushed_at in the future and uses the delivery time', async () => {
+  it('sends a null sender when the payload names none', async () => {
     gitRepoFindUnique.mockResolvedValue({ id: 'gitrepo-1' });
-    const before = Date.now();
+    const body = pushBody(STUDENT);
+    delete body.sender;
 
-    await post(app, pushBody({ ...STUDENT, pushedAt: Math.floor(Date.now() / 1000) + 86400 }));
+    await push(body);
 
-    const [payload] = pushHandler.mock.calls[0] as [{ pushedAt: string }];
-    const recorded = new Date(payload.pushedAt).getTime();
-    expect(recorded).toBeGreaterThanOrEqual(before);
-    expect(recorded).toBeLessThanOrEqual(Date.now());
+    const [payload] = pushHandler.mock.calls[0] as [Record<string, unknown>];
+    expect(payload.sender).toBeNull();
   });
 
-  it('hands a default-branch push to the push handler with the delivery time', async () => {
+  describe('with no usable server time, the time the delivery was received', () => {
+    it('uses receivedAt when the push carries no pushed_at', async () => {
+      gitRepoFindUnique.mockResolvedValue({ id: 'gitrepo-1' });
+
+      await push(pushBody(STUDENT));
+
+      const [payload] = pushHandler.mock.calls[0] as [{ pushedAt: string }];
+      // The run's creation time, not the moment the handler happened to run
+      // (a retried or queued run would otherwise record a later time).
+      expect(payload.pushedAt).toBe(RECEIVED_AT.toISOString());
+    });
+
+    it('ignores a pushed_at in the future and uses receivedAt', async () => {
+      gitRepoFindUnique.mockResolvedValue({ id: 'gitrepo-1' });
+
+      await push(
+        pushBody({
+          ...STUDENT,
+          pushedAt: Math.floor(Date.now() / 1000) + 86400,
+        })
+      );
+
+      const [payload] = pushHandler.mock.calls[0] as [{ pushedAt: string }];
+      expect(payload.pushedAt).toBe(RECEIVED_AT.toISOString());
+    });
+
+    it('ignores a pushed_at that is not a time and uses receivedAt', async () => {
+      gitRepoFindUnique.mockResolvedValue({ id: 'gitrepo-1' });
+
+      await push(pushBody({ ...STUDENT, pushedAt: 'not a date' }));
+
+      const [payload] = pushHandler.mock.calls[0] as [{ pushedAt: string }];
+      expect(payload.pushedAt).toBe(RECEIVED_AT.toISOString());
+    });
+
+    it('falls back to now when the caller gives no receivedAt', async () => {
+      gitRepoFindUnique.mockResolvedValue({ id: 'gitrepo-1' });
+      const before = Date.now();
+
+      await handleGithubEvent('push', pushBody(STUDENT));
+
+      const [payload] = pushHandler.mock.calls[0] as [{ pushedAt: string }];
+      const recorded = new Date(payload.pushedAt).getTime();
+      expect(recorded).toBeGreaterThanOrEqual(before);
+      expect(recorded).toBeLessThanOrEqual(Date.now());
+    });
+  });
+
+  it('hands a default-branch push to the push handler, one run per repo at a time', async () => {
     gitRepoFindUnique.mockResolvedValue({ id: 'gitrepo-1' });
-    const before = Date.now();
 
-    const response = await post(app, pushBody(STUDENT));
+    await push(pushBody(STUDENT));
 
-    expect(response.statusCode).toBe(200);
     expect(gitRepoFindUnique).toHaveBeenCalledWith({
-      where: { provider_provider_id: { provider: 'GITHUB', provider_id: '4242' } },
+      where: {
+        provider_provider_id: { provider: 'GITHUB', provider_id: '4242' },
+      },
       select: { id: true },
     });
     expect(pushHandler).toHaveBeenCalledTimes(1);
-    const [payload, options] = pushHandler.mock.calls[0] as [
-      { gitRepoId: string; pushedAt: string },
-      { concurrencyKey: string },
-    ];
-    expect(payload.gitRepoId).toBe('gitrepo-1');
-    // Delivery time, never the commit's own timestamp.
-    expect(new Date(payload.pushedAt).getTime()).toBeGreaterThanOrEqual(before);
-    expect(options.concurrencyKey).toBe('gitrepo-1');
+    expect(pushHandler).toHaveBeenCalledWith(
+      {
+        gitRepoId: 'gitrepo-1',
+        pushedAt: RECEIVED_AT.toISOString(),
+        sender: 'someone',
+      },
+      { concurrencyKey: 'gitrepo-1' }
+    );
     // A student repo is never also a content repo; the sync is not consulted.
     expect(findFirst).not.toHaveBeenCalled();
     expect(contentAssetsSync).not.toHaveBeenCalled();
@@ -205,7 +237,16 @@ describe('a push to a student repo is a submission', () => {
   it('ignores a push to a branch other than the default', async () => {
     gitRepoFindUnique.mockResolvedValue({ id: 'gitrepo-1' });
 
-    await post(app, pushBody({ ...STUDENT, ref: 'refs/heads/feature' }));
+    await push(pushBody({ ...STUDENT, ref: 'refs/heads/feature' }));
+
+    expect(pushHandler).not.toHaveBeenCalled();
+    expect(gitRepoFindUnique).not.toHaveBeenCalled();
+  });
+
+  it('ignores a tag whose name is the default branch', async () => {
+    gitRepoFindUnique.mockResolvedValue({ id: 'gitrepo-1' });
+
+    await push(pushBody({ ...STUDENT, ref: 'refs/tags/main' }));
 
     expect(pushHandler).not.toHaveBeenCalled();
     expect(gitRepoFindUnique).not.toHaveBeenCalled();
@@ -214,7 +255,14 @@ describe('a push to a student repo is a submission', () => {
   it('ignores a branch deletion', async () => {
     gitRepoFindUnique.mockResolvedValue({ id: 'gitrepo-1' });
 
-    await post(app, pushBody({ ...STUDENT, deleted: true, after: '0'.repeat(40), commits: [] }));
+    await push(
+      pushBody({
+        ...STUDENT,
+        deleted: true,
+        after: '0'.repeat(40),
+        commits: [],
+      })
+    );
 
     expect(pushHandler).not.toHaveBeenCalled();
   });
@@ -222,7 +270,7 @@ describe('a push to a student repo is a submission', () => {
   it("ignores a bot's push (Classmoji's own workflow commits)", async () => {
     gitRepoFindUnique.mockResolvedValue({ id: 'gitrepo-1' });
 
-    await post(app, pushBody({ ...STUDENT, senderType: 'Bot' }));
+    await push(pushBody({ ...STUDENT, senderType: 'Bot' }));
 
     expect(pushHandler).not.toHaveBeenCalled();
     expect(gitRepoFindUnique).not.toHaveBeenCalled();
@@ -231,7 +279,7 @@ describe('a push to a student repo is a submission', () => {
   it('falls through to the content-repo path when no student repo matches', async () => {
     gitRepoFindUnique.mockResolvedValue(null);
 
-    await post(app, pushBody({ repoId: 7, repo: 'content-cs101' }));
+    await push(pushBody({ repoId: 7, repo: 'content-cs101' }));
 
     expect(pushHandler).not.toHaveBeenCalled();
     expect(contentAssetsSync).toHaveBeenCalledTimes(1);
@@ -239,19 +287,25 @@ describe('a push to a student repo is a submission', () => {
 });
 
 describe('which pushes are ours', () => {
-  it('triggers the sync for a push to a content repo, with the paths aggregated', async () => {
+  it('triggers the sync for a push to a content repo', async () => {
     const body = pushBody({
       commits: [
         { added: ['images/one.png'], modified: [], removed: [] },
-        { added: [], modified: ['pages/intro.md'], removed: ['images/old.png'] },
+        {
+          added: [],
+          modified: ['pages/intro.md'],
+          removed: ['images/old.png'],
+        },
       ],
     });
 
-    const response = await post(app, body);
+    await push(body);
 
-    expect(response.statusCode).toBe(200);
     expect(findFirst).toHaveBeenCalledWith({
-      where: { content_repo: 'content-cs101', git_organization: { login: 'acme' } },
+      where: {
+        content_repo: 'content-cs101',
+        git_organization: { login: 'acme' },
+      },
       select: {
         id: true,
         collab_enabled: true,
@@ -276,7 +330,7 @@ describe('which pushes are ours', () => {
 
   /** The commits the push spans, for the sync run's log. */
   it('reports the commits the push spans', async () => {
-    await post(app, pushBody({ before: 'c'.repeat(40), after: 'd'.repeat(40) }));
+    await push(pushBody({ before: 'c'.repeat(40), after: 'd'.repeat(40) }));
 
     const payload = contentAssetsSync.mock.calls[0][0];
     expect(payload.before).toBe('c'.repeat(40));
@@ -285,7 +339,7 @@ describe('which pushes are ours', () => {
 
   /** GitHub sends 40 zeros as `before` when a ref is CREATED. Forwarded as-is. */
   it('forwards the all-zero before of a branch-creation push', async () => {
-    await post(app, pushBody({ before: '0'.repeat(40), created: true }));
+    await push(pushBody({ before: '0'.repeat(40), created: true }));
 
     expect(contentAssetsSync).toHaveBeenCalledTimes(1);
     expect(contentAssetsSync.mock.calls[0][0].before).toBe('0'.repeat(40));
@@ -293,20 +347,19 @@ describe('which pushes are ours', () => {
 
   /**
    * `created` and `deleted` are fields the handler has no opinion about. It
-   * must not choke on them — a push it fails to answer is a delivery GitHub
-   * records as failed and a map that silently stops converging.
+   * must not choke on them: a run that fails is retried and then left failed,
+   * and a map that silently stops converging.
    */
   it('handles created/deleted push flags without breaking', async () => {
-    const created = await post(app, pushBody({ created: true, before: '0'.repeat(40) }));
-    expect(created.statusCode).toBe(200);
+    await expect(
+      push(pushBody({ created: true, before: '0'.repeat(40) }))
+    ).resolves.toBeUndefined();
 
     contentAssetsSync.mockClear();
 
-    const deleted = await post(
-      app,
-      pushBody({ deleted: true, after: '0'.repeat(40), commits: [] })
-    );
-    expect(deleted.statusCode).toBe(200);
+    await expect(
+      push(pushBody({ deleted: true, after: '0'.repeat(40), commits: [] }))
+    ).resolves.toBeUndefined();
     expect(contentAssetsSync).toHaveBeenCalledTimes(1);
     expect(contentAssetsSync.mock.calls[0][0].after).toBe('0'.repeat(40));
   });
@@ -318,10 +371,10 @@ describe('which pushes are ours', () => {
   it('ignores a push to a repo no classroom claims as its content repo', async () => {
     findFirst.mockResolvedValue(null);
 
-    const response = await post(app, pushBody({ repo: 'cs101-assignment-1-alice' }));
+    await push(pushBody({ repo: 'cs101-assignment-1-alice' }));
 
-    expect(response.statusCode).toBe(200);
     expect(contentAssetsSync).not.toHaveBeenCalled();
+    expect(pushHandler).not.toHaveBeenCalled();
   });
 
   /**
@@ -329,37 +382,40 @@ describe('which pushes are ours', () => {
    * anybody can see — and must not cost even the classroom lookup.
    */
   it('ignores a push to a branch that is not the default one', async () => {
-    const response = await post(app, pushBody({ ref: 'refs/heads/draft-week-3' }));
+    await push(pushBody({ ref: 'refs/heads/draft-week-3' }));
 
-    expect(response.statusCode).toBe(200);
     expect(findFirst).not.toHaveBeenCalled();
     expect(contentAssetsSync).not.toHaveBeenCalled();
   });
 
   it('follows the repo default branch rather than assuming main', async () => {
-    const response = await post(app, pushBody({ ref: 'refs/heads/trunk', defaultBranch: 'trunk' }));
+    await push(pushBody({ ref: 'refs/heads/trunk', defaultBranch: 'trunk' }));
 
-    expect(response.statusCode).toBe(200);
     expect(contentAssetsSync).toHaveBeenCalledTimes(1);
   });
 
-  it('does not route a non-push event through the push handler', async () => {
-    const body = JSON.stringify({ action: 'totally_unknown_action_xyz' });
+  it('ignores a push whose payload names no repository, owner or default branch', async () => {
+    for (const drop of ['name', 'owner', 'default_branch']) {
+      const body = pushBody();
+      delete (body.repository as Record<string, unknown>)[drop];
+      await push(body);
+    }
+    await push({ ref: 'refs/heads/main' });
 
-    const response = await app.inject({
-      method: 'POST',
-      url: '/webhooks/callback/github',
-      headers: {
-        'x-hub-signature-256': sign(body),
-        'x-github-event': 'issues',
-        'content-type': 'application/json',
-      },
-      payload: body,
-    });
-
-    expect(response.statusCode).toBe(200);
+    expect(gitRepoFindUnique).not.toHaveBeenCalled();
     expect(findFirst).not.toHaveBeenCalled();
     expect(contentAssetsSync).not.toHaveBeenCalled();
+  });
+
+  it('does not route a non-push event through the push handler', async () => {
+    await handleGithubEvent('issues', { action: 'totally_unknown_action_xyz' }, RECEIVED_AT);
+    // A push-shaped body under another event name is not a push.
+    await handleGithubEvent('create', pushBody({ repoId: 4242 }), RECEIVED_AT);
+
+    expect(gitRepoFindUnique).not.toHaveBeenCalled();
+    expect(findFirst).not.toHaveBeenCalled();
+    expect(contentAssetsSync).not.toHaveBeenCalled();
+    expect(pushHandler).not.toHaveBeenCalled();
   });
 });
 
@@ -376,7 +432,7 @@ describe('what the task is told about the push', () => {
       removed: [],
     }));
 
-    await post(app, pushBody({ commits, forced: true }));
+    await push(pushBody({ commits, forced: true }));
 
     expect(contentAssetsSync).toHaveBeenCalledTimes(1);
     expect(Object.keys(contentAssetsSync.mock.calls[0][0]).sort()).toEqual([
@@ -388,23 +444,14 @@ describe('what the task is told about the push', () => {
   });
 
   it('still triggers on a push whose commits touched no files', async () => {
-    await post(app, pushBody({ commits: [] }));
+    await push(pushBody({ commits: [] }));
 
     expect(contentAssetsSync).toHaveBeenCalledTimes(1);
   });
-});
 
-describe('the signature still guards the push branch', () => {
-  it('refuses an unsigned push without looking anything up', async () => {
-    const response = await app.inject({
-      method: 'POST',
-      url: '/webhooks/callback/github',
-      headers: { 'x-github-event': 'push', 'content-type': 'application/json' },
-      payload: pushBody(),
-    });
+  it('lets a failed sync trigger fail the run, so it is retried', async () => {
+    contentAssetsSync.mockRejectedValueOnce(new Error('trigger.dev down'));
 
-    expect(response.statusCode).toBe(401);
-    expect(findFirst).not.toHaveBeenCalled();
-    expect(contentAssetsSync).not.toHaveBeenCalled();
+    await expect(push(pushBody())).rejects.toThrow('trigger.dev down');
   });
 });

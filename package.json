@@ -22,10 +22,6 @@
     "trigger:dev": "dotenv -e .env -- turbo run trigger:dev --log-prefix=none",
     "trigger:deploy": "cd packages/tasks && dotenv -e ../../.env -- turbo run trigger:deploy",
     "trigger:deploy:staging": "cd packages/tasks && dotenv -e ../../.env -- turbo run trigger:deploy:staging",
-    "hook:github": "dotenv -e .env -- turbo run hook:github --log-prefix=none",
-    "hook:stripe": "dotenv -e .env -- turbo run hook:stripe --log-prefix=none",
-    "hook:dev": "dotenv -e .env -- turbo run hook:dev --log-prefix=none",
-    "hook:start": "dotenv -e .env -- turbo run hook:start",
     "mcp:dev": "dotenv -e .env -- turbo run mcp:dev --log-prefix=none",
     "mcp:start": "dotenv -e .env -- turbo run mcp:start",
     "collab:dev": "dotenv -e .env -- turbo run collab:dev --filter=@classmoji/collab-server --log-prefix=none",
@@ -60,7 +56,6 @@
     "fly:site": "fly deploy --config apps/site/fly.toml --dockerfile apps/site/Dockerfile",
     "fly:webapp": "fly deploy --config apps/webapp/fly.toml --dockerfile apps/webapp/Dockerfile --no-cache",
     "fly:slides": "fly deploy --config apps/slides/fly.toml --dockerfile apps/slides/Dockerfile --no-cache",
-    "fly:hooks": "fly deploy --config apps/hook-station/fly.toml --dockerfile apps/hook-station/Dockerfile --no-cache",
     "fly:pages": "fly deploy --config apps/pages/fly.toml --dockerfile apps/pages/Dockerfile --no-cache",
     "fly:admin": "fly deploy --config apps/admin/fly.toml --dockerfile apps/admin/Dockerfile --no-cache",
     "cleanup:github-teams": "dotenv -e .env -- node scripts/cleanup-github-teams.js"

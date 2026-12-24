@@ -21,7 +21,6 @@ COPY apps/collab/package.json apps/collab/
 COPY apps/ai-agent/package.jso[n] apps/ai-agent/
 COPY apps/content/package.json apps/content/
 COPY apps/errors/package.json apps/errors/
-COPY apps/hook-station/package.json apps/hook-station/
 COPY apps/mcp/package.json apps/mcp/
 COPY apps/pages/package.json apps/pages/
 COPY apps/site/package.json apps/site/

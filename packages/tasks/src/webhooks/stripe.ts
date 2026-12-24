@@ -1,13 +1,14 @@
-import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import Stripe from 'stripe';
-import { ClassmojiService, StripeService } from '@classmoji/services';
+import type Stripe from 'stripe';
+import { logger } from '@trigger.dev/sdk';
+import { ClassmojiService } from '@classmoji/services';
 import { getPrisma } from '@classmoji/database';
 import { proPriceIds } from '@classmoji/utils';
 import { reportError } from '@classmoji/utils/error-report';
-import dayjs from 'dayjs';
 
 /**
- * Stripe subscription webhooks.
+ * Stripe subscription webhooks, as the `webhook-stripe` task hands them over
+ * (workflows/webhooks.ts). Trigger.dev has already checked the delivery's
+ * `Stripe-Signature` against the endpoint's signing secret.
  *
  * These handlers are the ONLY writers of the `subscriptions` table's billing
  * state, and that table is now what gates two paid features (quizzes and
@@ -29,12 +30,13 @@ import dayjs from 'dayjs';
  *    a correct future `ends_at` unreachable, because the FREE row shadows the
  *    PRO row immediately. The successor is therefore created only by
  *    `deleted`, when the term is genuinely over.
- *  - **"Processed" means the handler succeeded.** The event is recorded, and the
- *    delivery answered 200, only after the handler returns. A thrown handler is
- *    a 5xx with no row, which is what makes Stripe's ~3 days of retries the
- *    recovery path a one-shot grant needs. A deliberate REFUSAL is not a
- *    failure and keeps its 200 — an endpoint that never 2xxs is one Stripe
- *    eventually disables.
+ *  - **"Processed" means the handler succeeded.** The event is recorded only
+ *    after the handler returns. A thrown handler leaves no row and fails the
+ *    run, which Trigger.dev retries (`webhook-stripe`'s `retry`): that is the
+ *    recovery path a one-shot grant needs, since Stripe was answered 200 when
+ *    the delivery was taken in and sends it only once. A run that fails every
+ *    attempt is replayed from the delivery (Trigger.dev's Webhooks page). A
+ *    deliberate REFUSAL is not a failure: it returns, and the event is done.
  */
 
 interface BillingUser {
@@ -59,10 +61,8 @@ const getCustomerId = (
  *
  *  - **Unset is OUR bug.** Nothing about this delivery is wrong; this
  *    deployment cannot judge it. Throwing turns the webhook into a non-2xx, so
- *    Stripe keeps redelivering for ~3 days and the grant lands by itself once
- *    `fly secrets set STRIPE_PRO_PRICE_ID` reaches THIS app — hook-station is a
- *    separate Fly app from the webapp, with its own secret store, so setting it
- *    on one and not the other is a single missed command away.
+ *    the run fails and is retried, and the grant lands by itself once
+ *    `STRIPE_PRO_PRICE_ID` reaches the worker (Infisical, synced at deploy).
  *  - **A foreign price is a real answer.** See `matchesProPrice`.
  *
  * Still fails closed either way: no branch here can mint a PRO row.
@@ -75,7 +75,7 @@ const getProPriceIds = (): string[] => {
   const ids = proPriceIds();
   if (ids.length === 0) {
     throw new Error(
-      'STRIPE_PRO_PRICE_ID is not set on hook-station; refusing to judge a subscription price.'
+      'STRIPE_PRO_PRICE_ID is not set on the worker; refusing to judge a subscription price.'
     );
   }
   return ids;
@@ -126,14 +126,14 @@ const grantPro = async (
 
   if (!matchesProPrice(subscription, proPriceIds)) {
     // A price we do not sell: someone else's SKU, or a leftover test price.
-    // Write nothing, and treat the delivery as finished — retrying will
-    // produce the same answer forever, and an endpoint that never 2xxs is one
-    // Stripe eventually disables.
-    console.warn(
-      `Stripe subscription ${subscription.id} does not carry a STRIPE_PRO_PRICE_ID price — no tier granted`
-    );
-    // Still answered 2xx, but someone paid (or a price changed without
-    // STRIPE_PRO_PRICE_ID following it): a person should look.
+    // Write nothing, and treat the delivery as finished: retrying will
+    // produce the same answer forever. But someone paid (or a price changed
+    // without STRIPE_PRO_PRICE_ID following it): a person should look.
+    logger.error('Stripe subscription does not carry a Pro price; no tier granted', {
+      stripe_event_id: eventId,
+      stripe_subscription_id: subscription.id,
+      subscription_status: subscription.status,
+    });
     reportError(new Error('Stripe subscription does not carry a Pro price; no tier granted'), {
       surface: 'stripe.price_mismatch',
       level: 'error',
@@ -147,8 +147,8 @@ const grantPro = async (
     return;
   }
 
-  // Idempotent under redelivery, which now actually happens: a failure after
-  // this point is answered with a 5xx and Stripe sends the event again.
+  // Idempotent under a retry or a replay: a failure after this point fails
+  // the run and the event is handled again.
   // Without this check the retry would expire the PRO row it just minted and
   // mint a duplicate. `stripe_subscription_id` is unique.
   const existing = await ClassmojiService.subscription.findBy({
@@ -201,6 +201,9 @@ const grantPro = async (
  * REQUEST, not of the expiry, and treating it as an end date is exactly the bug
  * this replaces.
  */
+/** Stripe's timestamps are epoch seconds. */
+const fromUnix = (seconds: number): Date => new Date(seconds * 1000);
+
 const resolveEndsAt = (subscription: Stripe.Subscription): Date | null => {
   const raw = subscription as unknown as {
     cancel_at?: number | null;
@@ -215,11 +218,11 @@ const resolveEndsAt = (subscription: Stripe.Subscription): Date | null => {
     (subscription.items?.data?.[0] as { current_period_end?: number } | undefined)
       ?.current_period_end;
 
-  if (raw.cancel_at) return dayjs.unix(raw.cancel_at).toDate();
+  if (raw.cancel_at) return fromUnix(raw.cancel_at);
   if (raw.cancel_at_period_end && periodEnd) {
-    return dayjs.unix(periodEnd).toDate();
+    return fromUnix(periodEnd);
   }
-  if (raw.ended_at) return dayjs.unix(raw.ended_at).toDate();
+  if (raw.ended_at) return fromUnix(raw.ended_at);
   return null;
 };
 
@@ -290,9 +293,7 @@ const stripeWebhookHandlers: Record<
     }
 
     const endsAt = resolveEndsAt(subscription);
-    const cancelledAt = subscription.canceled_at
-      ? dayjs.unix(subscription.canceled_at).toDate()
-      : null;
+    const cancelledAt = subscription.canceled_at ? fromUnix(subscription.canceled_at) : null;
     const cancellationReason = subscription.cancellation_details?.reason ?? null;
 
     await ClassmojiService.subscription.update(existing.id, {
@@ -329,7 +330,7 @@ const stripeWebhookHandlers: Record<
    * the row says FREE *and* the old row has expired.
    *
    * `ends_at` prefers Stripe's `ended_at` over "now" so that a delivery delayed
-   * by a retry storm records when the subscription actually ended.
+   * by retries or a replay records when the subscription actually ended.
    */
   'customer.subscription.deleted': async (
     _user: BillingUser | null,
@@ -347,7 +348,7 @@ const stripeWebhookHandlers: Record<
     }
 
     const endedAt = (subscription as unknown as { ended_at?: number | null }).ended_at;
-    const endsAt = endedAt ? dayjs.unix(endedAt).toDate() : new Date();
+    const endsAt = endedAt ? fromUnix(endedAt) : new Date();
     await ClassmojiService.subscription.update(classmojiSubscription.id, {
       ends_at: endsAt,
     });
@@ -369,78 +370,63 @@ const stripeWebhookHandlers: Record<
   },
 };
 
-export default async function stripeRoutes(fastify: FastifyInstance): Promise<void> {
-  fastify.post('/stripe', {
-    config: { rawBody: true },
-    handler: async function handler(request: FastifyRequest, reply: FastifyReply) {
-      const signature = request.headers['stripe-signature'];
-      const rawBody = (request as FastifyRequest & { rawBody?: string }).rawBody;
+/**
+ * One verified Stripe event. Returns what became of it; throws when the
+ * handler failed, so the run is retried (nothing is marked processed).
+ */
+export async function handleStripeEvent(
+  event: Stripe.Event
+): Promise<'duplicate' | 'ignored' | 'processed'> {
+  if (typeof event?.id !== 'string' || typeof event.type !== 'string') return 'ignored';
 
-      if (typeof signature !== 'string' || !rawBody) {
-        return reply.status(401).send('Unauthorized');
-      }
-
-      let event: Stripe.Event;
-      try {
-        event = StripeService.constructWebhookEvent(rawBody, signature);
-      } catch (err: unknown) {
-        request.log.warn({ err }, 'Stripe webhook signature verification failed');
-        return reply.status(401).send('Unauthorized');
-      }
-
-      // Idempotency: Stripe retries deliveries; reject duplicates so a retry
-      // doesn't produce a second subscription row.
-      const prisma = getPrisma();
-      const alreadyProcessed = await prisma.processedWebhookEvent.findUnique({
-        where: { event_id: event.id },
-      });
-      if (alreadyProcessed) {
-        return reply.status(200).send({ success: true, duplicate: true });
-      }
-
-      const handler = stripeWebhookHandlers[event.type];
-      if (!handler) {
-        await prisma.processedWebhookEvent.create({
-          data: { event_id: event.id, source: 'stripe' },
-        });
-        return reply.status(200).send({ success: true });
-      }
-
-      const subscription = event.data.object as Stripe.Subscription;
-      const customerId = getCustomerId(subscription.customer);
-
-      const user = customerId
-        ? await ClassmojiService.user.findBy({
-            where: {
-              stripe_customer_id: customerId,
-            },
-          })
-        : null;
-
-      // "Processed" must mean the handler SUCCEEDED, not merely that it ran.
-      // Marking it first and answering 200 regardless made Stripe's retries —
-      // the only recovery path a one-shot grant has — unreachable: a redelivery
-      // of the same event.id short-circuits above without running anything, so a
-      // transient failure lost a paid PRO grant permanently and silently.
-      try {
-        await handler(user, subscription, event.id);
-      } catch (err: unknown) {
-        request.log.error({ err, eventId: event.id, type: event.type }, 'Stripe handler failed');
-        reportError(err, {
-          surface: 'stripe.handler',
-          tags: { provider: 'stripe', event: event.type, stripe_event_id: event.id },
-        });
-        // No processed row: Stripe redelivers for ~3 days, and the handlers are
-        // idempotent, so the retry either finishes the job or fails the same way
-        // loudly. A refusal is NOT routed here — see the handlers.
-        return reply.status(500).send({ error: 'handler failed' });
-      }
-
-      await prisma.processedWebhookEvent.create({
-        data: { event_id: event.id, source: 'stripe' },
-      });
-
-      return reply.status(200).send({ success: true });
-    },
+  // Idempotency: an event may arrive again (Stripe's own retries past
+  // Trigger.dev's dedup window, a replayed delivery, a retried run); skip
+  // one already handled so it doesn't produce a second subscription row.
+  const prisma = getPrisma();
+  const alreadyProcessed = await prisma.processedWebhookEvent.findUnique({
+    where: { event_id: event.id },
   });
+  if (alreadyProcessed) return 'duplicate';
+
+  const markProcessed = () =>
+    prisma.processedWebhookEvent.upsert({
+      where: { event_id: event.id },
+      create: { event_id: event.id, source: 'stripe' },
+      update: {},
+    });
+
+  const handler = stripeWebhookHandlers[event.type];
+  if (!handler) {
+    await markProcessed();
+    return 'ignored';
+  }
+
+  const subscription = event.data.object as Stripe.Subscription;
+  const customerId = getCustomerId(subscription.customer);
+
+  const user = customerId
+    ? await ClassmojiService.user.findBy({
+        where: {
+          stripe_customer_id: customerId,
+        },
+      })
+    : null;
+
+  // "Processed" must mean the handler SUCCEEDED, not merely that it ran: a
+  // failure here leaves no processed row, so the retry runs the (idempotent)
+  // handler again and either finishes the job or fails the same way, loudly.
+  // A refusal is NOT routed here: see the handlers.
+  try {
+    await handler(user, subscription, event.id);
+  } catch (err: unknown) {
+    logger.error('Stripe handler failed', { eventId: event.id, type: event.type, err });
+    reportError(err, {
+      surface: 'stripe.handler',
+      tags: { provider: 'stripe', event: event.type, stripe_event_id: event.id },
+    });
+    throw err;
+  }
+
+  await markProcessed();
+  return 'processed';
 }
