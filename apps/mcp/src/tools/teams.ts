@@ -49,6 +49,7 @@ import {
 import {
   gitTerms,
   gitUsername,
+  studentsWithoutGit,
   teamMembersSkippedNote,
   teamProviderDeleteNote,
   teamProviderSkippedNote,
@@ -206,17 +207,33 @@ const normalizeLogin = (login: string) => login.replace('@', '').trim().toLowerC
  * THIS classroom, so an arbitrary GitHub account can neither be pulled into an
  * organization team nor probed against one.
  */
-async function classroomMemberLogins(classroomId: string, provider: string): Promise<Set<string>> {
+async function classroomMemberLogins(
+  classroomId: string,
+  provider: string,
+  { withUserIds = false }: { withUserIds?: boolean } = {}
+): Promise<Set<string>> {
   const memberships = (await ClassmojiService.classroomMembership.findByClassroomId(
     classroomId
-  )) as Array<{ user?: (WithGitAccounts & { login?: string | null }) | null }>;
-  return new Set(
+  )) as Array<{ user?: (WithGitAccounts & { id?: string; login?: string | null }) | null }>;
+  const keys = new Set(
     memberships
       .map(m => gitUsername(m.user, provider))
       .filter((login): login is string => Boolean(login))
       .map(normalizeLogin)
   );
+  // Where students need no git account a member may have no username: they
+  // are named by user id (`id` in get_roster), as on the web.
+  if (withUserIds) {
+    for (const m of memberships) if (m.user?.id) keys.add(normalizeLogin(m.user.id));
+  }
+  return keys;
 }
+
+/** Whether the tool's classroom is one whose students need no git account (its teams are Classmoji rows). */
+const namesMembersById = (ctx: ToolContext): boolean =>
+  studentsWithoutGit(
+    requireClassroomCtx(ctx).classroom as unknown as { students_use_git?: boolean | null }
+  );
 
 const teamRefSchema = z.string().min(1).describe("The team's slug or id (from list_teams)");
 
@@ -324,7 +341,10 @@ export const teamDeleteTool: ToolDefinition<TeamDeleteArgs> = {
   annotations: { destructive: true, openWorld: true },
   title: 'Delete a team',
   description:
-    "Deletes a team's Classmoji record. Owner only, destructive, requires confirm:true. GitHub is " +
+    "Deletes a team's Classmoji record. Owner only, destructive, requires confirm:true. Its file " +
+    'upload submissions (team hand-ins), their files, grades, feedback and comment threads are ' +
+    'permanently deleted with it. In a classroom whose students need no git account the team is a ' +
+    'Classmoji record only and nothing happens on GitHub. Otherwise GitHub is ' +
     'left alone unless delete_on_github is true, in which case the GitHub team AND its ' +
     "repositories are deleted too. Classmoji's RECORDS of the repos always go: every linked repo record " +
     'is permanently deleted along with the team, and that takes its submissions, grades, grader ' +
@@ -503,7 +523,9 @@ export const teamMembersAddTool: ToolDefinition<TeamMembersAddArgs> = {
   annotations: { destructive: false, openWorld: true },
   title: 'Add members to a team',
   description:
-    'Adds people to a team by GitHub username, on GitHub and in Classmoji. Owner only. Every ' +
+    'Adds people to a team by GitHub username, on GitHub and in Classmoji. In a classroom whose ' +
+    'students need no git account the team is a Classmoji record only, and a member is named by ' +
+    'username or by user id (id in get_roster). Owner only. Every ' +
     'login must already be a member of THIS classroom in some role — the whole call is refused, ' +
     'with the offending logins named, if any is not (get_roster and list_teaching_team show who ' +
     'is). Members are added one at a time and throttled, so a large list takes a while; each ' +
@@ -521,7 +543,10 @@ export const teamMembersAddTool: ToolDefinition<TeamMembersAddArgs> = {
       .array(z.string().min(1).max(100))
       .min(1)
       .max(100)
-      .describe('GitHub usernames to add (1–100); each must be a member of this classroom'),
+      .describe(
+        'GitHub usernames to add (1–100), or user ids where students need no git account; each ' +
+          'must be a member of this classroom'
+      ),
   },
   handler: async (args, ctx) => {
     const classroom = requireClassroomCtx(ctx);
@@ -533,7 +558,9 @@ export const teamMembersAddTool: ToolDefinition<TeamMembersAddArgs> = {
 
     // Every login must resolve to a member of THIS classroom (any role) or the
     // whole call is refused — see classroomMemberLogins.
-    const classroomLogins = await classroomMemberLogins(classroom.classroomId, orgProvider(ctx));
+    const classroomLogins = await classroomMemberLogins(classroom.classroomId, orgProvider(ctx), {
+      withUserIds: namesMembersById(ctx),
+    });
 
     // Dedupe on the same normalized key the service matches on, so 'Ada' and
     // '@ada' do not cost two throttled provider calls.
@@ -611,7 +638,8 @@ export const teamMemberRemoveTool: ToolDefinition<TeamMemberRemoveArgs> = {
   annotations: { destructive: true, idempotent: true, openWorld: true },
   title: 'Remove a member from a team',
   description:
-    'Removes one person from a team, on GitHub and in Classmoji. Owner only. The login must be a ' +
+    'Removes one person from a team, on GitHub and in Classmoji (in Classmoji only where ' +
+    'students need no git account, naming them by username or user id). Owner only. The login must be a ' +
     'member of THIS classroom in some role (get_roster and list_teaching_team show who is); any ' +
     'other login is refused. This only drops the team membership — it does not remove them from ' +
     'the classroom or the GitHub organization, and no repository is deleted; they simply lose the ' +
@@ -628,7 +656,10 @@ export const teamMemberRemoveTool: ToolDefinition<TeamMemberRemoveArgs> = {
       .string()
       .min(1)
       .max(100)
-      .describe('The member GitHub username; must be a member of this classroom'),
+      .describe(
+        'The member GitHub username (or user id where students need no git account); must be a ' +
+          'member of this classroom'
+      ),
   },
   handler: async (args, ctx) => {
     const classroom = requireClassroomCtx(ctx);
@@ -642,7 +673,9 @@ export const teamMemberRemoveTool: ToolDefinition<TeamMemberRemoveArgs> = {
     // classroom": without it the tool's two error shapes would differ, and the
     // service's own user_not_found would answer a question about who exists on
     // the platform. That branch of mapTeamError stays as a backstop.
-    const classroomLogins = await classroomMemberLogins(classroom.classroomId, orgProvider(ctx));
+    const classroomLogins = await classroomMemberLogins(classroom.classroomId, orgProvider(ctx), {
+      withUserIds: namesMembersById(ctx),
+    });
     if (!classroomLogins.has(normalizeLogin(args.login))) {
       throw new ToolError(
         'invalid_params',

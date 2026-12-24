@@ -60,6 +60,19 @@ const WRITES: Record<string, Entry> = {
   grader_assign_bulk: grading('gitRepoAssignmentGrader.assignGradersToAssignment'),
   // Only when the text changed (lengths, never the text).
   submission_feedback_update: grading('submissionFeedback.setForSubmission'),
+  // file upload assignments (hand-ins): the hand-in services write the rows
+  handin_submit: grading('assignmentSubmission.submitOwn'),
+  handin_grade: grading('assignmentSubmission.setGrade'),
+  handin_feedback_update: grading('assignmentSubmission.setFeedback'),
+  handin_late_override: grading('assignmentSubmission.setLateOverride'),
+  handin_grades_release: grading('assignment.setGradesReleased'),
+  handin_comment_add: grading('assignmentSubmissionComment.addComment'),
+  handin_comment_delete: grading('assignmentSubmissionComment.deleteComment'),
+  handin_upload_start: {
+    kind: 'exempt',
+    reason:
+      'reserves one upload and signs its address, as the web route does without a row: the submission that names it is recorded by handin_submit',
+  },
   // Repo mode: gitRepoAssignment.setLateOverrideInClassroom; quiz mode writes
   // its QUIZ_LATE_WAIVER row itself.
   submission_late_override: {
