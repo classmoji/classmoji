@@ -7,7 +7,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
-  findOpenByAssignmentId: vi.fn(),
+  findLatestByGitRepoAssignmentId: vi.fn(),
   findByClassroomId: vi.fn(),
   findByAssignmentId: vi.fn(),
   doesGradeExist: vi.fn(),
@@ -36,7 +36,8 @@ vi.mock('../../git/index.ts', () => ({ getGitProvider: () => ({}) }));
 vi.mock('../../classmoji/index.ts', () => ({
   default: {
     regradeRequest: {
-      findOpenByAssignmentId: (...a: unknown[]) => mocks.findOpenByAssignmentId(...a),
+      findLatestByGitRepoAssignmentId: (...a: unknown[]) =>
+        mocks.findLatestByGitRepoAssignmentId(...a),
     },
     emojiMapping: { findByClassroomId: (...a: unknown[]) => mocks.findByClassroomId(...a) },
     assignmentGrade: {
@@ -77,7 +78,7 @@ const payload = (grade: string, graderId = 'ta-1') => ({
 describe('addGradeToGitRepoAssignment with a numeric scale', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mocks.findOpenByAssignmentId.mockResolvedValue(null);
+    mocks.findLatestByGitRepoAssignmentId.mockResolvedValue(null);
     mocks.findByClassroomId.mockResolvedValue(numericScale);
     mocks.findByAssignmentId.mockResolvedValue([]);
     mocks.doesGradeExist.mockResolvedValue(false);

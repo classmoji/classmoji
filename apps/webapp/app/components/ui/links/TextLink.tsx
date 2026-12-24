@@ -5,8 +5,9 @@ import type { AnchorHTMLAttributes, ButtonHTMLAttributes, ReactNode } from 'reac
 interface CommonProps {
   children: ReactNode;
   className?: string;
-  /** Force the color with `!important`, for a context where antd injects its
-   * own unlayered `a { color }` rule that otherwise beats this one. */
+  /** Force the color and hover underline with `!important`, for a context
+   * where antd injects its own unlayered `a` rules that otherwise beat
+   * these. */
   important?: boolean;
 }
 
@@ -35,7 +36,7 @@ const IMPORTANT_CLASSES = '!text-accent hover:underline!';
  * when given `to`/`href`, otherwise a `<button>` for a non-navigating action
  * styled the same way. One color/underline rule everywhere: accent at rest,
  * underline appears on hover. Pass `important` inside an antd surface whose
- * own unlayered `a { color }` rule would otherwise win. */
+ * own unlayered `a` rules would otherwise win. */
 const TextLink = forwardRef<HTMLAnchorElement | HTMLButtonElement, TextLinkProps>(function TextLink(
   { children, className, important, to, href, ...rest },
   ref

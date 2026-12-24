@@ -37,6 +37,7 @@ import ContributionsCell, {
 import type { RepoContributions } from '@classmoji/utils/repo-contributions';
 import AutogradingResultPill from '~/components/features/AutogradingResultPill';
 import { type AutogradingResultData } from '~/components/features/AutogradingResultCard';
+import type { RegradeSummary } from '@classmoji/services';
 
 interface AssignmentGrade {
   emoji: string;
@@ -74,6 +75,8 @@ interface RepoAssignmentEntry {
    * feedback goes In Classmoji (null otherwise, and without a submission).
    */
   staff_feedback?: StaffFeedbackView | null;
+  /** The submission's latest regrade request, open or already resolved, if any. */
+  regrade?: RegradeSummary | null;
   analytics_snapshot?: {
     last_commit_at?: string | Date | null;
     total_commits?: number | null;
@@ -764,6 +767,7 @@ const SubmissionsTable = ({
                       ra as Parameters<typeof EmojiGrader>[0]['repositoryAssignment']
                     }
                     emojiMappings={emojiMappings}
+                    disabled={ra.regrade?.status === 'IN_REVIEW'}
                   />
                 ) : (
                   <GradeBadges
@@ -773,6 +777,7 @@ const SubmissionsTable = ({
                     repositoryAssignment={
                       ra as Parameters<typeof GradeBadges>[0]['repositoryAssignment']
                     }
+                    regradeOpen={ra.regrade?.status === 'IN_REVIEW'}
                   />
                 )}
                 {countedEmoji && <CountedEmoji emoji={countedEmoji} size={18} arrowSize={12} />}

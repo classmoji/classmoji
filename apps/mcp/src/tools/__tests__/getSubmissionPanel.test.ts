@@ -1,12 +1,14 @@
 /**
  * get_submission carries what the gradebook's submission panel shows (MCP
  * parity): a team's members, the submitted commit in push mode, the
- * autograding run on it (else the latest), and the open regrade request. The
- * read stays scoped to the caller's classroom, and the queries are checked
- * against the real schema by the Prisma stub.
+ * autograding run on it (else the latest), and the latest regrade request,
+ * whatever its status. The read stays scoped to the caller's classroom, and
+ * the queries are checked against the real schema by the Prisma stub.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ToolContext } from '../../mcp/registry.ts';
+
+const mocks = vi.hoisted(() => ({ findLatestByGitRepoAssignmentId: vi.fn() }));
 
 vi.mock('@classmoji/database', async () =>
   (await import('../../__tests__/prismaSchemaStub.ts')).databaseModuleMock()
@@ -25,7 +27,12 @@ vi.mock('@classmoji/services/github-user-token', () => fromServicesFake('githubU
 vi.mock('@classmoji/services', () => ({
   AssignGradersError: class extends Error {},
   HelperService: {},
-  ClassmojiService: {},
+  ClassmojiService: {
+    regradeRequest: {
+      findLatestByGitRepoAssignmentId: (...a: unknown[]) =>
+        mocks.findLatestByGitRepoAssignmentId(...a),
+    },
+  },
 }));
 vi.mock('@trigger.dev/sdk', () => ({ tasks: {}, runs: {} }));
 
@@ -87,14 +94,17 @@ const ROW = {
       { sha: 'bbb2222', ts: new Date(DEADLINE.getTime() + HOUR).toISOString(), message: 'late' },
     ],
   },
-  regrade_requests: [
-    {
-      id: 'req-1',
-      student_comment: 'Please look again',
-      previous_grade: ['star'],
-      created_at: new Date('2026-10-03T00:00:00Z'),
-    },
-  ],
+};
+
+const REGRADE_SUMMARY = {
+  id: 'req-1',
+  status: 'IN_REVIEW',
+  student_comment: 'Please look again',
+  grader_comment: null,
+  resolved_by: null,
+  resolved_at: null,
+  previous_grade: ['star'],
+  created_at: new Date('2026-10-03T00:00:00Z'),
 };
 
 const ctx = {
@@ -116,6 +126,7 @@ const parse = (result: { content: Array<{ text: string }> }) => JSON.parse(resul
 
 beforeEach(() => {
   resetPrismaStub();
+  mocks.findLatestByGitRepoAssignmentId.mockReset().mockResolvedValue(REGRADE_SUMMARY);
   setPrismaRows({
     gitRepoAssignment: {
       findFirst: ({ where }: { where: { id: string; git_repo: { classroom_id: string } } }) =>
@@ -140,7 +151,7 @@ beforeEach(() => {
 });
 
 describe('get_submission — what the submission panel shows', () => {
-  it('adds the team members, submitted commit, autograding run and open request', async () => {
+  it('adds the team members, submitted commit, autograding run and regrade request', async () => {
     const payload = parse(
       await getSubmissionTool.handler({ classroom: 'cs-org/w26', submission_id: 'sub-1' }, ctx)
     );
@@ -164,19 +175,22 @@ describe('get_submission — what the submission panel shows', () => {
       reported_at: '2026-10-01T22:00:00.000Z',
       run_url: 'https://github.com/cs-org/project-rockets/actions/runs/42',
     });
-    expect(payload.open_regrade_request).toEqual({
+    expect(payload.regrade).toEqual({ id: 'req-1', status: 'IN_REVIEW' });
+    expect(payload.regrade_request).toEqual({
       id: 'req-1',
+      status: 'IN_REVIEW',
       student_comment: 'Please look again',
+      grader_comment: null,
+      resolved_by_name: null,
+      resolved_at: null,
       previous_grade: ['star'],
       created_at: '2026-10-03T00:00:00.000Z',
     });
+    // The latest request, whatever its status — read by submission id, not a
+    // client-supplied one.
+    expect(mocks.findLatestByGitRepoAssignmentId).toHaveBeenCalledWith('sub-1');
 
-    // Only the open request, newest first; the run on the submitted commit first.
-    const [read] = prismaCallsFor('gitRepoAssignment', 'findFirst');
-    expect(
-      (read.args as { include: { regrade_requests: { where: unknown } } }).include.regrade_requests
-        .where
-    ).toEqual({ status: 'IN_REVIEW' });
+    // The run on the submitted commit first.
     const runs = prismaCallsFor('autogradingResult', 'findFirst');
     expect((runs[0].args as { where: unknown }).where).toEqual({
       git_repo_id: 'repo-1',
@@ -185,13 +199,13 @@ describe('get_submission — what the submission panel shows', () => {
   });
 
   it('falls back to the latest run, and reads null fields when there is nothing to show', async () => {
+    mocks.findLatestByGitRepoAssignmentId.mockResolvedValue(null);
     setPrismaRows({
       gitRepoAssignment: {
         findFirst: () => ({
           ...ROW,
           git_repo: { ...ROW.git_repo, team: null },
           analytics_snapshot: null,
-          regrade_requests: [],
         }),
       },
       autogradingResult: { findFirst: () => null },
@@ -205,7 +219,8 @@ describe('get_submission — what the submission panel shows', () => {
       team_members: null,
       submitted_commit: null,
       autograding: null,
-      open_regrade_request: null,
+      regrade: null,
+      regrade_request: null,
     });
     const runs = prismaCallsFor('autogradingResult', 'findFirst');
     // No commit to match: the latest run reported by the submission time.

@@ -27,7 +27,7 @@ const mocks = vi.hoisted(() => ({
   addClassroomAuditLog: vi.fn(),
   findFirstLinkedByAssignmentIds: vi.fn(),
   findForSubmission: vi.fn(),
-  findOpenByAssignmentId: vi.fn(),
+  findLatestByGitRepoAssignmentId: vi.fn(),
   findFeedbackForStaff: vi.fn(),
 }));
 
@@ -54,7 +54,8 @@ vi.mock('@classmoji/services', () => ({
       findForSubmission: (...a: unknown[]) => mocks.findForSubmission(...a),
     },
     regradeRequest: {
-      findOpenByAssignmentId: (...a: unknown[]) => mocks.findOpenByAssignmentId(...a),
+      findLatestByGitRepoAssignmentId: (...a: unknown[]) =>
+        mocks.findLatestByGitRepoAssignmentId(...a),
     },
     submissionFeedback: {
       findForStaff: (...a: unknown[]) => mocks.findFeedbackForStaff(...a),
@@ -183,7 +184,7 @@ beforeEach(() => {
   grant('class-x');
   mocks.findFirstLinkedByAssignmentIds.mockResolvedValue({});
   mocks.findForSubmission.mockResolvedValue(null);
-  mocks.findOpenByAssignmentId.mockResolvedValue(null);
+  mocks.findLatestByGitRepoAssignmentId.mockResolvedValue(null);
 });
 
 describe('submission panel loader — who may open it', () => {
@@ -300,25 +301,30 @@ describe('submission panel loader — the payload', () => {
     });
   });
 
-  it('carries the open regrade request on this submission', async () => {
-    mocks.findOpenByAssignmentId.mockResolvedValue({
+  it('carries the latest regrade request on this submission', async () => {
+    mocks.findLatestByGitRepoAssignmentId.mockResolvedValue({
       id: 'req-1',
-      student_id: 'ada',
-      classroom_id: 'class-x',
       student_comment: 'Please look again',
       grader_comment: null,
       previous_grade: ['star'],
       created_at: new Date('2026-10-03T00:00:00Z'),
+      status: 'IN_REVIEW',
+      resolved_by: null,
+      resolved_at: null,
     });
 
     const data = await route.loader(loaderArgs('sub-x'));
 
-    expect(mocks.findOpenByAssignmentId).toHaveBeenCalledWith('sub-x');
-    expect(data.open_regrade).toEqual({
+    expect(mocks.findLatestByGitRepoAssignmentId).toHaveBeenCalledWith('sub-x');
+    expect(data.regrade).toEqual({
       id: 'req-1',
       student_comment: 'Please look again',
       previous_grade: ['star'],
       created_at: new Date('2026-10-03T00:00:00Z'),
+      status: 'IN_REVIEW',
+      resolved_by: null,
+      resolved_at: null,
+      grader_comment: null,
     });
   });
 

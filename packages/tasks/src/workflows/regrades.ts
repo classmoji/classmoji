@@ -75,10 +75,14 @@ interface UpdateRegradeRequestTaskPayload {
       } | null;
     } | null;
   };
-  /** The resolution: `status` (APPROVED | DENIED) and the reply (`grader_comment`, optional). */
+  /** The resolution: `status` (APPROVED | DENIED), the reply (`grader_comment`,
+   * optional) and the submission's resulting grade set (`final_grades`,
+   * optional — omitted leaves the grade untouched, a Deny with nothing
+   * staged). */
   data: {
     status?: unknown;
     grader_comment?: unknown;
+    final_grades?: unknown;
     [key: string]: unknown;
   };
   /**
@@ -186,6 +190,10 @@ export const updateRegradeRequestTask = task({
       throw new Error('update_regrade_request needs status APPROVED or DENIED');
     }
 
+    const finalGrades = Array.isArray(data.final_grades)
+      ? data.final_grades.filter((g): g is string => typeof g === 'string')
+      : undefined;
+
     // resolveRepo refuses a quiz request: regradeRequest.resolveQuiz writes
     // its adjustment with the status, and a bare status write here would mark
     // it APPROVED with no adjustment.
@@ -196,6 +204,7 @@ export const updateRegradeRequestTask = task({
       resolvedById: typeof resolvedById === 'string' ? resolvedById : null,
       tool: typeof tool === 'string' ? tool : null,
       impersonatedBy: typeof impersonated_by === 'string' ? impersonated_by : null,
+      finalGrades,
     });
   },
   onSuccess: async ({

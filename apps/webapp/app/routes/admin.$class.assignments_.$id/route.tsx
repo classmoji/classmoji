@@ -132,23 +132,29 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     submission: rows.find(ra => ra.assignment_id === assignment.id) ?? null,
     autograding_result: autogradingByRepo.get(repo.id) ?? null,
   }));
+  const submissionIds = withSubmissions.flatMap(r => (r.submission ? [r.submission.id] : []));
   // The in-app feedback texts, only where feedback goes In Classmoji (a text
   // left from an earlier place is not read). The viewer's own submission
   // carries none until its grades are released. Covered by the page's VIEW row below.
-  const feedbackReads =
+  const [feedbackReads, regrades] = await Promise.all([
     assignment.feedback_place === 'IN_APP'
-      ? await ClassmojiService.submissionFeedback.findManyForStaff({
+      ? ClassmojiService.submissionFeedback.findManyForStaff({
           classroomId: classroom.id,
-          gitRepoAssignmentIds: withSubmissions.flatMap(r =>
-            r.submission ? [r.submission.id] : []
-          ),
+          gitRepoAssignmentIds: submissionIds,
           viewerId: userId,
         })
-      : null;
+      : null,
+    // Shows the "Regrade" / "Regraded" button on a submission's
+    // grade; covered by the same page VIEW row below (not a separate read).
+    ClassmojiService.regradeRequest.findLatestByGitRepoAssignmentIds(submissionIds),
+  ]);
   const repos = withSubmissions.map(repo => ({
     ...repo,
     staff_feedback: repo.submission
       ? staffFeedbackView(assignment.feedback_place, feedbackReads?.get(repo.submission.id))
+      : null,
+    submission: repo.submission
+      ? { ...repo.submission, regrade: regrades.get(repo.submission.id) ?? null }
       : null,
   }));
 

@@ -54,4 +54,34 @@ describe('needsAttention', () => {
   it('treats a null grades array the same as an empty one', () => {
     expect(needsAttention(submission({ status: 'CLOSED', grades: null }))).toBe(true);
   });
+
+  it('is true for an open regrade request, whatever its grade or deadline', () => {
+    expect(
+      needsAttention(
+        submission({
+          status: 'CLOSED',
+          grades: [{ id: 'g1' }],
+          assignment: { grader_deadline: '2999-01-01' },
+          regrade: { status: 'IN_REVIEW' },
+        })
+      )
+    ).toBe(true);
+  });
+
+  it('is unaffected by a resolved regrade request on its own: a graded, undue submission still reads false', () => {
+    expect(
+      needsAttention(
+        submission({
+          status: 'CLOSED',
+          grades: [{ id: 'g1' }],
+          assignment: { grader_deadline: '2999-01-01' },
+          regrade: { status: 'APPROVED' },
+        })
+      )
+    ).toBe(false);
+  });
+
+  it('is unaffected by an absent regrade field (the dashboards, which read none)', () => {
+    expect(needsAttention(submission({ status: 'OPEN', grades: [] }))).toBe(false);
+  });
 });

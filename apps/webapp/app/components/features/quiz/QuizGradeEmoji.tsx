@@ -131,7 +131,7 @@ export function QuizGradeEmoji({
           <span data-testid="quiz-grade-original" className="inline-flex opacity-80">
             <Emoji emoji={originalEmoji as string} fontSize={fontSize} />
           </span>
-          <span aria-hidden className="text-xs text-ink-3">
+          <span aria-hidden className="text-xs text-amber-ink">
             →
           </span>
         </>

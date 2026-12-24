@@ -5,17 +5,16 @@ import { CenteredCell } from '~/components/ui/display/CenteredCell';
 import { gitContextFor, gitWeb, type ClassroomLike } from '~/utils/gitWeb';
 import type { ColumnsType } from 'antd/es/table';
 import dayjs from 'dayjs';
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { IconAlertTriangle, IconBrandGithub, IconUserCircle } from '@tabler/icons-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  UserThumbnailView,
-  TeamThumbnailView,
-  EmojiGrader,
-  TableActionButtons,
-  TextLink,
-} from '~/components';
+  IconAlertTriangle,
+  IconBrandGithub,
+  IconCircleDot,
+  IconExternalLink,
+  IconUserCircle,
+} from '@tabler/icons-react';
+import { UserThumbnailView, TeamThumbnailView, TableActionButtons, TextLink } from '~/components';
 import RepoProjectLink from '~/components/features/repositories/RepoProjectLink';
-import { applyLatePenalty, calculateNumericGrade, gradeToEmoji } from '@classmoji/utils';
 import { Avatar } from '@classmoji/ui-components';
 import { ActionTypes } from '~/constants';
 import { useGlobalFetcher, useProportionalTable } from '~/hooks';
@@ -23,13 +22,11 @@ import { pickActiveColumns } from '~/utils/proportionalColumns';
 import useStore from '~/store';
 import type { AssignmentRowData } from '~/components/features/assignments/AssignmentsTable';
 import ImportedBadge from '~/components/features/repositories/ImportedBadge';
-import GradeBadges from '~/components/features/grading/GradeBadges';
-import {
-  IssueFeedbackIcon,
-  SubmissionFeedbackButton,
-} from '~/components/features/assignments/SubmissionFeedback';
+import SubmissionGradeCell from '~/components/features/grading/SubmissionGradeCell';
+import SubmissionFeedbackCell from '~/components/features/grading/SubmissionFeedbackCell';
+import type { RegradeSummary } from '@classmoji/services';
 import type { StaffFeedbackView } from '~/utils/submissionFeedback';
-import { CountedEmoji, LateChip, LateWaivedChip } from '~/components/features/quiz/QuizGradeEmoji';
+import { LateChip, LateWaivedChip } from '~/components/features/quiz/QuizGradeEmoji';
 import { LateShieldButton } from '~/components/ui/buttons/LateOverrideButton';
 import { CourseworkStatusPill } from '~/components/features/assignments/CourseworkTags';
 import {
@@ -68,6 +65,8 @@ export interface SubmissionRow {
   is_late_override?: boolean;
   grades?: AssignmentGrade[];
   graders?: AssignmentGraderRef[];
+  /** The submission's latest regrade request, open or already resolved, if any. */
+  regrade?: RegradeSummary | null;
   analytics_snapshot?: {
     last_commit_at?: string | Date | null;
     total_commits?: number | null;
@@ -176,25 +175,31 @@ type SubmissionColumnKey =
   | 'repo'
   | 'autograding'
   | 'imported'
-  | 'issue'
   | 'submission'
   | 'grade'
+  | 'feedback'
   | 'graders'
   | 'delete';
 
 /** Each column's rough weight — bigger content need, bigger share. Member,
  * the sticky first column, is still the anchor against every small/content
- * column (~2x Grade, Issue, Submission, Graders, Delete), but sits just
+ * column (~2x Grade, Submission, Graders, Delete), but sits just
  * under Repo on purpose: repo names run longer than people's names, so Repo
- * keeps a sliver more room; see `proportionalColumnWidths`. */
+ * keeps a sliver more room; see `proportionalColumnWidths`. The issue number,
+ * when there is one, rides inside the Repo cell instead of its own column.
+ * Grade's own weight accounts for more than its main row (the grade badges):
+ * a submission with an open or resolved regrade also carries the
+ * `RegradeRequestedButton` caption ("Regrade" / "Regraded",
+ * plus an icon) beneath it, which needs real room of its own to stay on one
+ * line at a normal viewport width. */
 const SUBMISSION_COLUMN_WEIGHTS: Record<SubmissionColumnKey, number> = {
   member: 1.8,
   repo: 2.0,
   autograding: 1.0,
   imported: 0.9,
-  issue: 0.65,
   submission: 1.2,
-  grade: 0.8,
+  grade: 1.1,
+  feedback: 0.8,
   graders: 1.2,
   delete: 1.2,
 };
@@ -211,9 +216,11 @@ const SUBMISSION_COLUMN_MINS: Partial<Record<SubmissionColumnKey, number>> = {
   repo: 160,
   autograding: 90,
   imported: 90,
-  issue: 70,
   submission: 125,
   grade: 90,
+  // Its "Feedback" header (600 weight, 14px) measures ~65px; 90 leaves
+  // enough room past the cell's 8px+8px padding that it never wraps.
+  feedback: 90,
   graders: 130,
   delete: 130,
 };
@@ -247,14 +254,6 @@ const SubmissionsTable = ({
 
   const isIndividual = repositoryType === 'INDIVIDUAL';
   const isPushMode = assignment.submission_mode === 'REPO';
-  const grader = (s: SubmissionRow, children?: ReactNode) => (
-    <EmojiGrader
-      repositoryAssignment={s as Parameters<typeof EmojiGrader>[0]['repositoryAssignment']}
-      emojiMappings={emojiMappings}
-    >
-      {children}
-    </EmojiGrader>
-  );
   // Only surface the "Imported" column when at least one repo carries imported data.
   const anyImported = repos.some(r => r.metadata != null && typeof r.metadata === 'object');
 
@@ -441,7 +440,7 @@ const SubmissionsTable = ({
     const keys: SubmissionColumnKey[] = ['member', 'repo'];
     if (autogradingEnabled) keys.push('autograding');
     if (anyImported) keys.push('imported');
-    keys.push('issue', 'submission', 'grade', 'graders');
+    keys.push('submission', 'grade', 'feedback', 'graders');
     if (canDeleteSubmissions) keys.push('delete');
     return keys;
   }, [autogradingEnabled, anyImported, canDeleteSubmissions]);
@@ -479,6 +478,7 @@ const SubmissionsTable = ({
       width: columnWidths.repo,
       render: (_: unknown, repo) => {
         const projectUrl = repo.project_number ? web.project(repo.project_number) : null;
+        const issueNumber = repo.submission?.provider_issue_number;
         const isAnalyticsOpen = openIds.has(repo.id);
         const cacheEntry = analyticsCache[repo.id];
         const flagged =
@@ -491,8 +491,8 @@ const SubmissionsTable = ({
               href={web.repo(repo.name)}
               target="_blank"
               rel="noreferrer"
-              className="inline-flex items-center gap-1.5 min-w-0"
               important
+              className="inline-flex items-center gap-1.5 min-w-0"
             >
               {web.isGitLab ? (
                 <GitlabLogo size={14} />
@@ -502,6 +502,27 @@ const SubmissionsTable = ({
               <span className="truncate">{repo.name}</span>
             </TextLink>
             <RepoProjectLink projectUrl={projectUrl} />
+            {issueNumber != null && (
+              <span className="inline-flex shrink-0 items-center gap-1">
+                <span className="text-ink-3">·</span>
+                <IconCircleDot
+                  size={13}
+                  strokeWidth={2.5}
+                  className="shrink-0 text-ink-1"
+                  aria-hidden
+                />
+                <TextLink
+                  href={web.issue(repo.name, issueNumber)}
+                  target="_blank"
+                  rel="noreferrer"
+                  important
+                  className="inline-flex items-center gap-1 tabular-nums"
+                >
+                  #{issueNumber}
+                  <IconExternalLink size={12} className="shrink-0 text-ink-4" aria-hidden />
+                </TextLink>
+              </span>
+            )}
           </div>
         );
         const extra = repo.submission && (
@@ -550,27 +571,6 @@ const SubmissionsTable = ({
       key: 'imported',
       width: columnWidths.imported,
       render: (_: unknown, repo: SubmissionsRepo) => <ImportedBadge metadata={repo.metadata} />,
-    },
-    {
-      title: 'Issue',
-      key: 'issue',
-      width: columnWidths.issue,
-      render: (_: unknown, repo) => {
-        const n = repo.submission?.provider_issue_number;
-        return n == null ? (
-          <span className="text-ink-3">—</span>
-        ) : (
-          <TextLink
-            href={web.issue(repo.name, n)}
-            target="_blank"
-            rel="noreferrer"
-            className="tabular-nums"
-            important
-          >
-            #{n}
-          </TextLink>
-        );
-      },
     },
     {
       // Same submitted/not submitted pill a student sees on their own
@@ -664,69 +664,41 @@ const SubmissionsTable = ({
         const name =
           (isIndividual ? (repo.student?.name ?? repo.student?.login) : repo.team?.name) ||
           repo.name;
-        // Feedback sits beside the grade, so it widens nothing: the editor
-        // where it goes In Classmoji. On the issue, the Issue column already
-        // names it (#N, linked); this is icon-only, no second #N.
-        const feedback =
-          assignment.feedback_place === 'IN_APP' && repo.staff_feedback ? (
-            <SubmissionFeedbackButton
-              submissionId={s.id}
-              name={name}
-              feedback={repo.staff_feedback}
-              editable={canWriteFeedback}
-            />
-          ) : assignment.feedback_place === 'ISSUE' && s.provider_issue_number != null ? (
-            <IssueFeedbackIcon
-              href={web.issue(repo.name, s.provider_issue_number)}
-              ariaLabel={`Feedback on ${terms.issue} #${s.provider_issue_number}`}
-            />
-          ) : null;
-        const grades = s.grades ?? [];
-        const isGraded = grades.length > 0;
-        const hasLateHours = (s.num_late_hours ?? 0) > 0;
-        const isExcused = Boolean(s.is_late_override);
-        // Must match the condition the Late column's shield button reads.
-        const finalGrade =
-          hasLateHours && !isExcused && isGraded
-            ? applyLatePenalty(
-                calculateNumericGrade(
-                  grades.map(g => g.emoji),
-                  emojiMappings as Record<string, number>
-                ),
-                {
-                  id: s.id,
-                  num_late_hours: s.num_late_hours,
-                  is_late_override: s.is_late_override,
-                  assignment: { weight: 0 },
-                },
-                { late_penalty_points_per_hour: latePenaltyPointsPerHour }
-              )
-            : null;
-        const countedEmoji =
-          finalGrade !== null
-            ? gradeToEmoji(finalGrade, emojiMappings as Record<string, number>)
-            : null;
-        const main = (
-          <div className="flex items-center gap-1">
-            <div className="flex items-center gap-1.5">
-              {!isGraded ? (
-                grader(s)
-              ) : (
-                <GradeBadges
-                  grades={grades}
-                  emojiMappings={emojiMappings}
-                  showGraderTooltip={false}
-                  repositoryAssignment={
-                    s as Parameters<typeof GradeBadges>[0]['repositoryAssignment']
-                  }
-                />
-              )}
-              {countedEmoji && <CountedEmoji emoji={countedEmoji} size={18} arrowSize={12} />}
-            </div>
-            {feedback && <span className="inline-flex shrink-0">{feedback}</span>}
-          </div>
+        return (
+          <SubmissionGradeCell
+            submission={s}
+            repositoryAssignment={
+              s as Parameters<typeof SubmissionGradeCell>[0]['repositoryAssignment']
+            }
+            name={name}
+            emojiMappings={emojiMappings}
+            latePenaltyPointsPerHour={latePenaltyPointsPerHour}
+          />
         );
-        return <CenteredCell main={main} />;
+      },
+    },
+    {
+      title: 'Feedback',
+      key: 'feedback',
+      width: columnWidths.feedback,
+      render: (_: unknown, repo) => {
+        const s = repo.submission;
+        if (!s) return null;
+        const name =
+          (isIndividual ? (repo.student?.name ?? repo.student?.login) : repo.team?.name) ||
+          repo.name;
+        return (
+          <SubmissionFeedbackCell
+            submissionId={s.id}
+            name={name}
+            feedbackPlace={assignment.feedback_place}
+            staffFeedback={repo.staff_feedback}
+            providerIssueNumber={s.provider_issue_number}
+            issueHref={web.issue(repo.name, s.provider_issue_number ?? 0)}
+            issueTerm={terms.issue}
+            editable={canWriteFeedback}
+          />
+        );
       },
     },
     {

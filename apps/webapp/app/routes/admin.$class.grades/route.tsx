@@ -199,12 +199,9 @@ export const loader = async ({ request, params }: Route.LoaderArgs) => {
             repository_type: a.repository?.type ?? null,
           }))
     ),
-    // Open regrade requests, ids only: repo ones by submission id (the cell
-    // and the grading walk), quiz ones by assignment then student (the cell's
-    // link to the request).
-    openRegrades: quizzesVisible.then(includeQuizzes =>
-      ClassmojiService.regradeRequest.openForGradebook(classroom.id, { includeQuizzes })
-    ),
+    // Open repo-assignment regrade requests, ids only, by submission id (the
+    // cell and the grading walk) — the only ones the gradebook shows.
+    openRegrades: ClassmojiService.regradeRequest.openForGradebook(classroom.id),
     // The Teams view's rows: each team by id and name, with the ids of its
     // members on the student roster (no one else's id is sent), and only
     // teams that have such a member. Names come from the student rows above.

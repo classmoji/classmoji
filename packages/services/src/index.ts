@@ -196,6 +196,7 @@ export type {
   StaffRemovalStart,
   UngradedSlotsOutcome,
 } from './helper/index.ts';
+export { OpenRegradeGradingRefusedError } from './helper/index.ts';
 export { ungradedCountsBeforeSettling, ungradedOutcomeCounts } from './classmoji/staffAudit.ts';
 export type {
   IssueSubmissionEvent,
@@ -327,6 +328,7 @@ export type {
   CreateQuizRegradeResult,
   ResolveQuizRegradeInput,
   ResolveQuizRegradeResult,
+  RegradeSummary,
 } from './classmoji/regradeRequest.service.ts';
 // One builder for the remove_user_from_organization payload, so every caller
 // sends the same fields.

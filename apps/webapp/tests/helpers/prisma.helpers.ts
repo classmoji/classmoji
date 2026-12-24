@@ -25,16 +25,26 @@ export function getTestPrisma(): ReturnType<typeof getPrisma> {
 /**
  * Find the User row matching a TestUser login. Throws if not present —
  * tests assume the configured GitHub user has been onboarded into the dev DB.
+ *
+ * Git identity (including `login`) lives on `Account`, never on `User`
+ * (see AGENTS.md "Git providers"), so this goes through the Github account
+ * row — the same lookup `test-login`'s own `?as=<username>` path uses — never
+ * a (nonexistent) `User.login` column.
  */
-export async function getUserByLogin(login: string): Promise<{ id: string; login: string }> {
+export async function getUserByLogin(
+  login: string
+): Promise<{ id: string; login: string; name: string | null }> {
   const prisma = getTestPrisma();
-  const user = await prisma.user.findFirst({ where: { login } });
-  if (!user) {
+  const account = await prisma.account.findFirst({
+    where: { provider_id: 'github', username: login },
+    include: { user: true },
+  });
+  if (!account?.user) {
     throw new Error(
       `Test user '${login}' not found in database. Run \`npm run db:seed\` or sign in once.`
     );
   }
-  return user;
+  return { id: account.user.id, login: account.username ?? login, name: account.user.name };
 }
 
 /**
@@ -409,6 +419,78 @@ export async function seedAssignmentGrade(
     select: { id: true },
   });
   return row.id;
+}
+
+/**
+ * `seedAssignmentGrade` with an explicit `created_at`, for a matrix case that
+ * needs two distinct graders' rows to sort a specific way relative to each
+ * other and to a regrade's own `created_at` (e.g. "TA graded first, Other TA
+ * graded later, both before the regrade was filed"). Prisma's `created_at`
+ * has `@default(now())`, which this overrides directly rather than racing
+ * real clock time between seed calls.
+ */
+export async function seedAssignmentGradeAt(
+  gitRepoAssignmentId: string,
+  emoji: string,
+  graderId: string | null,
+  createdAt: Date
+): Promise<string> {
+  const prisma = getTestPrisma();
+  const row = await prisma.assignmentGrade.create({
+    data: {
+      git_repo_assignment_id: gitRepoAssignmentId,
+      emoji,
+      grader_id: graderId,
+      created_at: createdAt,
+    },
+    select: { id: true },
+  });
+  return row.id;
+}
+
+export interface SeededRegradeRequest {
+  id: string;
+  status: 'IN_REVIEW' | 'APPROVED' | 'DENIED';
+}
+
+/**
+ * Insert a `regrade_requests` row directly (repo submissions only — this
+ * never touches `quiz_attempt_id`). `IN_REVIEW` by default; `status`,
+ * `resolvedById`, `resolvedAt` are overridable so a test can seed an
+ * already-resolved or a legacy/edge-case row (e.g. matrix case 16: a status
+ * of `APPROVED` seeded directly, never reached by a live Approve).
+ */
+export async function seedRegradeRequest(
+  gitRepoAssignmentId: string,
+  classroomId: string,
+  studentId: string,
+  previousGrade: string[],
+  options: {
+    status?: 'IN_REVIEW' | 'APPROVED' | 'DENIED';
+    createdAt?: Date;
+    resolvedById?: string | null;
+    resolvedAt?: Date | null;
+    studentComment?: string | null;
+  } = {}
+): Promise<SeededRegradeRequest> {
+  const prisma = getTestPrisma();
+  const { status = 'IN_REVIEW', createdAt, resolvedById = null, resolvedAt = null } = options;
+  const row = await prisma.regradeRequest.create({
+    data: {
+      git_repo_assignment_id: gitRepoAssignmentId,
+      classroom_id: classroomId,
+      student_id: studentId,
+      previous_grade: previousGrade,
+      status,
+      student_comment: options.studentComment ?? null,
+      ...(createdAt ? { created_at: createdAt } : {}),
+      ...(status !== 'IN_REVIEW'
+        ? { resolved_by_id: resolvedById, resolved_at: resolvedAt ?? new Date() }
+        : {}),
+    },
+    select: { id: true, status: true },
+  });
+  return row as SeededRegradeRequest;
 }
 
 /** Flip an assignment's `grades_released` flag (controls student visibility). */

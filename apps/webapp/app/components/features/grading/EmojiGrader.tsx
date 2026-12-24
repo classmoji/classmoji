@@ -3,23 +3,71 @@ import { Popover, Tooltip } from 'antd';
 import { IconGhost } from '@tabler/icons-react';
 
 import EmojiGradeOptions, { type GraderRepositoryAssignment } from './EmojiGradeOptions';
+import OpenRegradeTooltip from './OpenRegradeTooltip';
 
 interface EmojiGraderProps {
   repositoryAssignment: GraderRepositoryAssignment;
   emojiMappings: Record<string, unknown>;
   /** Custom trigger for the popover; omit for the default ungraded icon. */
   children?: React.ReactNode;
+  /**
+   * True while this submission's latest regrade request is still open
+   * (`IN_REVIEW`): the popover is replaced with a red, danger-styled tooltip
+   * explaining the grade can change only through that regrade's own staged
+   * Approve/Deny — matching `EmojisDisplay`'s and
+   * `SubmissionGradeSection`'s own gate for an already-graded submission.
+   */
+  disabled?: boolean;
 }
 
 /** Click-triggered, not hover, so it doesn't fight a custom trigger's own
  * hover tooltip. Callers with more than one badge should use
  * `EmojisDisplay`'s own per-badge popovers instead. */
-const EmojiGrader = ({ repositoryAssignment, emojiMappings, children }: EmojiGraderProps) => {
+const EmojiGrader = ({
+  repositoryAssignment,
+  emojiMappings,
+  children,
+  disabled = false,
+}: EmojiGraderProps) => {
   const [show, setShow] = useState(false);
   // Controlled so it can be forced shut once the popover opens — otherwise
   // the mouse is still over the trigger (it was just clicked) and the "Grade"
   // tooltip lingers alongside the open popover.
   const [tooltipOpen, setTooltipOpen] = useState(false);
+
+  const icon = children ?? (
+    <button
+      type="button"
+      aria-label="Grade"
+      disabled={disabled}
+      className="flex items-center cursor-pointer text-ink-ghost hover:text-ink-ghost-hover disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:text-ink-ghost"
+    >
+      <IconGhost size={24} stroke={1.75} />
+    </button>
+  );
+
+  if (disabled) {
+    return (
+      <OpenRegradeTooltip
+        testId="emoji-grade-open-regrade-tooltip"
+        className={children ? 'inline-block cursor-not-allowed opacity-50' : 'inline-block'}
+      >
+        {icon}
+      </OpenRegradeTooltip>
+    );
+  }
+
+  const trigger = children ? (
+    <span data-testid="emoji-grade-trigger" className="cursor-pointer inline-block">
+      {children}
+    </span>
+  ) : (
+    <span data-testid="emoji-grade-trigger" className="inline-block">
+      <Tooltip title="Grade" open={show ? false : tooltipOpen} onOpenChange={setTooltipOpen}>
+        {icon}
+      </Tooltip>
+    </span>
+  );
 
   return (
     <Popover
@@ -37,23 +85,7 @@ const EmojiGrader = ({ repositoryAssignment, emojiMappings, children }: EmojiGra
         />
       }
     >
-      {children ? (
-        <span data-testid="emoji-grade-trigger" className="cursor-pointer inline-block">
-          {children}
-        </span>
-      ) : (
-        <span data-testid="emoji-grade-trigger" className="inline-block">
-          <Tooltip title="Grade" open={show ? false : tooltipOpen} onOpenChange={setTooltipOpen}>
-            <button
-              type="button"
-              aria-label="Grade"
-              className="flex items-center cursor-pointer text-ink-ghost hover:text-ink-ghost-hover"
-            >
-              <IconGhost size={24} stroke={1.75} />
-            </button>
-          </Tooltip>
-        </span>
-      )}
+      {trigger}
     </Popover>
   );
 };

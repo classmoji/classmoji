@@ -257,7 +257,7 @@ beforeEach(() => {
   mocks.findGradingStrategies.mockResolvedValue({});
   mocks.listResponsesByFormId.mockResolvedValue([]);
   mocks.submittedUserIdsByFormIds.mockResolvedValue(new Map());
-  mocks.openForGradebook.mockResolvedValue({ submissions: {}, quizzes: {} });
+  mocks.openForGradebook.mockResolvedValue({ submissions: {} });
   mocks.findTeamsByClassroomId.mockResolvedValue([]);
 });
 
@@ -1141,28 +1141,18 @@ describe('grades loader — open regrade requests and teams', () => {
     const resolved = (await allData) as unknown[];
     return {
       assignments: resolved[6] as Array<Record<string, unknown>>,
-      openRegrades: resolved[7] as {
-        submissions: Record<string, string>;
-        quizzes: Record<string, Record<string, string>>;
-      },
+      openRegrades: resolved[7] as { submissions: Record<string, string> },
       teams: resolved[8] as Array<Record<string, unknown>>,
     };
   };
 
-  it('reads open requests for the gated classroom, with quiz ones only where quizzes show', async () => {
-    mocks.openForGradebook.mockResolvedValue({
-      submissions: { 'sub-1': 'req-1' },
-      quizzes: {},
-    });
+  it('reads open repo-assignment requests for the gated classroom', async () => {
+    mocks.openForGradebook.mockResolvedValue({ submissions: { 'sub-1': 'req-1' } });
 
     const { openRegrades } = await resolveExtras();
 
-    expect(mocks.openForGradebook).toHaveBeenCalledWith('class-1', { includeQuizzes: true });
-    expect(openRegrades).toEqual({ submissions: { 'sub-1': 'req-1' }, quizzes: {} });
-
-    mocks.quizzesVisibleOrThrow.mockResolvedValue(false);
-    await resolveExtras();
-    expect(mocks.openForGradebook).toHaveBeenLastCalledWith('class-1', { includeQuizzes: false });
+    expect(mocks.openForGradebook).toHaveBeenCalledWith('class-1');
+    expect(openRegrades).toEqual({ submissions: { 'sub-1': 'req-1' } });
   });
 
   it('sends each team with its rostered members only, and drops teams without one', async () => {

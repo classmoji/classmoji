@@ -139,6 +139,21 @@ export const action = checkAuth(async ({ request }: { request: Request }) => {
       }
       const reply = typeof body?.comment === 'string' ? body.comment.trim() : '';
 
+      // The submission's resulting grade set, applied atomically with this
+      // resolution (never through the ordinary add/remove endpoint, which
+      // refuses outright while this request is open). Omitted leaves the
+      // grade untouched — a Deny with nothing staged.
+      let finalGrades: string[] | undefined;
+      if (body?.finalGrades !== undefined) {
+        if (
+          !Array.isArray(body.finalGrades) ||
+          body.finalGrades.some((g: unknown) => typeof g !== 'string' || g.length === 0)
+        ) {
+          return data({ error: 'finalGrades must be a list of grade emojis' }, { status: 400 });
+        }
+        finalGrades = body.finalGrades;
+      }
+
       // A quiz request resolves only on the Regrade/Resubmit Requests page
       // (its `resolve-quiz` action) or through the MCP `regrade_resolve`
       // tool, both of which write the adjustment with the status. This
@@ -185,6 +200,7 @@ export const action = checkAuth(async ({ request }: { request: Request }) => {
             status,
             // The reply the student reads, when one is given.
             ...(reply ? { grader_comment: reply } : {}),
+            ...(finalGrades ? { final_grades: finalGrades } : {}),
           },
           // Who resolved it: the session user the gate above admitted, and
           // the surface, for the audit row.
