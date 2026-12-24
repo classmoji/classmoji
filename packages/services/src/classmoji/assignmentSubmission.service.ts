@@ -79,6 +79,7 @@ import {
   type ServiceAudit,
 } from './audit.service.ts';
 import { findScaleByClassroomId } from './emojiMapping.service.ts';
+import { learnerNamerFor } from './learnerName.ts';
 import { queueHandInSync } from './ltiGradeQueue.ts';
 import { isTestStudent } from './classroomMembership.service.ts';
 import { loadQuizGradeItems, netQuizExtensionHoursByStudent } from './quizGradeItems.service.ts';
@@ -1009,6 +1010,8 @@ export interface OwnHandIn {
  * The caller's own hand-in on a hand-in assignment of `classroomId` that is
  * open to students, or null when there is no such assignment. The grade and
  * the feedback are left out until the assignment's grades are released.
+ * Teammates are named as the classroom shows learners to each other
+ * (`learnerNamerFor`), whatever else the student holds in the class.
  */
 export const findOwn = async ({
   classroomId,
@@ -1061,6 +1064,12 @@ export const findOwn = async ({
       : [],
   ]);
   const released = assignment.grades_released === true;
+  const namer =
+    owner.kind === 'team'
+      ? await learnerNamerFor({ classroomId, viewerId: studentId, viewerRole: 'STUDENT' })
+      : null;
+  const nameOf = (person: { id: string; name: string | null }) =>
+    namer ? namer.name(person) : person.name;
   return {
     assignment: {
       id: assignment.id,
@@ -1075,7 +1084,7 @@ export const findOwn = async ({
         ? {
             id: owner.team.id,
             name: owner.team.name,
-            members: members.map(m => ({ id: m.id, name: m.name ?? null })),
+            members: members.map(m => ({ id: m.id, name: nameOf(m) })),
           }
         : null,
     noTeam: owner.kind === 'none',
@@ -1083,7 +1092,7 @@ export const findOwn = async ({
       ? {
           id: row.id,
           submittedBy:
-            owner.kind === 'team' ? { id: row.student.id, name: row.student.name ?? null } : null,
+            owner.kind === 'team' ? { id: row.student.id, name: nameOf(row.student) } : null,
           body: row.body,
           submittedAt: row.submitted_at,
           firstSubmittedAt: row.first_submitted_at,

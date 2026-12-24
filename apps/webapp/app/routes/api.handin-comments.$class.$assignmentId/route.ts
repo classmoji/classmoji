@@ -78,6 +78,7 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
       new URL(request.url).searchParams.get('student')
     ),
     viewerId: userId,
+    viewerRole: membership?.role,
   });
   if (!thread) return refuse('not_found');
 
@@ -156,6 +157,7 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
       assignmentId: params.assignmentId!,
       ownerId: threadStudent(membership?.role, userId, input.studentId),
       authorId: userId,
+      viewerRole: membership?.role,
       body: input.body,
       actor: await auditActor(request, gate, TOOL),
     });
@@ -169,6 +171,7 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
       assignmentId: params.assignmentId!,
       commentId: typeof input.commentId === 'string' ? input.commentId : '',
       callerId: userId,
+      viewerRole: membership?.role,
       actor: await auditActor(request, gate, 'web:handins.comment_delete'),
     });
     if (!result.ok) return refuse(result.reason);

@@ -341,6 +341,60 @@ describe.skipIf(!RUN)('hand-in comments, against the database', () => {
     expect(await prisma.assignmentSubmissionComment.count({ where: { id: inY.id } })).toBe(1);
   });
 
+  it('holds a caller to the role their gate read, whatever else they hold in the class', async () => {
+    // Teaches the class and is enrolled in it too.
+    const both = await makeUser('both');
+    await member(ids.x, both, 'TEACHER');
+    await member(ids.x, both, 'STUDENT');
+    await add(ids.owner, 'OWNER', both, 'A note from the owner');
+    await add(ids.b, 'STUDENT', ids.b, 'Another question of B');
+    const theirs = (await read(ids.b, ids.b))!.comments.at(-1)!;
+
+    const where = { classroomId: ids.x, assignmentId: ids.handin };
+    const asStudent = { ...where, viewerRole: 'STUDENT' as const };
+    const own = await svc.listThread({ ...asStudent, ownerId: both, viewerId: both });
+    expect(own).toMatchObject({ isOwn: true, canWrite: true });
+    expect(own!.comments.map(c => c.canDelete)).toEqual([false]);
+    expect(await svc.listThread({ ...asStudent, ownerId: ids.b, viewerId: both })).toBeNull();
+    const write = {
+      ...asStudent,
+      authorId: both,
+      body: 'as a student',
+      actor: actor(both, 'STUDENT'),
+    };
+    expect(await svc.addComment({ ...write, ownerId: ids.b })).toMatchObject({
+      ok: false,
+      reason: 'not_found',
+    });
+    const remove = { ...asStudent, callerId: both, actor: actor(both, 'STUDENT') };
+    expect(await svc.deleteComment({ ...remove, commentId: theirs.id })).toMatchObject({
+      ok: false,
+      reason: 'not_found',
+    });
+    expect(await svc.deleteComment({ ...remove, commentId: own!.comments[0]!.id })).toMatchObject({
+      ok: false,
+      reason: 'not_allowed',
+    });
+
+    // Held to ASSISTANT, a teacher answers students but deletes no one else's.
+    const asAssistant = { ...where, viewerRole: 'ASSISTANT' as const };
+    await member(ids.x, both, 'ASSISTANT');
+    expect(
+      (await svc.listThread({ ...asAssistant, ownerId: ids.b, viewerId: both }))!.comments.at(-1)
+    ).toMatchObject({ id: theirs.id, canDelete: false });
+
+    // With the role they hold, both.
+    expect(
+      await svc.deleteComment({
+        ...where,
+        viewerRole: 'TEACHER',
+        commentId: theirs.id,
+        callerId: both,
+        actor: actor(both, 'TEACHER'),
+      })
+    ).toMatchObject({ ok: true });
+  });
+
   it('takes nothing from a pending member, an empty body or one too long', async () => {
     expect(await read(ids.pending, ids.pending)).toMatchObject({ canWrite: false, comments: [] });
     expect(await add(ids.pending, 'STUDENT', ids.pending, 'hello')).toMatchObject({

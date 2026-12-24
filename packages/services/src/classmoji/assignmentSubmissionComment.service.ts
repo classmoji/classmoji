@@ -18,14 +18,20 @@
  *   - Writing needs an accepted membership (`pending` otherwise).
  *   - A comment shows to both sides at once: it is not held back until the
  *     grades are released, and carries no grade.
+ *   - An author's name is what the classroom shows the reader
+ *     (`learnerNamerFor`): the teaching team reads every name in full, a
+ *     learner their classmates' as the class shows them.
  *   - The body is plain text, `normalizeHandInComment`, 1 to
  *     `HANDIN_COMMENT_MAX_CHARS`; a thread holds at most
  *     `HANDIN_COMMENTS_MAX_PER_THREAD`.
  *   - Deleting: the author deletes their own; an accepted OWNER or TEACHER
  *     deletes anyone's in their classroom.
  *
- * The roles are read from the database here (the caller passes the session
- * user, never a role), and every read and write is scoped to the classroom.
+ * The roles are read from the database here, and every read and write is
+ * scoped to the classroom. `viewerRole` is the role the caller's gate read: it
+ * never adds one, and roles above it do not count, so a request held to a
+ * lower role than the person's own (the MCP's role ceiling) acts as that role
+ * here too.
  * The caller's gate still decides View as, a read-only classroom and the VIEW
  * row of a staff read. Each change is recorded for the `actor` its caller
  * passes (ASSIGNMENT_SUBMISSION, the comment's id): ids and the body's length,
@@ -47,12 +53,19 @@ import {
   type ServiceAudit,
 } from './audit.service.ts';
 import { loadHandInTeams } from './assignmentSubmission.service.ts';
+import { learnerNamerFor, type LearnerNamer } from './learnerName.ts';
 import * as notificationService from './notification.service.ts';
 
 const isId = (value: unknown): value is string => typeof value === 'string' && value !== '';
 
 const TEACHING_TEAM: ReadonlySet<string> = new Set(['OWNER', 'TEACHER', 'ASSISTANT']);
 const MODERATORS: ReadonlySet<string> = new Set(['OWNER', 'TEACHER']);
+
+/** Highest first. */
+const ROLES = ['OWNER', 'TEACHER', 'ASSISTANT', 'STUDENT'];
+/** Whether a role the viewer holds counts under the role their gate read. */
+const countsUnder = (role: string, viewerRole: string | null | undefined): boolean =>
+  viewerRole == null || ROLES.indexOf(role) >= ROLES.indexOf(viewerRole);
 
 /** What the viewer's memberships in the classroom allow on one thread. */
 interface ThreadAccess {
@@ -93,12 +106,14 @@ const threadAccess = async ({
   assignmentId,
   ownerId,
   viewerId,
+  viewerRole,
   now,
 }: {
   classroomId: string;
   assignmentId: string;
   ownerId: string;
   viewerId: string;
+  viewerRole?: string | null;
   now: Date;
 }): Promise<ThreadAccess | null> => {
   if (!isId(classroomId) || !isId(assignmentId) || !isId(ownerId) || !isId(viewerId)) {
@@ -117,7 +132,7 @@ const threadAccess = async ({
   ]);
   if (!assignment) return null;
 
-  const own = memberships.filter(m => m.user_id === viewerId);
+  const own = memberships.filter(m => m.user_id === viewerId && countsUnder(m.role, viewerRole));
   const staff = own.filter(m => TEACHING_TEAM.has(m.role));
   const isStaff = staff.length > 0;
 
@@ -184,14 +199,15 @@ export interface HandInComment {
 const toComment = (
   row: Prisma.AssignmentSubmissionCommentGetPayload<{ select: typeof COMMENT_SELECT }>,
   viewerId: string,
-  access: ThreadAccess
+  access: ThreadAccess,
+  namer: LearnerNamer
 ): HandInComment => ({
   id: row.id,
   body: row.body,
   createdAt: row.created_at,
   author: {
     id: row.author.id,
-    name: row.author.name ?? null,
+    name: namer.name(row.author),
     image: row.author.image ?? null,
   },
   fromStaff: !access.ownerIds.includes(row.author_id),
@@ -222,6 +238,7 @@ export const listThread = async ({
   assignmentId,
   ownerId,
   viewerId,
+  viewerRole,
   now = new Date(),
 }: {
   classroomId: string;
@@ -230,9 +247,18 @@ export const listThread = async ({
   ownerId: string;
   /** The session user. */
   viewerId: string;
+  /** The role the caller's gate read. */
+  viewerRole?: string | null;
   now?: Date;
 }): Promise<HandInCommentThread | null> => {
-  const access = await threadAccess({ classroomId, assignmentId, ownerId, viewerId, now });
+  const access = await threadAccess({
+    classroomId,
+    assignmentId,
+    ownerId,
+    viewerId,
+    viewerRole,
+    now,
+  });
   if (!access) return null;
   const rows = await getPrisma().assignmentSubmissionComment.findMany({
     where: threadWhere(classroomId, assignmentId, access),
@@ -240,13 +266,14 @@ export const listThread = async ({
     orderBy: [{ created_at: 'asc' }, { id: 'asc' }],
     take: HANDIN_COMMENTS_MAX_PER_THREAD,
   });
+  const namer = await learnerNamerFor({ classroomId, viewerId, viewerRole });
   return {
     assignmentId,
     studentId: access.studentId,
     teamId: access.teamId,
     isOwn: !access.asStaff,
     canWrite: access.canWrite,
-    comments: rows.map(row => toComment(row, viewerId, access)),
+    comments: rows.map(row => toComment(row, viewerId, access, namer)),
   };
 };
 
@@ -294,6 +321,7 @@ export const addComment = async ({
   ownerId,
   authorId,
   body,
+  viewerRole,
   actor,
   now = new Date(),
 }: {
@@ -304,6 +332,8 @@ export const addComment = async ({
   /** The session user: never an id the client sent. */
   authorId: string;
   body: unknown;
+  /** The role the caller's gate read. */
+  viewerRole?: string | null;
   actor: AuditActor | null;
   now?: Date;
 }): Promise<AddHandInCommentOutcome> => {
@@ -312,6 +342,7 @@ export const addComment = async ({
     assignmentId,
     ownerId,
     viewerId: authorId,
+    viewerRole,
     now,
   });
   if (!access) return refused('not_found');
@@ -386,7 +417,9 @@ export const addComment = async ({
       });
     });
   }
-  return { ok: true, comment: toComment(row, authorId, access), audit };
+  // The author reads their own comment back: their name in full.
+  const namer = await learnerNamerFor({ classroomId, viewerId: authorId, viewerRole });
+  return { ok: true, comment: toComment(row, authorId, access, namer), audit };
 };
 
 /**
@@ -402,6 +435,7 @@ export const deleteComment = async ({
   assignmentId,
   commentId,
   callerId,
+  viewerRole,
   actor,
   now = new Date(),
 }: {
@@ -411,6 +445,8 @@ export const deleteComment = async ({
   commentId: string;
   /** The session user. */
   callerId: string;
+  /** The role the caller's gate read. */
+  viewerRole?: string | null;
   actor: AuditActor | null;
   now?: Date;
 }): Promise<DeleteHandInCommentOutcome> => {
@@ -428,6 +464,7 @@ export const deleteComment = async ({
     assignmentId,
     ownerId: row.team_id ?? row.student_id ?? '',
     viewerId: callerId,
+    viewerRole,
     now,
   });
   // The thread the caller may see is the comment's own (a student who has

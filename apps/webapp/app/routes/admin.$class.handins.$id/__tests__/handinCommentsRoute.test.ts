@@ -120,6 +120,7 @@ describe('reading a thread', () => {
       assignmentId: 'a-1',
       ownerId: 'stu-1',
       viewerId: 'stu-1',
+      viewerRole: 'STUDENT',
     });
     expect(await res.json()).toMatchObject({
       ok: true,
@@ -237,6 +238,7 @@ describe('writing to a thread', () => {
       assignmentId: 'a-1',
       ownerId: 'stu-1',
       authorId: 'stu-1',
+      viewerRole: 'STUDENT',
       body: 'a question',
       actor: { tool: 'web:handins.comment' },
     });
@@ -265,6 +267,7 @@ describe('writing to a thread', () => {
       assignmentId: 'a-1',
       commentId: 'c-1',
       callerId: 'stu-1',
+      viewerRole: 'STUDENT',
       actor: { tool: 'web:handins.comment_delete' },
     });
   });
