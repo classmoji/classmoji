@@ -51,6 +51,9 @@
     "./classroom-membership": "./src/classmoji/classroomMembership.service.ts",
     "./feedback": "./src/classmoji/feedback.service.ts",
     "./github-user-token": "./src/classmoji/githubUserToken.service.ts",
+    "./autograde-token": "./src/autograding/callbackToken.ts",
+    "./autograde-report": "./src/autograding/report.ts",
+    "./gitlab-webhook-check": "./src/git/gitlabWebhookCheck.ts",
     "./gitlab-instance": "./src/classmoji/gitlabInstance.service.ts",
     "./subscription": "./src/classmoji/subscription.service.ts"
   },

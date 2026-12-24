@@ -1,7 +1,7 @@
 /**
  * `@classmoji/collab/env` — SERVER-ONLY: where the collab server is and the
  * internal secret, resolved from the environment the same way by every
- * service (collab itself, pages, slides, MCP, hook-station). Not exported
+ * service (collab itself, pages, slides, MCP, Trigger.dev tasks). Not exported
  * from the package root, so the dev secret never lands in a client bundle.
  *
  *  - `COLLAB_URL`             internal HTTP base (server-to-server)

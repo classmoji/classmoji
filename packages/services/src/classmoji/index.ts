@@ -12,6 +12,8 @@ import * as moduleService from './module.service.ts';
 import * as repositoryService from './repository.service.ts';
 import * as autogradingTestService from './autogradingTest.service.ts';
 import * as autogradingResultService from './autogradingResult.service.ts';
+import * as autogradeReportService from './autogradeReport.service.ts';
+import * as inboundEventService from './inboundEvent.service.ts';
 import * as assignmentService from './assignment.service.ts';
 import * as gitRepoAssignmentService from './gitRepoAssignment.service.ts';
 import * as gitRepoAssignmentGraderService from './gitRepoAssignmentGrader.service.ts';
@@ -162,6 +164,8 @@ const ClassmojiService = {
   repository: repositoryService,
   autogradingTest: autogradingTestService,
   autogradingResult: autogradingResultService,
+  autogradeReport: autogradeReportService,
+  inboundEvent: inboundEventService,
   assignment: assignmentService,
   gitRepoAssignment: gitRepoAssignmentService,
   gitRepoAssignmentGrader: gitRepoAssignmentGraderService,
@@ -324,6 +328,8 @@ export {
   repositoryService,
   autogradingTestService,
   autogradingResultService,
+  autogradeReportService,
+  inboundEventService,
   assignmentService,
   gitRepoAssignmentService,
   gitRepoAssignmentGraderService,

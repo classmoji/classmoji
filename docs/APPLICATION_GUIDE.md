@@ -48,7 +48,7 @@
 - Remix-style route-based architecture
 
 **Backend Services**
-- **Hook Station** (`apps/hook-station`): Webhook listener for GitHub and Stripe events
+- **Webhooks** (`packages/tasks/src/webhooks`): GitHub, Gitlab, Stripe and Resend events and autograding results, received on Trigger.dev hosted webhook endpoints (no separate server)
 - **Web App** (`apps/webapp`): Main React application
 
 **Data & Storage**
@@ -68,15 +68,12 @@
                     │   GitHub API    │
                     └────────┬────────┘
                              │
-                    ┌────────▼────────┐
-                    │  Hook Station   │◄──── GitHub Webhooks
-                    │   (Webhooks)    │◄──── Stripe Webhooks
-                    └────────┬────────┘
-                             │
-                    ┌────────▼────────┐     ┌─────────────────┐
-                    │  Trigger.dev    │────►│  Claude (quiz,  │
-                    │ (Background,    │     │  Ask Moji chat  │
-                    │  chat agents)   │     │  agents)        │
+                    ┌────────▼────────┐◄──── GitHub Webhooks
+                    │  Trigger.dev    │◄──── Stripe Webhooks
+                    │ (Background,    │     ┌─────────────────┐
+                    │  webhooks,      │────►│  Claude (quiz,  │
+                    │  chat agents)   │     │  Ask Moji chat  │
+                    │                 │     │  agents)        │
                     └────────┬────────┘     └─────────────────┘
                              │
 ┌─────────────┐                              ┌──────────────┐
@@ -92,7 +89,6 @@ classmoji/
 ├── apps/
 │   ├── webapp/          # React Router 8 frontend
 │   ├── ai-agent/        # Private submodule: the quiz and Ask Moji Trigger.dev chat agents
-│   ├── hook-station/    # Webhook listener
 │   └── docs/            # Documentation
 ├── packages/
 │   ├── database/        # Prisma schema & migrations
@@ -230,7 +226,7 @@ A submission is a `GitRepoAssignment` row, unique per (`git_repo_id`, `assignmen
    - Adds students as collaborators
    - Opens the GitHub issue for `ISSUE`-mode assignments; commits the autograding workflow when the repository has tests
 
-4. **Submission** ([apps/hook-station/src/routes/github.ts](apps/hook-station/src/routes/github.ts))
+4. **Submission** ([packages/tasks/src/webhooks/github.ts](packages/tasks/src/webhooks/github.ts))
    - `push` on a student repo (default branch only; bots and branch deletions ignored) → Trigger task `webhook-git_repo_push_handler` → `gitRepoAssignment.recordPush`
    - `issues.closed` records the submission time; `issues.reopened` clears it
    - Late hours are calculated from `closed_at` against the deadline
@@ -506,7 +502,7 @@ For each student in course:
 
 #### Webhook Events
 
-**GitHub Webhooks** ([apps/hook-station/src/routes/github.ts](apps/hook-station/src/routes/github.ts))
+**GitHub Webhooks** ([packages/tasks/src/webhooks/github.ts](packages/tasks/src/webhooks/github.ts); every provider: [packages/tasks/README.md](packages/tasks/README.md))
 
 | Event | Action | Purpose |
 |-------|--------|---------|
@@ -526,16 +522,18 @@ The GitHub App must subscribe to `push`, `issues` and `organization` (`default_e
 ```
 GitHub event
   ↓
-Hook Station receives POST
+Trigger.dev hosted webhook endpoint receives POST
   ↓
-Validate signature (security)
+Validate signature against the endpoint's secret
   ↓
-Trigger background task if needed
+Return 200 OK to GitHub
   ↓
-Update database
+Run the endpoint's task: decide whether the event is ours
   ↓
-Return 200 OK (fast response)
+Trigger the background task that updates the database
 ```
+
+A failed run is retried by Trigger.dev and can be replayed from the Webhooks page; GitHub does not redeliver.
 
 #### Group Work Features
 
@@ -549,7 +547,7 @@ Return 200 OK (fast response)
 #### File Locations
 
 - GitHub service: [packages/services/src/github.service.js](packages/services/src/github.service.js)
-- Webhook handlers: [apps/hook-station/src/routes/github.ts](apps/hook-station/src/routes/github.ts)
+- Webhook handlers: [packages/tasks/src/webhooks/github.ts](packages/tasks/src/webhooks/github.ts)
 - Repository workflows: [packages/tasks/src/workflows/repo-workflows.js](packages/tasks/src/workflows/repo-workflows.js)
 - GitHub auth: [apps/webapp/app/routes/auth.github/](apps/webapp/app/routes/auth.github/)
 
@@ -665,14 +663,13 @@ Create checkout session:
   - Subscription mode (not one-time)
 ```
 
-**Webhook Events** ([stripe handlers](apps/hook-station/src/webhooks/stripe/handlers.js))
+**Webhook Events** ([stripe handlers](packages/tasks/src/webhooks/stripe.ts))
 
 | Event | Action | Effect |
 |-------|--------|--------|
 | `customer.subscription.created` | Create subscription record | Enable Pro features |
 | `customer.subscription.updated` | Update status | Handle cancellation |
 | `customer.subscription.deleted` | Mark expired | Disable Pro features |
-| `invoice.payment_failed` | Notify admin | Alert payment issue |
 
 **Subscription Status**
 - `Active`: Currently subscribed, Pro features enabled
@@ -684,7 +681,7 @@ Create checkout session:
 
 - Billing routes: [apps/webapp/app/routes/admin.$org.billing/](apps/webapp/app/routes/admin.$org.billing/)
 - Stripe service: [packages/services/src/stripe.service.js](packages/services/src/stripe.service.js)
-- Stripe webhooks: [apps/hook-station/src/webhooks/stripe/](apps/hook-station/src/webhooks/stripe/)
+- Stripe webhooks: [packages/tasks/src/webhooks/stripe.ts](packages/tasks/src/webhooks/stripe.ts)
 
 ---
 
@@ -1183,8 +1180,7 @@ npm run dev
 
 # Individual services
 npm run web:dev          # React webapp on :3000
-npm run hook:dev         # Hook station on :3001
-npm run trigger:dev      # Trigger.dev workflows
+npm run trigger:dev      # Trigger.dev workflows and webhooks
 
 # Database operations
 npm run db:generate      # Generate Prisma client
@@ -1283,18 +1279,16 @@ npx playwright test --debug
 **Production Architecture**
 ```
 Load Balancer
-  ├── webapp (Vercel/Netlify)
-  └── hook-station (Railway/Fly.io)
+  └── webapp (Vercel/Netlify)
 
 Database: PostgreSQL (Neon/Supabase)
-Background: Trigger.dev (cloud; also runs the quiz and Ask Moji chat agents)
+Background: Trigger.dev (cloud; also receives the webhooks and runs the quiz and Ask Moji chat agents)
 Secrets: Environment variables
 ```
 
 **Deployment Checklist**
 - [ ] Set all environment variables in production
-- [ ] Configure GitHub App with production webhooks
-- [ ] Set Stripe webhook endpoints to production URLs
+- [ ] Point the GitHub App's webhook and the Stripe and Resend webhooks at the production Trigger.dev endpoint URLs, and set the endpoints' secrets (`packages/tasks/README.md`)
 - [ ] Enable HTTPS everywhere
 - [ ] Configure CORS for production domains
 - [ ] Set up database backups
@@ -1311,7 +1305,7 @@ Secrets: Environment variables
 - Structured logging for production
 
 **Error Tracking**
-- Sentry for server errors from the webapp, pages, slides, admin, mcp, collab and hook-station servers and the admin and content Workers (errors only, scrubbed) and browser errors in the webapp, pages, slides and admin (errors + 5% tracing); user id only, no replay; see AGENTS.md
+- Sentry for server errors from the webapp, pages, slides, admin, mcp and collab servers and the admin and content Workers (errors only, scrubbed) and browser errors in the webapp, pages, slides and admin (errors + 5% tracing); user id only, no replay; see AGENTS.md
 - Audit logs for security events
 
 **Performance Monitoring**
@@ -1434,13 +1428,13 @@ apps/
     student.$org/                 # Student dashboard
     admin.$org.settings*/         # Settings pages
   ai-agent/src/trigger/           # Quiz and Ask Moji chat agents (private submodule)
-  hook-station/src/webhooks/      # GitHub & Stripe webhooks
 
 packages/
   database/prisma/schema.prisma   # Database schema
   services/src/                   # Shared services
   utils/src/                      # Shared utilities
   tasks/src/workflows/            # Trigger.dev tasks
+  tasks/src/webhooks/             # Webhook handlers (GitHub, Gitlab, Stripe, Resend, autograde)
 ```
 
 ### Important Utilities

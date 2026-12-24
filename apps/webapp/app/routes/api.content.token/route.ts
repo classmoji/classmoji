@@ -27,8 +27,7 @@ import type { Route } from './+types/route';
  * design follows from taking that seriously.
  *
  * ── Why the secret is read INSIDE the handler ──────────────────────────────
- * The same discipline `apps/hook-station/src/routes/resend.ts` spells out at
- * length: a route added AHEAD of its configuration must not be able to take the
+ * A route added AHEAD of its configuration must not be able to take the
  * app down. Reading `CONTENT_WORKER_SHARED_SECRET` at module load would make an
  * unset secret a boot failure for the entire webapp — every route, for every
  * user — over a feature nobody is using yet. Read here, an unconfigured

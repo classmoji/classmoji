@@ -19,12 +19,17 @@ const CLASSMOJI_BOT_AUTHOR_EMAIL = 'hello@classmoji.com';
 /** The name Classmoji gives its project hooks, so they can be found again. */
 const CLASSMOJI_HOOK_NAME = 'Classmoji';
 
-/** hook-station's GitLab callback, with or without the old per-instance segment. */
+/**
+ * The GitLab callback of hook-station (the webhook server hooks pointed at
+ * before Trigger.dev's hosted endpoints), with or without the old
+ * per-instance segment.
+ */
 const CLASSMOJI_HOOK_PATH = /\/webhooks\/callback\/gitlab(\/[0-9a-f-]{36})?\/?$/i;
 
 /**
- * A project hook Classmoji made: its name, its current URL, a URL at
- * hook-station's GitLab path, or a smee relay (local development).
+ * A project hook Classmoji made: its name, its current URL, or one of the
+ * URLs older hooks carry: hook-station's GitLab path, or a smee relay (local
+ * development then). Recognising those is how such a hook gets repointed.
  */
 function isClassmojiHook(hook: { url: string; name?: string | null }, url: string): boolean {
   if (hook.url === url || hook.name === CLASSMOJI_HOOK_NAME) return true;
@@ -709,8 +714,8 @@ export class GitLabProvider extends GitProvider {
    * Self-healing, because a hook can go bad without anyone noticing:
    *  - GitLab wipes a hook's secret token when its URL is changed, and the
    *    token can't be read back, so the token is always re-set.
-   *  - A hook left on an older Classmoji URL (a moved hook-station, an old
-   *    per-instance path, a rotated smee channel) is found and repointed
+   *  - A hook left on an older Classmoji URL (hook-station's, an old
+   *    per-instance path, a smee channel, a moved endpoint) is found and repointed
    *    rather than a second one added. Duplicates are removed.
    *  - Updating a hook re-enables one GitLab disabled after failed deliveries.
    */
@@ -718,7 +723,8 @@ export class GitLabProvider extends GitProvider {
     group: string,
     project: string,
     url: string,
-    secret: string
+    secret: string,
+    signingToken: string | null = null
   ): Promise<'created' | 'updated'> {
     const base = `/api/v4/projects/${encodeURIComponent(`${group}/${project}`)}/hooks`;
     const hooks = (await this.api(base)) as Array<{
@@ -737,6 +743,9 @@ export class GitLabProvider extends GitProvider {
       push_events: true,
       issues_events: true,
       enable_ssl_verification: true,
+      // Gitlab 19.1 and later sign each delivery with it; older ones ignore
+      // the field and keep sending only the token.
+      ...(signingToken ? { signing_token: signingToken } : {}),
     };
 
     if (ours.length === 0) {
@@ -749,6 +758,21 @@ export class GitLabProvider extends GitProvider {
       await this.api(`${base}/${duplicate.id}`, { method: 'DELETE' });
     }
     return 'updated';
+  }
+
+  /**
+   * Whether this Gitlab signs webhook deliveries with a hook's signing token
+   * (generally available from 19.1). False when the version can't be read.
+   */
+  async signsWebhooks(): Promise<boolean> {
+    try {
+      const { version } = (await this.api('/api/v4/version')) as { version?: string };
+      const [major, minor] = (version ?? '').split('.').map(part => Number.parseInt(part, 10));
+      if (!Number.isFinite(major) || !Number.isFinite(minor)) return false;
+      return major > 19 || (major === 19 && minor >= 1);
+    } catch {
+      return false;
+    }
   }
 
   /**
@@ -1564,7 +1588,7 @@ export class GitLabProvider extends GitProvider {
 
   /**
    * Write one file on the project's default branch, committed as the
-   * Classmoji bot (so hook-station can tell the commit isn't a student's).
+   * Classmoji bot (so the push handler can tell the commit isn't a student's).
    * Creates the file, or updates it when it exists; unchanged content is a
    * no-op. Same contract as GitHubProvider.putFile.
    */

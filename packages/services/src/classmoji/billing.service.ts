@@ -59,7 +59,7 @@ const cardOf = (pm: CardOwner): BillingSummary['card'] =>
 
 /**
  * `endsAt` follows the same rule as the webhook's `resolveEndsAt`
- * (apps/hook-station/src/routes/stripe.ts): a scheduled `cancel_at`, else the
+ * (packages/tasks/src/webhooks/stripe.ts): a scheduled `cancel_at`, else the
  * period end under `cancel_at_period_end`.
  */
 export const summarizeSubscription = (sub: Stripe.Subscription): BillingSummary => {

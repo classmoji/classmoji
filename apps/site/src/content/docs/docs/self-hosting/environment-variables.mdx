@@ -29,7 +29,8 @@ description: All environment variables required to run Classmoji
 | `GITHUB_APP_ID` | No | | Numeric ID of your Github App. |
 | `GITHUB_CLIENT_ID` | No | | OAuth client ID for Github sign-in. |
 | `GITHUB_CLIENT_SECRET` | No | | OAuth client secret for Github sign-in. |
-| `GITHUB_WEBHOOK_SECRET` | No | | Secret used to verify incoming Github webhook signatures. Generate with `openssl rand -base64 32`. |
+| `GITHUB_WEBHOOK_SECRET` | No | | Your Github App's webhook secret. Generate with `openssl rand -base64 32`. The apps do not check it themselves: it is copied onto the `github` webhook endpoint on Trigger.dev, which verifies each delivery (see [Webhooks](/docs/self-hosting/docker#webhooks)). |
+| `GITHUB_WEBHOOK_URL` | No | | URL of the `github` webhook endpoint in your Trigger.dev environment. The setup wizard puts it in a new Github App; unset, the App is created with webhooks off. |
 | `GITHUB_PRIVATE_KEY_BASE64` | No | | Base64-encoded private key for your Github App, used to authenticate API requests. |
 
 ### AI features
@@ -53,7 +54,7 @@ AI features (quizzes, Ask Moji) run on **Anthropic Claude**. They are optional. 
 | Name | Required | Default | Description |
 |------|----------|---------|-------------|
 | `STRIPE_SECRET_KEY` | No | | Stripe secret API key for subscription checkout and billing. |
-| `STRIPE_WEBHOOK_SECRET` | No | | Secret used to verify incoming Stripe webhook signatures. |
+| `STRIPE_WEBHOOK_SECRET` | No | | Signing secret of your Stripe webhook destination. Copied onto the `stripe` webhook endpoint on Trigger.dev, which verifies each delivery. |
 
 ### Email
 

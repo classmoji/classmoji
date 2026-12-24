@@ -13,9 +13,8 @@ if [ -f ".devport" ]; then
   export DEVPORT_ID
   export DEVPORT_NAME
 
-  # Calculate ports (hook uses 4001 base to leave 4000 for fanout)
+  # Calculate ports
   export WEBAPP_PORT=$((3000 + DEVPORT_ID * 10))
-  export HOOK_PORT=$((4001 + DEVPORT_ID * 10))
   export SLIDES_PORT=$((6500 + DEVPORT_ID * 10))
   export PAGES_PORT=$((7100 + DEVPORT_ID * 10))
   export ADMIN_PORT=$((7500 + DEVPORT_ID * 10))
@@ -41,12 +40,10 @@ if [ -f ".devport" ]; then
   export DATABASE_URL="postgresql://classmoji:classmoji@localhost:5433/$DB_NAME"
 
   echo "🔌 Devport $DEVPORT_ID ($DEVPORT_NAME) active"
-  echo "   Webapp: $WEBAPP_PORT | Hook: $HOOK_PORT"
-  echo "   Slides: $SLIDES_PORT | Pages: $PAGES_PORT | MCP: $MCP_PORT | Collab: $COLLAB_PORT | Admin: $ADMIN_PORT | DB: $DB_NAME"
+  echo "   Webapp: $WEBAPP_PORT | Slides: $SLIDES_PORT | Pages: $PAGES_PORT | MCP: $MCP_PORT | Collab: $COLLAB_PORT | Admin: $ADMIN_PORT | DB: $DB_NAME"
 else
   # Default ports for main repo (ID=0)
   export WEBAPP_PORT=3000
-  export HOOK_PORT=4001  # 4000 reserved for fanout
   export SLIDES_PORT=6500
   export PAGES_PORT=7100
   export ADMIN_PORT=7500

@@ -8,11 +8,18 @@ import {
   getGitProvider,
   generateClassroomWorkflow,
   generateGitlabCi,
-  signAutogradeRepoToken,
+  mintAutogradeReportToken,
   verifyAutogradeCallbackToken,
   type GitProvider,
   type WorkflowTestInput,
 } from '@classmoji/services';
+import {
+  isAutogradeResults,
+  isCommitSha,
+  runNumber,
+  AUTOGRADE_MAX_REPORTS_PER_WINDOW,
+  AUTOGRADE_REPORT_WINDOW_MS,
+} from '@classmoji/services/autograde-report';
 
 const WORKFLOW_PATH = '.github/workflows/classroom.yml';
 /** GitLab runs CI from the project's root `.gitlab-ci.yml`. */
@@ -54,7 +61,7 @@ export function publicTriggerApiBase(env: NodeJS.ProcessEnv = process.env): stri
 }
 
 /**
- * Where student CI posts results: hook-station's /autograde endpoint
+ * Where student CI posts results: the web app's /api/autograde route
  * (AUTOGRADE_CALLBACK_URL), which checks the repo's token before starting the
  * ingest task, so workflows carry no Trigger credentials. Null when unset:
  * workflows then post straight to Trigger with a task-scoped token, as before.
@@ -121,7 +128,7 @@ export async function commitWorkflow(
 /**
  * A Trigger token that can only start the ingest task, reusable for a year.
  * Minted only when AUTOGRADE_CALLBACK_URL is unset: with it set, workflows post
- * to hook-station and carry no Trigger credential, and nothing calls this.
+ * to the web app and carry no Trigger credential, and nothing calls this.
  *
  * Signed here with the environment's secret key, on purpose. Inside a deployed
  * task the SDK otherwise has the server mint public tokens with the run's own
@@ -145,27 +152,64 @@ async function mintIngestTriggerToken(): Promise<string> {
 }
 
 /**
- * Render the workflow (`classroom.yml`, or `.gitlab-ci.yml`) for ONE repo:
- * its callback token is that repo's own (signAutogradeRepoToken), so the
- * student who can read it can't report results for a classmate's repo.
- * Shared by the provision task and repo creation so both emit an identical,
- * current workflow.
+ * Build the workflow for one repo of this classroom. It carries the repo's
+ * own report token, so the student who can read it can't report results for a
+ * classmate's repo. The token is derived from the repo's row
+ * (`autogradeReport.reportTokenFor`), so building twice gives the same file.
+ * Only the token's hash is kept: once the workflow is committed, store
+ * it on the repo (`saveReportTokenHash`, with the `reportToken` returned
+ * here). A repo Classmoji has no row for gets a token nothing accepts.
+ * Shared by the provision task and repo creation so both emit a current
+ * workflow.
  */
 export async function buildClassroomWorkflowYaml(
   tests: WorkflowTestInput[],
   classroomSlug: string,
+  repoName: string,
   provider: string = 'GITHUB',
-  repoPath: string,
   triggerToken?: string
-): Promise<string> {
+): Promise<{ yaml: string; reportToken: ReportTokenRef | null }> {
   const generate = provider === 'GITLAB' ? generateGitlabCi : generateClassroomWorkflow;
   const callback = autogradeCallbackUrl();
-  return generate(tests, {
+  const own = await ClassmojiService.autogradeReport.reportTokenFor({ classroomSlug, repoName });
+  if (!own) {
+    logger.warn('autograde: no repo row to keep the report token on', { classroomSlug, repoName });
+  }
+  const token = own?.token ?? mintAutogradeReportToken().token;
+  const yaml = generate(tests, {
     triggerUrl: callback ?? `${publicTriggerApiBase()}/api/v1/tasks/${INGEST_TASK_ID}/trigger`,
     triggerToken: callback ? null : (triggerToken ?? (await mintIngestTriggerToken())),
     classroomSlug,
-    hmacToken: signAutogradeRepoToken(classroomSlug, repoPath),
+    hmacToken: token,
   });
+  return { yaml, reportToken: own ? { gitRepoId: own.gitRepoId, hash: own.hash } : null };
+}
+
+/** Which repo row a built workflow's token belongs to, and the token's hash. */
+interface ReportTokenRef {
+  gitRepoId: string;
+  hash: string;
+}
+
+/** After a workflow is committed: keep its token's hash on the repo. */
+async function saveReportTokenHash({ gitRepoId, hash }: ReportTokenRef): Promise<void> {
+  // The file is already committed: without the hash its reports are refused,
+  // so a database blip here is worth a few tries before failing the run.
+  let updated = 0;
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      updated = await ClassmojiService.autogradeReport.setTokenHash(gitRepoId, hash);
+      break;
+    } catch (error: unknown) {
+      if (attempt >= 3) throw error;
+      await new Promise(resolve => setTimeout(resolve, attempt * 500));
+    }
+  }
+  if (!updated) {
+    logger.warn('autograde: report token not kept (repo gone, or its token was rotated)', {
+      gitRepoId,
+    });
+  }
 }
 
 /**
@@ -195,14 +239,15 @@ export async function provisionAutogradeWorkflowForRepo(params: {
       });
       return;
     }
-    const yaml = await buildClassroomWorkflowYaml(
+    const { yaml, reportToken } = await buildClassroomWorkflowYaml(
       tests as WorkflowTestInput[],
       params.classroomSlug,
-      provider,
-      `${login}/${params.repoName}`
+      params.repoName,
+      provider
     );
     const gitProvider = getGitProvider(params.gitOrganization);
     await commitWorkflow(gitProvider, login, params.repoName, yaml, provider);
+    if (reportToken) await saveReportTokenHash(reportToken);
   } catch (error) {
     logger.error('autograde: failed to provision workflow on new repo', {
       error,
@@ -225,7 +270,8 @@ interface ProvisionPayload {
  */
 export const provisionAutogradeWorkflowTask = task({
   id: 'dispatch_autograde_workflow',
-  // Safe to repeat: committing an identical workflow file is a no-op.
+  // Safe to repeat: a repo's workflow carries the same report token each
+  // time, and the token's hash is stored once the file is committed.
   ...retryOnGitBlip,
   run: async (
     { repositoryId, classroomSlug }: ProvisionPayload,
@@ -273,20 +319,20 @@ export const provisionAutogradeWorkflowTask = task({
     });
 
     if (studentRepos.length) {
-      // One workflow per repo: each carries its own repo's callback token.
+      // One workflow per repo: each carries its own repo's report token.
       const payloads = await Promise.all(
         studentRepos.map(async repo => ({
           payload: {
             gitOrganization,
             repoName: repo.name,
             owner,
-            yaml: await buildClassroomWorkflowYaml(
+            ...(await buildClassroomWorkflowYaml(
               tests,
               classroomSlug,
+              repo.name,
               gitOrganization.provider,
-              `${owner}/${repo.name}`,
               triggerToken
-            ),
+            )),
           },
           // The session tag, so the instructor's callout counts each repo.
           options: { concurrencyKey: classroomSlug, tags: ctx.run.tags },
@@ -305,6 +351,8 @@ interface CommitToRepoPayload {
   yaml: string;
   /** The repo's namespace when it isn't the org itself (a GitLab class subgroup). */
   owner?: string;
+  /** The report token in `yaml`: its hash is kept once the file is committed. */
+  reportToken?: ReportTokenRef | null;
 }
 
 /** Commit the generated workflow into a single student repo. */
@@ -313,7 +361,7 @@ export const commitAutogradeWorkflowToRepoTask = task({
   queue: { concurrencyLimit: 6 },
   // A missing `workflows` permission (403) is not a blip and still fails once.
   ...retryOnGitBlip,
-  run: async ({ gitOrganization, repoName, yaml, owner }: CommitToRepoPayload) => {
+  run: async ({ gitOrganization, repoName, yaml, owner, reportToken }: CommitToRepoPayload) => {
     const gitProvider = getGitProvider(gitOrganization);
     await commitWorkflow(
       gitProvider,
@@ -322,6 +370,7 @@ export const commitAutogradeWorkflowToRepoTask = task({
       yaml,
       gitOrganization.provider
     );
+    if (reportToken) await saveReportTokenHash(reportToken);
     return { repoName };
   },
 });
@@ -331,32 +380,13 @@ interface IngestPayload {
   repo: string; // "owner/name"
   sha: string;
   run_id?: string;
+  /** Which attempt of the run reports (workflows provisioned before it send none). */
+  run_attempt?: string;
   actor?: string;
   token?: string;
   results?: Record<string, { name?: string; result?: string }>;
 }
 
-// The classroom-resources graders set `outputs.result` to a base64-encoded JSON
-// ({ version, status: 'pass'|'fail'|'error', tests: [...] }). Decode it for the
-// real verdict — the step's `outcome` is always 'success' because the graders
-// catch failures internally and exit 0.
-function graderPassed(resultBase64?: string): boolean {
-  if (!resultBase64) return false;
-  try {
-    const parsed = JSON.parse(Buffer.from(resultBase64, 'base64').toString('utf8'));
-    const status = parsed?.status ?? parsed?.tests?.[0]?.status;
-    return status === 'pass';
-  } catch {
-    return false;
-  }
-}
-
-/**
- * Receives autograding results from the generated workflow, which triggers this
- * task via Trigger.dev's REST API (so GitHub Actions can reach it without a
- * public webapp URL — in dev it runs on the local worker and writes to the local
- * DB). Advisory CI feedback only — never written to the grade tables.
- */
 /**
  * Give every repo in a classroom its own callback token by re-provisioning
  * each repository's workflow (bot commits, which never count as submissions).
@@ -390,8 +420,10 @@ async function reprovisionLegacyClassroom(classroomId: string, classroomSlug: st
 /**
  * One-off, for rollouts: re-provision the autograding workflow of every
  * repository that has tests, so each student repo gets its own callback token
- * (and posts to AUTOGRADE_CALLBACK_URL when set). Idempotent; commits are the
- * Classmoji bot's, which never count as submissions.
+ * (and posts to AUTOGRADE_CALLBACK_URL when set). Archived classrooms
+ * included: their repos still run CI. Idempotent; commits are the Classmoji
+ * bot's, which never count as submissions. It only starts one run per
+ * repository: the work is done when those runs have finished.
  */
 export const reprovisionAllAutogradingTask = task({
   id: 'autograde-reprovision-all',
@@ -399,7 +431,7 @@ export const reprovisionAllAutogradingTask = task({
   retry: { maxAttempts: 1 },
   run: async () => {
     const repositories = await getPrisma().repository.findMany({
-      where: { autograding_tests: { some: {} }, classroom: { is_archived: false } },
+      where: { autograding_tests: { some: {} } },
       select: { id: true, classroom: { select: { slug: true } } },
     });
     for (const repository of repositories) {
@@ -415,80 +447,168 @@ export const reprovisionAllAutogradingTask = task({
   },
 });
 
+/**
+ * A report posted straight to Trigger.dev's API by a workflow written while
+ * AUTOGRADE_CALLBACK_URL was unset (it holds a token that can start only this
+ * task). Reports that go through the web app are saved by
+ * `ingest_autograde_report` instead. The id, the payload and the token check
+ * stay as they are: student repos call this.
+ */
 export const ingestAutogradeResultTask = task({
   id: INGEST_TASK_ID,
   // Github Actions reports each result once; a database blip used to drop it.
   ...retryOnDatabaseBlip,
   run: async (payload: IngestPayload) => {
-    const { classroomSlug, repo, sha, run_id, token, results } = payload;
+    const { classroomSlug, repo, sha, run_id, run_attempt, token, results } = payload;
 
     // The token must be THIS repo's own. Github repos provisioned before
     // per-repo tokens still carry the old per-classroom one (Gitlab never
     // had it): accepted, but it also re-provisions the whole classroom so
     // every repo gets its own token and the shared one stops mattering.
-    const classroom = await getPrisma().classroom.findUnique({
-      where: { slug: classroomSlug ?? '' },
-      select: { id: true, git_organization: { select: { provider: true } } },
+    const reporter = await ClassmojiService.autogradeReport.resolveReporter({
+      token,
+      classroomSlug,
+      repo,
     });
-    const ownToken = verifyAutogradeCallbackToken(classroomSlug, token ?? null, { repoPath: repo });
-    // Only while AUTOGRADE_LEGACY_TOKENS_UNTIL (an ISO date) is ahead: that
-    // token lets anyone who read it report for every repo in the class, so it
-    // is a rollout bridge, not a standing exception. Run the
-    // `autograde-reprovision-all` task to hand every repo its own token.
-    const legacyUntil = Date.parse(process.env.AUTOGRADE_LEGACY_TOKENS_UNTIL ?? '');
-    const legacyToken =
-      !ownToken &&
-      legacyUntil > Date.now() &&
-      classroom?.git_organization?.provider === 'GITHUB' &&
-      verifyAutogradeCallbackToken(classroomSlug, token ?? null, {
-        allowLegacyClassroomToken: true,
-      });
-    if (!ownToken && !legacyToken) {
-      logger.warn('autograde ingest: invalid token', { classroomSlug, repo });
-      return { ok: false, reason: 'invalid_token' };
-    }
-    if (legacyToken && classroom) {
+    let gitRepoId = reporter?.gitRepoId ?? null;
+    if (!gitRepoId) {
+      const classroom =
+        typeof classroomSlug === 'string'
+          ? await getPrisma().classroom.findUnique({
+              where: { slug: classroomSlug },
+              select: { id: true, git_organization: { select: { provider: true } } },
+            })
+          : null;
+      // Only while AUTOGRADE_LEGACY_TOKENS_UNTIL (an ISO date) is ahead: that
+      // token lets anyone who read it report for every repo in the class, so
+      // it is a rollout bridge, not a standing exception. Run the
+      // `autograde-reprovision-all` task to hand every repo its own token.
+      const legacyUntil = Date.parse(process.env.AUTOGRADE_LEGACY_TOKENS_UNTIL ?? '');
+      const legacyToken =
+        legacyUntil > Date.now() &&
+        classroom?.git_organization?.provider === 'GITHUB' &&
+        typeof token === 'string' &&
+        verifyAutogradeCallbackToken(classroomSlug, token, { allowLegacyClassroomToken: true });
+      if (!legacyToken || !classroom) {
+        logger.warn('autograde ingest: invalid token', { classroomSlug, repo });
+        return { ok: false, reason: 'invalid_token' };
+      }
+      const repoName = typeof repo === 'string' ? repo.split('/').pop() : undefined;
+      const gitRepo = repoName
+        ? await getPrisma().gitRepo.findFirst({
+            where: { name: repoName, classroom_id: classroom.id },
+            select: { id: true, autograde_token_hash: true },
+          })
+        : null;
+      if (!gitRepo) {
+        logger.warn('autograde ingest: repo not found', { repo, classroomSlug });
+        return { ok: false, reason: 'repo_not_found' };
+      }
+      // A repo whose workflow was rewritten reports with its own token only.
+      if (gitRepo.autograde_token_hash) {
+        logger.warn('autograde ingest: invalid token', { classroomSlug, repo });
+        return { ok: false, reason: 'invalid_token' };
+      }
       await reprovisionLegacyClassroom(classroom.id, classroomSlug);
+      gitRepoId = gitRepo.id;
     }
-    if (!repo || !sha || !results) {
+
+    if (!sha || !results) {
       return { ok: false, reason: 'missing_fields' };
     }
+    // Written by the student's CI, and reachable without the web app's
+    // checks: keep only the shape a workflow sends. The run id ends up in a
+    // link and all three in an index.
+    const runId = runNumber(run_id);
+    const runAttempt = runNumber(run_attempt);
+    if (
+      !isCommitSha(sha) ||
+      runId === undefined ||
+      runAttempt === undefined ||
+      !isAutogradeResults(results)
+    ) {
+      logger.warn('autograde ingest: malformed report', { classroomSlug, repo });
+      return { ok: false, reason: 'malformed_report' };
+    }
 
-    const repoName = repo.split('/').pop();
-    const gitRepo = await getPrisma().gitRepo.findFirst({
-      where: { name: repoName, classroom: { slug: classroomSlug } },
+    // A repeat is answered before the budget: it writes nothing.
+    if (runId && runAttempt) {
+      const repeat = await getPrisma().autogradingResult.findFirst({
+        where: { git_repo_id: gitRepoId, commit_sha: sha, run_id: runId, run_attempt: runAttempt },
+        select: { id: true },
+      });
+      if (repeat) return { ok: true, repeat: true };
+    }
+
+    // A repo's CI reports a handful of times a push. Past the budget the
+    // report is dropped: the token is in the student's own workflow file, so
+    // nothing else bounds how often it is posted here.
+    const recent = await getPrisma().autogradingResult.count({
+      where: {
+        git_repo_id: gitRepoId,
+        reported_at: { gt: new Date(Date.now() - AUTOGRADE_REPORT_WINDOW_MS) },
+      },
+    });
+    if (recent >= AUTOGRADE_MAX_REPORTS_PER_WINDOW) {
+      logger.warn('autograde ingest: over the report budget', { repo, classroomSlug });
+      return { ok: false, reason: 'rate_limited' };
+    }
+
+    return ClassmojiService.autogradeReport.saveReport(gitRepoId, {
+      sha,
+      runId,
+      runAttempt,
+      results,
+    });
+  },
+});
+
+/** What `POST /api/autograde` stores for a report it accepted. */
+export interface AcceptedAutogradeReport {
+  sha: string;
+  run_id: string | null;
+  run_attempt: string | null;
+  results: Record<string, { name?: string; result?: string }>;
+}
+
+/**
+ * Save a report the web app accepted (`POST /api/autograde`). The web app
+ * checked the token, the shape and the repo's budget and stored the report as
+ * an inbound event for that repo; this reads it back by id, so the payload
+ * here carries no token and nothing a caller could choose.
+ */
+export const ingestAutogradeReportTask = task({
+  id: 'ingest_autograde_report',
+  ...retryOnDatabaseBlip,
+  run: async ({ eventId }: { eventId: string }) => {
+    const event = await ClassmojiService.inboundEvent.findById(eventId);
+    if (!event || event.source !== 'autograde') {
+      logger.warn('autograde ingest: no such accepted report', { eventId });
+      return { ok: false, reason: 'not_found' };
+    }
+    const report = event.payload as unknown as AcceptedAutogradeReport;
+    const runId = runNumber(report?.run_id);
+    const runAttempt = runNumber(report?.run_attempt);
+    if (
+      !isCommitSha(report?.sha) ||
+      runId === undefined ||
+      runAttempt === undefined ||
+      !isAutogradeResults(report?.results)
+    ) {
+      logger.warn('autograde ingest: malformed stored report', { eventId });
+      return { ok: false, reason: 'malformed_report' };
+    }
+    // The repo may have been deleted since the report was accepted.
+    const gitRepo = await getPrisma().gitRepo.findUnique({
+      where: { id: event.scope_id },
       select: { id: true },
     });
-    if (!gitRepo) {
-      logger.warn('autograde ingest: repo not found', { repo, classroomSlug });
-      return { ok: false, reason: 'repo_not_found' };
-    }
-
-    // Decode each grader's result into a pass/fail outcome, kept in the same
-    // { name, outcome } shape the result card renders.
-    const entries = Object.entries(results);
-    const details: Record<string, { name?: string; outcome: 'success' | 'failure' }> = {};
-    let passedTests = 0;
-    for (const [id, entry] of entries) {
-      const passed = graderPassed(entry?.result);
-      if (passed) passedTests += 1;
-      details[id] = { name: entry?.name, outcome: passed ? 'success' : 'failure' };
-    }
-    const totalTests = entries.length;
-    const conclusion = totalTests > 0 && passedTests === totalTests ? 'success' : 'failure';
-
-    await ClassmojiService.autogradingResult.recordResult({
-      gitRepoId: gitRepo.id,
-      commitSha: sha,
-      runId: run_id ?? null,
-      conclusion,
-      totalTests,
-      passedTests,
-      details: details as Parameters<
-        typeof ClassmojiService.autogradingResult.recordResult
-      >[0]['details'],
+    if (!gitRepo) return { ok: false, reason: 'repo_not_found' };
+    return ClassmojiService.autogradeReport.saveReport(gitRepo.id, {
+      sha: report.sha,
+      runId,
+      runAttempt,
+      results: report.results,
     });
-
-    return { ok: true, totalTests, passedTests };
   },
 });

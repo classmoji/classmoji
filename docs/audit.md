@@ -94,7 +94,7 @@ The short rules every change must follow live in `AGENTS.md`, "Writing audit row
 
 ### Classification
 
-- Every task of `packages/tasks/src/workflows` and every hook-station event is classified, read from disk: `system`, `either` (a person's row or a system row), `actor`, `service`, `task`, or `exempt` with a reason.
+- Every task of `packages/tasks/src/workflows` and every webhook event (`packages/tasks/src/webhooks`) is classified, read from disk: `system`, `either` (a person's row or a system row), `actor`, `service`, `task`, or `exempt` with a reason.
 - The test checks that each task's code reaches the writer its class names (`recordSystem`, `parseAuditActor`, the named service or task) and that a system run names its own source. It does not check the rows: the tasks' and services' own tests pin those.
 - Test: `packages/tasks/src/__tests__/systemAudit.manifest.test.ts`.
 

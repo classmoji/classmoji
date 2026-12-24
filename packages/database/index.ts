@@ -70,7 +70,7 @@ function tokenKey(): Buffer {
   // Never the public development key in production: tokens written with it are
   // as good as plain text, and ones written with the real key would read back
   // as null. Every process that touches tokens (webapp, Trigger workers,
-  // hook-station, ...) needs BETTER_AUTH_SECRET.
+  // ...) needs BETTER_AUTH_SECRET.
   if (!secret && process.env.NODE_ENV === 'production') {
     throw new Error('BETTER_AUTH_SECRET is not set: encrypted OAuth tokens cannot be read');
   }

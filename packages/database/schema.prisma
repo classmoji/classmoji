@@ -702,35 +702,49 @@ model GitLabConnection {
 /// instance, so ids from a row here are stored as `<instance id>:<id>` in every
 /// provider id column (see scopeGitlabId in @classmoji/utils).
 model GitLabInstance {
-  id                        String    @id @default(uuid())
+  id                             String    @id @default(uuid())
   /// Normalized origin, e.g. `https://gitlab.example.edu`.
-  host                      String    @unique
-  client_id                 String
+  host                           String    @unique
+  client_id                      String
   /// Encrypted (see gitlabInstance.service.ts).
-  client_secret             String
-  created_by_user_id        String?
+  client_secret                  String
+  created_by_user_id             String?
   /// Set by a platform admin: no sign-in, no new connections.
-  disabled_at               DateTime?
+  disabled_at                    DateTime?
   /// Set when a platform admin approves the request. Until then the instance
   /// is pending: nobody can sign in through it. Never set automatically.
-  approved_at               DateTime?
+  approved_at                    DateTime?
   /// Who asked for it, from their Gitlab profile at setup (no Classmoji user
   /// exists yet for a pending instance). Shown to the approving admin.
-  requester_name            String?
-  requester_username        String?
-  requester_email           String?
+  requester_name                 String?
+  requester_username             String?
+  requester_email                String?
   /// Gitlab confirmed the requester's email.
-  requester_email_confirmed Boolean   @default(false)
+  requester_email_confirmed      Boolean   @default(false)
   /// The requester is an administrator of this Gitlab.
-  requester_is_admin        Boolean   @default(false)
+  requester_is_admin             Boolean   @default(false)
   /// When the requester's Gitlab account was created.
-  requester_since           DateTime?
+  requester_since                DateTime?
   /// What the requester wrote about themselves and their course.
-  request_note              String?
+  request_note                   String?
   /// The client IP the request came from (caps open requests per IP).
-  request_ip                String?
-  created_at                DateTime  @default(now())
-  updated_at                DateTime  @default(now()) @updatedAt
+  request_ip                     String?
+  /// The random id in this Gitlab's webhook URL on the web app
+  /// (`/api/webhooks/gitlab/<id>`). Not a secret. Null for a Gitlab that
+  /// delivers to a Trigger.dev endpoint, or that has no hook yet.
+  webhook_id                     String?   @unique
+  /// Encrypted like `client_secret`: the `whsec_` key this Gitlab's project hooks sign deliveries
+  /// with (Gitlab 19.1 and later; older servers ignore it).
+  webhook_signing_token          String?
+  /// When this Gitlab first delivered with a valid signature: proof that it
+  /// signs, which a version number alone is not.
+  webhook_signed_delivery_at     DateTime?
+  /// Set once every project hook of this Gitlab carries the signing token and
+  /// a signed delivery was seen: from then on a delivery without a valid
+  /// signature is refused.
+  webhook_signatures_required_at DateTime?
+  created_at                     DateTime  @default(now())
+  updated_at                     DateTime  @default(now()) @updatedAt
 
   created_by        User?              @relation(fields: [created_by_user_id], references: [id], onDelete: SetNull)
   connections       GitLabConnection[]
@@ -1388,6 +1402,14 @@ model GitRepo {
   last_push_at                DateTime?
   /// When the Gitlab push poll last read this repo (it rotates through all).
   push_polled_at              DateTime?
+  /// Random; the repo's autograding report token is derived from it with
+  /// AUTOGRADE_CALLBACK_SECRET, so writing the workflow twice gives the same
+  /// token. A new salt is a new token (`autogradeReport.rotateToken`).
+  autograde_token_salt        String?
+  /// SHA-256 of the token this repo's autograding workflow reports with; the
+  /// token itself is not stored. Null until the workflow is next written.
+  /// Never cleared: a repo without one falls back to its older token.
+  autograde_token_hash        String?     @unique
   /// When the creating run finished everything the student needs (template,
   /// Gitlab push hook, autograding, access). Null while the row only claims
   /// the name (`gitRepo.claim` writes it null): Sync and the release job
@@ -1462,6 +1484,7 @@ model AutogradingResult {
   git_repo_id  String
   commit_sha   String
   run_id       String? // GitHub Actions run id, for the "view run" link
+  run_attempt  String? // which attempt of that run reported; a second report of the same attempt is a repeat
   conclusion   String // success | failure | <job.status>
   total_tests  Int?
   passed_tests Int?
@@ -1470,6 +1493,7 @@ model AutogradingResult {
 
   git_repo GitRepo @relation(fields: [git_repo_id], references: [id], onDelete: Cascade)
 
+  @@unique([git_repo_id, commit_sha, run_id, run_attempt])
   @@index([git_repo_id])
   @@map("autograding_results")
 }
@@ -1646,7 +1670,7 @@ model AssignmentSubmission {
 /// the object to the hand-in's own key and deletes the row; a row never handed
 /// in is swept, with its object, an hour after it was made.
 model AssignmentSubmissionUpload {
-  id            String   @id @default(uuid())
+  id            String    @id @default(uuid())
   classroom_id  String
   assignment_id String
   student_id    String
@@ -1654,7 +1678,7 @@ model AssignmentSubmissionUpload {
   content_type  String
   size_bytes    Int
   storage_key   String
-  created_at    DateTime @default(now())
+  created_at    DateTime  @default(now())
   /// Set when a hand-in took the upload. The row stays until the sweep, which
   /// deletes its key again: the signed URL can write it until it expires.
   used_at       DateTime?
@@ -2869,6 +2893,30 @@ model ProcessedWebhookEvent {
 
   @@index([source, processed_at])
   @@map("processed_webhook_events")
+}
+
+/// A delivery the web app accepted and has yet to hand to Trigger.dev (or
+/// has handed over): a Gitlab webhook, or a student repo's autograding report.
+/// Written before the sender is answered, so a failed hand-over loses nothing:
+/// `inbound-events-dispatch` starts the task for rows left undispatched.
+model InboundEvent {
+  id            String    @id @default(uuid())
+  /// `gitlab` | `autograde`
+  source        String
+  /// What sent it: the Gitlab instance id, or the git repo id.
+  scope_id      String
+  /// The sender's own id for the delivery, so a redelivery is stored once.
+  dedup_key     String
+  /// Gitlab's `X-Gitlab-Event`.
+  event         String?
+  payload       Json
+  received_at   DateTime  @default(now())
+  dispatched_at DateTime?
+
+  @@unique([source, scope_id, dedup_key])
+  @@index([source, scope_id, received_at])
+  @@index([dispatched_at, received_at])
+  @@map("inbound_events")
 }
 
 /// What happened to a user's paid plan. Billing belongs to the user, not to a

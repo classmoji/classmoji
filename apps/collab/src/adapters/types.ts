@@ -121,7 +121,7 @@ export interface ExternalMergeArgs {
   /** The `sha` from the request: the commit the outside push landed as. */
   sha: string;
   /**
-   * The push's `before` commit, when hook-station sends it. The merge base is
+   * The push's `before` commit, when the webhook handler sends it. The merge base is
    * the content file at `before` when it is readable (so exactly the outside
    * change is diffed), else the blob at the row's `source_sha`. With NO
    * readable base the adapter must not take theirs wholesale: refuse with

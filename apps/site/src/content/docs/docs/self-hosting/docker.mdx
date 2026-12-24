@@ -7,8 +7,8 @@ Classmoji ships a production Dockerfile for every app, so you can build and run 
 
 ### What ships in the repo
 
-- **A production Dockerfile per app**: `webapp`, `slides`, `pages`, `hook-station`, and `site`. Each builds on Node 24 Alpine, generates the Prisma client at build time, and builds the app.
-- **A root `docker-compose.yml`, for local development only**. It runs Postgres only. It does not run the webapp, slides, pages, hook-station, or site. `npm run db:start` is just `docker compose up -d`.
+- **A production Dockerfile per app**: `webapp`, `slides`, `pages`, and `site`. Each builds on Node 24 Alpine, generates the Prisma client at build time, and builds the app.
+- **A root `docker-compose.yml`, for local development only**. It runs Postgres only. It does not run the webapp, slides, pages, or site. `npm run db:start` is just `docker compose up -d`.
 
 There is no compose or Kubernetes file that wires all the services together for production. You bring your own.
 
@@ -17,9 +17,8 @@ There is no compose or Kubernetes file that wires all the services together for 
 - **Postgres**: the only datastore
 - **webapp**: the main app
 - **slides** and **pages**: companion apps for presentations and content
-- **hook-station**: receives Github and Stripe webhooks
 - **site**: this marketing and docs site (optional)
-- **background jobs** (Trigger.dev, `packages/tasks`): also run quizzes and Ask Moji as chat agents. Those two agents live in a private module and may be unavailable to you; without it, a background-jobs deploy refuses to build, so quizzes and Ask Moji cannot run.
+- **background jobs** (Trigger.dev, `packages/tasks`): also receive the webhooks (see [Webhooks](#webhooks)) and run quizzes and Ask Moji as chat agents. Those two agents live in a private module and may be unavailable to you; without it, a background-jobs deploy refuses to build, so quizzes and Ask Moji cannot run.
 
 ### Database
 
@@ -64,11 +63,23 @@ The project includes a `fly.toml` and a deploy script for each app, and this is 
 npm run fly:webapp
 npm run fly:slides
 npm run fly:pages
-npm run fly:hooks
 npm run fly:site
 ```
 
 The webapp's release command runs database migrations on each deploy.
+
+### Webhooks
+
+There is no webhook service to run. Github, Gitlab, Stripe and Resend deliver to webhook endpoints hosted by Trigger.dev, which the background-jobs deploy declares (`github`, `gitlab`, `stripe` and `resend`). This works on Trigger.dev cloud and on a self-hosted Trigger.dev that supports webhook endpoints; the providers must be able to reach it over https.
+
+After deploying the background jobs:
+
+1. Find each endpoint's URL on the Webhooks page of your Trigger.dev environment.
+2. Set the secrets in your environment (`GITHUB_WEBHOOK_SECRET`, `STRIPE_WEBHOOK_SECRET`, `RESEND_WEBHOOK_SECRET`, `GITLAB_WEBHOOK_SECRET`) and copy them onto the endpoints with `packages/tasks/src/scripts/setWebhookSecrets.ts` (its header says how). An endpoint with no secret refuses every delivery.
+3. Set `GITHUB_WEBHOOK_URL` and `GITLAB_WEBHOOK_URL` to their endpoints' URLs and redeploy.
+4. Enter the `github` URL as your Github App's webhook URL, and the `stripe` and `resend` URLs in those providers' dashboards.
+
+Details, and which events each endpoint handles: [packages/tasks/README.md](https://github.com/classmoji/classmoji/blob/main/packages/tasks/README.md).
 
 ### Configuration
 

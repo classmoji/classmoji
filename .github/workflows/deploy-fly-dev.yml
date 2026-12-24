@@ -15,7 +15,6 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       webapp: ${{ steps.filter.outputs.webapp == 'true' || github.event_name == 'workflow_dispatch' }}
-      hook-station: ${{ steps.filter.outputs.hook-station == 'true' || github.event_name == 'workflow_dispatch' }}
       collab: ${{ steps.filter.outputs.collab == 'true' || github.event_name == 'workflow_dispatch' }}
       mcp: ${{ steps.filter.outputs.mcp == 'true' || github.event_name == 'workflow_dispatch' }}
       site: ${{ steps.filter.outputs.site == 'true' || github.event_name == 'workflow_dispatch' }}
@@ -31,9 +30,6 @@ jobs:
           filters: |
             webapp:
               - 'apps/webapp/**'
-              - 'packages/**'
-            hook-station:
-              - 'apps/hook-station/**'
               - 'packages/**'
             collab:
               - 'apps/collab/**'
@@ -99,36 +95,6 @@ jobs:
         run: |
           CONFIG=$(scripts/fly-autostop-config.sh apps/webapp/fly.toml stop)
           flyctl deploy --config "$CONFIG" --dockerfile apps/webapp/Dockerfile --remote-only --app classmoji-webapp-dev
-        env:
-          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
-
-  deploy-hook-station:
-    needs: [changes, deploy-webapp]
-    # Wait on deploy-webapp so its Prisma release_command applies any pending
-    # migration before non-webapp services come up with new code.
-    if: always() && needs.changes.outputs.hook-station == 'true' && (needs.deploy-webapp.result == 'success' || needs.deploy-webapp.result == 'skipped')
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          submodules: true
-          token: ${{ secrets.PERSONAL_ACCESS_TOKEN }}
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-      # One npm everywhere, the packageManager one (10.9.9). Node 24 bundles
-      # npm 11, which writes `libc` fields into lockfile entries it re-resolves
-      # and warns about dependency install scripts.
-      - name: Use npm 10.9
-        run: npm install -g npm@10.9.9 && npm --version
-      - name: Heal package-lock.json against submodule workspaces
-        run: npm install --package-lock-only --no-audit --no-fund --legacy-peer-deps
-      - uses: ./.github/actions/setup-flyctl
-        timeout-minutes: 15
-      - name: Deploy hook-station
-        run: |
-          CONFIG=$(scripts/fly-autostop-config.sh apps/hook-station/fly.toml stop)
-          flyctl deploy --config "$CONFIG" --dockerfile apps/hook-station/Dockerfile --remote-only --app classmoji-hook-station-dev
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
 

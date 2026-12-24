@@ -123,8 +123,6 @@
     // Node services.
     "apps/collab/dist/**",
     "apps/collab/build/**",
-    "apps/hook-station/dist/**",
-    "apps/hook-station/build/**",
     "apps/mcp/dist/**",
     "apps/mcp/build/**",
     "apps/content/dist/**",
@@ -382,7 +380,7 @@
     {
       // Node workspaces (the old shared Node config, applied to *.js and *.ts).
       "files": [
-        "apps/{collab,content,hook-station,mcp}/**/*.{js,ts}",
+        "apps/{collab,content,mcp}/**/*.{js,ts}",
         "packages/{auth,collab,content-signing,content,database,page-schema,services,tasks,utils,workers}/**/*.{js,ts}"
       ],
       "rules": {
@@ -535,7 +533,7 @@
     {
       // Server logs are the observability story for these services
       // (Workers logs for apps/content and apps/errors).
-      "files": ["apps/{collab,content,errors,hook-station,mcp}/**", "packages/database/**"],
+      "files": ["apps/{collab,content,errors,mcp}/**", "packages/database/**"],
       "rules": {
         "no-console": "off"
       }

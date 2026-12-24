@@ -7,7 +7,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
  * which meant the tier a subscription grants was chosen by the client. The
  * price now comes from `STRIPE_PRO_PRICE_ID` and the posted value is not read
  * at all — and the Stripe webhook asserts the same env value before writing a
- * PRO row (apps/hook-station/src/routes/stripe.ts), so both ends agree.
+ * PRO row (packages/tasks/src/webhooks/stripe.ts), so both ends agree.
  *
  * Driven through the real action rather than a resolver helper on purpose:
  * "ignores the client price" is only provable by posting one and watching where

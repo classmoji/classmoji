@@ -141,8 +141,8 @@ export type DocsBodyFailure = 'timeout' | 'rate_limited' | 'http_error' | 'netwo
  * A body read that failed in a way worth telling apart in the report.
  *
  * The field is assigned explicitly rather than declared as a constructor
- * PARAMETER PROPERTY (`constructor(readonly reason: …)`). Five apps in this
- * monorepo — mcp, hook-station, admin, slides, pages — run TypeScript through
+ * PARAMETER PROPERTY (`constructor(readonly reason: …)`). Four apps in this
+ * monorepo — mcp, admin, slides, pages — run TypeScript through
  * `node --experimental-strip-types`, which erases types but cannot SYNTHESIZE
  * the assignment a parameter property implies, and refuses the file outright
  * with `ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX`. Since this module hangs off

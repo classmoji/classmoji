@@ -406,17 +406,17 @@ async function ensureContentRepoExists({
   // the way the Github App's push events do. Checked on every call (it is
   // idempotent) so a project created before the hook existed picks it up.
   if (classroom.git_organization?.provider === 'GITLAB') {
-    const url = gitlabInstanceService.webhookUrl();
-    const secret = gitlabInstanceService.webhookSecret(
+    const hook = await gitlabInstanceService.webhookTarget(
       classroom.git_organization.gitlab_instance_id
     );
-    if (url && secret) {
+    if (hook) {
       try {
         await (gitProvider as GitLabProvider).ensureProjectPushHook(
           contentOwner,
           repoName,
-          url,
-          secret
+          hook.url,
+          hook.token,
+          hook.signingToken
         );
       } catch (error: unknown) {
         console.error('Failed to register the content project push hook:', error);

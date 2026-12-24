@@ -104,7 +104,7 @@ export type SubscriptionActivity = {
  * is stored (no Stripe subscription, no end date), and every PRO account in
  * production today is that shape. An `ends_at` in the past is a lapsed row that
  * `tier` alone still reports as PRO forever — see the `customer.subscription.*`
- * handlers in apps/hook-station, which stamp `ends_at` rather than rewriting
+ * handlers in packages/tasks/src/webhooks/stripe.ts, which stamp `ends_at` rather than rewriting
  * `tier`.
  */
 export function isSubscriptionActive(
