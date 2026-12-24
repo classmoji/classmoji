@@ -339,6 +339,18 @@ describe("the student's hand-in page", () => {
   });
 });
 
+describe('the size of a grading request', () => {
+  it('is refused past its cap', async () => {
+    const long = 'a'.repeat(65 * 1024);
+    const feedback = (await gradeAction('feedback', { submissionId: 's-1', feedback: long })) as {
+      status?: number;
+    } & Response;
+    expect(feedback.status).toBe(413);
+    expect(JSON.stringify(await feedback.json())).toMatch(/at most 10,000 characters/);
+    expect(mocks.setFeedback).not.toHaveBeenCalled();
+  });
+});
+
 describe('starting an upload', () => {
   const start = (body: unknown, method = 'POST') =>
     uploadRoute.action({
@@ -402,6 +414,7 @@ describe('starting an upload', () => {
     asStudent();
     expect((await start(null, 'DELETE')).status).toBe(405);
     expect((await start('not json')).status).toBe(400);
+    expect((await start({ filename: 'a'.repeat(17 * 1024), sizeBytes: 1 })).status).toBe(413);
     expect(mocks.startUpload).not.toHaveBeenCalled();
   });
 

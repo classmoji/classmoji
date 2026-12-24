@@ -378,8 +378,9 @@ const ModuleCard = ({
   const removeAssignment = (a: AssignmentRowData) =>
     modal.confirm({
       title: 'Delete assignment',
-      content:
-        'This deletes the assignment along with its submissions and grades. The repository or form it points at is kept.',
+      content: `This deletes the assignment along with its submissions and grades.${
+        a.type === 'SUBMISSION' ? '' : ' The repository or form it points at is kept.'
+      }`,
       okText: 'Delete',
       ...DESTRUCTIVE_CONFIRM,
       cancelText: 'Cancel',

@@ -1,11 +1,11 @@
 import { ClassmojiService } from '@classmoji/services';
 import { HANDIN_COMMENTS_MAX_PER_THREAD, HANDIN_COMMENT_MAX_CHARS } from '@classmoji/utils';
-import { UploadTooLargeError, readLimitedBody } from '@classmoji/utils/upload-limit';
 import { recordMutationRefusal, recordRefusal } from '@classmoji/auth/refusal-audit';
 import { assertClassroomAccess, assertClassroomMutationAllowed } from '~/utils/helpers';
 import { auditActor } from '~/utils/auditActor.server';
 import { canMutate } from '~/utils/mutationRefusal.server';
 import { recordView } from '~/utils/viewAudit.server';
+import { readLimitedJson } from '~/utils/limitedJson.server';
 import type { Route } from './+types/route';
 
 /**
@@ -139,16 +139,9 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
     return Response.json({ ok: false, error: VIEW_AS_MESSAGE }, { status: 403 });
   }
 
-  let input: { intent?: unknown; body?: unknown; studentId?: unknown; commentId?: unknown };
-  try {
-    if (!request.body) throw new Error('no body');
-    const bytes = await readLimitedBody(request.body, REQUEST_MAX_BYTES);
-    input = JSON.parse(new TextDecoder().decode(bytes)) as typeof input;
-    if (typeof input !== 'object' || input === null) throw new Error('not an object');
-  } catch (error: unknown) {
-    if (error instanceof UploadTooLargeError) return refuse('too_long');
-    return Response.json({ ok: false, error: 'Invalid request.' }, { status: 400 });
-  }
+  const input = await readLimitedJson(request, REQUEST_MAX_BYTES);
+  if (input === 'too_large') return refuse('too_long');
+  if (!input) return Response.json({ ok: false, error: 'Invalid request.' }, { status: 400 });
   const intent = input.intent;
 
   if (intent === 'add') {
