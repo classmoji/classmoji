@@ -140,13 +140,13 @@ describe('a screenshot is attributed AND keeps its caption', () => {
     );
   });
 
-  it('keeps the caption that contradicts the alt, on the line after it', () => {
-    // THE case finding 2 is about. The alt describes a grader-role toggle; the
-    // caption says the screenshot is out of date. An index that carried the
-    // first without the second would answer "there is a grader-role toggle on
-    // the Teaching Staff list" as current product behaviour.
+  it('keeps the caption with the alt, on the line after it', () => {
+    // THE case finding 2 is about. A caption can qualify its alt (this one once
+    // said the screenshot was out of date). An index that carried the alt
+    // without the caption would state the picture's description as current
+    // product behaviour.
     expect(roster()).toMatch(
-      /Screenshot: A teaching staff list showing a TA with a grader-role toggle and status\nAn earlier version of this screen, from when it listed assistants only\./
+      /Screenshot: A teaching staff list showing a TA with a grader-role toggle and status\nTeachers and assistants are listed together on this page\./
     );
   });
 
@@ -178,7 +178,7 @@ describe('a screenshot is attributed AND keeps its caption', () => {
     // into the corpus as prose.
     const text = textOf('instructors/grading.mdx');
     expect(text).toContain(
-      'Screenshot: Settings > Grades showing the emoji-to-value mappings and the Populate defaults button'
+      'Screenshot: Settings > Grades showing the emoji-to-value mappings and the Populate button'
     );
     expect(text).not.toContain('/>');
     expect(text).not.toContain('size="lg"');
@@ -234,7 +234,7 @@ describe('markdown syntax becomes prose', () => {
     const text = textOf('instructors/roster.mdx');
     expect(text).toContain('Adding students');
     expect(text).not.toMatch(/^#{1,6} /m);
-    expect(text).toContain('Go to the Students tab and click Add Students in the top right.');
+    expect(text).toContain('Go to Students and click Add students in the top right.');
     expect(text).toContain('Assistant: grades the work assigned to them and helps run the class.');
     expect(text).not.toMatch(/^- /m);
   });
@@ -260,7 +260,7 @@ describe('markdown syntax becomes prose', () => {
   it('keeps the prose inside a ::: directive and drops only the markers', () => {
     const text = textOf('instructors/mcp-server.mdx');
     expect(text).not.toMatch(/^:::/m);
-    expect(text).toContain('The assistant acts as you, with exactly your permissions');
+    expect(text).toContain('The AI acts as you, with exactly your permissions');
   });
 
   it('collapses a markdown link to its text, dropping the TARGET as well as the brackets', () => {

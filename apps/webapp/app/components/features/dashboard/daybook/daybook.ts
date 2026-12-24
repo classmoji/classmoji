@@ -119,8 +119,8 @@ export const buildWeekAndDaybookEvents = (
 
 /**
  * The daybook spine: a continuous dated agenda replacing UpNextCard's flat
- * due-items list. Spec: docs/plans/2026-11-30-dashboard-redesign-port-spec.md
- * ("Daybook / agenda" row). A date gets a row only if it has something in
+ * due-items list (the dashboard redesign's "Daybook / agenda" row). A date
+ * gets a row only if it has something in
  * Content or Assignments, except today, which is always shown (even with
  * both columns empty, as two independent quiet cards — never one card
  * spanning both columns).

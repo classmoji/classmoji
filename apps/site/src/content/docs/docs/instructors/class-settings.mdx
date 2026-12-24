@@ -1,0 +1,119 @@
+---
+title: Class settings
+description: A reference to every tab under Class Settings, with each setting's default and effect, plus archiving, locking and deleting a class
+---
+
+import Screenshot from '~/components/Screenshot.astro';
+import imgClassSettings from './img-class-settings.png';
+
+**Class Settings** in the sidebar holds everything that is set once per class. Only owners see it: teachers, assistants and students have no Settings entry, and every tab refuses them.
+
+<Screenshot src={imgClassSettings} alt="Class Settings on the General tab, showing the tab bar, Class status and Archive" frame url="app.classmoji.io/admin/cs-101/settings/general" size="lg" />
+
+The tabs are **General**, **Repositories**, **Grades**, **AI**, **Content**, **Media**, **Website**, **Team**, **Extension** and **Danger Zone**. In a class whose [students need no git account](/docs/instructors/no-git-classrooms), the **Repositories** tab is not shown.
+
+In a class that is locked or unpublished, owners can still change every setting.
+
+## General
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| **Profile > Course name** | The name you gave at creation | Renames the class. The class's address does not change. |
+| **Class status** | **Active** | See [Class status](#class-status) below. |
+| **Archive** | Not archived | See [Archive](#archive) below. |
+| **Default Student Page > Landing page** | **Dashboard** | Where students land when they open the class: the dashboard, or one of your published pages. |
+| **Course time zone** | Your browser's time zone when you created the class | The zone used for dates on the public schedule and in Ask Moji. A class can have none: clear the field, which then reads **Not set** (older classes may have none either). Then Ask Moji uses each student's browser time zone and the public schedule uses UTC. Inside Classmoji, everyone still sees dates in their own browser's zone. **Use my time zone** fills in yours. |
+| **Features > Recent Viewers** | On | Shows who has recently viewed each page. |
+| **Features > Recently Viewed** | On | Gives each member their own **Recently viewed** list on the dashboard. |
+
+A class whose students need no git account also has a **Student accounts** section here, with the one-way **Require a Github account** (or Gitlab) button. See [Requiring an account later](/docs/instructors/no-git-classrooms#requiring-an-account-later).
+
+### Class status
+
+Status decides what teachers, assistants and students can do. Owners always keep full access.
+
+- **Active**: normal access. Everyone reads and writes according to their role.
+- **Locked (read-only)**: members can open the class and see everything, but cannot change anything. Students can't submit, and teachers and assistants can't grade or edit. The class card shows a **Read-only** tag.
+- **Unpublished**: members see the class card, tagged **Unpublished**, but cannot enter the class.
+
+Pick a status and it applies at once.
+
+### Archive
+
+**Archive class** moves the class to the **Archived** section of your classes page and takes its public class site offline. It does not change who can open the class or what they can do: set the status to **Locked** as well if the class should be read-only. **Unarchive class** puts it back in the list.
+
+### Pinning
+
+Pinning is personal and is not a class setting. On your classes page, hover a class card and click the pin to move it to the **Pinned** section; drag pinned cards to reorder them. Any member can pin their own classes.
+
+## Repositories
+
+On a **Github** class this tab shows two settings of your Github organization. Changing them uses your own Github account, so you must be an owner of the organization; otherwise the controls are disabled and the tab says so.
+
+| Setting | What it does |
+| --- | --- |
+| **Base permissions** | What every organization member can do with repositories they were not given: **No permission** (students see only their own and their team's repositories), **Read** (students can read each other's repositories) or **Write** (students can read and write each other's). When this is anything but **No permission**, your dashboard warns that students can see each other's repositories. |
+| **Repository creation** | Whether students may create repositories in the organization. |
+
+These belong to the organization, so they apply to every class that shares it.
+
+On a **Gitlab** class the tab has one action, **Repair webhooks**. See [Use Gitlab](/docs/instructors/gitlab#submissions-and-webhooks).
+
+## Grades
+
+- **Emoji Mapping**: your grading scale. See [Grading scales](/docs/instructors/grading#grading-scales).
+- **Grading Options**:
+  - **Late penalty points per hour** (default 0). See [Late penalties](/docs/instructors/grading#late-penalties).
+  - **Show students an estimated grade** (default off). When on, a student's course grade computed from released grades only is available to them. No page of the student web app shows it yet: a student reads it through the [MCP server](/docs/instructors/mcp-server), where `my_grades` returns it.
+- **Letter Grade Mapping**: the minimum score for each letter. **Reset to defaults** replaces your mappings with the standard A–F scale. See [Letter grades](/docs/instructors/grading#letter-grades).
+
+## AI
+
+- **API Key > Anthropic API key**: the class's own key. The model and effort choices below apply only when the class has one; without it the class runs on the platform defaults.
+- **AI Quizzes > Enable quizzes** (default on, Pro), with the models and effort used to write and grade quizzes. See [Quizzes](/docs/instructors/quizzes).
+- **Ask Moji > Enable Ask Moji** (default off, Pro), its **Model**, **Effort** and classroom instructions. See [Ask Moji](/docs/instructors/ask-moji).
+- **Reset > Clear all AI settings**.
+
+If the server has no AI configured, the tab says AI features aren't available instead.
+
+## Content
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| **Student Navigation > Show Modules** | On | Shows **Modules** in the sidebar for teachers, assistants and students. Owners always see it. |
+| **Student Navigation > Show Pages** | On | Shows **Pages** in the sidebar for teachers, assistants and students. Owners always see it. |
+| **Content Repository** | | A link to the repository on Github or Gitlab that stores your pages and slides. |
+| **Content Cache > Reset content cache** | | Gives every image and file in the class a fresh address. Use it if an image or file looks stuck on an old version. |
+| **Live editing > Enable live editing** | On | Lets your teaching team edit pages and slide decks together. See [Live editing](/docs/instructors/pages-extras#live-editing). |
+| **Slides > Enable Slides** | On | Turns [slides](/docs/instructors/slides) on for the class. |
+
+## Media
+
+The class's media storage: its usage, the files stored, and **Upload**. See [Media library](/docs/instructors/pages-extras#media-library).
+
+## Website
+
+The public course site: subdomain, home page, **Public schedule**, **Custom domain** and **Remove site**. See [Class sites](/docs/instructors/class-sites) and [Custom domains](/docs/instructors/custom-domains).
+
+## Team
+
+**Tags** label your teams, for example by section or project, and filter the teams list. Type a name to add one; delete one from its row. A tag that a file upload assignment uses for its teams can't be deleted until that assignment is.
+
+See [Teams](/docs/instructors/teams).
+
+## Extension
+
+**Tokens per hour** (default 0) is what one hour of extension costs a student on every assignment that doesn't set its own price. Changing it reprices those assignments right away, and 0 turns extensions off for them. See [Tokens](/docs/instructors/tokens).
+
+## Danger Zone
+
+**Delete** removes the class from Classmoji for good: repositories, assignments, quizzes, pages, slide decks, modules, enrollments, grades and settings. There is no undo.
+
+The confirmation has one choice, **Also delete this classroom's Github artifacts** (Gitlab on a Gitlab class), unticked by default:
+
+- **Unticked**: everything on Github or Gitlab is left as it is.
+- **Ticked**: Classmoji also deletes what it created there, and lists it first. On Github that is the content repository, the class's teams, every student repository, and template repositories an import created. On Gitlab it is the class subgroup and everything in it, plus imported template repositories.
+
+If the content repository is shared with another class, the cleanup is blocked: untick the box to delete the class only.
+
+To keep a finished class instead of deleting it, set it to **Locked** and archive it.

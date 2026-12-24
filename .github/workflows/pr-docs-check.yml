@@ -1,0 +1,51 @@
+name: PR Docs Check
+
+# Keeps the documentation in step with the repository. scripts/check-docs.mjs
+# fails the pull request when:
+# - a docs page links to a docs page that does not exist, or the sidebar
+#   (apps/site/astro.config.mjs) names one;
+# - a docs page is missing from the sidebar;
+# - a docs page copied as a test fixture for the MDX extraction test differs
+#   from the live page;
+# - a Markdown file or a source comment names a docs/ file that does not exist;
+# - .env.example has a variable the environment variables page does not name.
+#
+# The script is plain Node with no dependencies, so nothing is installed and no
+# secret is used. It runs on every pull request, because a code change can
+# break the docs as easily as a docs change can (a new variable in
+# .env.example, a deleted plan a comment still cites). `npm run lint` runs the
+# same script locally.
+
+on:
+  pull_request:
+    branches:
+      - dev
+      - staging
+      - main
+
+permissions: {}
+
+concurrency:
+  group: pr-docs-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  check-docs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout PR head without submodules
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          submodules: false
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Check the documentation
+        run: node scripts/check-docs.mjs

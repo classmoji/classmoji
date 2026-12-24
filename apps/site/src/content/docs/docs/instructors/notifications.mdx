@@ -1,0 +1,76 @@
+---
+title: Notifications
+description: What Classmoji notifies you about in the app and by email, and how to change it
+---
+
+import Screenshot from '~/components/Screenshot.astro';
+import imgNotificationSettings from './img-notification-settings.png';
+
+Classmoji tells you about class activity in two places: the **bell** in the app, and **email**. Every notification goes to the bell. Whether it is also emailed is your choice, per kind of event. This page applies to students and the teaching team alike.
+
+<Screenshot src={imgNotificationSettings} alt="The Notifications tab of Account Settings with a switch for each kind of email" frame url="app.classmoji.io/settings/notifications" size="lg" />
+
+## The bell
+
+The bell is in the top bar of your home screen, the page that lists your classes. A badge shows how many notifications are unread.
+
+- Click a notification to mark it read and open what it is about: the assignment, the page, your grading queue, the regrade request.
+- **Mark all as read** clears the badge.
+- The **×** on a row (**Dismiss**) removes that notification.
+- **Notification settings** at the bottom opens your email preferences.
+
+Notifications are kept for 30 days, then removed.
+
+## What students are notified about
+
+These go to every student who has joined the class, unless noted.
+
+| Event | When | Email by default |
+| --- | --- | --- |
+| **Quiz published** | A quiz is published and open to students. A quiz with a later opening date sends nothing. | On |
+| **Assignment due date changed** | The deadline of an assignment students can already see changes. | On |
+| **Assignment graded** | Grades for an assignment are released. Only students with a grade on it are notified; on a team assignment, each member. | On |
+| **New comment on your submission** | Someone on the teaching team comments on your file upload submission, or on your team's. Your own comments notify no one. | On |
+| **Repository published** | A repository is published to the class. | On |
+| **Repository unpublished** | A published repository is unpublished. | Off |
+| **Page published** | A page goes from draft to published. | Off |
+| **Page unpublished** | A published page goes back to draft. | Off |
+
+On a Gitlab classroom, the repository notifications say "Project".
+
+When you release grades, you can skip the email: open the arrow beside the **Grades released** switch and choose **Release without emailing**. Students still get the bell notification. See [Releasing grades](/docs/instructors/grading#releasing-grades).
+
+Feedback text has no notification of its own, and editing it after release notifies no one.
+
+Quiz notifications are hidden in a class where quizzes are off or not available.
+
+## What the teaching team is notified about
+
+| Event | When | Who | Email by default |
+| --- | --- | --- | --- |
+| **Assigned to grade an assignment** | You are assigned as a grader on a submission, or you take over submissions from a grader who left the class. | The assigned grader | On |
+| **Assigned a regrade request** | A student requests a regrade. | For a repository assignment: the graders assigned to that submission. For a quiz: the class's owners and teachers. | On |
+
+For teachers and assistants, clicking a grading notification opens the **Grading** queue. A regrade notification opens **Regrade/Resubmit**.
+
+## Help & Feedback board
+
+If you post on the feedback board (**Help & Feedback** in the sidebar):
+
+| Event | When | Email by default |
+| --- | --- | --- |
+| **Someone replies to your feedback post** | Another person comments on a post you wrote. | On |
+| **A feedback post you follow changes status** | The status of a post you follow changes, or a note is added to it. | On |
+
+## Change your email preferences
+
+1. Open your profile menu and choose **Account Settings**, then the **Notifications** tab. The **Notification settings** link in the bell goes to the same place.
+2. Flip the switch beside each event. Changes save immediately.
+
+The switches are grouped under **As a student**, **As a teaching assistant** and **Feedback board**. You see all three groups whatever your role; a switch only matters for classes where you get that kind of notification.
+
+The switches control email only. In-app notifications always appear in the bell, and there is no per-class setting: your preferences apply to every class you are in.
+
+If every class you are a student in is one where [students need no git account](/docs/instructors/no-git-classrooms), the two repository switches are not shown.
+
+Emails go to the address on your account. To change it, see [Your account](/docs/students/account#change-your-email).

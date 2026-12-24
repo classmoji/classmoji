@@ -16,11 +16,11 @@ Classmoji grades with a scale you choose: expressive emoji, each mapped to a num
 
 Set up your scale in **Settings > Grades**.
 
-**Emoji scale**: add emoji and give each one a numeric value (0–100). Pick **Emoji scale** from the **Populate template** menu to start with 🚀 100, 👍 90, 👀 80, 👎 60 and 😭 0. A submission's grade is the mean of the emoji given to it; if several graders grade the same submission, their grades average.
+**Emoji scale**: add emoji and give each one a numeric value (0–100). To start from a template, choose **Emoji scale** in the menu beside the **Populate** button, click **Populate** and confirm: you get 🚀 100, 👍 90, 👀 80, 👎 60 and 😭 0. Populating replaces every mapping you already have. A submission's grade is the mean of the emoji given to it; if several graders grade the same submission, their grades average.
 
-**Numeric scale**: pick **Number scale** from the **Populate template** menu to get the built-in scores, `score-0` through `score-100` in steps of 10. Graders pick a score badge from the same hover picker used for emoji, and each grader holds one score at a time: picking another replaces it.
+**Numeric scale**: choose **Number scale** in the same menu and click **Populate** to get the built-in scores, `score-0` through `score-100` in steps of 10. Graders pick a score badge from the same hover picker used for emoji, and each grader holds one score at a time: picking another replaces it.
 
-<Screenshot src={settingsGradesImg} alt="Settings > Grades showing the emoji-to-value mappings and the Populate defaults button" frame url="app.classmoji.io/admin/cs-101/settings/grades" size="lg" />
+<Screenshot src={settingsGradesImg} alt="Settings > Grades showing the emoji-to-value mappings and the Populate button" frame url="app.classmoji.io/admin/cs-101/settings/grades" size="lg" />
 
 ### Grading an assignment
 
@@ -29,25 +29,35 @@ Open a module, click an assignment, and you're on its [assignment page](/docs/in
 <Screenshot src={gradingImg} alt="An assignment page with per-student submission rows, grades, graders, and the release toggle" frame url="app.classmoji.io/admin/cs-101/assignments/lab-1" size="lg" />
 
 - **Emoji scale**: click **Grade** on the row to open the emoji picker, then click an emoji to add it. Click the same emoji again to remove it.
-- **Numeric scale**: the **Grade** column holds an inline number field. Type a value from the scale and press **Tab** or **Enter** to save. Values that aren't on the scale are refused. Each grader has one score per submission; entering a new one replaces your previous score, while other graders' scores stay and average with yours.
+- **Numeric scale**: click **Grade** on the row to open the same picker, which shows the score badges, and click a score. Each grader has one score per submission; picking another replaces your previous score, while other graders' scores stay and average with yours.
 
 Filters (**All / Ungraded / Late / Not submitted**) and the **Submitted / Late / Graded / Ungraded** tiles keep track of where you are.
 
 ### Graders
 
-Use **Assign graders** on the assignment page to split a large class between staff. In a row, the **Graders** column lists who's assigned; **Assign** or **Change** opens a checklist of staff flagged as graders. Assistants get a grading queue that gathers every submission assigned to them across the class.
+Use **Assign graders** on the assignment page to split a large class between staff. In a row, the **Graders** column lists who's assigned; **Assign** or **Change** opens a checklist of staff flagged as graders. **Grading** in the sidebar (owners, teachers and assistants) is your grading queue: it gathers every submission assigned to you across the class.
 
 <Screenshot src={gradingQueueImg} alt="The assistant grading queue listing submissions by owner, repository, and assignment with status tabs" frame url="app.classmoji.io/assistant/cs-101/grading" size="lg" />
 
 ### Releasing grades
 
-Grades are hidden from students by default. Each assignment page has a **Grades released** switch. Flip it and students see their grade immediately. Releasing is per assignment, so you can release one while keeping others hidden.
+Grades are hidden from students by default. Each assignment page has a **Grades released** switch. Flip it and students see their grade and [feedback](#giving-feedback) immediately, and each graded student gets a notification in Classmoji, and an email if they have that email turned on. To release without the email, open the arrow beside the switch and choose **Release without emailing**: students still get the notification in Classmoji. Releasing is per assignment, so you can release one while keeping others hidden. Final course grades are released separately, from the gradebook (see [Releasing final grades](#releasing-final-grades)).
+
+### Giving feedback
+
+Each repository assignment has a **Where feedback goes** setting on its [assignment form](/docs/instructors/modules-and-assignments#where-feedback-goes).
+
+**In Classmoji**: the teaching team writes one shared feedback text per submission, beside the grade. On the assignment page, click the speech-bubble icon to the right of a row's grades (its tooltip reads **Add feedback** when there is none yet; the icon is filled once feedback exists). Owners and teachers can also write it in the gradebook's submission panel, which saves when you click **Save** or click away from the box. It is plain text, line breaks are kept, and it can be up to 10,000 characters. Anyone on the teaching team can edit it, and the student sees the latest version with who last edited it and when. A team submission has one text for the whole team. You can't write feedback on your own submission.
+
+**Issue** (issue mode only): write your feedback as comments on the assignment's issue in the student's repo. On the assignment page the issue's number links to it, and the gradebook's submission panel links to the issue's comments. Classmoji links students to the issue too.
+
+Students see feedback in Classmoji once the assignment's grades are released, even on a submission with no grade. Before that, Classmoji shows them no feedback. Comments on Github or Gitlab are visible to the student there as soon as you post them, whatever the **Grades released** switch says. Feedback has no notification of its own: releasing grades notifies graded students as described above, and editing feedback afterwards notifies no one. A student who has feedback but no grade gets no notification at release.
 
 ### Late penalties
 
 Set **Late penalty points per hour** in **Settings > Grades**. A submission that lands after the deadline (plus any extension the student bought with tokens) is docked that many points per whole late hour. To forgive a specific submission, open the **⋮** on its row and choose **Waive late penalty**; **Restore late penalty** undoes it.
 
-Quizzes follow the same rule: an attempt finished after the due date (plus the hours the student bought) loses that many points per whole late hour, and the quiz's grading strategy (highest, most recent, or first attempt) picks among the penalised scores. There is no waive for quizzes; a student can buy the late hours out with tokens.
+Quizzes follow the same rule: an attempt finished after the due date (plus the hours the student bought) loses that many points per whole late hour, and the quiz's grading strategy (highest, most recent, or first attempt) picks among the penalised scores. To forgive one student, click the shield (**Waive late penalty**) beside their late hours on the quiz's results page, in the attempt drawer, or on their student report: every attempt of theirs on that quiz counts as on time, including later ones. The shield shows only once a student has a late attempt. It waives the late penalty, not taking the quiz: a student with no finished attempt still shows **Missing** and counts 0. Clicking it again (**Restore late penalty**) undoes it. Owners and teachers can do this; assistants see that it is waived.
 
 ### Grade calculations
 
@@ -55,7 +65,7 @@ Quizzes follow the same rule: an attempt finished after the due date (plus the h
 
 **Repository assignment grade**: the mean of the grades given to the submission (emoji values or scores, across graders), minus any late penalty. A submission still missing after the deadline (plus bought hours) counts as 0.
 
-**Quiz assignment grade**: the score of the attempt picked by the quiz's grading strategy, minus any late penalty. It counts as soon as the attempt is scored. A student with no finished attempt once the due date (plus the hours they bought) has passed gets a 0; a quiz with no due date never counts as 0. Students see their own score before the penalty, with the late hours beside it; staff totals use the penalised score.
+**Quiz assignment grade**: the score of the attempt picked by the quiz's grading strategy, minus any late penalty. It counts as soon as the attempt is scored. A student with no finished attempt once the due date (plus the hours they bought) has passed gets a 0, waived late penalty or not; a quiz with no due date never counts as 0. Students see their own score before the penalty, with the late hours beside it; staff totals use the penalised score.
 
 Quiz scores run 0–100, while a repository grade is on your emoji scale. If your top emoji is worth less (or more) than 100, a quiz weighs differently from a repository assignment of the same weight.
 
@@ -63,23 +73,32 @@ Quiz scores run 0–100, while a repository grade is on your emoji scale. If you
 
 ### Letter grades
 
-Map score ranges to letters in **Settings > Grades** (for example, 90–100 = A, 80–89 = B). The gradebook's **Breakpoints** popover shows the same cutoffs. A student's letter can be overridden on their [report](#student-report).
+Map score ranges to letters in **Settings > Grades** (for example, 90–100 = A, 80–89 = B). The gradebook's **Breakpoints** popover shows the same cutoffs. A student's letter can be overridden in the gradebook's **Override** column or on their [report](#student-report).
 
 ### Gradebook
 
-**Grades** (owner and teacher) is the full gradebook: one row per student, one column per published assignment.
+**Gradebook** in the sidebar (owners and teachers) is the full gradebook: one row per student, one column per published assignment.
 
 <Screenshot src={gradesImg} alt="The gradebook showing students with letter grades, raw grades, and final grade columns" frame url="app.classmoji.io/admin/cs-101/grades" size="lg" />
 
 - Search students, and use **Show** to filter: **Everyone**, **Has something to grade**, **Has a missing submission**, **Late somewhere**.
 - Columns are grouped by module, in course order, each module ending with its **Module total** (collapse a module to show only its total). Each header shows the title (linked to the assignment page), weight, due date, and how many are left to grade.
-- Cells show the score, or **To grade** (blue), **Late** (amber), **Missing** (red), or **Not submitted**. Quiz cells show the score the total counts (after any late penalty, amber with the late hours when late), **Missing** (red, counts as 0) once the due date has passed with no finished attempt, **Opens** with the date for a quiz that has not opened yet, or else **In progress** or **Not attempted**; form cells **Responded** or **No response**.
+- Cells show the score, or **To grade** (blue), **Late** (amber), **Missing** (red), or **Not submitted**. Quiz cells show the score the total counts (after any late penalty, amber with the late hours when late), **Missing** (red, counts as 0) once the due date has passed with no finished attempt, **Opens** with the date for a quiz that has not opened yet, or else **In progress** or **Not attempted**; a finished quiz gets a **waived** chip where you waived the student's late penalty; form cells **Responded** or **No response**.
 - **Has a missing submission** and **Late somewhere** include quizzes; **Has something to grade** includes a finished quiz attempt still waiting for its score.
 - Grade from the cell: hover **Grade** to open the picker (emoji, or score badges on a numeric scale). Clicking an existing score jumps to that student's row on the assignment page.
-- **Total** (the weighted score; hover for the before-late-penalty and individual-only figures) and **Letter** (from the breakpoints, amber when overridden) stay pinned on the right. A class row at the bottom shows the mean and median.
+- **Total** (the weighted score; hover for the before-late-penalty and individual-only figures), **Letter** (from the breakpoints, struck through when overridden) and **Override** stay pinned on the right. A class row at the bottom shows the mean and median.
+- **Override**: pick one of your letters to replace the computed one, or **Computed** to clear it. Once final grades are released, the override is the student's final grade.
+- **Export CSV** downloads the gradebook as a file: one row per current student with **Name**, **Git Username**, **Email** and **School ID**, a column per assignment, then **Course Grade** and **Letter Grade**. Owners and teachers can export, and each download is recorded in the audit log.
+- The note icon beside a student's name opens their **Private note**, the same note as on their report. Only owners and teachers see it; the icon is filled when a note exists.
+
+### Releasing final grades
+
+Students don't see a final course grade until the owner releases it. In the gradebook, click **Release final grades** and confirm: each student's final grade is then their **Override**, or else their **Letter**, and the gradebook shows a **Final grades released** tag. No page of the student web app shows the final grade yet: a student reads it through the [MCP server](/docs/instructors/mcp-server), where `my_grades` returns it as `final_grade`, so tell students their letter yourself if they don't use an AI client. **Hide final grades** takes it back. Only the owner has the button; teachers see the tag.
+
+If you changed the breakpoints in the gradebook without saving them, the button waits: reload first, so the letters you release are the saved ones.
 
 ### Student report
 
-Click the eye icon on a gradebook row (or **View** on the Students list) to open a student's report at `/admin/:class/students/:login` (also under `/teacher`).
+Click a student's name in the gradebook (or **View** on the Students list) to open a student's report at `/admin/:class/students/:student` (also under `/teacher`). A student who joins from an LMS course and has no Github or Gitlab account gets a report too.
 
-It shows the student's name, login, school ID (owner-editable), and tokens; tiles for **Total** with letter, **Graded so far** (quizzes that have not opened yet are not counted), **Late** (hours, and the points the penalty took), and **Final letter override**, each counting repository and quiz assignments; then their assignments grouped by module, each with its status, grade, **View** (Github), **Waive late**, and **Grade now**. A quiz row shows the score the total counts (hover it for the score before the late penalty), its late hours, **Missing** with a 0 once the due date has passed with no finished attempt, or **Opens** with the date before it opens. A **Private note** at the bottom is visible to staff only.
+It shows the student's name, login, school ID (owner-editable), and tokens; tiles for **Total** with letter, **Graded so far** (quizzes that have not opened yet are not counted), **Late** (hours, and the points the penalty took), and **Final letter override**, each counting repository and quiz assignments; then their assignments grouped by module, each with its status, grade, **View** (the repo on Github or Gitlab), **Waive late**, and **Grade now**. A quiz row shows the score the total counts (hover it for the score before the late penalty), its late hours, **Missing** with a 0 once the due date has passed with no finished attempt, **Late waived** with the shield to restore it, or **Opens** with the date before it opens. A **Private note** at the bottom is visible to staff only.
