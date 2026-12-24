@@ -36,7 +36,6 @@ const ROW = {
   multiTenant: true,
   kind: 'canvas' as const,
   disabled: false,
-  openSessions: 0,
   installs: 1,
   courseLinks: 0,
   frozen: false,

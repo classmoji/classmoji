@@ -42,8 +42,6 @@ export interface InstallRow {
   state: LtiState;
   /** What stops its launches from above it (its platform off). */
   stop: lti.LtiLaunchStop | null;
-  /** Launch sessions open under it, which turning it off ends. */
-  openSessions: number;
   createdAt: string;
   courseLinks: number;
 }
@@ -63,10 +61,7 @@ export const installState = (i: {
 
 export async function loadLtiInstalls({ request }: LoaderFunctionArgs) {
   const { user: admin } = await requirePlatformAdmin(request);
-  const [installs, open] = await Promise.all([
-    lti.listInstallsForAdmin(),
-    lti.openLaunchSessions(),
-  ]);
+  const installs = await lti.listInstallsForAdmin();
   const names = await userNames(installs.flatMap(i => [i.registered_by, i.approved_by]));
   const rows = installs.map((i): InstallRow => ({
     id: i.id,
@@ -90,7 +85,6 @@ export async function loadLtiInstalls({ request }: LoaderFunctionArgs) {
     approvedAt: i.approved_at?.toISOString() ?? null,
     state: installState(i),
     stop: lti.ltiLaunchStop({ platform: i.platform }),
-    openSessions: open.byInstall.get(i.id) ?? 0,
     createdAt: i.created_at.toISOString(),
     courseLinks: i._count.course_links,
   }));

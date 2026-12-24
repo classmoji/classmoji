@@ -3,7 +3,6 @@ import { Link, useFetcher, type FetcherWithComponents } from 'react-router';
 import type { LtiLaunchStop, PlatformInput } from '@classmoji/services/lti';
 import { Pill, type PillHue } from '@classmoji/ui-components';
 import { BTN_PRIMARY_XS, BTN_XS } from '~/components/ui';
-import { formatNumber } from '~/utils/time';
 
 /** Shared pieces of the Ops → LTI screens. */
 
@@ -248,26 +247,25 @@ export const ConfirmSubmit = <T,>({
   );
 };
 
-/** What turning a platform, an install or a course link off does, asked before it is done. */
-export const turnOffQuestion = (openSessions: number): string =>
-  openSessions === 0
-    ? 'Its launches stop. No learner session is open.'
-    : `Its launches stop, and ${formatNumber(openSessions)} open learner session${openSessions === 1 ? ' ends' : 's end'}.`;
+/**
+ * What turning a platform, an install or a course link off does, asked before
+ * it is done. No number: sessions open and end while the page is read.
+ */
+export const TURN_OFF_QUESTION =
+  'Its launches and scores stop, and learners who opened it from the LMS are signed out.';
 
 /**
  * The one switch of a platform, an install and a course link: "Turn off" asks
- * first and names what ends; "Turn on" does not. The row's state is its pill.
+ * first and says what ends; "Turn on" does not. The row's state is its pill.
  */
 export const LaunchSwitch = ({
   fields,
   off,
-  openSessions,
   homeId,
 }: {
   /** The row's own id field. */
   fields: Fields;
   off: boolean;
-  openSessions: number;
   homeId: string;
 }) => {
   const fetcher = useFetcher<{ ok?: boolean; error?: string }>();
@@ -288,7 +286,7 @@ export const LaunchSwitch = ({
           fields={{ ...fields, intent: 'disable', disabled: 'true' }}
           label="Turn off"
           confirmLabel="Turn off"
-          question={turnOffQuestion(openSessions)}
+          question={TURN_OFF_QUESTION}
           homeId={homeId}
         />
       )}

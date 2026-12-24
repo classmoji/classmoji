@@ -209,12 +209,7 @@ const PlatformCard = ({ row }: { row: PlatformRow }) => {
           >
             {editing ? 'Close' : 'Edit'}
           </button>
-          <LaunchSwitch
-            fields={{ platformId: row.id }}
-            off={row.disabled}
-            openSessions={row.openSessions}
-            homeId={homeId}
-          />
+          <LaunchSwitch fields={{ platformId: row.id }} off={row.disabled} homeId={homeId} />
         </div>
       </div>
       {editing ? <PlatformForm row={row} /> : null}

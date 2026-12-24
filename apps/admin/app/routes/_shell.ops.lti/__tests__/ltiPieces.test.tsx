@@ -1,7 +1,7 @@
 /** @vitest-environment jsdom */
 /**
  * The pieces the Ops → LTI cards share: the one switch asks before it turns
- * anything off and names the sessions that end; a question takes focus, and
+ * anything off and says what ends; a question takes focus, and
  * gives it back on Cancel, which also takes away an earlier refusal; an
  * action whose button goes leaves focus on its card.
  */
@@ -11,7 +11,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { useState } from 'react';
-import { ConfirmSubmit, LaunchSwitch, StopPill, turnOffQuestion } from '~/components/lti';
+import { ConfirmSubmit, LaunchSwitch, StopPill, TURN_OFF_QUESTION } from '~/components/lti';
 import { useFetcher } from 'react-router';
 
 let root: Root;
@@ -57,18 +57,10 @@ async function show(Page: () => React.ReactNode) {
   await settle();
 }
 
-describe('turnOffQuestion', () => {
-  it('names how many sessions end', () => {
-    expect(turnOffQuestion(0)).toBe('Its launches stop. No learner session is open.');
-    expect(turnOffQuestion(1)).toBe('Its launches stop, and 1 open learner session ends.');
-    expect(turnOffQuestion(1200)).toBe('Its launches stop, and 1,200 open learner sessions end.');
-  });
-});
-
 describe('LaunchSwitch', () => {
   const Card = ({ off }: { off: boolean }) => (
     <div id="card" tabIndex={-1}>
-      <LaunchSwitch fields={{ installId: 'i1' }} off={off} openSessions={2} homeId="card" />
+      <LaunchSwitch fields={{ installId: 'i1' }} off={off} homeId="card" />
     </div>
   );
 
@@ -77,7 +69,7 @@ describe('LaunchSwitch', () => {
     await press('Turn off');
     expect(posted).toEqual([]);
     expect(document.activeElement?.getAttribute('role')).toBe('group');
-    expect(document.activeElement?.textContent).toContain('2 open learner sessions end');
+    expect(document.activeElement?.textContent).toContain(TURN_OFF_QUESTION);
     await press('Turn off');
     expect(posted).toEqual([{ installId: 'i1', intent: 'disable', disabled: 'true' }]);
     expect(document.activeElement).toBe(button('Turn off'));

@@ -798,38 +798,6 @@ export const ltiLaunchStop = (row: {
         ? 'install_not_approved'
         : null;
 
-/** Open launch sessions, by course link, install and platform. */
-export interface OpenLaunchSessions {
-  byLink: Map<string, number>;
-  byInstall: Map<string, number>;
-  byPlatform: Map<string, number>;
-}
-
-/** How many unexpired launch sessions a switch-off at each level would end. */
-export async function openLaunchSessions(db: Db = getPrisma()): Promise<OpenLaunchSessions> {
-  const open = await db.session.groupBy({
-    by: ['lti_course_link_id'],
-    where: { lti_course_link_id: { not: null }, expires_at: { gt: new Date() } },
-    _count: { _all: true },
-  });
-  const links = await db.ltiCourseLink.findMany({
-    where: { id: { in: open.map(o => o.lti_course_link_id!) } },
-    select: { id: true, install_id: true, platform_id: true },
-  });
-  const counts = new Map(open.map(o => [o.lti_course_link_id!, o._count._all]));
-  const result: OpenLaunchSessions = {
-    byLink: counts,
-    byInstall: new Map(),
-    byPlatform: new Map(),
-  };
-  for (const link of links) {
-    const n = counts.get(link.id) ?? 0;
-    result.byInstall.set(link.install_id, (result.byInstall.get(link.install_id) ?? 0) + n);
-    result.byPlatform.set(link.platform_id, (result.byPlatform.get(link.platform_id) ?? 0) + n);
-  }
-  return result;
-}
-
 /** Turns a platform off or on; off ends the confined sessions of its course links. */
 export function setPlatformDisabled(
   id: string,

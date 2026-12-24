@@ -47,8 +47,6 @@ export interface PlatformRow {
   multiTenant: boolean;
   kind: PlatformKind;
   disabled: boolean;
-  /** Launch sessions open under it, which turning it off ends. */
-  openSessions: number;
   installs: number;
   courseLinks: number;
   /** The kind and `multi_tenant` can no longer change (`lti.isPlatformFrozen`). */
@@ -58,10 +56,7 @@ export interface PlatformRow {
 export async function loadLtiPlatforms({ request }: LoaderFunctionArgs) {
   await requirePlatformAdmin(request);
   const platforms = await lti.listPlatforms();
-  const [open, frozen] = await Promise.all([
-    lti.openLaunchSessions(),
-    Promise.all(platforms.map(p => lti.isPlatformFrozen(p))),
-  ]);
+  const frozen = await Promise.all(platforms.map(p => lti.isPlatformFrozen(p)));
   return {
     rows: platforms.map((p, i): PlatformRow => ({
       id: p.id,
@@ -74,7 +69,6 @@ export async function loadLtiPlatforms({ request }: LoaderFunctionArgs) {
       multiTenant: p.multi_tenant,
       kind: p.kind,
       disabled: Boolean(p.disabled_at),
-      openSessions: open.byPlatform.get(p.id) ?? 0,
       installs: p._count.installs,
       courseLinks: p._count.course_links,
       frozen: frozen[i],

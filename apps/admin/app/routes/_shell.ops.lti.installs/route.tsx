@@ -49,12 +49,7 @@ const InstallActions = ({ row, homeId }: { row: InstallRow; homeId: string }) =>
           />
         ) : null}
         {row.approvedAt || row.state === 'off' ? (
-          <LaunchSwitch
-            fields={{ installId: row.id }}
-            off={row.state === 'off'}
-            openSessions={row.openSessions}
-            homeId={homeId}
-          />
+          <LaunchSwitch fields={{ installId: row.id }} off={row.state === 'off'} homeId={homeId} />
         ) : null}
         {row.courseLinks === 0 ? (
           <ConfirmSubmit
@@ -62,7 +57,7 @@ const InstallActions = ({ row, homeId }: { row: InstallRow; homeId: string }) =>
             fields={{ intent: 'delete', installId: row.id }}
             label="Delete"
             confirmLabel="Delete install"
-            question="Its registrant registers it again to use it."
+            question="Launches through it stop. The owner is not told, and registers it again to use it."
             homeId={homeId}
           />
         ) : null}

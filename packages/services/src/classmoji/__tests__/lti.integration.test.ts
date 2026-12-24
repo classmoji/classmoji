@@ -721,39 +721,6 @@ describe.skipIf(!RUN)('LTI registry (real database)', async () => {
       return { platform, install, input, host, token, drop };
     }
 
-    it('counts the open launch sessions each switch-off would end', async () => {
-      const p = await platformWithSession('counted');
-      try {
-        const link = await db.ltiCourseLink.findFirstOrThrow({
-          where: { platform_id: p.platform.id },
-        });
-        // An expired one is no one's open session.
-        await db.session.create({
-          data: {
-            id: `${p.token}-old`,
-            user_id: ids.ownerB,
-            token: `${p.token}-old`,
-            expires_at: new Date(Date.now() - 1000),
-            lti_classroom_id: ids.classX,
-            lti_course_link_id: link.id,
-          },
-        });
-        const counts = async () => {
-          const open = await lti.openLaunchSessions();
-          return [
-            open.byLink.get(link.id),
-            open.byInstall.get(p.install.id),
-            open.byPlatform.get(p.platform.id),
-          ];
-        };
-        expect(await counts()).toEqual([1, 1, 1]);
-        await lti.setPlatformDisabled(p.platform.id, true);
-        expect(await counts()).toEqual([undefined, undefined, undefined]);
-      } finally {
-        await p.drop();
-      }
-    });
-
     it('says what stops a row’s launches from above it, the platform first', () => {
       const off = { disabled_at: new Date() };
       const on = { disabled_at: null };

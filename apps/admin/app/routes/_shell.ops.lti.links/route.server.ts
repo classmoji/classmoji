@@ -51,8 +51,6 @@ export interface CourseLinkRow {
   state: LtiState;
   /** What stops its launches from above it (its platform or install). */
   stop: lti.LtiLaunchStop | null;
-  /** Launch sessions open under it, which turning it off ends. */
-  openSessions: number;
   /** The other classes waiting for this same course: approving one removes their requests. */
   alsoAsked: string[];
   createdAt: string;
@@ -60,10 +58,9 @@ export interface CourseLinkRow {
 
 export async function loadLtiCourseLinks({ request }: LoaderFunctionArgs) {
   const { user: admin } = await requirePlatformAdmin(request);
-  const [links, installs, open] = await Promise.all([
+  const [links, installs] = await Promise.all([
     lti.listCourseLinksForAdmin(),
     lti.listInstallsForAdmin(),
-    lti.openLaunchSessions(),
   ]);
   const sameCourse = (a: (typeof links)[number], b: (typeof links)[number]) =>
     a.platform.id === b.platform.id && a.tenant === b.tenant && a.course_key === b.course_key;
@@ -97,7 +94,6 @@ export async function loadLtiCourseLinks({ request }: LoaderFunctionArgs) {
     approvedAt: l.approved_at?.toISOString() ?? null,
     state: l.disabled_at ? 'off' : l.approved_at ? 'approved' : 'awaiting_approval',
     stop: lti.ltiLaunchStop(l),
-    openSessions: open.byLink.get(l.id) ?? 0,
     alsoAsked: l.approved_at
       ? []
       : waiting.filter(o => o.id !== l.id && sameCourse(o, l)).map(o => o.classroom.name),

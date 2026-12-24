@@ -35,7 +35,7 @@ export const approveQuestion = (
       : `Sets the class to ${MODE_LABEL[row.learnerAccounts]} for good.`,
     ...(row.alsoAsked.length > 0
       ? [
-          `Removes the request${row.alsoAsked.length === 1 ? '' : 's'} of ${row.alsoAsked.join(', ')}.`,
+          `Removes the request${row.alsoAsked.length === 1 ? '' : 's'} of ${row.alsoAsked.join(', ')}; ${row.alsoAsked.length === 1 ? 'its owner is' : 'their owners are'} not told.`,
         ]
       : []),
   ].join(' ');
@@ -62,18 +62,13 @@ const LinkActions = ({ row, homeId }: { row: CourseLinkRow; homeId: string }) =>
               fields={{ intent: 'reject', linkId: row.id }}
               label="Reject"
               confirmLabel="Reject link"
-              question="The owner binds the course again to retry."
+              question="The request goes. The owner is not told, and links the course again to retry."
               homeId={homeId}
             />
           </>
         ) : null}
         {row.approvedAt ? (
-          <LaunchSwitch
-            fields={{ linkId: row.id }}
-            off={row.state === 'off'}
-            openSessions={row.openSessions}
-            homeId={homeId}
-          />
+          <LaunchSwitch fields={{ linkId: row.id }} off={row.state === 'off'} homeId={homeId} />
         ) : null}
       </div>
       <ActionError error={approve.data?.error ?? reject.data?.error} />

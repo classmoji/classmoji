@@ -23,7 +23,6 @@ const mocks = vi.hoisted(() => ({
   isPlatformFrozen: vi.fn(),
   createPlatform: vi.fn(),
   updatePlatform: vi.fn(),
-  openLaunchSessions: vi.fn(),
   setPlatformDisabled: vi.fn(),
   listInstallsForAdmin: vi.fn(),
   approveInstall: vi.fn(),
@@ -63,7 +62,6 @@ vi.mock('@classmoji/services/lti', async importOriginal => {
     isPlatformFrozen: pass('isPlatformFrozen'),
     createPlatform: pass('createPlatform'),
     updatePlatform: pass('updatePlatform'),
-    openLaunchSessions: pass('openLaunchSessions'),
     ltiLaunchStop: actual.ltiLaunchStop,
     ltiToolUrls: actual.ltiToolUrls,
     setPlatformDisabled: pass('setPlatformDisabled'),
@@ -203,11 +201,6 @@ beforeEach(() => {
   mocks.listCourseLinksForAdmin.mockResolvedValue([linkRow]);
   mocks.listToolKeys.mockResolvedValue([]);
   mocks.updatePlatform.mockResolvedValue({ unapprovedCount: 2 });
-  mocks.openLaunchSessions.mockResolvedValue({
-    byLink: new Map([['link-1', 3]]),
-    byInstall: new Map([['inst-1', 4]]),
-    byPlatform: new Map([['plat-1', 5]]),
-  });
   mocks.createToolKey.mockResolvedValue({ signsFrom: new Date() });
 });
 
@@ -445,7 +438,7 @@ describe('installs', () => {
     });
   });
 
-  it('says what stops an install, and how many sessions turning it off ends', async () => {
+  it('says what stops an install', async () => {
     mocks.listInstallsForAdmin.mockResolvedValue([
       installRow,
       {
@@ -455,12 +448,9 @@ describe('installs', () => {
       },
     ]);
     const { rows } = (await call(installs.loadLtiInstalls as Handler, '/ops/lti/installs')) as {
-      rows: { stop: string | null; openSessions: number }[];
+      rows: { stop: string | null }[];
     };
-    expect(rows.map(r => [r.stop, r.openSessions])).toEqual([
-      [null, 4],
-      ['platform_off', 0],
-    ]);
+    expect(rows.map(r => r.stop)).toEqual([null, 'platform_off']);
   });
 
   it('turn off, and delete', async () => {
@@ -573,7 +563,7 @@ describe('tool keys', () => {
 });
 
 describe('the course links list', () => {
-  type Row = { id: string; stop: string | null; openSessions: number; alsoAsked: string[] };
+  type Row = { id: string; stop: string | null; alsoAsked: string[] };
   const load = async (rows: unknown[]) => {
     mocks.listCourseLinksForAdmin.mockResolvedValue(rows);
     const data = (await call(links.loadLtiCourseLinks as Handler, '/ops/lti/links')) as {
@@ -627,10 +617,6 @@ describe('the course links list', () => {
       'platform_off',
       'install_not_approved',
     ]);
-  });
-
-  it('counts the open sessions of each link', async () => {
-    expect((await load([linkRow]))[0].openSessions).toBe(3);
   });
 
   it('names the LMS course by its title beside its id, and by its id alone without one', async () => {
