@@ -337,7 +337,7 @@ const StudentsTable = ({
             onDelete={() => removeStudent(student)}
             deleteLabel="Remove"
             deleteConfirmTitle="Remove Student"
-            deleteConfirmDescription="Are you sure you want to remove this student? A teaching-team role they hold here stays. This action cannot be undone."
+            deleteConfirmDescription="Are you sure you want to remove this student? They stay blocked from this class until you let them back in or add them back. A teaching-team role they hold here stays."
           >
             {undoable.has(student.id) && (
               <MenuDropdown
