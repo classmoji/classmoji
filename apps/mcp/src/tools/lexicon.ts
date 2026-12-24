@@ -89,13 +89,18 @@ type LexiconTermView = Awaited<
 const classroomArg = () => z.string().describe("Classroom reference as 'org/slug'");
 const termIdArg = () => uuidString().describe('Term id (from lexicon_list)');
 
-/** The caller's lexicon rule in the bound classroom (one membership read). */
+/**
+ * The caller's lexicon rule in the bound classroom (one membership read). A
+ * confined launch session's token passes its confinement, as the pages app
+ * does: only its STUDENT rows count.
+ */
 async function viewerFor(ctx: ToolContext): Promise<LexiconViewer> {
   const { classroomId } = requireClassroomCtx(ctx);
   return ClassmojiService.lexicon.lexiconViewer({
     userId: ctx.viewer.userId,
     classroomId,
     roleCeiling: ctx.viewer.roleCeiling ?? null,
+    confined: ctx.viewer.confined ?? null,
   });
 }
 

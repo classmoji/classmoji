@@ -68,6 +68,7 @@ import {
   type QuizAttemptAdjustment,
   type QuizGradeActor,
 } from './quizGradeAdjust.service.ts';
+import { queueAttemptSync, queueSubmissionSync } from './ltiGradeQueue.ts';
 
 /**
  * A student's regrade/resubmit request on a repo submission (the
@@ -863,6 +864,7 @@ export const resolveQuiz = async (
 
   if (!outcome.alreadyResolved) {
     if (outcome.change) {
+      await queueAttemptSync(outcome.attempt.id);
       await auditAdjustment(outcome.change, input, { via_regrade_request_id: requestId });
     }
     await auditRegrade(input, {
@@ -999,6 +1001,8 @@ export const resolveRepo = async ({
   const { request: stored, alreadyResolved, role, gradeChange } = outcome;
   if (alreadyResolved) return { request: stored, alreadyResolved };
 
+  const gradesChanged =
+    gradeChange !== undefined && (gradeChange.removed.length > 0 || gradeChange.created.length > 0);
   if (resolvedById && role) {
     await auditRegrade(
       {
@@ -1020,7 +1024,7 @@ export const resolveRepo = async ({
         },
       }
     );
-    if (gradeChange && (gradeChange.removed.length > 0 || gradeChange.created.length > 0)) {
+    if (gradeChange && gradesChanged) {
       await HelperService.auditRegradeResolutionGrades(
         {
           userId: resolvedById,
@@ -1036,6 +1040,13 @@ export const resolveRepo = async ({
         }
       );
     }
+  }
+
+  // Also when this run changed no grade: the same resolution sent again may
+  // follow a first run that ended before this. An unchanged score sent again
+  // changes nothing. A resolution that names no grades leaves the score alone.
+  if (finalGrades && stored.git_repo_assignment_id) {
+    await queueSubmissionSync(stored.git_repo_assignment_id);
   }
 
   return { request: stored, alreadyResolved: false, gradeChange };

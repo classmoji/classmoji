@@ -12,6 +12,8 @@
  *     `offline_access` (offlineAccessChange).
  *   - No token is bound to a DPoP key (refuseDpopBoundAuthorization,
  *     dpopProofIgnored).
+ *   - No token is issued for a grant bound to a confined launch session
+ *     (refuseConfinedGrant).
  *
  * Line references are to @better-auth/oauth-provider 1.7.18,
  * dist/authorize-*.mjs and dist/utils-*.mjs.
@@ -162,8 +164,9 @@ function sameResourceParam(a: unknown, b: unknown): boolean {
 
 /**
  * SHA-256, base64url without padding: how oauth-provider stores and looks up
- * refresh tokens (`storeTokens: "hashed"`, utils `defaultHasher`, used by
- * `getStoredToken`). No `prefix.refreshToken` or `formatRefreshToken` is
+ * refresh tokens, and authorization codes (as a verification's identifier)
+ * (`storeTokens: "hashed"`, utils `defaultHasher`, used by `getStoredToken`
+ * and `storeToken`). No `prefix.refreshToken` or `formatRefreshToken` is
  * configured, so the presented token is the stored one before hashing.
  */
 export const storedRefreshToken = (token: string): string =>
@@ -285,4 +288,54 @@ export async function offlineAccessChange(
   });
   if (client && !clientMayRefresh(client)) return undefined;
   return authorizeParameterChange(ctx, { scope: [...scopes, 'offline_access'].join(' ') });
+}
+
+export const CONFINED_GRANT_REFUSED_MESSAGE =
+  'This grant belongs to a session that connects no app.';
+
+/** The session an authorization code's stored value names, or null. */
+function sessionOfCode(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  try {
+    const { sessionId } = JSON.parse(value) as { sessionId?: unknown };
+    return typeof sessionId === 'string' ? sessionId : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * /oauth2/token issues nothing for a code or a refresh token bound to a
+ * confined launch session (`sessions.lti_classroom_id`): 400 `invalid_grant`,
+ * before the code is used or the refresh token rotated. The provider binds
+ * both to the session that authorized them (`sessionId`), and a confined
+ * session is one from the moment its row is made. A grant it does not know is
+ * left for it to answer.
+ */
+export async function refuseConfinedGrant(ctx: OAuthRuleContext): Promise<void> {
+  if (ctx.path !== OAUTH_TOKEN_PATH) return;
+  const adapter = ctx.context.adapter;
+  const body = isRecord(ctx.body) ? ctx.body : {};
+  if (!adapter) return;
+  const find = (model: string, field: string, value: string) =>
+    adapter.findOne({ model, where: [{ field, value }] });
+
+  const sessionIds: string[] = [];
+  if (typeof body.code === 'string' && body.code) {
+    const row = await find('verification', 'identifier', storedRefreshToken(body.code));
+    const sessionId = sessionOfCode(row?.value);
+    if (sessionId) sessionIds.push(sessionId);
+  }
+  if (typeof body.refresh_token === 'string' && body.refresh_token) {
+    const row = await find('oauthRefreshToken', 'token', storedRefreshToken(body.refresh_token));
+    if (typeof row?.sessionId === 'string') sessionIds.push(row.sessionId);
+  }
+  for (const id of sessionIds) {
+    if ((await find('session', 'id', id))?.lti_classroom_id) {
+      throw new APIError('BAD_REQUEST', {
+        error: 'invalid_grant',
+        error_description: CONFINED_GRANT_REFUSED_MESSAGE,
+      });
+    }
+  }
 }

@@ -3,6 +3,7 @@ import type { Route } from './+types/route';
 import { CommonLayout, RequireRole } from '~/components';
 import { PagePeekProvider } from '~/components/features/pages';
 import { ClassmojiService } from '@classmoji/services';
+import { learnerNamerFor } from '@classmoji/services/learner-name';
 import { requireClassroomMember } from '~/utils/routeAuth.server';
 import { DEFAULT_NAV_VISIBILITY, navVisibilityFromSettings } from '~/utils/navVisibility';
 import { EMPTY_PAGES_NAV, loadPagesNav } from '~/utils/pagesNav.server';
@@ -18,12 +19,23 @@ export const loader = async ({ params, request, url }: Route.LoaderArgs) => {
       pagesUrl,
       pagesNav: EMPTY_PAGES_NAV,
       navVisibility: DEFAULT_NAV_VISIBILITY,
+      embedded: false,
+      launchNav: false,
     };
   }
 
   try {
     // SECURITY: Verify user is a member of this classroom before recording/fetching views
-    const { userId, classroom } = await requireClassroomMember(request, classSlug);
+    const { userId, classroom, confined } = await requireClassroomMember(request, classSlug);
+    // A confined launch session from an LMS course link that frames Classmoji:
+    // the page shows with the launch account line in place of Classmoji's
+    // account chrome, and without the class's navigation unless the launch
+    // opened the whole class (below).
+    const embedded = confined?.embedded === true;
+    // A launch of an embedded course link that opened the whole class (named
+    // no item) keeps the class's own navigation; a single item's shows that
+    // item alone.
+    const launchNav = embedded && confined?.wholeClass === true;
 
     // Site row + published pages, for the single Pages nav entry and for the
     // peek drawer's ↗ target. Replaces the old per-page sidebar query.
@@ -52,10 +64,22 @@ export const loader = async ({ params, request, url }: Route.LoaderArgs) => {
     });
 
     if (recentViewersEnabled) {
-      recentViewers = await ClassmojiService.resourceView.getRecentViewers({
-        resourcePath,
-        classroomId: classroom.id,
-      });
+      const [viewers, namer] = await Promise.all([
+        ClassmojiService.resourceView.getRecentViewers({
+          resourcePath,
+          classroomId: classroom.id,
+        }),
+        learnerNamerFor({ classroomId: classroom.id, viewerId: userId }),
+      ]);
+      // Other learners' names and logins in the classroom's learner-name mode.
+      recentViewers = viewers.map(viewer => ({
+        ...viewer,
+        user: {
+          ...viewer.user,
+          name: namer.name(viewer.user),
+          login: namer.login(viewer.user.id, viewer.user.login),
+        },
+      }));
     }
 
     const [hasModules, hasAssignments, hasStandaloneRepos] = await Promise.all([
@@ -79,6 +103,8 @@ export const loader = async ({ params, request, url }: Route.LoaderArgs) => {
         hasAssignments,
         hasStandaloneRepos,
       },
+      embedded,
+      launchNav,
     };
   } catch {
     // If classroom access fails, return empty data
@@ -87,15 +113,23 @@ export const loader = async ({ params, request, url }: Route.LoaderArgs) => {
       pagesUrl,
       pagesNav: EMPTY_PAGES_NAV,
       navVisibility: DEFAULT_NAV_VISIBILITY,
+      embedded: false,
+      launchNav: false,
     };
   }
 };
 
 const Student = ({ loaderData, params }: Route.ComponentProps) => {
-  const { recentViewers, pagesUrl, pagesNav, navVisibility } = loaderData;
+  const { recentViewers, pagesUrl, pagesNav, navVisibility, embedded, launchNav } = loaderData;
 
   return (
-    <CommonLayout recentViewers={recentViewers} pagesUrl={pagesUrl} navVisibility={navVisibility}>
+    <CommonLayout
+      recentViewers={recentViewers}
+      pagesUrl={pagesUrl}
+      navVisibility={navVisibility}
+      embedded={embedded}
+      launchNav={launchNav}
+    >
       {/* Mounted here, inside the shell, so a page peeked from a module tree or
           a calendar event opens over the current view without a navigation. */}
       <PagePeekProvider

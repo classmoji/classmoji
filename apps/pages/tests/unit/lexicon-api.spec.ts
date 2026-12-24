@@ -50,11 +50,23 @@ const MEMBERS: Record<string, Record<string, { role: Role; accepted: boolean }>>
   'pending-teacher': { [X]: { role: 'TEACHER', accepted: false } },
   'pending-student': { [X]: { role: 'STUDENT', accepted: false } },
   'teacher-y': { [Y]: { role: 'TEACHER', accepted: true } },
+  // An LMS learner, a student of both classes, whose browser holds a launch
+  // session confined to X (the `x-test-confined` header).
+  learner: { [X]: { role: 'STUDENT', accepted: true }, [Y]: { role: 'STUDENT', accepted: true } },
 };
 
 /** The service's rule (`lexiconViewerFromSection` over the section rule), for one row. */
-function viewerFor(userId: string, classroomId: string): LexiconApiViewer {
-  const row = MEMBERS[userId]?.[classroomId];
+function viewerFor(
+  userId: string,
+  classroomId: string,
+  confined: { classroomId: string } | null = null
+): LexiconApiViewer {
+  // A confined session: its STUDENT row in its own classroom, nothing elsewhere.
+  const found = MEMBERS[userId]?.[classroomId];
+  const row =
+    confined && (confined.classroomId !== classroomId || found?.role !== 'STUDENT')
+      ? undefined
+      : found;
   const role = row?.role ?? null;
   const acceptedRole = row?.accepted ? row.role : null;
   return {
@@ -139,17 +151,20 @@ function setup(over: Partial<State> = {}) {
       const user = request.headers.get('x-test-user');
       if (!user) return null;
       const imp = user.startsWith('imp-');
+      const confinedTo = request.headers.get('x-test-confined');
       return {
         userId: imp ? user.slice(4) : user,
         impersonated: imp,
         impersonatedBy: imp ? 'admin-1' : null,
+        confined: confinedTo ? { classroomId: confinedTo } : null,
       };
     },
     findPage: async pageId => pages[pageId] ?? null,
     // The Lexicon page names its classroom by slug.
     findClassroomBySlug: async slug =>
       ({ 'slug-x': pages['page-x'].classroom, 'slug-y': pages['page-y'].classroom })[slug] ?? null,
-    lexiconViewer: async ({ userId, classroomId }) => viewerFor(userId, classroomId),
+    lexiconViewer: async ({ userId, classroomId, confined }) =>
+      viewerFor(userId, classroomId, confined),
     async listCards(args) {
       state.calls.push({ fn: 'listCards', args });
       const card: LexiconCard = {
@@ -501,6 +516,37 @@ test.describe('POST /api/lexicon', () => {
     expect(state.actors).toEqual(['teacher:TEACHER:pages:lexicon.create']);
   });
 
+  // MUTATION: drop POST /api/lexicon's teaching-team check (`canWrite`) →
+  // the learner's term is written; this fails.
+  test('an LMS learner’s launch session writes no term: create, update and delete refused, each recorded', async () => {
+    const { deps, state } = setup();
+    const confinedTo = { 'x-test-confined': X };
+    for (const body of [
+      create(),
+      { classroom: 'slug-x', intent: 'create', term: 'Closure', definition: 'd' },
+      { pageId: 'page-x', intent: 'update', term_id: TERM_X, definition: 'New' },
+      { classroom: 'slug-x', intent: 'delete', term_id: TERM_X },
+    ]) {
+      const res = await answer(
+        await handleLexiconPost(post('/api/lexicon', 'learner', body, confinedTo), deps)
+      );
+      expect(res.status, JSON.stringify(body)).toBe(403);
+    }
+    expect(reasons(state)).toEqual(Array(4).fill(`${X}:STUDENT:pages.lexicon:role`));
+    // Its term list (the editor's picker) is the teaching team's too.
+    expect(
+      (
+        await handleLexiconGet(
+          new Request(`${ORIGIN}/api/lexicon?classroom=slug-x`, {
+            headers: { 'x-test-user': 'learner', ...confinedTo },
+          }),
+          deps
+        )
+      ).status
+    ).toBe(403);
+    expect(state.calls).toEqual([]);
+  });
+
   test('update: only the fields sent; the actor names the update', async () => {
     const { deps, state } = setup();
     const res = await answer(
@@ -798,6 +844,61 @@ test.describe('POST /api/lexicon-know', () => {
       });
       expect(state.actors[0], who).toMatch(/:pages:lexicon\.know$/);
     }
+  });
+
+  test('an LMS learner’s launch session ticks in its own class; another class’s page refuses it', async () => {
+    const { deps, state } = setup();
+    const confinedTo = { 'x-test-confined': X };
+    const res = await answer(
+      await handleLexiconKnowPost(post('/api/lexicon-know', 'learner', know(), confinedTo), deps)
+    );
+    expect(res).toEqual({ status: 200, body: { known: true, changed: true } });
+    expect(state.calls[0].args).toMatchObject({ classroomId: X, userId: 'learner', known: true });
+    // Y's term on Y's page: the learner is a student of Y, but the launch
+    // session holds X only, so Y reads it as no member.
+    const elsewhere = await handleLexiconKnowPost(
+      post('/api/lexicon-know', 'learner', know(TERM_Y, true, 'page-y'), confinedTo),
+      deps
+    );
+    expect(elsewhere.status).toBe(403);
+    expect(state.nonMember).toEqual([
+      {
+        caller: { userId: 'learner', classroom: { id: Y }, role: null },
+        row: expect.objectContaining({ tool: 'pages.lexicon.know' }),
+      },
+    ]);
+    expect(state.calls).toHaveLength(1);
+  });
+
+  // The Lexicon page names its classroom by slug, not by a page.
+  // MUTATION: read the confined session as a full one in lexiconViewer
+  // (pass no confinement) → Y's tick is written; this fails.
+  test('an LMS learner’s launch session ticks on its own class’s Lexicon page; Y’s Lexicon refuses it', async () => {
+    const { deps, state } = setup();
+    const confinedTo = { 'x-test-confined': X };
+    const own = { classroom: 'slug-x', term_id: TERM_X, known: true };
+    const res = await answer(
+      await handleLexiconKnowPost(post('/api/lexicon-know', 'learner', own, confinedTo), deps)
+    );
+    expect(res).toEqual({ status: 200, body: { known: true, changed: true } });
+    expect(state.calls[0].args).toMatchObject({ classroomId: X, userId: 'learner', known: true });
+    expect(state.actors).toEqual(['learner:STUDENT:pages:lexicon.know']);
+    const elsewhere = { classroom: 'slug-y', term_id: TERM_Y, known: true };
+    expect(
+      (
+        await handleLexiconKnowPost(
+          post('/api/lexicon-know', 'learner', elsewhere, confinedTo),
+          deps
+        )
+      ).status
+    ).toBe(403);
+    expect(state.nonMember).toEqual([
+      {
+        caller: { userId: 'learner', classroom: { id: Y }, role: null },
+        row: expect.objectContaining({ tool: 'pages.lexicon.know' }),
+      },
+    ]);
+    expect(state.calls).toHaveLength(1);
   });
 
   test('allowed while LOCKED (reader state, not an edit); refused while UNPUBLISHED for a student', async () => {

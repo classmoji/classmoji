@@ -925,6 +925,89 @@ label {
    Proportional list table (quiz/submissions/etc. tables that fill the
    available width without horizontal scroll until a floor is hit)
    ============================================================ */
+/* The student's assignments table (AssignmentsTabsCard) in a narrow page. Its
+   columns are fixed but for the title, which gets what is left: under about
+   1000px of the table's own width (not the window's: an LMS frame or the
+   sidebar takes some of it) that is too little to read. Each row then stacks:
+   the title on a line of its own, and its status, grade, due date and action
+   on the next, wrapping as they need. The header row, whose columns are gone,
+   and every empty cell stay for screen readers, unseen: a value is under its
+   own header only while each row has all its cells. */
+.cm-stacked-rows {
+  container-type: inline-size;
+}
+/* A word the hidden header would have said. */
+.cm-stacked-only {
+  display: none;
+}
+@container (width < 1000px) {
+  .cm-stacked-rows > table,
+  .cm-stacked-rows > table > tbody {
+    display: block;
+  }
+  .cm-stacked-rows > table > thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  /* Also the columns a narrow window hides when not stacked. */
+  .cm-stacked-rows > table > thead > tr > th {
+    display: table-cell;
+  }
+  .cm-stacked-rows > table > tbody > tr {
+    position: relative;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.4rem 1rem;
+    /* Under the title's text, past its 18px icon and the gap beside it. */
+    padding: 0.75rem 1rem 0.75rem calc(1.75rem + 18px);
+  }
+  .cm-stacked-rows > table > tbody > tr > td {
+    display: block;
+    padding: 0;
+  }
+  .cm-stacked-rows > table > tbody > tr > td:first-child {
+    flex: 1 0 calc(100% + 0.75rem + 18px);
+    margin-left: calc(-0.75rem - 18px);
+  }
+  .cm-stacked-rows > table > tbody > tr > td[data-stacked-label] {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+  }
+  .cm-stacked-rows > table > tbody > tr > td[data-stacked-label]::before {
+    content: attr(data-stacked-label);
+    font-size: 0.75rem;
+    color: var(--ink-3);
+  }
+  /* Out of the flex line, so it leaves no gap there. */
+  .cm-stacked-rows > table > tbody > tr > td[data-stacked-empty],
+  .cm-stacked-rows > table > tbody > tr > td:empty {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .cm-stacked-rows > table > tbody > tr > td[data-stacked-empty]::before {
+    content: none;
+  }
+  .cm-stacked-rows .cm-stacked-only {
+    display: inline;
+  }
+  .cm-stacked-rows .cm-stacked-due {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+  }
+  .cm-stacked-rows > table > tbody > tr > td.cm-stacked-actions {
+    margin-left: auto;
+  }
+}
+
 /* A list table whose columns (`apps/webapp/app/utils/proportionalColumns`)
    are all plain percentages, each a share of one rough weight per column —
    pure CSS, no JS measurement, so there's no remeasure timing or stale-

@@ -419,7 +419,10 @@ describe('creating an impersonated session (databaseHooks.session.create.before)
   it("leaves an admin's own sign-in alone", async () => {
     await createSession('admin-2');
     expect(mocks.state.created).toEqual([expect.objectContaining({ user_id: 'admin-2' })]);
-    expect(mocks.client.user.findUnique).not.toHaveBeenCalled();
+    // No View as lookup: the only read is the launch-only check every sign-in gets.
+    for (const [args] of mocks.client.user.findUnique.mock.calls) {
+      expect(args).toMatchObject({ select: { lti_created_at: true } });
+    }
   });
 });
 

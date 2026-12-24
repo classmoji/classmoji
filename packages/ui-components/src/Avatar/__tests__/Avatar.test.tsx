@@ -10,7 +10,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { DEFAULT_AVATAR_URL } from '@classmoji/utils';
-import { Avatar } from '../Avatar.tsx';
+import { Avatar, avatarSeed } from '../Avatar.tsx';
 
 let container: HTMLDivElement;
 let root: Root;
@@ -63,5 +63,26 @@ describe('Avatar', () => {
     expect(container.querySelector('img')?.getAttribute('src')).toBe(
       'https://example.test/live.png'
     );
+  });
+});
+
+describe('avatarSeed', () => {
+  it('seeds by user id only for someone with no login or slug', () => {
+    expect(avatarSeed({ id: 'u-1', login: null })).toBe('u-1');
+    expect(avatarSeed({ id: 'u-1', login: 'ada' })).toBe(null);
+    expect(avatarSeed({ id: 't-1', slug: 'team-a' })).toBe(null);
+    expect(avatarSeed(null)).toBe(null);
+  });
+
+  it('gives two same-named learners their own colours', async () => {
+    // Ids picked to land on different colours (the hash is the component's).
+    const colour = async (id: string) => {
+      await render(<Avatar image={null} name="Sam Lee" seed={avatarSeed({ id })} />);
+      return container.firstElementChild!.className.match(/bg-cat-\w+/)?.[0];
+    };
+    const first = await colour('learner-a');
+    const second = await colour('learner-b');
+    expect(first).toBeDefined();
+    expect(first).not.toBe(second);
   });
 });

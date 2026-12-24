@@ -11,6 +11,7 @@ import {
   deletedSubmissionRowsAuditData,
 } from './gitRepoAssignment.service.ts';
 import { isScopedId } from './scopedId.ts';
+import { queueScopes, repoScopes } from './ltiGradeQueue.ts';
 
 interface RepositoryCreatePayload {
   repositoryId: string;
@@ -447,11 +448,14 @@ export const findForStudent = async (classroomId: string, userId: string) =>
   });
 
 export const deleteById = async (repoId: string) => {
-  return getPrisma().gitRepo.delete({
+  const scopes = await repoScopes([repoId]);
+  const deleted = await getPrisma().gitRepo.delete({
     where: {
       id: repoId,
     },
   });
+  await queueScopes(scopes);
+  return deleted;
 };
 
 /**
@@ -523,10 +527,12 @@ export const deleteInClassroom = async (id: string, classroomId: string) => {
   if (!isScopedId(id)) throw new Error('Invalid git repo id');
   if (!isScopedId(classroomId)) throw new Error('Invalid classroom id');
 
+  const scopes = await repoScopes([id]);
   const { count } = await getPrisma().gitRepo.deleteMany({
     where: { id, classroom_id: classroomId },
   });
   if (count !== 1) throw new Error('Git repo not found in classroom');
+  await queueScopes(scopes);
   return { id };
 };
 
@@ -544,7 +550,8 @@ export const deleteInClassroomWithSnapshot = async (id: string, classroomId: str
   if (!isScopedId(id)) throw new Error('Invalid git repo id');
   if (!isScopedId(classroomId)) throw new Error('Invalid classroom id');
 
-  return getPrisma().$transaction(async tx => {
+  const scopes = await repoScopes([id]);
+  const outcome = await getPrisma().$transaction(async tx => {
     const locked = await tx.$queryRaw<{ id: string }[]>`
         SELECT id FROM git_repos WHERE id = ${id} AND classroom_id = ${classroomId} FOR UPDATE`;
     if (locked.length !== 1) throw new Error('Git repo not found in classroom');
@@ -565,6 +572,8 @@ export const deleteInClassroomWithSnapshot = async (id: string, classroomId: str
       },
     };
   }, SUBMISSION_DELETE_TX);
+  await queueScopes(scopes);
+  return outcome;
 };
 
 export const update = async (repoId: string, data: Prisma.GitRepoUpdateInput) => {

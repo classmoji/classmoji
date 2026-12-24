@@ -236,6 +236,22 @@ const TASKS: Record<string, TaskEntry> = {
   calculate_repo_contributions: exempt(DERIVED),
   'refresh-repo-analytics': exempt(DERIVED),
   'refresh-repo-analytics-repo': exempt(DERIVED),
+  // A score it posted to an LMS line item (LTI_GRADE / UPDATE, the student's id).
+  'lti-grade-sync': system('syncGradePair', `${SERVICES}/ltiPassback.service.ts`),
+  'lti-grade-sync-fanout': exempt(
+    'changes nothing: it queues lti-grade-sync runs in batches, and each writes its own rows'
+  ),
+  'lti-grade-deadline-sync': exempt(
+    'records nothing itself: it marks the deadline it handled on each grade target (bookkeeping, like the target) and queues lti-grade-sync runs, each of which writes the row of a score it posts'
+  ),
+  'lti-grade-reconcile': exempt(
+    'changes nothing: it queues lti-grade-sync runs where a grade target’s score differs from the last one sent, and each writes the row of a score it posts'
+  ),
+  // A course sync that changed the roster, columns or column targets (LTI_ROSTER / UPDATE, the link's id, counts only).
+  'lti-course-sync': system('syncCourseLink', `${SERVICES}/ltiGradebook.service.ts`),
+  'lti-roster-daily': exempt(
+    'queues lti-course-sync runs, each of which writes its own row, and clears the LMS emails kept on rosters of links that no longer sync (a copy of LMS data no pull can refresh there, never a classroom’s coursework, roster or grades)'
+  ),
   send_email: exempt('sends email; marks its own delivery state'),
   send_batch_email: exempt('sends email; marks its own delivery state'),
   quiz_regrade_resolved: exempt('sends the resolution email; the resolution is recorded'),

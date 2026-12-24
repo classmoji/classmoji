@@ -5,6 +5,7 @@ import {
   type AuditActor,
   type ServiceAudit,
 } from './audit.service.ts';
+import { queueTeamSync } from './ltiGradeQueue.ts';
 
 /** Who a membership row is recorded under: the team, in its classroom. */
 interface TeamRef {
@@ -41,6 +42,8 @@ export const addMemberToTeam = async (
     skipDuplicates: true,
   });
   if (count === 0) return { added: false, audit: NO_SERVICE_AUDIT };
+  // The team's grades are the member's too, and their hours the team's.
+  await queueTeamSync(team.id, [userId]);
   const audit = await recordForActor(actor, {
     classroomId: team.classroom_id,
     resourceType: 'TEAMS',
@@ -80,6 +83,7 @@ export const removeMemberFromTeam = async (
     },
   });
   if (count === 0) return { count, audit: NO_SERVICE_AUDIT };
+  await queueTeamSync(team.id, [userId]);
   const audit = await recordForActor(actor, {
     classroomId: team.classroom_id,
     resourceType: 'TEAMS',

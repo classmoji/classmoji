@@ -455,7 +455,8 @@ export const pageCommentsListTool: ToolDefinition<ListArgs> = {
     'thread has its id, its block id, the quoted text if any, `block_excerpt` (the text ' +
     'of that block, so you can see what a correction refers to), `anchor` (ok, page, ' +
     'text_changed: the quote is no longer in the block, block_removed), and its comments with ' +
-    'ids, author name and badge (Instructor/TA), body, reactions and whether you may edit or ' +
+    "ids, author name (to a student, other learners' names as the classroom shows them to " +
+    'learners) and badge (Instructor/TA), body, reactions and whether you may edit or ' +
     'delete each. `viewer` says whether you may comment, resolve and moderate. status: open ' +
     '(default), resolved or all.',
   scope: 'read',

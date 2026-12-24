@@ -19,7 +19,13 @@ import type { ClassroomStatus, Role } from '@classmoji/database/client';
 import { equalsIgnoringCase } from '@classmoji/database/text-match';
 import { ToolError } from '../mcp/errors.ts';
 import type { Viewer } from '../auth/resolveViewer.ts';
-import { applyRoleCeiling, assertEntryAllowed, parseClassroomRef, requireRole } from './pure.ts';
+import {
+  applyRoleCeiling,
+  assertEntryAllowed,
+  confinedRoles,
+  parseClassroomRef,
+  requireRole,
+} from './pure.ts';
 import { markRefusedClassroom } from '../mcp/refusalAudit.ts';
 
 type Classroom = NonNullable<Awaited<ReturnType<typeof ClassmojiService.classroom.findById>>>;
@@ -110,9 +116,16 @@ export async function resolveClassroomContext(
   // resource is genuinely an OWNER) and role-conditional read payloads (e.g.
   // roster's OWNER-only fields) never under-resolve.
   const rolesFilter = allowedRoles && allowedRoles.length > 0 ? [...allowedRoles] : null;
-  const candidateRoles = rolesFilter
-    ? ROLE_PRIORITY.filter(role => rolesFilter.includes(role))
-    : [...ROLE_PRIORITY];
+  // A confined launch session's token (an LMS learner's turn) sees only its
+  // own classroom, as STUDENT: any other classroom reads as one it is not a
+  // member of, and a role above STUDENT as one it does not hold.
+  const confinedTo = (lookup: readonly Role[]) => (role: Role) => {
+    const allowed = confinedRoles(viewer.confined, classroom.id, lookup);
+    return allowed === undefined || (allowed !== 'none' && allowed.includes(role));
+  };
+  const candidateRoles = (
+    rolesFilter ? ROLE_PRIORITY.filter(role => rolesFilter.includes(role)) : [...ROLE_PRIORITY]
+  ).filter(confinedTo(rolesFilter ?? []));
   const [found, timezone] = await Promise.all([
     Promise.all(
       candidateRoles.map(role =>
@@ -148,7 +161,9 @@ export async function resolveClassroomContext(
       // one lookup each in privilege order, tell "not a member" from
       // "insufficient role" for the error message, and give the role a
       // wrong-role refusal is recorded under.
-      const others = ROLE_PRIORITY.filter(role => !candidateRoles.includes(role));
+      const others = ROLE_PRIORITY.filter(role => !candidateRoles.includes(role)).filter(
+        confinedTo([])
+      );
       memberships = (
         await Promise.all(
           others.map(role =>

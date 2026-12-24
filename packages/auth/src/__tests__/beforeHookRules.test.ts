@@ -79,11 +79,51 @@ const { auth, BEFORE_HOOK_RULES, beforeHookRuleCovers } = await import('../serve
 const EXPECTED_RULES: ReadonlyArray<
   { name: string; only: readonly string[] } | { name: string; everyPathBut: readonly string[] }
 > = [
+  // A request carrying the LMS frame's session cookie is read as that session alone.
+  { name: 'lti-frame-session', everyPathBut: [] },
+  // A session opened by an LMS launch reaches only these; a sign-in path ends it.
+  {
+    name: 'lti-confined',
+    everyPathBut: [
+      '/get-session',
+      '/sign-out',
+      '/lti/continue',
+      '/lti/continue-as',
+      '/lti/bind',
+      '/lti/link/cancel',
+      '/lti/link/code/send',
+      '/lti/link/code/verify',
+      '/lti/link/confirm',
+      '/lti/link/name',
+      '/lti/join',
+    ],
+  },
+  // The endpoints that open a session from an LMS launch take no authorization query.
+  {
+    name: 'lti-no-app-connection',
+    only: [
+      '/lti/continue',
+      '/lti/continue-as',
+      '/lti/bind',
+      '/lti/link/cancel',
+      '/lti/link/code/send',
+      '/lti/link/code/verify',
+      '/lti/link/confirm',
+      '/lti/link/name',
+      '/lti/join',
+    ],
+  },
+  // A sign-in or sign-up naming the LTI link screen names the browser's link state.
+  {
+    name: 'lti-link-sign-in',
+    only: ['/sign-in/social', '/gitlab-instance/sign-in', '/sign-in/email', '/sign-up/email'],
+  },
   { name: 'register-no-backchannel-logout', only: ['/oauth2/register'] },
   { name: 'register-no-dpop', only: ['/oauth2/register'] },
   { name: 'register-open', only: ['/oauth2/register'] },
   { name: 'authorize-no-dpop', only: ['/oauth2/authorize'] },
   { name: 'token-no-dpop-proof', only: ['/oauth2/token'] },
+  { name: 'token-no-confined-grant', only: ['/oauth2/token'] },
   { name: 'oauth-resource', only: ['/oauth2/authorize', '/oauth2/token'] },
   { name: 'oauth-offline-access', only: ['/oauth2/authorize'] },
   { name: 'view-as-caller-and-target', only: ['/admin/impersonate-user'] },
@@ -92,6 +132,7 @@ const EXPECTED_RULES: ReadonlyArray<
     name: 'account-link-while-viewing-as',
     only: ['/link-social', '/gitlab-instance/link', '/unlink-account'],
   },
+  { name: 'unlink-account-keeps-sign-in', only: ['/unlink-account'] },
   {
     name: 'account-change-while-viewing-as',
     only: [
@@ -102,6 +143,8 @@ const EXPECTED_RULES: ReadonlyArray<
       '/revoke-other-sessions',
     ],
   },
+  // /update-user never writes the address (any `email` key is refused).
+  { name: 'update-user-no-address', only: ['/update-user'] },
   { name: 'send-code-type', only: ['/email-otp/send-verification-otp'] },
   { name: 'sign-up-plain-text', only: ['/sign-up/email'] },
   { name: 'address-proof', only: ['/email-otp/verify-email', '/email-otp/reset-password'] },
@@ -153,6 +196,16 @@ const EXPECTED_DECLARED_PATHS = [
   '/link-social',
   '/list-accounts',
   '/list-sessions',
+  '/lti/bind',
+  '/lti/continue',
+  '/lti/continue-as',
+  '/lti/join',
+  '/lti/link/cancel',
+  '/lti/link/code/send',
+  '/lti/link/code/verify',
+  '/lti/link/confirm',
+  '/lti/link/name',
+  '/lti/staff-landing',
   '/oauth2/authorize',
   '/oauth2/client/rotate-keys',
   '/oauth2/client/rotate-secret',
@@ -301,12 +354,20 @@ describe('the hooks.before rules', () => {
     expect(actual).toEqual(expected);
   });
 
-  it('runs no rule on the token-issuing path but the DPoP and resource rules', () => {
-    expect(actualRulesFor('/oauth2/token')).toEqual(['token-no-dpop-proof', 'oauth-resource']);
+  it('runs no rule on the token-issuing path but the frame read, the DPoP, grant and resource rules', () => {
+    expect(actualRulesFor('/oauth2/token')).toEqual([
+      'lti-frame-session',
+      'lti-confined',
+      'token-no-dpop-proof',
+      'token-no-confined-grant',
+      'oauth-resource',
+    ]);
   });
 
   it('runs the authorize rules in the order their changes build on each other', () => {
     expect(actualRulesFor('/oauth2/authorize')).toEqual([
+      'lti-frame-session',
+      'lti-confined',
       'authorize-no-dpop',
       'oauth-resource',
       'oauth-offline-access',
@@ -375,7 +436,11 @@ describe('the hook, through auth.handler', () => {
 
   it('includes a path the router turns off (/oauth2/continue), whose rules hold in-process', () => {
     expect(DISABLED.has('/oauth2/continue')).toBe(true);
-    expect(actualRulesFor('/oauth2/continue')).toEqual(['app-connection']);
+    expect(actualRulesFor('/oauth2/continue')).toEqual([
+      'lti-frame-session',
+      'lti-confined',
+      'app-connection',
+    ]);
   });
 });
 

@@ -118,12 +118,38 @@ export const AUTH_MODELS = [
 ] as const;
 
 /**
+ * The session cache version's read (readSessionEpochFor: the user's epoch and
+ * whether the session's row exists), answered from the suite's own `user` and
+ * `session` models. It runs their implementations directly, not the spies, so
+ * a suite asserting that a cached read touched no row still sees no call.
+ */
+function sessionEpochQuery(target: Record<string, any>) {
+  const run = (model: any, method: string, args: unknown) => {
+    const fn = model?.[method];
+    const impl = typeof fn?.getMockImplementation === 'function' ? fn.getMockImplementation() : fn;
+    return impl ? impl(args) : null;
+  };
+  return async (strings: TemplateStringsArray, ...values: unknown[]) => {
+    if (!strings.join('?').includes('session_epoch')) {
+      throw new Error('prismaStandIn: no stand-in for this raw query');
+    }
+    const [token, userId] = values as [string, string];
+    const user = await run(target.user, 'findUnique', { where: { id: userId } });
+    if (!user) return [];
+    const session = await run(target.session, 'findFirst', { where: { token } });
+    const live = Boolean(session) && (session.userId ?? session.user_id ?? userId) === userId;
+    return [{ session_epoch: user.session_epoch ?? 0, live }];
+  };
+}
+
+/**
  * The client @classmoji/database's default export returns in these suites:
  * `client` with a model for each AUTH_MODELS entry it lacks (added to
  * `client` itself, so a suite can inspect them: in memory for STORED_MODELS,
  * a no-op otherwise), every `where` flattened
- * (flatWhere) before it reaches the stand-in, and a `$transaction` that runs
- * its callback on the same client when the suite has none.
+ * (flatWhere) before it reaches the stand-in, a `$transaction` that runs
+ * its callback on the same client when the suite has none, and a `$queryRaw`
+ * for the one raw read the auth instance makes (sessionEpochQuery).
  */
 export function standInClient<T extends Record<string, any>>(client: T): T {
   for (const model of AUTH_MODELS) {
@@ -133,6 +159,7 @@ export function standInClient<T extends Record<string, any>>(client: T): T {
   }
   const proxy: any = new Proxy(client, {
     get(target, prop) {
+      if (prop === '$queryRaw' && !(prop in target)) return sessionEpochQuery(target);
       if (prop === '$transaction' && !(prop in target)) {
         return async (arg: unknown) =>
           typeof arg === 'function'

@@ -15,6 +15,11 @@ const listForClassroomMock = vi.fn();
 const findAllAssignmentsMock = vi.fn();
 const assertAccessMock = vi.fn();
 const loadQuizzesVisibleMock = vi.fn();
+const isLaunchOnlyMock = vi.fn();
+
+vi.mock('@classmoji/services/launch-only', () => ({
+  isLaunchOnlyUser: (...a: unknown[]) => isLaunchOnlyMock(...a),
+}));
 
 vi.mock('@classmoji/services', () => ({
   ClassmojiService: {
@@ -72,6 +77,9 @@ const KEYS = {
     // being set up in the viewer's repository. Both are about the viewer only.
     'opens_at',
     'preparing',
+    // Whether a REPO row is shown only as needing a git account (a viewer an
+    // LMS launch made).
+    'needs_git_account',
     'closes_at',
     'repository_id',
     'repository',
@@ -288,6 +296,7 @@ beforeEach(() => {
     membership: { role: 'STUDENT' },
   });
   loadQuizzesVisibleMock.mockResolvedValue(true);
+  isLaunchOnlyMock.mockResolvedValue(false);
   listForClassroomMock.mockResolvedValue([MODULE]);
   findAllAssignmentsMock.mockResolvedValue([submissionRow(false)]);
 });
@@ -468,6 +477,36 @@ describe('student modules loader — work that has not reached the student yet',
     await load();
 
     expect(findAllAssignmentsMock).toHaveBeenCalledWith('student-1', CLASS_SLUG);
+  });
+
+  it('shows a learner with no git account a repo row as needing one, and nothing else of it', async () => {
+    isLaunchOnlyMock.mockResolvedValue(true);
+    findAllAssignmentsMock.mockResolvedValue([]);
+
+    const data = await load();
+
+    expect(isLaunchOnlyMock).toHaveBeenCalledWith('student-1');
+    expect(byId(data, 'asg-repo')).toMatchObject({
+      needs_git_account: true,
+      preparing: false,
+      pages: [],
+      slides: [],
+    });
+    expect(byId(data, 'asg-quiz').needs_git_account).toBe(false);
+    expect(data.selfFormedByRepositoryId).toEqual({});
+  });
+
+  it('never asks about the teaching team', async () => {
+    assertAccessMock.mockResolvedValue({
+      userId: 'teacher-1',
+      classroom: { id: 'class-1', slug: CLASS_SLUG, settings: {} },
+      membership: { role: 'TEACHER' },
+    });
+
+    const data = await load();
+
+    expect(isLaunchOnlyMock).not.toHaveBeenCalled();
+    expect(byId(data, 'asg-repo').needs_git_account).toBe(false);
   });
 
   it('the teaching team sees a scheduled row in full, not "Opens ..."', async () => {

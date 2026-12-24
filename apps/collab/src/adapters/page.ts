@@ -50,6 +50,7 @@ import {
 } from './pageDoc.ts';
 import { findBlockElement, pageCursor } from './pageCursor.ts';
 import { parseOpsPayload } from './parseOps.ts';
+import { confinedRole } from '../confined.ts';
 
 const pageContent = ClassmojiService.pageContent;
 type BlockOp = Parameters<typeof pageContent.applyBlockOps>[1][number];
@@ -295,10 +296,14 @@ export function createPageAdapter(
     kind: 'page',
     schemaVersion: SCHEMA_VERSION,
 
-    async authorize({ userId, docId }): Promise<AuthorizeResult> {
+    async authorize({ userId, docId, confined }): Promise<AuthorizeResult> {
       const page = await deps.findPage(docId);
       if (!page) return { ok: false, reason: 'not-found' };
-      const role = await deps.findRole(userId, page.classroom_id);
+      const role = confinedRole(
+        confined,
+        page.classroom_id,
+        await deps.findRole(userId, page.classroom_id)
+      );
       // A refusal is audited in the page's classroom: a member's with their
       // role, someone who holds none there as the classroom's non-member row.
       const member = { classroomId: page.classroom_id, role: role ?? null };

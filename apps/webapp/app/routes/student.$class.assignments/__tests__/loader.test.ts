@@ -13,6 +13,11 @@ const getBalanceMock = vi.fn();
 const assertAccessMock = vi.fn();
 const loadQuizzesVisibleMock = vi.fn();
 const upNextMock = vi.fn();
+const isLaunchOnlyMock = vi.fn();
+
+vi.mock('@classmoji/services/launch-only', () => ({
+  isLaunchOnlyUser: (...a: unknown[]) => isLaunchOnlyMock(...a),
+}));
 
 vi.mock('@classmoji/services', () => ({
   ClassmojiService: {
@@ -78,6 +83,7 @@ beforeEach(() => {
     classroom: { id: 'class-1', name: 'Test Class', git_organization: { login: 'test-org' } },
   });
   upNextMock.mockReset().mockReturnValue([]);
+  isLaunchOnlyMock.mockReset().mockResolvedValue(false);
 });
 
 describe('student assignments loader', () => {
@@ -156,11 +162,32 @@ describe('student assignments loader', () => {
 
   it('counts only still-owed rows due within the next 7 days as "due this week"', async () => {
     listForStudentMock.mockResolvedValue([
-      row('due-soon', 'REPO', false, 'X', true, new Date(Date.now() + 3 * 86_400_000).toISOString()),
-      row('due-later', 'REPO', false, 'X', true, new Date(Date.now() + 10 * 86_400_000).toISOString()),
+      row(
+        'due-soon',
+        'REPO',
+        false,
+        'X',
+        true,
+        new Date(Date.now() + 3 * 86_400_000).toISOString()
+      ),
+      row(
+        'due-later',
+        'REPO',
+        false,
+        'X',
+        true,
+        new Date(Date.now() + 10 * 86_400_000).toISOString()
+      ),
       row('no-deadline', 'REPO', false, 'X', true, null),
       // Already done: not "owed" any more, even with a deadline this week.
-      row('done-soon', 'REPO', true, 'X', true, new Date(Date.now() + 1 * 86_400_000).toISOString()),
+      row(
+        'done-soon',
+        'REPO',
+        true,
+        'X',
+        true,
+        new Date(Date.now() + 1 * 86_400_000).toISOString()
+      ),
     ]);
 
     const data = await (await loader(loaderArgs())).data;
@@ -238,3 +265,157 @@ describe('student assignments loader — next due', () => {
   });
 });
 
+describe('student assignments loader — a learner with no git account', () => {
+  // A REPO row as the service builds it for a student whose repo exists.
+  const repoRow = () => ({
+    ...row('repo-open', 'REPO', false, 'NOT_SUBMITTED'),
+    href: '/student/test-class/assignments/repo-open',
+    external: false,
+    action: { kind: 'OPEN', href: '/student/test-class/assignments/repo-open' },
+    extend: { kind: 'REPO', gitRepoAssignmentId: 'gra-1' },
+    teamHref: '/student/test-class/repos/lab/team',
+    repo: {
+      repoUrl: 'https://github.com/test-org/lab-ada',
+      issueUrl: 'https://github.com/test-org/lab-ada/issues/1',
+    },
+  });
+  const quizRow = () => ({
+    ...row('quiz-open', 'QUIZ', false, 'NOT_STARTED'),
+    href: '/student/test-class/quizzes/q-1',
+    external: false,
+    action: { kind: 'START_QUIZ', quizId: 'q-1' },
+    extend: null,
+  });
+
+  it('asks about the gate’s user', async () => {
+    listForStudentMock.mockResolvedValue([]);
+    await (
+      await loader(loaderArgs())
+    ).data;
+    expect(isLaunchOnlyMock).toHaveBeenCalledWith('student-1');
+  });
+
+  it('marks each REPO row and strips its repository, issue, team and extension links', async () => {
+    isLaunchOnlyMock.mockResolvedValue(true);
+    listForStudentMock.mockResolvedValue([repoRow(), quizRow()]);
+    // upNext's own rule: a row with no action is never next.
+    upNextMock.mockImplementation((rows: Array<{ done: boolean; action: unknown }>) =>
+      rows.filter(r => !r.done && r.action !== null)
+    );
+
+    const data = await (await loader(loaderArgs())).data;
+
+    const [repo, quiz] = data.rows;
+    // The quiz is the one they can do.
+    expect(data.nextDue?.title).toBe('quiz-open');
+    expect(repo).toMatchObject({
+      assignmentId: 'repo-open',
+      needsGitAccount: true,
+      href: null,
+      action: null,
+      extend: null,
+      teamHref: null,
+    });
+    expect(repo.repo).toBeUndefined();
+    const sent = JSON.stringify(data);
+    expect(sent).not.toContain('github.com');
+    expect(sent).not.toContain('/team');
+    // A quiz row is the learner's to take as usual.
+    expect(quiz).toMatchObject({ href: '/student/test-class/quizzes/q-1' });
+    expect(quiz.needsGitAccount).toBeUndefined();
+  });
+
+  it('names work still waiting for a git account as next due, saying so', async () => {
+    isLaunchOnlyMock.mockResolvedValue(true);
+    // As listForStudent builds a released row with no repo yet: no action, so
+    // upNext never picks it.
+    const waiting = {
+      ...row('repo-wait', 'REPO', false, 'PREPARING', true, '2026-12-22T23:59:00.000Z'),
+      action: null,
+      extend: null,
+      teamHref: null,
+    };
+    listForStudentMock.mockResolvedValue([waiting]);
+    const data = await (await loader(loaderArgs())).data;
+    expect(data.nextDue).toEqual({
+      title: 'repo-wait',
+      deadline: '2026-12-22T23:59:00.000Z',
+      needsGitAccount: true,
+    });
+  });
+
+  describe('with work they can do beside work that waits for an account', () => {
+    const waiting = (id: string, deadline: string) => ({
+      ...row(id, 'REPO', false, 'PREPARING', true, deadline),
+      action: null,
+      extend: null,
+      teamHref: null,
+    });
+    const nextDue = async (rows: unknown[]) => {
+      isLaunchOnlyMock.mockResolvedValue(true);
+      upNextMock.mockImplementation((given: Array<{ done: boolean; action: unknown }>) =>
+        given.filter(r => !r.done && r.action !== null).slice(0, 1)
+      );
+      listForStudentMock.mockResolvedValue(rows);
+      return (await (await loader(loaderArgs())).data).nextDue;
+    };
+
+    it('names the work they can do, whichever is due sooner', async () => {
+      const quiz = { ...quizRow(), deadline: '2099-01-10T00:00:00.000Z' };
+      for (const deadline of ['2020-01-01T00:00:00.000Z', '2099-01-01T00:00:00.000Z']) {
+        expect(await nextDue([waiting('lab', deadline), quiz])).toEqual({
+          title: 'quiz-open',
+          deadline: '2099-01-10T00:00:00.000Z',
+        });
+      }
+      // A repository assignment that already has its repo is no exception.
+      expect((await nextDue([{ ...repoRow(), deadline: '2020-01-01' }, quiz]))?.title).toBe(
+        'quiz-open'
+      );
+    });
+
+    it('names a waiting one still ahead before one already past', async () => {
+      const rows = [
+        waiting('old', '2020-01-01T00:00:00.000Z'),
+        waiting('later', '2099-02-01T00:00:00.000Z'),
+        waiting('soon', '2099-01-01T00:00:00.000Z'),
+      ];
+      expect(await nextDue(rows)).toMatchObject({ title: 'soon', needsGitAccount: true });
+      expect(await nextDue(rows.slice(0, 1))).toMatchObject({ title: 'old' });
+    });
+  });
+
+  it('names nothing as next due that is scheduled or has no date', async () => {
+    isLaunchOnlyMock.mockResolvedValue(true);
+    listForStudentMock.mockResolvedValue([
+      {
+        ...row('later', 'REPO', false, 'SCHEDULED', true, '2026-12-22T23:59:00.000Z'),
+        action: null,
+      },
+      { ...row('undated', 'REPO', false, 'PREPARING'), action: null },
+    ]);
+    expect((await (await loader(loaderArgs())).data).nextDue).toBeNull();
+  });
+
+  it('leaves every row untouched for a learner with a git account', async () => {
+    listForStudentMock.mockResolvedValue([repoRow()]);
+
+    const data = await (await loader(loaderArgs())).data;
+
+    expect(data.rows[0]).toMatchObject({
+      href: '/student/test-class/assignments/repo-open',
+      teamHref: '/student/test-class/repos/lab/team',
+      repo: { repoUrl: 'https://github.com/test-org/lab-ada' },
+    });
+    expect(data.rows[0].needsGitAccount).toBeUndefined();
+  });
+
+  it('reads a failed lookup as a learner with a git account', async () => {
+    isLaunchOnlyMock.mockRejectedValue(new Error('down'));
+    listForStudentMock.mockResolvedValue([repoRow()]);
+
+    const data = await (await loader(loaderArgs())).data;
+
+    expect(data.rows[0].needsGitAccount).toBeUndefined();
+  });
+});

@@ -20,7 +20,7 @@ const mocks = vi.hoisted(() => ({
   getGitProvider: vi.fn(),
   findBySlugAndTitle: vi.fn(),
   findClassroomBySlug: vi.fn(),
-  findUsersByRole: vi.fn(),
+  findStudentsWithGitLogin: vi.fn(),
   findTeamsByClassroomId: vi.fn(),
   setPublished: vi.fn(),
   findReadyForRelease: vi.fn(),
@@ -51,7 +51,9 @@ vi.mock('@classmoji/services', () => ({
       setPublished: (...a: unknown[]) => mocks.setPublished(...a),
     },
     classroom: { findBySlug: (...a: unknown[]) => mocks.findClassroomBySlug(...a) },
-    classroomMembership: { findUsersByRole: (...a: unknown[]) => mocks.findUsersByRole(...a) },
+    classroomMembership: {
+      findStudentsWithGitLogin: (...a: unknown[]) => mocks.findStudentsWithGitLogin(...a),
+    },
     team: { findByClassroomId: (...a: unknown[]) => mocks.findTeamsByClassroomId(...a) },
     // No repo made yet: each run is handed the usual name.
     gitRepo: { storedNames: async () => [] },
@@ -136,7 +138,7 @@ beforeEach(() => {
     assignments: [],
   });
   mocks.findClassroomBySlug.mockResolvedValue(classroomRow());
-  mocks.findUsersByRole.mockResolvedValue([
+  mocks.findStudentsWithGitLogin.mockResolvedValue([
     { id: 'u1', login: 'mjhall3' },
     { id: 'u2', login: 'mjhall-test-otter' },
   ]);

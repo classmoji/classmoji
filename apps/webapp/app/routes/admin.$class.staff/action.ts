@@ -20,6 +20,7 @@ import { auditActor } from '~/utils/auditActor.server';
 import { requireClassroomAdmin, assertClassroomMutationAllowed } from '~/utils/routeAuth.server';
 import type { Route } from './+types/route';
 import { recordMutationRefusal, recordRefusal } from '@classmoji/auth/refusal-audit';
+import type { StaffRemovalBlock } from '@classmoji/services/lti-block';
 
 /**
  * The role is client input, so it is checked here rather than trusted. The
@@ -81,6 +82,29 @@ const parseUngradedChoice = (value: unknown): UngradedChoice | null | undefined 
 };
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+/**
+ * Said when removing this role makes a removal block written for them apply.
+ * `done`: the removal run is known to have completed, so the role is gone.
+ */
+const blockAppliesNote = (block: NonNullable<StaffRemovalBlock>, done: boolean) => {
+  if (block === 'applies') {
+    return (
+      "They were removed as a student earlier, so they can't rejoin as a student until you let " +
+      'them back in from Students.'
+    );
+  }
+  // Their removal as a student never finished: the STUDENT row is still there.
+  return (
+    "They're still on the roster as a student, and " +
+    (done
+      ? 'their LMS launches are now blocked.'
+      : 'once the role is gone, their LMS launches will be blocked.') +
+    ' Remove them as a student, or let them back in, from Students.'
+  );
+};
+const withBlockNote = (text: string, block: StaffRemovalBlock, done: boolean) =>
+  block ? `${text.endsWith('.') ? text : `${text}.`} ${blockAppliesNote(block, done)}` : text;
 
 /** The success callout: the removal, then what became of the ungraded slots. */
 const removalMessage = (ungraded: UngradedSlotsOutcome | null): string => {
@@ -386,6 +410,8 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
 
       let started: StaffRemovalStart;
       let finalStatus: string | undefined;
+      // Whether this role was the last staff row holding off a removal block.
+      let blockApplies: StaffRemovalBlock = null;
       try {
         // The service resolves the target from the DB by (classroom, login,
         // role) and builds the task payload entirely server-side. It refuses a
@@ -402,6 +428,15 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
           ungradedSubmissions,
           actor,
         });
+        // The removal is queued: a failed read leaves the note out, never
+        // answers that the removal failed.
+        blockApplies = await ClassmojiService.ltiBlock
+          .staffRemovalAppliesBlock({
+            classroomId: classroom.id,
+            userId: started.userId,
+            role: started.role,
+          })
+          .catch(() => null);
 
         finalStatus = (await waitForRunCompletion(started.runId))?.status as string | undefined;
       } catch (error: unknown) {
@@ -458,8 +493,11 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
         return {
           action: ActionTypes.REMOVE_USER,
           error:
-            'The removal is still in progress, so their ungraded submissions were not changed. Once it finishes, they stay listed as grader on those submissions — reassign them from the repository or assignment page.' +
-            notCancelled,
+            withBlockNote(
+              'The removal is still in progress, so their ungraded submissions were not changed. Once it finishes, they stay listed as grader on those submissions — reassign them from the repository or assignment page.',
+              blockApplies,
+              false
+            ) + notCancelled,
         };
       }
 
@@ -490,12 +528,13 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
         ungraded: ungraded ? ungradedOutcomeCounts(ungraded) : null,
       });
 
+      const removed = withBlockNote(removalMessage(ungraded), blockApplies, completed);
       return notCancelled
         ? {
-            error: `${removalMessage(ungraded).replace(/\.?$/, '.')}${notCancelled}`,
+            error: `${removed.replace(/\.?$/, '.')}${notCancelled}`,
             action: ActionTypes.REMOVE_USER,
           }
-        : { success: removalMessage(ungraded), action: ActionTypes.REMOVE_USER };
+        : { success: removed, action: ActionTypes.REMOVE_USER };
     },
   });
 };

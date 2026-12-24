@@ -24,14 +24,59 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ResourceDefinition, ToolContext } from '../../mcp/registry.ts';
 
 const findUsersByRole = vi.fn();
+const countByRole = vi.fn();
 const teamFindByClassroomId = vi.fn();
+const undoableUserIds = vi.fn();
 
 vi.mock('@classmoji/services', () => ({
   ClassmojiService: {
-    classroomMembership: { findUsersByRole: (...a: unknown[]) => findUsersByRole(...a) },
+    classroomMembership: {
+      findUsersByRole: (...a: unknown[]) => findUsersByRole(...a),
+      countByRole: (...a: unknown[]) => countByRole(...a),
+    },
     team: { findByClassroomId: (...a: unknown[]) => teamFindByClassroomId(...a) },
+    // The OWNER's removed students (pinned by tools/__tests__/rosterBlockLift.test.ts).
+    ltiBlock: { listBlockedForOwner: async () => [] },
+    // The OWNER's undoable LMS links (lms_linked).
+    ltiPairing: { undoableUserIds: (...a: unknown[]) => undoableUserIds(...a) },
   },
 }));
+
+/**
+ * The learner-name rule's own logic runs (namerFrom); only the classroom's
+ * mode and its staff and test students, which come from the database, are
+ * set here.
+ */
+const names = vi.hoisted(() => ({
+  mode: 'full' as 'full' | 'first_initial',
+  calls: [] as unknown[],
+  /** Each `login` call: the member and whether it was asked as a teammate. */
+  loginCalls: [] as Array<{ id: string | null | undefined; teammate: boolean | undefined }>,
+}));
+vi.mock('@classmoji/services/learner-name', async () => {
+  const actual = await vi.importActual<typeof import('@classmoji/services/learner-name')>(
+    '@classmoji/services/learner-name'
+  );
+  return {
+    ...actual,
+    learnerNamerFor: async (args: { viewerId: string; viewerRole?: string | null }) => {
+      names.calls.push(args);
+      const namer = actual.namerFrom({
+        mode: actual.isTeachingRole(args.viewerRole) ? 'full' : names.mode,
+        viewerId: args.viewerId,
+        staff: new Set(['staff-1']),
+        testStudents: new Set(['tester']),
+      });
+      return {
+        ...namer,
+        login: (...a: Parameters<typeof namer.login>) => {
+          names.loginCalls.push({ id: a[0], teammate: a[2]?.teammate });
+          return namer.login(...a);
+        },
+      };
+    },
+  };
+});
 
 const { rosterResource, teamsResource } = await import('../roster.ts');
 
@@ -76,7 +121,11 @@ const GRADE_FIELDS = ['letter_grade', 'comment'] as const;
 beforeEach(() => {
   findUsersByRole.mockReset();
   teamFindByClassroomId.mockReset();
+  undoableUserIds.mockReset();
   findUsersByRole.mockResolvedValue([STUDENT_ROW]);
+  countByRole.mockReset();
+  countByRole.mockResolvedValue(1);
+  undoableUserIds.mockResolvedValue(new Set(['student-1']));
 });
 
 // ─── roster: teaching-team read, OWNER-only fields ───────────────────────────
@@ -99,8 +148,51 @@ describe('roster resource', () => {
       school_id: 'F00123',
       letter_grade: 'A-',
       comment: 'strong on recursion',
+      lms_linked: true,
     });
+    // The page's students only, never the whole class.
+    expect(undoableUserIds).toHaveBeenCalledWith('class-1', { userIds: ['student-1'] });
   });
+
+  it('reads the first page by keyset, with the total and no next page', async () => {
+    countByRole.mockResolvedValue(1);
+    const payload = await read<{ count: number; next_cursor: string | null }>(
+      rosterResource,
+      ctxFor('ASSISTANT', 'assistant-1')
+    );
+    expect(findUsersByRole).toHaveBeenCalledWith(
+      'class-1',
+      'STUDENT',
+      {},
+      {
+        take: 201,
+        after: null,
+      }
+    );
+    expect(countByRole).toHaveBeenCalledWith('class-1', 'STUDENT');
+    expect(payload).toMatchObject({ count: 1, next_cursor: null });
+  });
+
+  it('marks lms_linked false for an OWNER where the student has no undoable LMS link', async () => {
+    undoableUserIds.mockResolvedValue(new Set(['someone-else']));
+    const payload = await read<{ students: Array<Record<string, unknown>> }>(
+      rosterResource,
+      ctxFor('OWNER', 'owner-1')
+    );
+    expect(payload.students[0]!.lms_linked).toBe(false);
+  });
+
+  it.each(['TEACHER', 'ASSISTANT'] as const)(
+    'gives a %s no lms_linked and reads no LMS links',
+    async role => {
+      const payload = await read<{ students: Array<Record<string, unknown>> }>(
+        rosterResource,
+        ctxFor(role, 'staff-1')
+      );
+      expect('lms_linked' in payload.students[0]!).toBe(false);
+      expect(undoableUserIds).not.toHaveBeenCalled();
+    }
+  );
 
   it('gives a TEACHER the grade fields but not the contact fields (absent, not null)', async () => {
     const payload = await read<{
@@ -210,6 +302,103 @@ describe('teams resource', () => {
 
   beforeEach(() => {
     teamFindByClassroomId.mockResolvedValue(TEAMS);
+    names.mode = 'full';
+    names.calls = [];
+    names.loginCalls = [];
+  });
+
+  describe('learner names', () => {
+    const NAMED = [
+      {
+        id: 't-own',
+        name: 'Team Own',
+        slug: 'team-own',
+        is_visible: false,
+        memberships: [
+          { user: { id: 'student-1', name: 'Ada Lovelace', login: 'ada', image: null } },
+          { user: { id: 'student-2', name: 'Grace Hopper', login: 'grace', image: null } },
+          { user: { id: 'staff-1', name: 'Alan Turing', login: 'alan', image: null } },
+          { user: { id: 'tester', name: 'Someone', login: null, image: null } },
+        ],
+        tags: [],
+      },
+    ];
+    const memberNames = async (role: Role, userId: string) => {
+      teamFindByClassroomId.mockResolvedValue(NAMED);
+      const payload = await read<{ teams: Array<{ members: Array<{ name: string | null }> }> }>(
+        teamsResource,
+        ctxFor(role, userId)
+      );
+      return payload.teams[0].members.map(m => m.name);
+    };
+
+    it('a student sees other learners as first name and initial in that mode', async () => {
+      names.mode = 'first_initial';
+      expect(await memberNames('STUDENT', 'student-1')).toEqual([
+        'Ada Lovelace',
+        'Grace H.',
+        'Alan Turing',
+        'Test student',
+      ]);
+      expect(names.calls).toEqual([
+        { classroomId: 'class-1', viewerId: 'student-1', viewerRole: 'STUDENT' },
+      ]);
+    });
+
+    it.each([['OWNER'], ['TEACHER'], ['ASSISTANT']] as const)(
+      '%s keeps full names in that mode',
+      async role => {
+        names.mode = 'first_initial';
+        expect(await memberNames(role, 'staff-1')).toEqual([
+          'Ada Lovelace',
+          'Grace Hopper',
+          'Alan Turing',
+          'Test student',
+        ]);
+      }
+    );
+
+    // MUTATION: drop `teammate` from the login call → their teammates' logins go; fails.
+    it('a student keeps their own teammates’ logins in that mode', async () => {
+      names.mode = 'first_initial';
+      teamFindByClassroomId.mockResolvedValue(NAMED);
+      const payload = await read<{ teams: Array<{ members: Array<{ login: string | null }> }> }>(
+        teamsResource,
+        ctxFor('STUDENT', 'student-1')
+      );
+      expect(payload.teams[0].members.map(m => m.login)).toEqual(['ada', 'grace', 'alan', null]);
+      expect(names.loginCalls.every(c => c.teammate === true)).toBe(true);
+    });
+
+    // MUTATION: pass `teammate: true` for every team → staff reading a team
+    // they are not on ask as teammates; fails.
+    it('asks the namer as a teammate only for a team the viewer is on', async () => {
+      teamFindByClassroomId.mockResolvedValue([
+        ...NAMED,
+        {
+          id: 't-else',
+          name: 'Team Else',
+          slug: 'team-else',
+          is_visible: true,
+          memberships: [
+            { user: { id: 'student-3', name: 'Mary Somerville', login: 'mary', image: null } },
+          ],
+          tags: [],
+        },
+      ]);
+      await read(teamsResource, ctxFor('OWNER', 'staff-1'));
+      expect(names.loginCalls.find(c => c.id === 'student-2')?.teammate).toBe(true);
+      expect(names.loginCalls.find(c => c.id === 'student-3')?.teammate).toBe(false);
+    });
+
+    it('a student sees full names in full mode', async () => {
+      expect(await memberNames('STUDENT', 'student-1')).toEqual([
+        'Ada Lovelace',
+        'Grace Hopper',
+        'Alan Turing',
+        'Test student',
+      ]);
+    });
   });
 
   it('returns a STUDENT only the teams they belong to, whatever is_visible says', async () => {

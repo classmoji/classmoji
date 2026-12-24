@@ -31,6 +31,7 @@ vi.mock('~/utils/joinGitOrganization.server', () => ({
 }));
 
 const { acceptStaffInvite } = await import('../acceptStaffInvite.server');
+const { LaunchOnlyRefusal } = await import('@classmoji/services/launch-only');
 
 const LINK = { inviteId: 'inv-1', classroomId: 'class-1', expiresAt: new Date() };
 const MEMBERSHIP = { id: 'mem-1', role: 'TEACHER' };
@@ -73,6 +74,10 @@ describe('acceptStaffInvite', () => {
     ['a link that is not ours or has expired', () => mocks.verify.mockReturnValue(null)],
     ['one that is not open any more', () => mocks.findByLink.mockResolvedValue(null)],
     ['one taken or cancelled just before', () => mocks.acceptInvite.mockResolvedValue(null)],
+    [
+      'an account an LMS launch made',
+      () => mocks.acceptInvite.mockRejectedValue(new LaunchOnlyRefusal()),
+    ],
   ])('answers closed for %s, and starts nothing on Github', async (_case, arrange) => {
     arrange();
     expect(await accept()).toEqual({ ok: false, reason: 'failed', message: CLOSED });

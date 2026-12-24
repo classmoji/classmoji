@@ -155,6 +155,16 @@ describe('quiz regrade request action', () => {
     expect(mocks.create).not.toHaveBeenCalled();
   });
 
+  it('answers a request after the session ended as data, so the modal keeps the comment', async () => {
+    mocks.gate.mockRejectedValue(new Response('Unauthorized', { status: 401 }));
+    const result = asReply(
+      await post('cs-x', 'quiz-x', 'att-a', { _action: 'requestRegrade', comment: 'Q2.' })
+    );
+    expect(result.init?.status).toBe(401);
+    expect(result.data?.error).toContain('Your session has ended.');
+    expect(mocks.create).not.toHaveBeenCalled();
+  });
+
   it('names the platform admin behind a View As session', async () => {
     session.impersonatedBy = 'admin-1';
     await post('cs-x', 'quiz-x', 'att-a', { _action: 'requestRegrade', comment: 'Q2.' });

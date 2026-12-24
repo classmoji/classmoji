@@ -257,7 +257,7 @@ test.describe('the content proxy applies it', () => {
     expect(at).toBeGreaterThan(-1);
     expect(source).toContain('ClassmojiService.contentDelivery.normalizeRepoRelative');
     expect(source).toContain('if (!path) throw forbidden();');
-    expect(at).toBeLessThan(source.indexOf('getAuthSession(request)'));
+    expect(at).toBeLessThan(source.indexOf('getAuthSession(request, { allowConfined: true })'));
     expect(at).toBeLessThan(source.indexOf('slideDocumentDecision('));
     expect(at).toBeLessThan(source.indexOf('pageDocumentDecision('));
     // Nothing after the gate reads the raw splat.

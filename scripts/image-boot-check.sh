@@ -165,7 +165,9 @@ for app in "${APPS[@]}"; do
   case "$app" in
     webapp)
       clone apps/webapp/build "$STAGE/build"
-      cmd=(./node_modules/.bin/react-router-serve build/server/index.js)
+      clone apps/webapp/server "$STAGE/server"
+      cp apps/webapp/server.ts "$STAGE/server.ts"
+      cmd=(node --experimental-strip-types server.ts)
       ;;
     pages | admin)
       mkdir -p "$STAGE/apps/$app"

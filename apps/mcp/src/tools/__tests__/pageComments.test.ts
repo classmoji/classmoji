@@ -133,6 +133,8 @@ const DOC_BLOCKS = [
 const DOC = JSON.stringify({ blocks: DOC_BLOCKS });
 
 const classroomStatus: Record<string, string> = {};
+/** Each classroom's `learner_name_display` (absent: unset, no course link). */
+const learnerNames: Record<string, string> = {};
 const collabEnabled: Record<string, boolean> = {};
 
 const pageRow = (id: string, classroom_id: string, extra: Record<string, unknown>) => ({
@@ -191,8 +193,16 @@ const tick = () => new Date(Date.UTC(2026, 9, 29, 12, 0, clock++));
 
 const threadById = (id: unknown) => threads.find(row => row.id === id) ?? null;
 
-function matches(model: 'thread' | 'comment' | 'reaction' | 'plain', row: Row, where?: Row) {
+function matches(
+  model: 'thread' | 'comment' | 'reaction' | 'plain',
+  row: Row,
+  where?: Row
+): boolean {
   for (const [key, value] of Object.entries(where ?? {})) {
+    if (key === 'OR') {
+      if (!(value as Row[]).some(branch => matches(model, row, branch))) return false;
+      continue;
+    }
     if (model === 'comment' && key === 'thread') {
       const thread = threadById(row.thread_id);
       if (!thread || !matches('thread', thread, value as Row)) return false;
@@ -307,6 +317,12 @@ function installDatabase(): void {
       },
     },
     classroom: { findUnique: () => ({ git_organization: { provider: 'GITHUB' } }) },
+    classroomSettings: {
+      findUnique: (args: { where: { classroom_id: string } }) => ({
+        learner_name_display: learnerNames[args.where.classroom_id] ?? null,
+      }),
+    },
+    ltiCourseLink: { findFirst: () => null },
     classroomMembership: {
       findMany: (args: { where?: Row }) =>
         MEMBERSHIPS.filter(row => matches('plain', row, args.where)),
@@ -570,6 +586,8 @@ beforeEach(() => {
   rawRows = [];
   classroomStatus[CLASS_X] = 'ACTIVE';
   classroomStatus[CLASS_Y] = 'ACTIVE';
+  delete learnerNames[CLASS_X];
+  delete learnerNames[CLASS_Y];
   collabEnabled[CLASS_X] = false;
   mocks.readLivePage.mockReset().mockResolvedValue({ fallbackNote: null });
   // Raw SQL: the service's row locks (answered from the store, scoped by the
@@ -823,6 +841,24 @@ describe('role matrix', () => {
     expect((await resolve(TEACHER, threadId, true)).changed).toBe(false);
     expect((await resolve(TEACHER, threadId, false)).thread.resolved).toBe(false);
     expect(auditRows().map(row => (row.data as Row).resolved)).toEqual([true, false]);
+  });
+
+  it("shows a student other learners' names as first name and initial in that mode", async () => {
+    learnerNames[CLASS_X] = 'first_initial';
+    seedThread({ author: STUDENT_B, body: 'From B' });
+    seedThread({ author: TEACHER, body: 'From staff' });
+    const names = async (userId: string) =>
+      (
+        (await list(userId)) as {
+          threads: Array<{ comments: Array<{ author: { name: string } | null }> }>;
+        }
+      ).threads.map(t => t.comments[0].author?.name);
+    // Another learner shortened; staff and the reader's own name in full.
+    expect(await names(STUDENT_A)).toEqual(['Name u.', `Name ${TEACHER}`]);
+    expect(await names(STUDENT_B)).toEqual([`Name ${STUDENT_B}`, `Name ${TEACHER}`]);
+    for (const staff of [ASSISTANT, TEACHER, OWNER]) {
+      expect(await names(staff)).toEqual([`Name ${STUDENT_B}`, `Name ${TEACHER}`]);
+    }
   });
 
   it('marks staff authors with their badge and never sends ids, logins or emails', async () => {

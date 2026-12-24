@@ -1,6 +1,7 @@
 import getPrisma from '@classmoji/database';
 import { verifyStaffInviteToken } from '@classmoji/auth/invite-token';
 import { ClassmojiService } from '@classmoji/services';
+import { LaunchOnlyRefusal } from '@classmoji/services/launch-only';
 import { parseGitlabId } from '@classmoji/utils';
 import { joinGitOrganization, type GitJoinResult } from '~/utils/joinGitOrganization.server';
 
@@ -63,7 +64,13 @@ export const acceptStaffInvite = async (
       message: `Connect the ${provider === 'GITLAB' ? 'Gitlab' : 'Github'} account you use for this class first.`,
     };
   }
-  const membership = await ClassmojiService.staffInvite.acceptInvite(userId, link, TOOL);
+  const membership = await ClassmojiService.staffInvite
+    .acceptInvite(userId, link, TOOL)
+    .catch((error: unknown) => {
+      // An account an LMS launch made takes no role; the invitation stays open.
+      if (error instanceof LaunchOnlyRefusal) return null;
+      throw error;
+    });
   if (membership === 'already_held') {
     return { ok: false, reason: 'failed', message: 'You already have this role in this class.' };
   }

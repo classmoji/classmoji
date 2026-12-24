@@ -64,6 +64,19 @@ export function sessionCookieRegexFor(prefix: string): RegExp {
   return new RegExp(`(?:^|;\\s*)(?:__Secure-)?${escaped}\\.session_token=([^;]*)`);
 }
 
+/**
+ * The frame session cookie for a prefix: an LTI launch session opened inside
+ * the LMS page's frame, kept apart from `session_token`
+ * (packages/auth/src/lti/confinedHooks.ts). Same shape as
+ * `sessionCookieRegexFor`. For presence checks only (pages' cache privacy,
+ * where either spelling makes a response private); a session is read only
+ * from the exact name (`readsFrameCookie`).
+ */
+export function frameSessionCookieRegexFor(prefix: string): RegExp {
+  const escaped = prefix.replace(/[.*+?^${}()|[\]\\-]/g, '\\$&');
+  return new RegExp(`(?:^|;\\s*)(?:__Secure-)?${escaped}\\.lti_frame_token=([^;]*)`);
+}
+
 /** The session-cookie matcher for THIS deployment's configured prefix. */
 const SESSION_COOKIE = sessionCookieRegexFor(COOKIE_PREFIX);
 

@@ -44,6 +44,11 @@ vi.mock('@classmoji/database', () => ({
       },
     },
     assignment: { count: async () => 2 },
+    // Its launch sessions (and their users' epochs) go before the cascade.
+    $queryRaw: async () => {
+      order.push('sessions');
+      return [{ sessions: 0, users: 0 }];
+    },
     platformAuditLog: {
       create: (...a: unknown[]) => {
         order.push('record');
@@ -88,7 +93,7 @@ describe('classroom deleteById', () => {
     expect(purgeClassroomMedia).toHaveBeenCalledWith(CLASSROOM_ID);
     // Its hand-in files too, before the rows go.
     expect(purgeStoredFiles).toHaveBeenCalledWith(CLASSROOM_ID);
-    expect(order).toEqual(['purge', 'purge-stored', 'count', 'delete', 'record']);
+    expect(order).toEqual(['purge', 'purge-stored', 'count', 'sessions', 'delete', 'record']);
   });
 
   it('keeps the classroom when the stored file purge fails', async () => {
@@ -100,7 +105,7 @@ describe('classroom deleteById', () => {
   it('records the deletion once, with it in one transaction, with counts taken before it', async () => {
     await expect(deleteById(CLASSROOM_ID, BY)).resolves.toMatchObject({ id: CLASSROOM_ID });
     // With a limit long enough for a large classroom's cascade, not Prisma's 5 s.
-    expect(transaction).toHaveBeenCalledExactlyOnceWith(2, { maxWait: 10_000, timeout: 600_000 });
+    expect(transaction).toHaveBeenCalledExactlyOnceWith(3, { maxWait: 10_000, timeout: 600_000 });
     expect(platformAuditCreate).toHaveBeenCalledTimes(1);
     expect(platformAuditCreate).toHaveBeenCalledWith({
       data: {

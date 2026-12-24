@@ -837,12 +837,13 @@ export const handInCommentsListTool: ToolDefinition<ThreadArgs> = {
   roles: EVERY_ROLE,
   inputSchema: { classroom: classroomArg, assignment_id: assignmentArg(), owner_id: ownerArg() },
   handler: async (args, ctx) => {
-    const { classroomId } = requireClassroomCtx(ctx);
+    const { classroomId, role } = requireClassroomCtx(ctx);
     const thread = await ClassmojiService.assignmentSubmissionComment.listThread({
       classroomId,
       assignmentId: args.assignment_id,
       ownerId: threadOwner(ctx, args.owner_id),
       viewerId: ctx.viewer.userId,
+      viewerRole: role,
     });
     if (!thread) throw scopedNotFound('Comment thread');
     // A staff read, or an admin reading as this student: one VIEW row.
@@ -911,13 +912,14 @@ export const handInCommentAddTool: ToolDefinition<CommentAddArgs> = {
       .describe(`The comment (at most ${HANDIN_COMMENT_MAX_CHARS} characters once trimmed)`),
   },
   handler: async (args, ctx) => {
-    const { classroomId } = requireClassroomCtx(ctx);
+    const { classroomId, role } = requireClassroomCtx(ctx);
     refuseViewAs(ctx, VIEW_AS_COMMENT);
     const result = await ClassmojiService.assignmentSubmissionComment.addComment({
       classroomId,
       assignmentId: args.assignment_id,
       ownerId: threadOwner(ctx, args.owner_id),
       authorId: ctx.viewer.userId,
+      viewerRole: role,
       body: args.text,
       actor: serviceActor(ctx, 'handin_comment_add'),
     });
@@ -955,13 +957,14 @@ export const handInCommentDeleteTool: ToolDefinition<CommentDeleteArgs> = {
     comment_id: uuidString().describe('The comment (id in handin_comments_list)'),
   },
   handler: async (args, ctx) => {
-    const { classroomId } = requireClassroomCtx(ctx);
+    const { classroomId, role } = requireClassroomCtx(ctx);
     refuseViewAs(ctx, VIEW_AS_COMMENT);
     const result = await ClassmojiService.assignmentSubmissionComment.deleteComment({
       classroomId,
       assignmentId: args.assignment_id,
       commentId: args.comment_id,
       callerId: ctx.viewer.userId,
+      viewerRole: role,
       actor: serviceActor(ctx, 'handin_comment_delete'),
     });
     noteServiceAudit(ctx, result.audit);

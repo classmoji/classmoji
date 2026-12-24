@@ -1,6 +1,6 @@
 /**
  * One check for "can we mail this?", shared by registration, account settings,
- * sendEmailVerificationCode (#396), the roster (the Add Students form, the
+ * the address codes (#396), the roster (the Add Students form, the
  * service behind it and the MCP tool) and the batch email task. No Node or
  * zod imports: the Add Students form runs it in the browser.
  *

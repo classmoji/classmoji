@@ -31,9 +31,13 @@ const mocks = vi.hoisted(() => ({
   listForClassroom: vi.fn(),
   quizzesVisible: vi.fn(),
   findForUser: vi.fn(),
+  isLaunchOnlyUser: vi.fn(),
 }));
 
 vi.mock('@classmoji/auth/server', () => ({ assertProTier: vi.fn() }));
+vi.mock('@classmoji/services/launch-only', () => ({
+  isLaunchOnlyUser: (...a: unknown[]) => mocks.isLaunchOnlyUser(...a),
+}));
 
 vi.mock('@classmoji/services', () => ({
   ClassmojiService: {
@@ -154,7 +158,11 @@ interface AssignmentOut {
 }
 type Payload = {
   enabled: boolean;
-  modules: Array<{ id: string; items: Array<{ id: string }>; assignments: AssignmentOut[] }>;
+  modules: Array<{
+    id: string;
+    items: Array<{ id: string; type?: string; url?: string | null }>;
+    assignments: AssignmentOut[];
+  }>;
 };
 
 const URI = new URL('classmoji://org/w26/modules');
@@ -593,6 +601,36 @@ describe('modules read — what has not reached the student yet', () => {
     ]);
   });
 
+  it('a released repo assignment for a learner with no git account needs one: no link, no materials', async () => {
+    only([
+      withDocs,
+      { ...QUIZ, is_published: true },
+      { ...withDocs, id: 'a-later', release_at: LATER },
+    ]);
+    mocks.findForUser.mockResolvedValue([]);
+    mocks.isLaunchOnlyUser.mockResolvedValueOnce(true);
+
+    const { assignments } = (await read('STUDENT')).modules[0];
+
+    expect(mocks.isLaunchOnlyUser).toHaveBeenCalledWith('user-1');
+    expect(assignments.map(a => [a.type, a.availability])).toEqual([
+      ['REPO', 'NEEDS_GIT_ACCOUNT'],
+      ['QUIZ', 'OPEN'],
+      ['REPO', 'SCHEDULED'],
+    ]);
+    expect(assignments[0]).toMatchObject({ url: null, opens_at: null, materials: [] });
+    expect(JSON.stringify(assignments)).not.toContain('p-spec');
+  });
+
+  it('links no repository item for a learner with no git account', async () => {
+    const repoItem = async () =>
+      (await read('STUDENT')).modules[0].items.find(i => i.type === 'REPOSITORY');
+    expect((await repoItem())?.url).toContain('/student/');
+
+    mocks.isLaunchOnlyUser.mockResolvedValueOnce(true);
+    expect((await repoItem())?.url).toBeNull();
+  });
+
   it('reads only the caller’s own submission rows, in the authorized classroom', async () => {
     await read('STUDENT');
 
@@ -613,5 +651,6 @@ describe('modules read — what has not reached the student yet', () => {
     expect(lab).not.toHaveProperty('availability');
     expect(lab).not.toHaveProperty('opens_at');
     expect(mocks.findForUser).not.toHaveBeenCalled();
+    expect(mocks.isLaunchOnlyUser).not.toHaveBeenCalled();
   });
 });

@@ -35,6 +35,11 @@ const EXEMPT: Record<string, Array<{ text: string; reason: string }>> = {
       text: 'is not available to Ask Moji',
       reason: 'a surface hidden from the client: before any classroom',
     },
+    {
+      text: 'is not available in a class opened from an LMS',
+      reason:
+        'a surface that names no classroom, refused to a confined token: before any classroom',
+    },
   ],
   'tools/feedback.ts': [
     {

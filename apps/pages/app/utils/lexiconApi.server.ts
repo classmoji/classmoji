@@ -33,6 +33,8 @@
  *     under View as;
  *   - "Know it": an accepted member (any role), allowed while LOCKED (the
  *     entry rule, as section ticks), never under View as.
+ * An LMS learner's confined launch session is a STUDENT in its own classroom
+ * and no member in any other (the rule reads its classroom).
  * Every member refusal writes its ACCESS_DENIED row (`recordRefusal`, or the
  * non-member's daily row); a visibility 404 (a draft) and bad input write
  * none. The service writes each change's row for the actor built here
@@ -91,6 +93,11 @@ export interface LexiconApiSession {
   userId: string;
   impersonated: boolean;
   impersonatedBy: string | null;
+  /**
+   * An LMS learner's confined launch session: its classroom, else null. The
+   * lexicon rule reads it as a STUDENT there and as no member anywhere else.
+   */
+  confined: { classroomId: string } | null;
 }
 
 /** `ClassmojiService.lexicon.lexiconViewer`'s answer (the one rule, `lexiconViewerFromSection`). */
@@ -114,7 +121,11 @@ export interface LexiconApiDeps<P extends LexiconApiPage = LexiconApiPage> {
   /** The classroom by slug, or null (the Lexicon page's calls). */
   findClassroomBySlug(slug: string): Promise<LexiconApiClassroom | null>;
   /** The one lexicon rule (`ClassmojiService.lexicon.lexiconViewer`). */
-  lexiconViewer(args: { userId: string; classroomId: string }): Promise<LexiconApiViewer>;
+  lexiconViewer(args: {
+    userId: string;
+    classroomId: string;
+    confined: { classroomId: string } | null;
+  }): Promise<LexiconApiViewer>;
   listCards(args: {
     classroomId: string;
     viewer: LexiconApiViewer;
@@ -353,6 +364,7 @@ async function resolveCaller<P extends LexiconApiPage>(
   const viewer = await deps.lexiconViewer({
     userId: session.userId,
     classroomId: page.classroom_id,
+    confined: session.confined,
   });
   // A stranger to the classroom: the day's non-member row, one answer for
   // every page they cannot see.

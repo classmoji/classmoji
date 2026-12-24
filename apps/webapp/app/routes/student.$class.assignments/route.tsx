@@ -4,6 +4,7 @@ import { Await, useSearchParams } from 'react-router';
 import { Skeleton } from 'antd';
 import { namedAction } from '~/utils/namedAction.server';
 import PageTitle from '~/components/ui/display/PageTitle';
+import { assignmentNeedsGitAccount } from '@classmoji/utils';
 import { ClassmojiService, type StudentCourseworkRow } from '@classmoji/services';
 import type { Route } from './+types/route';
 import { assertClassroomAccess, assertClassroomMutationAllowed } from '~/utils/helpers';
@@ -14,6 +15,8 @@ import AssignmentsTabsCard, {
   type AssignmentRow,
 } from '~/components/features/assignments/AssignmentsTabsCard';
 import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
+import { isLaunchOnlyUser } from '@classmoji/services/launch-only';
+import { withRepoAccess } from '~/utils/repoAccess';
 
 interface AssignmentsData {
   counts: BucketCounts;
@@ -39,7 +42,7 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
 
   const dataPromise = (async (): Promise<AssignmentsData> => {
     const context = { classroomId: classroom.id, userId };
-    const [coursework, balance] = await Promise.all([
+    const [courseworkRead, balance, launchOnly] = await Promise.all([
       // Every assignment the student can see, every type. Where quizzes are
       // hidden (not Pro, or switched off) no quiz row is built. The quiz answer
       // and the assignment listing are read together. A failed read is logged
@@ -69,14 +72,41 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
           return [];
         }),
       ClassmojiService.token.getBalance(classroom.id, userId).catch(() => 0),
+      // An account an LMS launch made has no Github or Gitlab login yet.
+      isLaunchOnlyUser(userId).catch(() => false),
     ]);
+    // Its repository assignments say only that they need one.
+    const coursework = withRepoAccess(courseworkRead, launchOnly);
 
-    // The soonest-due, not-yet-done assignment, same pick and order as the
-    // dashboard's "Up next" card — before `score` is stripped below, since
-    // upNext only reads `tracked`/`done`/`action`/`deadline`/`title`.
-    const [nextDueRow] = ClassmojiService.studentCoursework.upNext(coursework, 1);
+    // The soonest-due assignment the student still owes (`upNext`), picked
+    // before `score` is stripped below, since it only reads
+    // `tracked`/`done`/`action`/`deadline`/`title`. Only work this learner can
+    // do: with no git account, that leaves out their repository assignments.
+    const [actionable] = ClassmojiService.studentCoursework.upNext(
+      coursework.filter(r => !r.needsGitAccount),
+      1
+    );
+    // With nothing else to do, the tile names one that waits for the account,
+    // and says so: the soonest still ahead, else the soonest already past.
+    const isPast = (r: { deadline: string | Date | null }) =>
+      new Date(r.deadline!).getTime() < Date.now();
+    const [waiting] = coursework
+      .filter(r => r.needsGitAccount && r.tracked && !r.done)
+      .filter(r => r.status !== 'SCHEDULED' && r.deadline !== null)
+      .sort(
+        (a, b) =>
+          Number(isPast(a)) - Number(isPast(b)) ||
+          new Date(a.deadline!).getTime() - new Date(b.deadline!).getTime()
+      );
+    const nextDueRow = actionable ?? waiting;
     const nextDue: NextDue | null = nextDueRow
-      ? { title: nextDueRow.title, deadline: nextDueRow.deadline }
+      ? {
+          title: nextDueRow.title,
+          deadline: nextDueRow.deadline,
+          ...(assignmentNeedsGitAccount(nextDueRow.type, launchOnly)
+            ? { needsGitAccount: true }
+            : {}),
+        }
       : null;
 
     // A quiz row's raw percentage (`score`) stays on the server: the page
@@ -130,6 +160,7 @@ const StudentAssignments = ({ loaderData }: Route.ComponentProps) => {
                 balance={d.balance}
                 focusAssignmentId={focusAssignmentId}
                 showGraders={false}
+                stacksWhenNarrow
               />
             </div>
           )}

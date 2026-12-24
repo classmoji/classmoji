@@ -25,7 +25,7 @@ import { CommentsButton, CommentsPanel } from '~/components/comments/CommentsPan
 import { PageDiscussion } from '~/components/comments/PageDiscussion.tsx';
 import { useState, useEffect, useMemo, useRef, useCallback, lazy, Suspense } from 'react';
 import { IconPhoto } from '@tabler/icons-react';
-import { buildCoverMessage } from '~/routes/$classroomSlug/embedBridge.ts';
+import { bridgeTarget, buildCoverMessage } from '~/routes/$classroomSlug/embedBridge.ts';
 import { toast } from 'react-toastify';
 
 import Header from '~/components/layout/Header.tsx';
@@ -1091,8 +1091,12 @@ const PageRoute = () => {
       ? (assets.displayUrl(shownCover.url) as string)
       : null;
   const hostedCoverPosition = shownCover?.position ?? 50;
+  // Each post asks `bridgeTarget` for its origin: the first runs before the
+  // layout has read the frame's parent.
   useEffect(() => {
     if (!coverHostOrigin || typeof window === 'undefined' || window.parent === window) return;
+    const target = bridgeTarget(coverHostOrigin);
+    if (!target) return;
     window.parent.postMessage(
       buildCoverMessage({
         classroomSlug: classroom.slug,
@@ -1100,12 +1104,14 @@ const PageRoute = () => {
         url: hostedCoverUrl,
         position: hostedCoverPosition,
       }),
-      coverHostOrigin
+      target
     );
   }, [coverHostOrigin, classroom.slug, page.id, hostedCoverUrl, hostedCoverPosition]);
   useEffect(() => {
     if (!coverHostOrigin || typeof window === 'undefined' || window.parent === window) return;
     return () => {
+      const target = bridgeTarget(coverHostOrigin);
+      if (!target) return;
       window.parent.postMessage(
         buildCoverMessage({
           classroomSlug: classroom.slug,
@@ -1113,7 +1119,7 @@ const PageRoute = () => {
           url: null,
           position: 50,
         }),
-        coverHostOrigin
+        target
       );
     };
   }, [coverHostOrigin, classroom.slug, page.id]);

@@ -388,6 +388,10 @@ describe('RegradeRequestsTable, student', () => {
     expect(flat).not.toContain('Sam Chen');
   });
 
+  it('links a repo request nowhere, so a learner with no git account meets no git link', () => {
+    expect(render([repoRow()], '/student/cs1/regrade-requests')).not.toContain('href=');
+  });
+
   it('shows a Grader Reply icon on a resolved repo request too', () => {
     const html = render(
       [

@@ -37,6 +37,7 @@ import type {
 import DraftPill from './DraftPill';
 import { PageLink, usePagePeek } from '~/components/features/pages';
 import { withNavFrom } from '~/utils/navFrom';
+import { NEEDS_GIT_ACCOUNT_MESSAGE } from '~/utils/repoAccess';
 
 export type ResourceKind = CalendarFeaturedResource['kind'];
 
@@ -55,6 +56,8 @@ export interface CalendarResource {
   repoSlug?: string | null;
   /** Assignments only: REPO, QUIZ or FORM, which can change where it goes. */
   assignmentType?: CalendarLinkedAssignment['assignment']['type'];
+  /** Assignments only: it needs a Github or Gitlab account the viewer does not have. */
+  needsGitAccount?: boolean;
   /** The one the instructor starred, i.e. the one month view shows. */
   featured?: boolean;
 }
@@ -141,6 +144,9 @@ export const resourceDestination = (
     return { kind: 'external', href: `${context.slidesUrl ?? ''}/${resource.id}` };
   }
 
+  // Repository work the viewer has no git account for: its title, and why.
+  if (resource.needsGitAccount) return { kind: 'none' };
+
   // A student with a repository of their own goes straight to it: the issue
   // for this assignment in ISSUE mode, the repo itself in REPO mode (a push
   // is the submission, there is no issue). Staff go to the assignment page,
@@ -218,6 +224,7 @@ export const resourcesForEvent = (event: CalendarEventWithLinks): CalendarResour
       is_draft: assignment.is_published === false || repository?.is_published === false,
       repoSlug: repository?.slug ?? null,
       assignmentType: assignment.type,
+      ...(assignment.needs_git_account ? { needsGitAccount: true } : {}),
       featured: isFeatured('assignment', assignment.id),
     })),
   ];
@@ -255,6 +262,7 @@ export const featuredResource = (
     featured: true,
     repoSlug: linked?.repository?.slug ?? null,
     assignmentType: linked?.assignment.type,
+    ...(linked?.assignment.needs_git_account ? { needsGitAccount: true } : {}),
   };
 };
 
@@ -446,9 +454,34 @@ const ResourceLink = ({
   // No destination: the title, not a control, so no "Open …" name. It still
   // stops the press, so a click on a week chip does not arm the drag layer.
   if (destination.kind === 'none') {
-    return (
-      <span {...stop} title={resource.title} className={`${LABEL_CLASS[variant]} ${textClass}`}>
+    const needsGitAccount = resource.needsGitAccount === true;
+    // The reason has a line of its own where there is room (the event details,
+    // the daybook); a grid's chip or starred line has it as the tooltip.
+    const showsReason = needsGitAccount && (variant === 'list' || pageTarget === 'window');
+    const titleLine = (
+      <span
+        {...stop}
+        title={
+          needsGitAccount && !showsReason
+            ? `${resource.title}: ${NEEDS_GIT_ACCOUNT_MESSAGE}`
+            : resource.title
+        }
+        className={`${LABEL_CLASS[variant]} ${textClass}`}
+      >
         {body(false, false)}
+      </span>
+    );
+    if (!showsReason) return titleLine;
+    return (
+      <span className="block min-w-0">
+        {titleLine}
+        <span
+          className="mt-0.5 block text-xs text-ink-3"
+          style={{ paddingLeft: size + (variant === 'list' ? 8 : 12) }}
+          data-testid="assignment-needs-git-account"
+        >
+          {NEEDS_GIT_ACCOUNT_MESSAGE}
+        </span>
       </span>
     );
   }

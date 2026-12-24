@@ -7,7 +7,7 @@ import {
   type OutlineItem,
   type RawHeading,
 } from './outline.ts';
-import { buildScrollMessage } from '../../routes/$classroomSlug/embedBridge.ts';
+import { bridgeTarget, buildScrollMessage } from '../../routes/$classroomSlug/embedBridge.ts';
 
 /**
  * A Notion-style outline on the right edge of a page: a column of small gray bars
@@ -164,7 +164,8 @@ export default function PageOutline({
     // the host owns scrolling (`viewportTracking`). `el`'s own top, in this
     // document's pixel coordinates, is exactly what nothing here has moved
     // out from under it (nothing scrolls internally in that case).
-    if (viewportTracking && embedParentOrigin && classroomSlug && window.parent !== window) {
+    const target = viewportTracking ? bridgeTarget(embedParentOrigin) : null;
+    if (target && classroomSlug && window.parent !== window) {
       window.parent.postMessage(
         buildScrollMessage({
           classroomSlug,
@@ -172,7 +173,7 @@ export default function PageOutline({
           align: 'start',
           offset: JUMP_OFFSET,
         }),
-        embedParentOrigin
+        target
       );
     }
   };

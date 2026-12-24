@@ -11,6 +11,11 @@ const listForStudentMock = vi.fn();
 const listPublishedAssignmentsMock = vi.fn();
 const recentlyViewedMock = vi.fn().mockResolvedValue([]);
 const recordViewMock = vi.fn();
+const isLaunchOnlyMock = vi.fn();
+
+vi.mock('@classmoji/services/launch-only', () => ({
+  isLaunchOnlyUser: (...a: unknown[]) => isLaunchOnlyMock(...a),
+}));
 
 vi.mock('~/utils/viewAudit.server', () => ({
   recordView: (...a: unknown[]) => recordViewMock(...a),
@@ -20,7 +25,12 @@ vi.mock('@classmoji/services', () => ({
   ClassmojiService: {
     resourceView: {
       getRecentlyViewedByUser: (...a: unknown[]) => recentlyViewedMock(...a),
-      resourceViewFlags: (settings: { recent_viewers_enabled?: boolean | null; recently_viewed_enabled?: boolean | null } | null | undefined) => ({
+      resourceViewFlags: (
+        settings:
+          | { recent_viewers_enabled?: boolean | null; recently_viewed_enabled?: boolean | null }
+          | null
+          | undefined
+      ) => ({
         recentViewers: settings?.recent_viewers_enabled ?? true,
         recentlyViewed: settings?.recently_viewed_enabled ?? true,
       }),
@@ -117,6 +127,7 @@ beforeEach(() => {
   loadQuizzesVisibleMock.mockResolvedValue(true);
   listForStudentMock.mockResolvedValue([]);
   listPublishedAssignmentsMock.mockResolvedValue([{ id: 'listed' }]);
+  isLaunchOnlyMock.mockReset().mockResolvedValue(false);
   // The pages and slides apps' addresses, pinned: the test script loads .env.
   vi.stubEnv('PAGES_URL', 'https://pages.test');
   vi.stubEnv('SLIDES_URL', 'https://slides.test');
@@ -182,14 +193,18 @@ describe('student dashboard loader — assignment lookup guard', () => {
   });
 
   it('reads the calendar once when no coursework date lies past the first window', async () => {
-    await (await loader(loaderArgs())).data;
+    await (
+      await loader(loaderArgs())
+    ).data;
 
     expect(calendarMock).toHaveBeenCalledTimes(1);
   });
 
   it("reads the calendar a second time, past the first window, for a far deadline's daybook row", async () => {
     const farDeadline = new Date(Date.now() + 60 * 86_400_000);
-    listForStudentMock.mockResolvedValue([{ assignmentId: 'far', title: 'Final', deadline: farDeadline }]);
+    listForStudentMock.mockResolvedValue([
+      { assignmentId: 'far', title: 'Final', deadline: farDeadline },
+    ]);
     const lecture = {
       id: 'lec-far',
       title: 'Review session',
@@ -203,7 +218,12 @@ describe('student dashboard loader — assignment lookup guard', () => {
 
     expect(calendarMock).toHaveBeenCalledTimes(2);
     const [, , firstTo] = calendarMock.mock.calls[0] as [string, Date, Date];
-    const [, laterFrom, laterTo, laterUser] = calendarMock.mock.calls[1] as [string, Date, Date, string];
+    const [, laterFrom, laterTo, laterUser] = calendarMock.mock.calls[1] as [
+      string,
+      Date,
+      Date,
+      string,
+    ];
     expect(laterFrom.getTime()).toBe(firstTo.getTime() + 1);
     expect(laterTo.getTime()).toBeGreaterThan(farDeadline.getTime());
     expect(laterUser).toBe('student-1');
@@ -218,7 +238,6 @@ describe('student dashboard loader — assignment lookup guard', () => {
     expect(data.weekStart).toMatch(/^\d{4}-\d{2}-\d{2}$/);
     expect(new Date(`${data.weekStart}T00:00:00`).getDay()).toBe(0);
   });
-
 });
 
 describe('student dashboard loader — regrade/resubmit requests', () => {
@@ -561,7 +580,9 @@ describe('student dashboard loader — View as audit for Recently Viewed', () =>
   it('writes no VIEW row for the signed-in student’s own history', async () => {
     recentlyViewedMock.mockResolvedValue([{ kind: 'page', id: 'p1', title: 'Intro' }]);
 
-    await (await loader(loaderArgs())).data;
+    await (
+      await loader(loaderArgs())
+    ).data;
 
     expect(recordViewMock).not.toHaveBeenCalled();
   });
@@ -578,7 +599,11 @@ describe('student dashboard loader — View as audit for Recently Viewed', () =>
       session: { session: { impersonatedBy: 'admin-1' } },
     });
 
-    await (await loader({ params: { class: 'test-class' }, request } as unknown as Parameters<typeof loader>[0])).data;
+    await (
+      await loader({ params: { class: 'test-class' }, request } as unknown as Parameters<
+        typeof loader
+      >[0])
+    ).data;
 
     expect(recordViewMock).toHaveBeenCalledWith(
       request,
@@ -589,5 +614,122 @@ describe('student dashboard loader — View as audit for Recently Viewed', () =>
       },
       { resourceType: 'DASHBOARD', tool: 'web:dashboard.recently_viewed', data: { count: 2 } }
     );
+  });
+});
+
+describe('student dashboard loader — a learner with no git account', () => {
+  const repoRow = (over: Record<string, unknown> = {}) =>
+    courseworkRow({
+      assignmentId: 'repo-open',
+      status: 'NOT_SUBMITTED',
+      tracked: true,
+      href: '/student/test-class/assignments/repo-open',
+      external: false,
+      action: { kind: 'OPEN', href: '/student/test-class/assignments/repo-open' },
+      extend: { kind: 'REPO', gitRepoAssignmentId: 'gra-1' },
+      module: { id: 'm-1', title: 'Week 1' },
+      repo: {
+        gitRepoAssignmentId: 'gra-1',
+        repoUrl: 'https://github.com/test-org/lab-ada',
+        issueUrl: 'https://github.com/test-org/lab-ada/issues/1',
+        gradesReleased: true,
+        grades: [{ id: 'g-1', emoji: 'tada' }],
+        graders: [],
+        closedAt: null,
+      },
+      ...over,
+    });
+  const selfFormedOpen = {
+    repository: { id: 'r-hw3', slug: 'hw3', title: 'hw3', created_at: new Date('2026-10-07') },
+    team: null,
+    gitRepoName: null,
+    formationOpen: true,
+  };
+
+  it('asks about the gate’s user', async () => {
+    await (
+      await loader(loaderArgs())
+    ).data;
+    expect(isLaunchOnlyMock).toHaveBeenCalledWith('student-1');
+  });
+
+  it('marks REPO rows as needing a git account, with no link or team step', async () => {
+    isLaunchOnlyMock.mockResolvedValue(true);
+    findAllAssignmentsMock.mockResolvedValue([
+      {
+        assignment_id: 'repo-open',
+        provider_issue_number: 1,
+        git_repo: { name: 'lab-ada' },
+      },
+    ]);
+    listForStudentMock.mockResolvedValue([
+      repoRow(),
+      repoRow({
+        assignmentId: 'repo-prep',
+        status: 'PREPARING',
+        // As listForStudent builds a PREPARING row: no action, no extension.
+        action: null,
+        extend: null,
+        repo: undefined,
+        teamHref: '/student/test-class/repos/hw3/team',
+      }),
+    ]);
+
+    const data = await (await loader(loaderArgs())).data;
+
+    expect(data.coursework.map(r => r.assignmentId)).toEqual(['repo-open', 'repo-prep']);
+    for (const row of data.coursework) {
+      expect(row).toMatchObject({
+        needsGitAccount: true,
+        href: null,
+        action: null,
+        extend: null,
+        teamHref: null,
+      });
+    }
+    // No repository grade or link reaches Recent grades, the weekly summary
+    // or a calendar event's linked assignment either.
+    expect(data.feedback).toEqual([]);
+    expect(data.recentlyGraded).toEqual([]);
+    expect(data.resourceContext.repoAssignmentsByAssignmentId).toEqual({});
+    const sent = JSON.stringify(data);
+    expect(sent).not.toContain('github.com');
+    expect(sent).not.toContain('lab-ada');
+    expect(sent).not.toContain('/team');
+  });
+
+  it('offers no team to join, and no link to a repository it is listed on', async () => {
+    isLaunchOnlyMock.mockResolvedValue(true);
+    listPublishedAssignmentsMock.mockResolvedValue([]);
+    selfFormedMock.mockResolvedValue([selfFormedOpen]);
+    findForStudentMock.mockResolvedValue([
+      {
+        id: 'g-1',
+        name: 'hw1-pair',
+        last_push_at: null,
+        repository: { id: 'r-hw1', title: 'hw1', created_at: new Date('2026-08-24') },
+      },
+    ]);
+
+    const data = await (await loader(loaderArgs())).data;
+
+    expect(data.needsTeam).toEqual([]);
+    expect(data.needsTeamRows).toEqual([]);
+    expect(data.repositories).toEqual([
+      { id: 'g-1', title: 'hw1', url: null, lastPushAt: null, joinHref: null },
+    ]);
+  });
+
+  it('leaves a learner with a git account their links', async () => {
+    listForStudentMock.mockResolvedValue([repoRow()]);
+    selfFormedMock.mockResolvedValue([selfFormedOpen]);
+
+    const data = await (await loader(loaderArgs())).data;
+
+    expect(data.coursework[0]).toMatchObject({
+      href: '/student/test-class/assignments/repo-open?from=dashboard',
+    });
+    expect(data.coursework[0].needsGitAccount).toBeUndefined();
+    expect(data.needsTeamRows).toEqual([{ moduleTitle: 'hw3', moduleSlug: 'hw3' }]);
   });
 });

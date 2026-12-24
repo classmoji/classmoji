@@ -109,7 +109,12 @@ vi.mock('@classmoji/services', () => ({
     resourceView: {
       getRecentlyViewedByUser: vi.fn(async () => []),
       getRecentlyEditedByUser: vi.fn(async () => []),
-      resourceViewFlags: (settings: { recent_viewers_enabled?: boolean | null; recently_viewed_enabled?: boolean | null } | null | undefined) => ({
+      resourceViewFlags: (
+        settings:
+          | { recent_viewers_enabled?: boolean | null; recently_viewed_enabled?: boolean | null }
+          | null
+          | undefined
+      ) => ({
         recentViewers: settings?.recent_viewers_enabled ?? true,
         recentlyViewed: settings?.recently_viewed_enabled ?? true,
       }),
@@ -204,10 +209,10 @@ const recentlyViewedRow = (userId: string, role: string, classroomId = 'class-x'
 describe("the owner's dashboard", () => {
   it('writes a GRADES row with counts, then a REGRADE_REQUEST row, once its data is read', async () => {
     signedInAs('owner-1', 'OWNER');
-    const data = (await load(
-      ownerDashboard.loader as AnyLoader,
-      '/admin/x/dashboard'
-    )) as { needsAttentionCount: number; regradeRequests: unknown[] };
+    const data = (await load(ownerDashboard.loader as AnyLoader, '/admin/x/dashboard')) as {
+      needsAttentionCount: number;
+      regradeRequests: unknown[];
+    };
     // Of the two submissions read, only the CLOSED/ungraded one needs
     // attention — the shared `needsAttention` rule, not raw ungraded.
     expect(data.needsAttentionCount).toBe(1);
@@ -226,9 +231,18 @@ describe("the owner's dashboard", () => {
     signedInAs('owner-1', 'OWNER', CLASS_Y);
     await load(ownerDashboard.loader as AnyLoader, '/admin/y/dashboard');
     expect(rows()).toEqual([
-      { ...gradesRow('owner-1', 'OWNER'), data: { ...gradesRow('owner-1', 'OWNER').data, impersonated_by: 'admin-1' } },
-      { ...recentlyViewedRow('owner-1', 'OWNER'), data: { ...recentlyViewedRow('owner-1', 'OWNER').data, impersonated_by: 'admin-1' } },
-      { ...regradeRow('owner-1', 'OWNER'), data: { ...regradeRow('owner-1', 'OWNER').data, impersonated_by: 'admin-1' } },
+      {
+        ...gradesRow('owner-1', 'OWNER'),
+        data: { ...gradesRow('owner-1', 'OWNER').data, impersonated_by: 'admin-1' },
+      },
+      {
+        ...recentlyViewedRow('owner-1', 'OWNER'),
+        data: { ...recentlyViewedRow('owner-1', 'OWNER').data, impersonated_by: 'admin-1' },
+      },
+      {
+        ...regradeRow('owner-1', 'OWNER'),
+        data: { ...regradeRow('owner-1', 'OWNER').data, impersonated_by: 'admin-1' },
+      },
       gradesRow('owner-1', 'OWNER', 'class-y'),
       regradeRow('owner-1', 'OWNER', 'class-y'),
     ]);

@@ -7,6 +7,7 @@ import PageTitle from '~/components/ui/display/PageTitle';
 
 import type { Route } from './+types/route';
 import { ClassmojiService } from '@classmoji/services';
+import { isLaunchOnlyUser } from '@classmoji/services/launch-only';
 import { requireStudentAccess } from '~/utils/helpers';
 import { gitContextFor, gitWeb } from '~/utils/gitWeb';
 import { GitlabLogo } from '~/components/ui/display/GitlabLogo';
@@ -27,6 +28,11 @@ export const loader = async ({ request, params, url }: Route.LoaderArgs) => {
   redirectWithoutRepos(classroom, url);
 
   const web = gitWeb(gitContextFor(classroom));
+  // A learner with no git account (one an LMS launch made) gets no repository
+  // or team step here: their assignments say only that they need one.
+  if (await isLaunchOnlyUser(userId).catch(() => false)) {
+    return { platform: web.label, isGitLab: web.isGitLab, repos: [], needsTeam: [] };
+  }
   const [repos, selfFormed] = await Promise.all([
     ClassmojiService.gitRepo.findForStudent(classroom.id, userId),
     ClassmojiService.team.findSelfFormedForStudent(classroom.id, userId),

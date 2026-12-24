@@ -676,6 +676,17 @@ describe('content_get on a page with locked sections', () => {
     for (const secret of SECRETS) expect(payload.text).toContain(secret);
   });
 
+  it("reads a confined launch session's token as STUDENT only, as the page does", async () => {
+    // The reader rule takes the session's confinement (sectionViewer's
+    // `confined`): only STUDENT rows count, so no staff row reveals a body.
+    rawRows = [indexRow(PAGE, 'Lab 3', 'pages/lab-3/content.json')];
+    const ctx = ctxFor(STAFF_STUDENT, 'STUDENT', { scopes: ['read'] });
+    ctx.viewer = { ...ctx.viewer, confined: { sessionId: 'sess-1', classroomId: CLASS_A } };
+    const payload = await getPage(ctx);
+    for (const secret of SECRETS) expect(payload.text).not.toContain(secret);
+    expect(payload.text).toContain('[Locked section "Hint one" — the student can unlock it');
+  });
+
   it('shows a pending (not accepted) student titles only, with no id and no unlock hint', async () => {
     rawRows = [indexRow(PAGE, 'Lab 3', 'pages/lab-3/content.json')];
     const payload = await getPage(ctxFor(PENDING, 'STUDENT'));

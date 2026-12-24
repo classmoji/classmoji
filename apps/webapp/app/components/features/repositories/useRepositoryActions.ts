@@ -11,6 +11,7 @@ import {
   publishAssignmentConfirm,
   type PublishAssignmentConfirmInput,
 } from './publishAssignmentConfirm';
+import { DESTRUCTIVE_CONFIRM } from '~/components/ui/feedback/destructiveConfirm';
 
 interface RepositoryRef {
   id: string;
@@ -149,7 +150,7 @@ export const useRepositoryActions = (actionBase = '') => {
       title: `Delete ${terms.repo}`,
       content: `This permanently deletes the ${terms.repo} and its assignments.`,
       okText: 'Delete',
-      okButtonProps: { danger: true },
+      ...DESTRUCTIVE_CONFIRM,
       cancelText: 'Cancel',
       onOk: () => deleteRepository(id),
     });

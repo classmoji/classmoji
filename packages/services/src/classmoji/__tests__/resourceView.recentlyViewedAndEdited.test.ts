@@ -26,6 +26,7 @@ const mocks = vi.hoisted(() => ({
   quizFindMany: vi.fn(),
   formFindMany: vi.fn(),
   quizzesVisible: vi.fn(),
+  isLaunchOnlyUser: vi.fn(),
 }));
 
 vi.mock('@classmoji/database', () => ({
@@ -41,11 +42,16 @@ vi.mock('@classmoji/database', () => ({
   GIT_IDENTITY: {},
 }));
 
+vi.mock('../launchOnly.ts', () => ({
+  isLaunchOnlyUser: (...a: unknown[]) => mocks.isLaunchOnlyUser(...a),
+}));
+
 vi.mock('../entitlement.service.ts', () => ({
   quizzesVisible: (...a: unknown[]) => mocks.quizzesVisible(...a),
 }));
 
-const { getRecentlyViewedByUser, getRecentlyEditedByUser } = await import('../resourceView.service.ts');
+const { getRecentlyViewedByUser, getRecentlyEditedByUser } =
+  await import('../resourceView.service.ts');
 
 const baseArgs = {
   rolePrefix: 'student',
@@ -68,21 +74,44 @@ beforeEach(() => {
   mocks.quizFindMany.mockResolvedValue([]);
   mocks.formFindMany.mockResolvedValue([]);
   mocks.quizzesVisible.mockResolvedValue(true);
+  mocks.isLaunchOnlyUser.mockResolvedValue(false);
 });
 
 describe('getRecentlyViewedByUser — scoping', () => {
   it('reads only the caller’s own user id, A vs B', async () => {
     mocks.resourceViewFindMany.mockResolvedValue([]);
-    await getRecentlyViewedByUser({ userId: 'user-a', classroomId: 'class-x', includeDrafts: false, ...baseArgs });
-    await getRecentlyViewedByUser({ userId: 'user-b', classroomId: 'class-x', includeDrafts: false, ...baseArgs });
-    const userIds = mocks.resourceViewFindMany.mock.calls.map(c => (c[0] as { where: { user_id: string } }).where.user_id);
+    await getRecentlyViewedByUser({
+      userId: 'user-a',
+      classroomId: 'class-x',
+      includeDrafts: false,
+      ...baseArgs,
+    });
+    await getRecentlyViewedByUser({
+      userId: 'user-b',
+      classroomId: 'class-x',
+      includeDrafts: false,
+      ...baseArgs,
+    });
+    const userIds = mocks.resourceViewFindMany.mock.calls.map(
+      c => (c[0] as { where: { user_id: string } }).where.user_id
+    );
     expect(userIds).toEqual(['user-a', 'user-b']);
   });
 
   it('reads only the given classroom, X vs Y', async () => {
     mocks.resourceViewFindMany.mockResolvedValue([]);
-    await getRecentlyViewedByUser({ userId: 'user-a', classroomId: 'class-x', includeDrafts: false, ...baseArgs });
-    await getRecentlyViewedByUser({ userId: 'user-a', classroomId: 'class-y', includeDrafts: false, ...baseArgs });
+    await getRecentlyViewedByUser({
+      userId: 'user-a',
+      classroomId: 'class-x',
+      includeDrafts: false,
+      ...baseArgs,
+    });
+    await getRecentlyViewedByUser({
+      userId: 'user-a',
+      classroomId: 'class-y',
+      includeDrafts: false,
+      ...baseArgs,
+    });
     const classroomIds = mocks.resourceViewFindMany.mock.calls.map(
       c => (c[0] as { where: { classroom_id: string } }).where.classroom_id
     );
@@ -95,7 +124,10 @@ describe('getRecentlyViewedByUser — includeDrafts', () => {
     mocks.resourceViewFindMany.mockResolvedValue(viewRow('pages/page-1'));
     mocks.pageFindMany.mockResolvedValue([]); // the query's own is_draft: false excludes it
     const items = await getRecentlyViewedByUser({
-      userId: 'u', classroomId: 'c', includeDrafts: false, ...baseArgs,
+      userId: 'u',
+      classroomId: 'c',
+      includeDrafts: false,
+      ...baseArgs,
     });
     expect(items).toEqual([]);
     expect(mocks.pageFindMany).toHaveBeenCalledWith(
@@ -107,7 +139,10 @@ describe('getRecentlyViewedByUser — includeDrafts', () => {
     mocks.resourceViewFindMany.mockResolvedValue(viewRow('pages/page-1'));
     mocks.pageFindMany.mockResolvedValue([{ id: 'page-1', title: 'Draft Page' }]);
     const items = await getRecentlyViewedByUser({
-      userId: 'u', classroomId: 'c', includeDrafts: true, ...baseArgs,
+      userId: 'u',
+      classroomId: 'c',
+      includeDrafts: true,
+      ...baseArgs,
     });
     expect(items).toHaveLength(1);
     expect(items[0].title).toBe('Draft Page');
@@ -135,7 +170,10 @@ describe('getRecentlyViewedByUser — SCHEDULED assignments and quizzes', () => 
       },
     ]);
     const items = await getRecentlyViewedByUser({
-      userId: 'u', classroomId: 'c', includeDrafts: false, ...baseArgs,
+      userId: 'u',
+      classroomId: 'c',
+      includeDrafts: false,
+      ...baseArgs,
     });
     expect(items).toEqual([]);
   });
@@ -154,7 +192,10 @@ describe('getRecentlyViewedByUser — SCHEDULED assignments and quizzes', () => 
       },
     ]);
     const items = await getRecentlyViewedByUser({
-      userId: 'u', classroomId: 'c', includeDrafts: true, ...baseArgs,
+      userId: 'u',
+      classroomId: 'c',
+      includeDrafts: true,
+      ...baseArgs,
     });
     expect(items).toHaveLength(1);
   });
@@ -173,7 +214,10 @@ describe('getRecentlyViewedByUser — SCHEDULED assignments and quizzes', () => 
       },
     ]);
     const items = await getRecentlyViewedByUser({
-      userId: 'u', classroomId: 'c', includeDrafts: false, ...baseArgs,
+      userId: 'u',
+      classroomId: 'c',
+      includeDrafts: false,
+      ...baseArgs,
     });
     expect(items).toHaveLength(1);
   });
@@ -192,7 +236,10 @@ describe('getRecentlyViewedByUser — SCHEDULED assignments and quizzes', () => 
       },
     ]);
     const items = await getRecentlyViewedByUser({
-      userId: 'u', classroomId: 'c', includeDrafts: false, ...baseArgs,
+      userId: 'u',
+      classroomId: 'c',
+      includeDrafts: false,
+      ...baseArgs,
     });
     expect(items).toHaveLength(1);
   });
@@ -211,7 +258,10 @@ describe('getRecentlyViewedByUser — SCHEDULED assignments and quizzes', () => 
       },
     ]);
     const items = await getRecentlyViewedByUser({
-      userId: 'u', classroomId: 'c', includeDrafts: false, ...baseArgs,
+      userId: 'u',
+      classroomId: 'c',
+      includeDrafts: false,
+      ...baseArgs,
     });
     expect(items).toEqual([]);
   });
@@ -226,7 +276,10 @@ describe('getRecentlyViewedByUser — SCHEDULED assignments and quizzes', () => 
       },
     ]);
     const items = await getRecentlyViewedByUser({
-      userId: 'u', classroomId: 'c', includeDrafts: false, ...baseArgs,
+      userId: 'u',
+      classroomId: 'c',
+      includeDrafts: false,
+      ...baseArgs,
     });
     expect(items).toEqual([]);
   });
@@ -237,7 +290,10 @@ describe('getRecentlyViewedByUser — SCHEDULED assignments and quizzes', () => 
       { id: 'q1', name: 'Quiz 1', assignment: { is_published: false, release_at: null } },
     ]);
     const items = await getRecentlyViewedByUser({
-      userId: 'u', classroomId: 'c', includeDrafts: false, ...baseArgs,
+      userId: 'u',
+      classroomId: 'c',
+      includeDrafts: false,
+      ...baseArgs,
     });
     expect(items).toEqual([]);
   });
@@ -249,7 +305,10 @@ describe('getRecentlyViewedByUser — SCHEDULED assignments and quizzes', () => 
       { id: 'q1', name: 'Quiz 1', assignment: { is_published: true, release_at: null } },
     ]);
     const items = await getRecentlyViewedByUser({
-      userId: 'u', classroomId: 'c', includeDrafts: false, ...baseArgs,
+      userId: 'u',
+      classroomId: 'c',
+      includeDrafts: false,
+      ...baseArgs,
     });
     expect(items).toEqual([]);
   });
@@ -260,7 +319,10 @@ describe('getRecentlyViewedByUser — SCHEDULED assignments and quizzes', () => 
       { id: 'q1', name: 'Quiz 1', assignment: { is_published: true, release_at: null } },
     ]);
     const items = await getRecentlyViewedByUser({
-      userId: 'u', classroomId: 'c', includeDrafts: false, ...baseArgs,
+      userId: 'u',
+      classroomId: 'c',
+      includeDrafts: false,
+      ...baseArgs,
     });
     expect(items).toHaveLength(1);
     expect(items[0].title).toBe('Quiz 1');
@@ -272,7 +334,10 @@ describe('getRecentlyViewedByUser — SCHEDULED assignments and quizzes', () => 
       { id: 'q1', name: 'Quiz 1', assignment: { is_published: false, release_at: null } },
     ]);
     const items = await getRecentlyViewedByUser({
-      userId: 'u', classroomId: 'c', includeDrafts: true, ...baseArgs,
+      userId: 'u',
+      classroomId: 'c',
+      includeDrafts: true,
+      ...baseArgs,
     });
     expect(items).toHaveLength(1);
   });
@@ -283,7 +348,9 @@ describe('getRecentlyEditedByUser — scoping', () => {
     mocks.auditLogFindMany.mockResolvedValue([]);
     await getRecentlyEditedByUser({ userId: 'user-a', classroomId: 'class-x', ...baseArgs });
     await getRecentlyEditedByUser({ userId: 'user-b', classroomId: 'class-x', ...baseArgs });
-    const userIds = mocks.auditLogFindMany.mock.calls.map(c => (c[0] as { where: { user_id: string } }).where.user_id);
+    const userIds = mocks.auditLogFindMany.mock.calls.map(
+      c => (c[0] as { where: { user_id: string } }).where.user_id
+    );
     expect(userIds).toEqual(['user-a', 'user-b']);
   });
 
@@ -300,11 +367,19 @@ describe('getRecentlyEditedByUser — scoping', () => {
   it('only asks for CREATE/UPDATE rows among the five content resource types', async () => {
     mocks.auditLogFindMany.mockResolvedValue([]);
     await getRecentlyEditedByUser({ userId: 'u', classroomId: 'c', ...baseArgs });
-    const where = (mocks.auditLogFindMany.mock.calls[0][0] as {
-      where: { resource_type: { in: string[] }; action: { in: string[] } };
-    }).where;
+    const where = (
+      mocks.auditLogFindMany.mock.calls[0][0] as {
+        where: { resource_type: { in: string[] }; action: { in: string[] } };
+      }
+    ).where;
     expect(where.action.in.sort()).toEqual(['CREATE', 'UPDATE']);
-    expect(where.resource_type.in.sort()).toEqual(['ASSIGNMENT', 'FORMS', 'PAGES', 'QUIZ', 'SLIDES']);
+    expect(where.resource_type.in.sort()).toEqual([
+      'ASSIGNMENT',
+      'FORMS',
+      'PAGES',
+      'QUIZ',
+      'SLIDES',
+    ]);
   });
 });
 
@@ -322,7 +397,9 @@ describe('getRecentlyEditedByUser — resolving titles', () => {
     mocks.auditLogFindMany.mockResolvedValue(auditRow('FORMS', 'form-id-1'));
     mocks.formFindMany.mockResolvedValue([{ id: 'form-id-1', slug: 'intake', title: 'Intake' }]);
     const items = await getRecentlyEditedByUser({ userId: 'u', classroomId: 'c', ...baseArgs });
-    expect(items).toEqual([expect.objectContaining({ kind: 'form', title: 'Intake', external: true })]);
+    expect(items).toEqual([
+      expect.objectContaining({ kind: 'form', title: 'Intake', external: true }),
+    ]);
     expect(items[0].href).toMatch(/\/forms\/intake$/);
     expect(mocks.formFindMany).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -368,5 +445,52 @@ describe('getRecentlyEditedByUser — resolving titles', () => {
     ]);
     const items = await getRecentlyEditedByUser({ userId: 'u', classroomId: 'c', ...baseArgs });
     expect(items).toEqual([]);
+  });
+});
+
+describe('getRecentlyViewedByUser — a learner with no git account', () => {
+  const opened = (type: 'REPO' | 'QUIZ') => ({
+    id: 'a1',
+    title: 'PS1',
+    type,
+    is_published: true,
+    release_at: null,
+    repository: type === 'REPO' ? { is_published: true } : null,
+    form: null,
+  });
+  const read = (includeDrafts = false) =>
+    getRecentlyViewedByUser({ userId: 'u', classroomId: 'c', includeDrafts, ...baseArgs });
+
+  beforeEach(() => {
+    mocks.resourceViewFindMany.mockResolvedValue(viewRow('assignments/a1'));
+    mocks.isLaunchOnlyUser.mockResolvedValue(true);
+  });
+
+  it('lists a repository assignment with no link, saying it needs one', async () => {
+    mocks.assignmentFindMany.mockResolvedValue([opened('REPO')]);
+    const [item] = await read();
+    expect(mocks.isLaunchOnlyUser).toHaveBeenCalledWith('u');
+    expect(item).toMatchObject({ title: 'PS1', href: null, needsGitAccount: true });
+  });
+
+  it('keeps the link on any other assignment', async () => {
+    mocks.assignmentFindMany.mockResolvedValue([opened('QUIZ')]);
+    const [item] = await read();
+    expect(item.href).toBe('/student/cs1/assignments/a1?from=dashboard');
+    expect(item.needsGitAccount).toBeUndefined();
+  });
+
+  it('keeps it for a learner with a git account', async () => {
+    mocks.isLaunchOnlyUser.mockResolvedValue(false);
+    mocks.assignmentFindMany.mockResolvedValue([opened('REPO')]);
+    const [item] = await read();
+    expect(item.href).toBe('/student/cs1/assignments/a1?from=dashboard');
+    expect(item.needsGitAccount).toBeUndefined();
+  });
+
+  it('is not asked for staff', async () => {
+    mocks.assignmentFindMany.mockResolvedValue([opened('REPO')]);
+    await read(true);
+    expect(mocks.isLaunchOnlyUser).not.toHaveBeenCalled();
   });
 });

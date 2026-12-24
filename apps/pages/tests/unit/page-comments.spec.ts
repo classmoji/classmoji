@@ -1608,3 +1608,58 @@ test.describe('readerComments (the loader contract)', () => {
     );
   });
 });
+
+/**
+ * A confined launch session (an LMS learner's): on a page of another
+ * classroom it is no member (404 for reading and writing, the viewer never
+ * read, whatever it holds there); on its own classroom's page its
+ * confinement reaches the one reader rule (`sectionViewer`).
+ */
+test.describe('a confined session', () => {
+  const confinedDeps = () => {
+    const viewers: unknown[] = [];
+    const made = makeDeps();
+    const getSession = made.deps.getSession;
+    made.deps.getSession = async request => {
+      const session = await getSession(request);
+      const confinedTo = request.headers.get('x-confined');
+      return session && confinedTo
+        ? { ...session, confined: { classroomId: confinedTo } }
+        : session;
+    };
+    const viewer = made.deps.sectionViewer;
+    made.deps.sectionViewer = async args => {
+      viewers.push(args);
+      return viewer(args);
+    };
+    return { ...made, viewers };
+  };
+  const as = (req: Request, classroomId: string) => {
+    req.headers.set('x-confined', classroomId);
+    return req;
+  };
+
+  test("another classroom's page: 404 to read and to write, though they own it", async () => {
+    const { deps, viewers, store } = confinedDeps();
+    const list = await call(handleCommentsGet(as(get('page-y', 'owner-y'), CLASS_X), deps));
+    expect(list.status).toBe(404);
+    const write = await call(
+      handleCommentsPost(
+        as(post({ pageId: 'page-y', intent: 'create', body: 'hi' }, { user: 'owner-y' }), CLASS_X),
+        deps
+      )
+    );
+    expect(write.status).toBe(404);
+    expect(viewers).toEqual([]);
+    expect(store.threads).toEqual([]);
+  });
+
+  test('its own classroom’s page: the confinement reaches the reader rule', async () => {
+    const { deps, viewers } = confinedDeps();
+    const list = await call(handleCommentsGet(as(get('page-x', 'student-a'), CLASS_X), deps));
+    expect(list.status).toBe(200);
+    expect(viewers).toEqual([
+      { userId: 'student-a', classroomId: CLASS_X, confined: { classroomId: CLASS_X } },
+    ]);
+  });
+});

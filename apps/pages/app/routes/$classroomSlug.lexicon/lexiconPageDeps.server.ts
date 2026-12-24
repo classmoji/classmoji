@@ -1,6 +1,7 @@
 import { recordMemberOrNonMemberRefusal } from '@classmoji/auth/refusal-audit';
 
 import { recordAudit } from '~/utils/audit.server.ts';
+import { confinementOf } from '~/utils/confined.ts';
 import { ClassmojiService, getAuthSession } from '~/utils/db.server.ts';
 import { impersonatorOf, isImpersonatedSession } from '~/utils/pageSections.server.ts';
 import { sessionReadFailed } from '~/utils/sessionRead.server.ts';
@@ -18,12 +19,17 @@ type PageTermView = Omit<
 export function lexiconPageDeps(): LexiconPageDeps {
   return {
     async getSession(request) {
-      const authData = await getAuthSession(request).catch(sessionReadFailed);
+      // A confined launch session is read too; the lexicon rule confines it.
+      const authData = await getAuthSession(request, { allowConfined: true }).catch(
+        sessionReadFailed
+      );
       if (!authData?.userId) return null;
+      const confined = confinementOf(authData);
       return {
         userId: authData.userId,
         impersonated: isImpersonatedSession(authData),
         impersonatedBy: impersonatorOf(authData),
+        confined: confined ? { classroomId: confined.classroomId } : null,
       };
     },
 
@@ -34,8 +40,8 @@ export function lexiconPageDeps(): LexiconPageDeps {
         : null;
     },
 
-    lexiconViewer: ({ userId, classroomId, roleCeiling }) =>
-      ClassmojiService.lexicon.lexiconViewer({ userId, classroomId, roleCeiling }),
+    lexiconViewer: ({ userId, classroomId, roleCeiling, confined }) =>
+      ClassmojiService.lexicon.lexiconViewer({ userId, classroomId, roleCeiling, confined }),
 
     // The service's own views, as this viewer sees them, without the
     // timestamp the page does not show.

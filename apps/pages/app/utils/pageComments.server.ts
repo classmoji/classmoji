@@ -24,9 +24,11 @@ import { reportError } from '@classmoji/utils/error-report';
 
 import { checkOrigin, readCappedBody } from './originCheck.server.ts';
 import { isRowId } from './rowId.ts';
+import type { ReaderConfinement } from './confined.ts';
 import {
   READER_API_JSON_HEADERS,
   isJsonContentType,
+  outsideConfinement,
   type SiteApiBinding,
   type SectionReaderState,
   type SectionsPage,
@@ -266,7 +268,11 @@ export interface PageCommentsDeps<P extends SectionsPage = SectionsPage> {
   /** The page by id (with its classroom's status), or null. */
   findPage(pageId: string): Promise<P | null>;
   /** The one reader rule (`ClassmojiService.pageSections.sectionViewer`). */
-  sectionViewer(args: { userId: string; classroomId: string }): Promise<CommentViewer>;
+  sectionViewer(args: {
+    userId: string;
+    classroomId: string;
+    confined?: ReaderConfinement | null;
+  }): Promise<CommentViewer>;
   readerState(args: { pageId: string; userId: string }): Promise<SectionReaderState>;
   /**
    * The page's FULL blocks (every locked body) as the page loader hands them
@@ -363,13 +369,14 @@ async function resolveViewer<P extends SectionsPage>(
 
   if (!isRowId(pageId)) return { response: notFound() };
   const page = await deps.findPage(pageId);
-  if (!page) return { response: notFound() };
-  if (deps.site && !(await deps.site.allows({ page, userId: session.userId }))) {
+  if (!page || outsideConfinement(session, page)) return { response: notFound() };
+  const confined = session.confined ?? null;
+  if (deps.site && !(await deps.site.allows({ page, userId: session.userId, confined }))) {
     return { response: notFound() };
   }
 
   const [viewer, state] = await Promise.all([
-    deps.sectionViewer({ userId: session.userId, classroomId: page.classroom_id }),
+    deps.sectionViewer({ userId: session.userId, classroomId: page.classroom_id, confined }),
     deps.readerState({ pageId: page.id, userId: session.userId }),
   ]);
   if (viewer.acceptedRole === null) return { response: notFound() };

@@ -42,8 +42,10 @@ const extendedDeadline = (
 export {
   GIT_IDENTITY,
   GIT_IDENTITY_PUBLIC,
+  HAS_GIT_ACCOUNT,
   USER_PUBLIC_SELECT,
   USER_STAFF_VIEW_SELECT,
+  gitAccountFilter,
   gitScopeProvider,
   whereGitUsername,
   whereGitUsernameIn,

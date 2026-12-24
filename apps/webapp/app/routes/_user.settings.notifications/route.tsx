@@ -1,7 +1,7 @@
 import { studentsWithoutGit } from '@classmoji/utils';
 import { useFetcher, useRouteLoaderData } from 'react-router';
 import { Switch } from 'antd';
-import { requireAuth } from '@classmoji/auth/server';
+import { requireAccountSession } from '~/utils/confinedSession.server';
 import { ClassmojiService, notificationService } from '@classmoji/services';
 import type { NotificationPreference } from '@classmoji/database/client';
 import type { Route } from './+types/route';
@@ -48,7 +48,7 @@ const ALLOWED_KEYS = new Set<EmailPrefKey>(
 const isAllowedKey = (key: string): key is EmailPrefKey => (ALLOWED_KEYS as Set<string>).has(key);
 
 export const loader = async ({ request }: Route.LoaderArgs) => {
-  const { userId } = await requireAuth(request);
+  const { userId } = await requireAccountSession(request);
   const prefs = await notificationService.getPreferences(userId);
   // A student whose every class has no student repositories never gets the
   // repository emails: their two switches are left out.
@@ -61,7 +61,7 @@ export const loader = async ({ request }: Route.LoaderArgs) => {
 };
 
 export const action = async ({ request }: Route.ActionArgs) => {
-  const { userId } = await requireAuth(request);
+  const { userId } = await requireAccountSession(request);
   const formData = await request.formData();
   const key = String(formData.get('key') ?? '');
   const value = formData.get('value') === 'true';

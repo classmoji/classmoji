@@ -1,14 +1,17 @@
-import { studentsWithoutGit } from '@classmoji/utils';
 import { useLocation, useNavigate, useParams } from 'react-router';
-import { Table, Tooltip } from 'antd';
-import { IconMailForward } from '@tabler/icons-react';
+import { App, Table, Tooltip } from 'antd';
+import { IconLinkOff, IconMailForward } from '@tabler/icons-react';
 
 import { RowActionButton, TableActionButtons, UserThumbnailView } from '~/components';
 import { useGlobalFetcher, useProportionalTable } from '~/hooks';
 import { pickActiveColumns } from '~/utils/proportionalColumns';
-import { useCallout, Panel, Pill } from '@classmoji/ui-components';
+import { Panel, Pill } from '@classmoji/ui-components';
 import { ActionTypes } from '~/constants';
-import { memberPathKey } from '@classmoji/utils';
+import IconMore from '~/components/ui/buttons/IconMore';
+import { spendMenuKey } from '@classmoji/ui-components/menu-key';
+import MenuDropdown from '~/components/ui/buttons/MenuDropdown';
+import { CANCEL_FOCUSED, DESTRUCTIVE_CONFIRM } from '~/components/ui/feedback/destructiveConfirm';
+import { memberPathKey, studentsWithoutGit } from '@classmoji/utils';
 
 interface Student {
   id: string;
@@ -43,6 +46,17 @@ interface StudentsTableProps {
    * that submits or navigates hangs off this rather than off `isOwner`.
    */
   canManage: boolean;
+  /**
+   * The students whose LMS link the OWNER may undo here (a class whose LMS
+   * learners sign in with their Classmoji account), by user id. Empty for
+   * anyone else and on every other prefix.
+   */
+  undoableLinks?: string[];
+  /**
+   * The students a removal block is written for (the OWNER's "Removed
+   * students" list), by user id: their undo also frees the LMS login.
+   */
+  blockedUserIds?: string[];
 }
 
 type StudentsColumnKey = 'name' | 'school_id' | 'email' | 'has_accepted_invite' | 'actions';
@@ -74,8 +88,34 @@ const STUDENTS_COLUMN_MINS: Record<StudentsColumnKey, number> = {
   // Remove, and Resend on an invite (which wraps below it when narrow).
   actions: 110,
 };
+/** The same table while a row has the "LMS link actions" menu beside Remove:
+ * the actions column's floor and share grow by the menu's button and gap. */
+const STUDENTS_COLUMN_WEIGHTS_WITH_MENU = { ...STUDENTS_COLUMN_WEIGHTS, actions: 1.55 };
+const STUDENTS_COLUMN_MINS_WITH_MENU = { ...STUDENTS_COLUMN_MINS, actions: 155 };
 
-const StudentsTable = ({ students, query, classroom, isOwner, canManage }: StudentsTableProps) => {
+/**
+ * The plain undo's confirm. With a removal block written for the student, the
+ * undo frees their LMS login from it (their own block stays), and says so.
+ */
+export const undoLinkDescription = (blocked: boolean) =>
+  'Their next launch from the LMS asks them to link an account again. Their work, grades and ' +
+  'membership stay.' +
+  (blocked
+    ? ' This also frees that LMS login from their removal block, so whoever uses it next can ' +
+      'link a Classmoji account through it.'
+    : '');
+
+const StudentsTable = ({
+  students,
+  query,
+  classroom,
+  isOwner,
+  canManage,
+  undoableLinks = [],
+  blockedUserIds = [],
+}: StudentsTableProps) => {
+  const undoable = new Set(undoableLinks);
+  const blocked = new Set(blockedUserIds);
   // Gitlab has no invite to accept, so enrollment status says nothing there.
   const isGitLab =
     (classroom?.git_organization as { provider?: string } | null | undefined)?.provider ===
@@ -84,7 +124,6 @@ const StudentsTable = ({ students, query, classroom, isOwner, canManage }: Stude
   const navigate = useNavigate();
   const { class: classSlug } = useParams();
   const { fetcher, notify } = useGlobalFetcher();
-  const callout = useCallout();
 
   // The one place that decides which columns actually render (pickActiveColumns,
   // below, reads this) — a column left out goes away cleanly (its width goes
@@ -98,8 +137,8 @@ const StudentsTable = ({ students, query, classroom, isOwner, canManage }: Stude
     ...(canManage ? (['actions'] as const) : []),
   ];
   const { columnWidths, containerProps, overlayProps } = useProportionalTable({
-    weights: STUDENTS_COLUMN_WEIGHTS,
-    mins: STUDENTS_COLUMN_MINS,
+    weights: undoable.size > 0 ? STUDENTS_COLUMN_WEIGHTS_WITH_MENU : STUDENTS_COLUMN_WEIGHTS,
+    mins: undoable.size > 0 ? STUDENTS_COLUMN_MINS_WITH_MENU : STUDENTS_COLUMN_MINS,
     activeKeys: activeStudentsColumnKeys,
   });
 
@@ -137,6 +176,39 @@ const StudentsTable = ({ students, query, classroom, isOwner, canManage }: Stude
         }
       );
     }
+  };
+
+  // The OWNER's undo of a student's LMS link: the pairing service decides
+  // and records it; "Undo and remove" also removes the student.
+  const { modal } = App.useApp();
+  // The LMS actions sit in the row's "More" menu, so "Remove" stays in view
+  // at every width; each asks first, in the app's own confirm.
+  const confirmUndoLink = (student: Student, remove: boolean) =>
+    modal.confirm({
+      title: remove ? 'Undo LMS link and remove' : 'Undo LMS link',
+      content: remove
+        ? 'Undoes their LMS link and removes them from this class as a student. A teaching-team ' +
+          'role they hold here stays. This action cannot be undone.'
+        : undoLinkDescription(blocked.has(student.id)),
+      okText: remove ? 'Undo and remove' : 'Undo LMS link',
+      ...(remove ? DESTRUCTIVE_CONFIRM : CANCEL_FOCUSED),
+      cancelText: 'Cancel',
+      onOk: () => undoLink(student, remove),
+    });
+
+  const undoLink = (student: Student, remove: boolean) => {
+    notify(
+      remove ? 'UNDO_LTI_LINK_REMOVE' : 'UNDO_LTI_LINK',
+      remove ? 'Undoing the LMS link and removing...' : 'Undoing the LMS link...'
+    );
+    fetcher!.submit(
+      { userId: student.id },
+      {
+        method: 'post',
+        action: remove ? '?/undoLtiLinkAndRemove' : '?/undoLtiLink',
+        encType: 'application/json',
+      }
+    );
   };
 
   // Adding an address that is invited already sends its email again.
@@ -220,14 +292,7 @@ const StudentsTable = ({ students, query, classroom, isOwner, canManage }: Stude
             user={student}
             onClick={
               canManage && !student._isInvite
-                ? () => {
-                    // A student who needs no git account may have no username.
-                    if (student.login || student.has_accepted_invite) {
-                      navigate(`${pathname}/${memberPathKey(student)}`);
-                    } else {
-                      callout.show({ variant: 'error', title: 'Student has not accepted invite.' });
-                    }
-                  }
+                ? () => navigate(`${pathname}/${memberPathKey(student)}`)
                 : undefined
             }
           />
@@ -272,8 +337,36 @@ const StudentsTable = ({ students, query, classroom, isOwner, canManage }: Stude
             onDelete={() => removeStudent(student)}
             deleteLabel="Remove"
             deleteConfirmTitle="Remove Student"
-            deleteConfirmDescription="Are you sure you want to remove this student? This action cannot be undone."
-          />
+            deleteConfirmDescription="Are you sure you want to remove this student? They stay blocked from this class until you let them back in or add them back. A teaching-team role they hold here stays."
+          >
+            {undoable.has(student.id) && (
+              <MenuDropdown
+                trigger={['click']}
+                placement="bottomRight"
+                menu={{
+                  items: [
+                    {
+                      key: 'undo',
+                      label: 'Undo LMS link',
+                      icon: <IconLinkOff size={15} />,
+                    },
+                    {
+                      key: 'undo-remove',
+                      label: 'Undo and remove',
+                      danger: true,
+                      icon: <IconLinkOff size={15} />,
+                    },
+                  ],
+                  onClick: spendMenuKey(({ key, domEvent }) => {
+                    domEvent.stopPropagation();
+                    confirmUndoLink(student, key === 'undo-remove');
+                  }),
+                }}
+              >
+                <IconMore label="LMS link actions" size={18} />
+              </MenuDropdown>
+            )}
+          </TableActionButtons>
         );
       },
     },

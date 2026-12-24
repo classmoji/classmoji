@@ -37,9 +37,15 @@ vi.mock('@classmoji/auth/client', () => ({ authClient: {} }));
 vi.mock('@classmoji/auth/request-impersonator', () => ({
   requestImpersonator: async () => null,
 }));
-vi.mock('~/utils/emailVerification.server', () => ({
-  sendEmailVerificationCode: sendCode,
-  consumeEmailVerificationCode: async () => false,
+vi.mock('@classmoji/services/address-code', () => ({
+  sendAddressCode: sendCode,
+  checkAddressCode: async () => ({ ok: false, reason: 'wrong' }),
+  burnPendingAddressCodes: async () => 0,
+  sendAddressChangedNotice: async () => undefined,
+  bindingForSend: () => ({ binding: 'b'.repeat(43), setCookie: 'classmoji.address_code=b' }),
+  readBrowserBinding: () => null,
+  requestIp: () => null,
+  addressCodeCheckMessage: () => 'Too many tries. Try again later.',
 }));
 vi.mock('@classmoji/database/text-match', async importOriginal => {
   const real = await importOriginal<typeof import('@classmoji/database/text-match')>();
@@ -56,6 +62,12 @@ const DATABASE_URL = process.env.DATABASE_URL ?? '';
 const isLocal = /@(localhost|127\.0\.0\.1)[:/]/.test(DATABASE_URL);
 const isSharedDevDb = /\/classmoji(\?|$)/.test(DATABASE_URL);
 const RUN = Boolean(DATABASE_URL) && isLocal && !isSharedDevDb;
+
+/** A send answers through `data()` (it sets the browser-binding cookie): its value. */
+const valueOf = (answer: unknown) => {
+  const a = answer as { type?: string; data?: unknown };
+  return a?.type === 'DataWithResponseInit' ? a.data : answer;
+};
 
 describe.skipIf(!RUN)('settings: the email change steps are rate limited per user', () => {
   const suite = randomUUID().slice(0, 8);
@@ -125,8 +137,9 @@ describe.skipIf(!RUN)('settings: the email change steps are rate limited per use
     // steps: each answers as before.
     for (let i = 0; i < max; i++) {
       if (i % 2 === 0) {
-        expect(await post(asker, { intent: 'send-code', email: FREE })).toEqual({
+        expect(valueOf(await post(asker, { intent: 'send-code', email: FREE }))).toEqual({
           codeSent: true,
+          currentCodeSentTo: null,
         });
       } else {
         const intent = i % 4 === 1 ? 'send-code' : 'change-email';

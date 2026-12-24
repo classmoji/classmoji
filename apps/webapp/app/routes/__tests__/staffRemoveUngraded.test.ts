@@ -37,6 +37,7 @@ const mocks = vi.hoisted(() => ({
   waitForRunCompletion: vi.fn(),
   recordStaffRemoval: vi.fn(),
   requestImpersonator: vi.fn(),
+  staffRemovalAppliesBlock: vi.fn(async (): Promise<string | null> => null),
 }));
 
 vi.mock('@classmoji/auth/request-impersonator', () => ({
@@ -56,6 +57,7 @@ vi.mock('@classmoji/services', async () => {
   return {
     ClassmojiService: {
       staff: { recordStaffRemoval: (...a: unknown[]) => mocks.recordStaffRemoval(...a) },
+      ltiBlock: { staffRemovalAppliesBlock: () => mocks.staffRemovalAppliesBlock() },
     },
     ungradedCountsBeforeSettling,
     ungradedOutcomeCounts,
@@ -287,6 +289,25 @@ describe('removeStaff — ungraded submissions', () => {
     expect(mocks.waitForRunCompletion).toHaveBeenCalledWith('run-1');
   });
 
+  it('still in progress, a student removal that never finished is said as what follows once the role goes', async () => {
+    mocks.startStaffRemoval.mockResolvedValue(started(3, 'reassign'));
+    mocks.waitForRunCompletion.mockResolvedValue(undefined);
+    mocks.staffRemovalAppliesBlock.mockResolvedValueOnce('applies_enrolled');
+
+    const result = await remove({
+      login: 'ta-gone',
+      role: 'ASSISTANT',
+      ungradedSubmissions: 'reassign',
+    });
+
+    expect(result.error).toContain('still in progress');
+    expect(result.error).toContain(
+      "They're still on the roster as a student, and once the role is gone, their LMS " +
+        'launches will be blocked.'
+    );
+    expect(result.error).not.toContain('now blocked');
+  });
+
   it('a failed removal run moves nothing and reports the failure', async () => {
     mocks.startStaffRemoval.mockResolvedValue(started(3, 'reassign'));
     mocks.waitForRunCompletion.mockRejectedValue(new Error('Task failed with status: CRASHED'));
@@ -322,6 +343,7 @@ describe('removeStaff — ungraded submissions', () => {
     expect(mocks.settleUngradedSlots).not.toHaveBeenCalled();
     expect(result.error).toContain('still in progress');
     expect(result.error).toContain('ungraded submissions were not changed');
+    expect(result.error).not.toContain('Students');
     // Recorded as still running, nothing moved, in the same counts a
     // completed removal's row carries; no follow-up is offered.
     expect(mocks.recordStaffRemoval).toHaveBeenCalledExactlyOnceWith(ACTOR, {

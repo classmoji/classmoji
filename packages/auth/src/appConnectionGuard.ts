@@ -46,13 +46,28 @@
  *   session that sign-in just created, while its cookies are still the
  *   caller's), then the cookie cache, then the session row; any one of them
  *   viewing as someone refuses.
+ *
+ * - A confined session (`sessions.lti_classroom_id`: a launch session, a
+ *   frame's copy of one, the link screen's sign-in) connects no app: the same
+ *   endpoints refuse it, judged on the same sessions, so it is refused by what
+ *   it is, whichever request or dispatch carries it. The LTI endpoints take no
+ *   `oauth_query` (refuseOAuthQuery), and the token endpoint refuses a grant
+ *   bound to a confined session (./oauthRequestRules.ts refuseConfinedGrant).
  */
 
 import { APIError, isAPIError } from 'better-auth/api';
 import { reportError } from '@classmoji/utils/error-report';
-import { CONNECT_APP_VIEWING_AS_MESSAGE } from './appConnectionMessages.ts';
+import {
+  CONNECT_APP_LAUNCH_SESSION_MESSAGE,
+  CONNECT_APP_VIEWING_AS_MESSAGE,
+  LAUNCH_NO_APP_CONNECTION_MESSAGE,
+} from './appConnectionMessages.ts';
 
-export { CONNECT_APP_VIEWING_AS_MESSAGE };
+export {
+  CONNECT_APP_LAUNCH_SESSION_MESSAGE,
+  CONNECT_APP_VIEWING_AS_MESSAGE,
+  LAUNCH_NO_APP_CONNECTION_MESSAGE,
+};
 
 export const OAUTH_AUTHORIZE_PATH = '/oauth2/authorize';
 export const OAUTH_CONSENT_PATH = '/oauth2/consent';
@@ -78,7 +93,7 @@ export interface AppConnectionHookContext {
 
 /** One session read, as far as these rules need it. */
 export type AppConnectionSession = {
-  session?: { impersonatedBy?: string | null } | null;
+  session?: { impersonatedBy?: string | null; lti_classroom_id?: string | null } | null;
 } | null;
 
 /**
@@ -146,6 +161,24 @@ export function promptWithConsent(prompt: unknown): string {
 }
 
 /**
+ * Refuses a request whose body carries `oauth_query`, the signed authorization
+ * oauth-provider keeps from any request (its before-hook, on every path) and
+ * resumes for the session the response sets (its after-hook). For the requests
+ * that open a confined session: the LTI endpoints, and a sign-in from the link
+ * screen. Refused rather than dropped: a hook's context changes reach the
+ * endpoint, not the other plugins' hooks (better-auth api/dispatch.mjs
+ * `runBeforeHooks`).
+ */
+export function refuseOAuthQuery(ctx: { body?: unknown }): void {
+  if ((ctx.body as { oauth_query?: unknown } | null | undefined)?.oauth_query) {
+    throw new APIError('FORBIDDEN', {
+      error: 'access_denied',
+      message: LAUNCH_NO_APP_CONNECTION_MESSAGE,
+    });
+  }
+}
+
+/**
  * Apply the rules to one request on APP_CONNECTION_PATHS. Returns the change
  * for better-auth to merge, nothing when the request is untouched, or throws
  * an APIError to refuse it.
@@ -178,6 +211,13 @@ export async function applyAppConnectionRules(
     throw new APIError('FORBIDDEN', {
       error: 'access_denied',
       error_description: CONNECT_APP_VIEWING_AS_MESSAGE,
+    });
+  }
+
+  if (sessions.some(read => read?.session?.lti_classroom_id)) {
+    throw new APIError('FORBIDDEN', {
+      error: 'access_denied',
+      error_description: CONNECT_APP_LAUNCH_SESSION_MESSAGE,
     });
   }
 

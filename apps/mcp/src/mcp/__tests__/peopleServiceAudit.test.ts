@@ -89,6 +89,12 @@ vi.mock('@classmoji/services', () => {
         countStrandedSlots: (...a: unknown[]) => mocks.countStrandedSlots(...a),
       },
       roster: { addStudents: (...a: unknown[]) => mocks.addStudents(...a) },
+      // The removal block the removal writes first (its own tests: roster.test.ts).
+      ltiBlock: {
+        writeBlockForRemoval: async () => ({ written: 1, keys: 0 }),
+        recordBlockWrite: async () => ({ written: 1, missed: 0 }),
+        staffRemovalAppliesBlock: async () => null,
+      },
     },
   };
 });

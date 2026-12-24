@@ -3,6 +3,7 @@ import dayjs from 'dayjs';
 import { IconSend2, IconTrash } from '@tabler/icons-react';
 import { Avatar, Pill } from '@classmoji/ui-components';
 import { HANDIN_COMMENT_MAX_CHARS } from '@classmoji/utils';
+import { HANDIN_SESSION_ENDED } from '~/utils/handInRefusals';
 
 /** One comment, as `api.handin-comments.$class.$assignmentId` answers it. */
 export interface SubmissionComment {
@@ -76,6 +77,7 @@ const SubmissionComments = ({
     const query = studentId ? `?student=${encodeURIComponent(studentId)}` : '';
     fetch(`${endpoint}${query}`, { signal: controller.signal })
       .then(async res => {
+        if (res.status === 401) throw new Error(HANDIN_SESSION_ENDED);
         const answer = (await res.json().catch(() => null)) as ThreadAnswer | null;
         if (!res.ok || !answer?.ok || !answer.thread) {
           throw new Error(answer?.error ?? 'Could not load the comments.');
@@ -97,6 +99,7 @@ const SubmissionComments = ({
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(body),
       }).catch(() => null);
+      if (res?.status === 401) throw new Error(HANDIN_SESSION_ENDED);
       const answer = (await res?.json().catch(() => null)) as {
         ok?: boolean;
         error?: string;

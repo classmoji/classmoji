@@ -331,6 +331,7 @@ describe('select-organization with an invite link for another address', () => {
       claimed: true,
       classroomId: 'class-x',
       membershipId: 'mem-x',
+      blocksLifted: 0,
     });
     findById.mockResolvedValueOnce(SERVICE_USER).mockResolvedValueOnce({
       ...SERVICE_USER,
@@ -417,6 +418,55 @@ describe('select-organization with an invite link for another address', () => {
 
     await runWithInvite();
 
+    expect(ClassmojiService.classroomInvite.claimInviteByToken).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * Neither invite claim can reach an account an LMS launch made: a confined
+ * launch session reads as signed out here, and the account itself has no
+ * address, so it is sent to registration (which refuses it) before any claim.
+ */
+describe('select-organization and an account an LMS launch made', () => {
+  const runWithInvite = async () =>
+    (await loader({
+      request: new Request('http://localhost/select-organization?invite=tok'),
+    } as unknown as Parameters<typeof loader>[0])) as unknown;
+
+  beforeEach(async () => {
+    const { verifyInviteToken } = await import('@classmoji/auth/invite-token');
+    vi.mocked(verifyInviteToken).mockReturnValue({ email: 'ada@school.edu', classroomId: 'c-x' });
+  });
+
+  it('reads the session without allowConfined, so a launch session gets the sign-in page', async () => {
+    const { getAuthSession } = await import('@classmoji/auth/server');
+    const { ClassmojiService } = await import('@classmoji/services');
+    // What getAuthSession answers a confined session that did not opt in.
+    vi.mocked(getAuthSession).mockResolvedValueOnce(null);
+
+    const res = await runWithInvite();
+
+    expect(vi.mocked(getAuthSession).mock.calls[0]).toHaveLength(1);
+    expect(res).toBeInstanceOf(Response);
+    expect((res as Response).headers.get('Location')).toBe('/');
+    expect(ClassmojiService.classroomInvite.claimPendingInvites).not.toHaveBeenCalled();
+    expect(ClassmojiService.classroomInvite.claimInviteByToken).not.toHaveBeenCalled();
+  });
+
+  it('sends an account with no address to registration before either claim', async () => {
+    const { ClassmojiService } = await import('@classmoji/services');
+    findById.mockResolvedValue({
+      ...SERVICE_USER,
+      email: null,
+      emailVerified: false,
+      lti_created_at: new Date('2026-12-01T00:00:00Z'),
+    });
+
+    const res = await runWithInvite();
+
+    expect(res).toBeInstanceOf(Response);
+    expect((res as Response).headers.get('Location')).toMatch(/^\/registration\?invite=tok&/);
+    expect(ClassmojiService.classroomInvite.claimPendingInvites).not.toHaveBeenCalled();
     expect(ClassmojiService.classroomInvite.claimInviteByToken).not.toHaveBeenCalled();
   });
 });

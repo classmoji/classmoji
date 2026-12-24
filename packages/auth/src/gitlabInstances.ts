@@ -443,8 +443,16 @@ export const gitlabInstances = () =>
             const live = (await getSessionFromCtx(ctx, {
               disableCookieCache: true,
               disableRefresh: true,
-            })) as { user: { id: string }; session: { impersonatedBy?: unknown } } | null;
-            if (live?.user.id !== state.link.userId || live.session.impersonatedBy) {
+            })) as {
+              user: { id: string };
+              session: { impersonatedBy?: unknown; lti_classroom_id?: unknown };
+            } | null;
+            // Never a "View as" session, nor a confined launch or link session.
+            if (
+              live?.user.id !== state.link.userId ||
+              live.session.impersonatedBy ||
+              live.session.lti_classroom_id
+            ) {
               return fail('unable_to_link_account');
             }
             const adapter = ctx.context.internalAdapter;

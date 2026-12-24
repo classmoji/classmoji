@@ -24,7 +24,11 @@ export interface DaybookCourseworkRow {
   deadline: string | Date | null;
   status?: string | null;
   opensAt?: string | Date | null;
+  /** Set while a self-formed group assignment waits for the student to join a team. */
+  teamHref?: string | null;
   done?: boolean;
+  /** A REPO row for a learner with no Github or Gitlab account (`withRepoAccess`): its card says it needs one. */
+  needsGitAccount?: boolean;
 }
 
 type ClassroomAssignments = Awaited<
@@ -169,6 +173,13 @@ export type DaybookAssignmentCard =
       deadline: string | Date;
       /** Omitted for a classroom-wide staff view, which has no single student's completion to report — the card then renders with no completion pill. */
       done?: boolean;
+      /** The row's own status, for the pill: the word the Assignments page shows. */
+      status?: string | null;
+      /** With `status`, what the pill's word is read from (`courseworkStatus`). */
+      opensAt?: string | Date | null;
+      teamHref?: string | null;
+      /** The learner has no git account: the card says it needs one, with no completion pill. */
+      needsGitAccount?: boolean;
     }
   | {
       kind: 'out';
@@ -179,6 +190,8 @@ export type DaybookAssignmentCard =
       opensAt: string | Date;
       dueRelativeDay: string | null;
       deadline: string | Date | null;
+      /** As on the 'due' card. */
+      needsGitAccount?: boolean;
     }
   | {
       /**
@@ -189,6 +202,8 @@ export type DaybookAssignmentCard =
       assignmentId: string;
       title: string;
       href: string | null;
+      /** As on the 'due' card. */
+      needsGitAccount?: boolean;
     }
   | { kind: 'repository'; id: string; title: string; href: string | null }
   | {
@@ -382,22 +397,28 @@ export const buildDaybook = (
         relativeDay: relativeDayPhrase(dayOf(row.deadline, today), today),
         deadline: row.deadline,
         done: row.done,
+        ...(row.status ? { status: row.status } : {}),
+        ...(row.opensAt ? { opensAt: row.opensAt } : {}),
+        ...(row.teamHref ? { teamHref: row.teamHref } : {}),
+        ...(row.needsGitAccount ? { needsGitAccount: true } : {}),
       });
     }
     // No due date: nothing would ever place it on a day, so a student's open,
     // not yet done assignment shows today. A staff view has no `done` and
-    // gets none.
+    // gets none. Work still being set up waits, except for a learner no
+    // repository is made for: their card says what it needs.
     if (
       !row.deadline &&
       row.done === false &&
       row.status !== 'SCHEDULED' &&
-      row.status !== 'PREPARING'
+      (row.status !== 'PREPARING' || row.needsGitAccount)
     ) {
       rowFor(today).assignments.push({
         kind: 'open',
         assignmentId: row.assignmentId,
         title: row.title,
         href: row.href,
+        ...(row.needsGitAccount ? { needsGitAccount: true } : {}),
       });
     }
     if (
@@ -415,6 +436,7 @@ export const buildDaybook = (
         opensAt: row.opensAt,
         dueRelativeDay: row.deadline ? relativeDayPhrase(dayOf(row.deadline, today), today) : null,
         deadline: row.deadline ?? null,
+        ...(row.needsGitAccount ? { needsGitAccount: true } : {}),
       });
     }
   });

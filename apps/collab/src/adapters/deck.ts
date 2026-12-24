@@ -79,6 +79,7 @@ import { LOCK_TAKEOVER_IDLE_MS } from '@classmoji/collab';
 import { deckView, itemHash, type ItemView } from '@classmoji/collab/hash';
 import { reportError } from '@classmoji/utils/error-report';
 import { parseOpsPayload } from './parseOps.ts';
+import { confinedRole, type CollabConfinement } from '../confined.ts';
 
 import {
   CollabHttpError,
@@ -456,10 +457,22 @@ export class DeckAdapter implements CollabAdapter<'deck', DeckOp> {
     return slide;
   }
 
-  async authorize({ userId, docId }: { userId: string; docId: string }): Promise<AuthorizeResult> {
+  async authorize({
+    userId,
+    docId,
+    confined,
+  }: {
+    userId: string;
+    docId: string;
+    confined?: CollabConfinement | null;
+  }): Promise<AuthorizeResult> {
     const slide = await this.deps.findSlide(docId);
     if (!slide || !isDeckSlide(slide)) return { ok: false, reason: 'not-found' };
-    const role = await this.deps.findRole(userId, slide.classroom_id);
+    const role = confinedRole(
+      confined,
+      slide.classroom_id,
+      await this.deps.findRole(userId, slide.classroom_id)
+    );
     // A refusal is audited in the deck's classroom: a member's with their
     // role, someone who holds none there as the classroom's non-member row.
     const member = { classroomId: slide.classroom_id, role: role ?? null };

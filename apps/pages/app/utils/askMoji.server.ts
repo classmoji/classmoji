@@ -16,6 +16,7 @@
  */
 import { askMojiHostDecision } from '~/components/askMoji/askMojiProtocol.ts';
 import { findClassroomRole } from '~/utils/classroomRole.server.ts';
+import type { ReaderConfinement } from '~/utils/confined.ts';
 import { ClassmojiService } from '~/utils/db.server.ts';
 
 export interface AskMojiHostData {
@@ -30,10 +31,13 @@ export async function askMojiHostData({
   userId,
   classroom,
   embedded,
+  confined = null,
 }: {
   userId: string | null | undefined;
   classroom: { id: string; settings?: { syllabus_bot_enabled?: boolean | null } | null };
   embedded: boolean;
+  /** The caller's confined launch session, if any: a STUDENT of its own classroom only. */
+  confined?: ReaderConfinement | null;
 }): Promise<AskMojiHostData> {
   const base = {
     // Availability decides below; this only lets the pure checks run first.
@@ -55,6 +59,7 @@ export async function askMojiHostData({
       userId,
       classroomId: classroom.id,
       acceptedOnly: true,
+      confined,
     });
     const decision = askMojiHostDecision({ ...base, acceptedRole });
     if (!decision.enabled) return DISABLED;

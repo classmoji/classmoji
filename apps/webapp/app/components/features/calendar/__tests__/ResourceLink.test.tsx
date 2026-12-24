@@ -406,3 +406,60 @@ describe('ResourceLink', () => {
     expect(render(deck, STAFF, 'chip', true)).not.toContain('text-amber-500/90');
   });
 });
+
+describe('a repository assignment the viewer has no git account for', () => {
+  const event = {
+    id: 'e-1',
+    title: 'Lab session',
+    event_type: 'LAB',
+    start_time: '2026-09-10T18:00:00Z',
+    end_time: '2026-09-10T19:00:00Z',
+    assignments: [
+      {
+        assignment: {
+          id: 'a-1',
+          title: 'Landing Page Part 1',
+          is_published: true,
+          type: 'REPO' as const,
+          needs_git_account: true,
+        },
+        repository: { slug: 'landing-page', is_published: true },
+      },
+    ],
+  } satisfies CalendarEventWithLinks;
+  const [resource] = resourcesForEvent(event);
+
+  it('goes nowhere, whatever else the context holds', () => {
+    expect(resourceDestination(resource, STUDENT)).toEqual({ kind: 'none' });
+    expect(
+      resourceDestination(
+        featuredResource(
+          { kind: 'assignment', id: 'a-1', title: 'Landing Page Part 1', is_draft: false },
+          event
+        ),
+        STUDENT
+      )
+    ).toEqual({ kind: 'none' });
+  });
+
+  const draw = (props: Partial<React.ComponentProps<typeof ResourceLink>>) =>
+    renderToStaticMarkup(
+      <MemoryRouter>
+        <ResourceLink resource={resource} context={STUDENT} variant="list" {...props} />
+      </MemoryRouter>
+    );
+
+  it('says what it needs where there is room: the event details and the daybook', () => {
+    for (const html of [draw({}), draw({ variant: 'row', pageTarget: 'window' })]) {
+      expect(html).toContain('Landing Page Part 1');
+      expect(html).toContain('needs a Github or Gitlab account');
+      expect(html).not.toContain('<a ');
+    }
+  });
+
+  it('keeps a grid chip to its title, with the reason as its tooltip', () => {
+    const html = draw({ variant: 'chip' });
+    expect(html).toMatch(/title="Landing Page Part 1[^"]*needs a Github or Gitlab account"/);
+    expect(html).not.toContain('data-testid="assignment-needs-git-account"');
+  });
+});

@@ -121,7 +121,13 @@ describe('generateWeekSummary — today-in-class', () => {
     const weekLecture = generateWeekSummary(
       [],
       [],
-      [event({ title: 'Week 1 Lecture', event_type: 'LECTURE', start_time: '2026-12-02T18:00:00' })],
+      [
+        event({
+          title: 'Week 1 Lecture',
+          event_type: 'LECTURE',
+          start_time: '2026-12-02T18:00:00',
+        }),
+      ],
       [],
       NOW
     );
@@ -160,7 +166,7 @@ describe('generateWeekSummary — today-in-class', () => {
       [],
       NOW
     );
-    expect(text(result.clauses[0])).toBe('We\'re covering Lecture 3: Recursion today in class.');
+    expect(text(result.clauses[0])).toBe("We're covering Lecture 3: Recursion today in class.");
   });
 
   it('ignores OFFICE_HOURS and ASSESSMENT events for this clause', () => {
@@ -222,7 +228,9 @@ describe('generateWeekSummary — assessment callout', () => {
       [],
       NOW
     );
-    expect(text(result.clauses[0])).toBe("Heads up — there's a quiz on Trees & Traversal later this week.");
+    expect(text(result.clauses[0])).toBe(
+      "Heads up — there's a quiz on Trees & Traversal later this week."
+    );
   });
 
   it('pulls a recognized label off the title so the sentence says "a midterm" instead of "a quiz", and drops the label from the bolded title', () => {
@@ -239,23 +247,39 @@ describe('generateWeekSummary — assessment callout', () => {
       [],
       NOW
     );
-    expect(text(result.clauses[0])).toBe("Heads up — there's a midterm on Loops & Recursion today in class.");
+    expect(text(result.clauses[0])).toBe(
+      "Heads up — there's a midterm on Loops & Recursion today in class."
+    );
   });
 
   it('recognizes "Final Exam", "Exam" (with "an"), and "Test" labels too', () => {
     const finalExam = generateWeekSummary(
       [],
       [],
-      [event({ title: 'Final Exam: Everything', event_type: 'ASSESSMENT', start_time: '2026-12-01T18:00:00' })],
+      [
+        event({
+          title: 'Final Exam: Everything',
+          event_type: 'ASSESSMENT',
+          start_time: '2026-12-01T18:00:00',
+        }),
+      ],
       [],
       NOW
     );
-    expect(text(finalExam.clauses[0])).toBe("Heads up — there's a final exam on Everything today in class.");
+    expect(text(finalExam.clauses[0])).toBe(
+      "Heads up — there's a final exam on Everything today in class."
+    );
 
     const exam = generateWeekSummary(
       [],
       [],
-      [event({ title: 'Exam: Everything', event_type: 'ASSESSMENT', start_time: '2026-12-01T18:00:00' })],
+      [
+        event({
+          title: 'Exam: Everything',
+          event_type: 'ASSESSMENT',
+          start_time: '2026-12-01T18:00:00',
+        }),
+      ],
       [],
       NOW
     );
@@ -264,7 +288,13 @@ describe('generateWeekSummary — assessment callout', () => {
     const test = generateWeekSummary(
       [],
       [],
-      [event({ title: 'Test - Everything', event_type: 'ASSESSMENT', start_time: '2026-12-01T18:00:00' })],
+      [
+        event({
+          title: 'Test - Everything',
+          event_type: 'ASSESSMENT',
+          start_time: '2026-12-01T18:00:00',
+        }),
+      ],
       [],
       NOW
     );
@@ -275,11 +305,19 @@ describe('generateWeekSummary — assessment callout', () => {
     const result = generateWeekSummary(
       [],
       [],
-      [event({ title: 'Loops & Recursion', event_type: 'ASSESSMENT', start_time: '2026-12-01T18:00:00' })],
+      [
+        event({
+          title: 'Loops & Recursion',
+          event_type: 'ASSESSMENT',
+          start_time: '2026-12-01T18:00:00',
+        }),
+      ],
       [],
       NOW
     );
-    expect(text(result.clauses[0])).toBe("Heads up — there's a quiz on Loops & Recursion today in class.");
+    expect(text(result.clauses[0])).toBe(
+      "Heads up — there's a quiz on Loops & Recursion today in class."
+    );
   });
 
   it('drops "on <title>" when an assessment title is nothing but a recognized label (e.g. "Midterm 1", "Final Exam") — no topic to name', () => {
@@ -393,7 +431,12 @@ describe('generateWeekSummary — due soon', () => {
   it('excludes anything not NOT_SUBMITTED, and anything already past due', () => {
     const result = generateWeekSummary(
       [
-        row({ title: 'Submitted already', status: 'SUBMITTED', deadline: '2026-12-02T12:00:00' }),
+        row({
+          title: 'Submitted already',
+          status: 'SUBMITTED',
+          done: true,
+          deadline: '2026-12-02T12:00:00',
+        }),
         row({ title: 'Overdue', status: 'NOT_SUBMITTED', deadline: '2026-11-30T12:00:00' }),
       ],
       [],
@@ -401,7 +444,12 @@ describe('generateWeekSummary — due soon', () => {
       [],
       NOW
     );
-    expect(result.clauses).toHaveLength(0);
+    // No reminder for either; with nothing else to say, the finished one is
+    // named as finished.
+    expect(result.clauses.map(text)).toEqual([
+      "Submitted already is due tomorrow, and you've finished it.",
+    ]);
+    expect(result.clauses[0].chip).toBeNull();
   });
 
   it('omits the chip when the row has no href', () => {
@@ -634,5 +682,144 @@ describe('generateWeekSummary — composition', () => {
   it('returns no clauses when nothing qualifies, for the caller to render its own quiet state', () => {
     const result = generateWeekSummary([], [], [], [], NOW);
     expect(result.clauses).toEqual([]);
+  });
+});
+
+describe('generateWeekSummary — a learner with no git account', () => {
+  const needsGit = (overrides: Partial<StudentCourseworkRow> = {}) => ({
+    ...row({ title: 'Lab 1', status: 'NOT_SUBMITTED', deadline: '2026-12-02T23:59:00' }),
+    ...overrides,
+    needsGitAccount: true,
+  });
+
+  it('says why, without asking for it, when that is the only work due this week', () => {
+    const { clauses } = generateWeekSummary([needsGit()], [], [], [], NOW);
+    expect(clauses.map(text)).toEqual([
+      'Lab 1 is due tomorrow, but it needs a Github or Gitlab account.',
+    ]);
+    expect(clauses[0].chip).toBeNull();
+  });
+
+  it('leaves it to the daybook card when there is anything else to say', () => {
+    const { clauses } = generateWeekSummary(
+      [
+        needsGit(),
+        needsGit({
+          title: 'Lab 2',
+          status: 'SCHEDULED',
+          deadline: null,
+          opensAt: '2026-12-03T09:00:00',
+        }),
+      ],
+      [],
+      [],
+      [],
+      NOW
+    );
+    expect(clauses.map(text).join(' ')).not.toContain('Lab 1');
+    expect(clauses.map(text).join(' ')).toContain('Lab 2 opens');
+  });
+});
+
+describe('generateWeekSummary — never empty while something is due this week', () => {
+  it('names a quiz not started yet, which no other clause covers', () => {
+    const { clauses } = generateWeekSummary(
+      [
+        row({
+          type: 'QUIZ',
+          title: 'Quiz 3',
+          status: 'NOT_STARTED',
+          deadline: '2026-12-02T23:59:00',
+          href: '/student/cs31/quizzes/q3',
+        }),
+      ],
+      [],
+      [],
+      [],
+      NOW
+    );
+    expect(clauses.map(text)).toEqual(['Quiz 3 is due tomorrow.']);
+    expect(clauses[0].chip).toEqual({ label: 'Open Quiz 3', href: '/student/cs31/quizzes/q3' });
+  });
+
+  it('says so when what is due is already done, after what is not', () => {
+    const { clauses } = generateWeekSummary(
+      [
+        row({ title: 'Lab 0', done: true, status: 'SUBMITTED', deadline: '2026-12-01T23:59:00' }),
+        row({
+          type: 'QUIZ',
+          title: 'Quiz 3',
+          status: 'NOT_STARTED',
+          deadline: '2026-12-02T23:59:00',
+        }),
+      ],
+      [],
+      [],
+      [],
+      NOW
+    );
+    expect(clauses.map(text)).toEqual([
+      'Quiz 3 is due tomorrow.',
+      "Lab 0 is due today, and you've finished it.",
+    ]);
+  });
+
+  it('never says a form or quiz that closed unanswered was finished', () => {
+    const { clauses } = generateWeekSummary(
+      [
+        row({
+          type: 'FORM',
+          title: 'Survey',
+          done: true,
+          status: 'CLOSED',
+          deadline: '2026-12-01T12:00:00',
+          href: 'https://pages.test/cs31/forms/survey',
+        }),
+      ],
+      [],
+      [],
+      [],
+      NOW
+    );
+    expect(clauses.map(text)).toEqual(['Survey is closed.']);
+    expect(clauses[0].chip).toBeNull();
+  });
+
+  it('names work the learner can do before work that needs a git account', () => {
+    const lab = (title: string, deadline: string) => ({
+      ...row({ title, status: 'PREPARING', deadline }),
+      needsGitAccount: true,
+    });
+    const { clauses } = generateWeekSummary(
+      [
+        lab('Lab 1', '2026-12-01T23:59:00'),
+        lab('Lab 2', '2026-12-02T23:59:00'),
+        row({
+          type: 'QUIZ',
+          title: 'Quiz 1',
+          status: 'NOT_STARTED',
+          deadline: '2026-12-03T23:59:00',
+        }),
+      ],
+      [],
+      [],
+      [],
+      NOW
+    );
+    expect(clauses.map(text)).toEqual([
+      'Quiz 1 is due Thursday.',
+      'Lab 1 is due today, but it needs a Github or Gitlab account.',
+    ]);
+  });
+
+  it('stays quiet when nothing is due before the week ends', () => {
+    const { clauses } = generateWeekSummary(
+      [row({ title: 'Lab 9', status: 'NOT_STARTED', deadline: '2026-12-20T23:59:00' })],
+      [],
+      [],
+      [],
+      NOW
+    );
+    expect(clauses).toEqual([]);
   });
 });
