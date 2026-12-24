@@ -36,17 +36,22 @@ const NewRegradeRequest = ({ loaderData }: Route.ComponentProps) => {
   const { show, close, visible } = useDisclosure();
   const [assignment, setAssignment] = useState(null);
   const [comment, setComment] = useState('');
+  const [form] = Form.useForm();
   const { fetcher } = useGlobalFetcher();
   const answer = fetcher?.data as { success?: string; error?: string } | null | undefined;
   // While the request sent waits for its answer: the answer before it.
-  const sent = useRef<{ before: unknown } | null>(null);
+  const sent = useRef<{ before: unknown; text: string; reopened?: boolean } | null>(null);
   const navigate = useNavigate();
   const { class: classSlug } = useParams();
   const { state, key } = useLocation();
+  const action = `/student/${classSlug}/regrade-requests/new`;
+  // A request waits for its answer: the form may be open again, but sends no other.
+  const sending = fetcher?.state !== 'idle' && fetcher?.formAction === action;
 
   // On arrival, and on coming back to this address while a request is sent.
   useEffect(() => {
-    sent.current = null;
+    if (sending && sent.current) sent.current.reopened = true;
+    else sent.current = null;
     show();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
@@ -59,12 +64,18 @@ const NewRegradeRequest = ({ loaderData }: Route.ComponentProps) => {
 
   // The form closes as the request is sent, over the list it opened from, and
   // the global fetcher reports the answer. A refused one opens it again, with
-  // what was typed.
+  // what was typed; one that went through clears it.
   useEffect(() => {
     if (!sent.current || answer === sent.current.before) return;
     if (answer?.success) {
+      const { reopened, text } = sent.current;
       sent.current = null;
-      navigate(`/student/${classSlug}/regrade-requests`);
+      // What was sent is cleared; anything typed since stays.
+      if (comment === text) {
+        setComment('');
+        form.resetFields(['comment']);
+      }
+      if (!reopened) navigate(`/student/${classSlug}/regrade-requests`);
     } else if (answer?.error) {
       sent.current = null;
       show();
@@ -73,7 +84,7 @@ const NewRegradeRequest = ({ loaderData }: Route.ComponentProps) => {
   }, [answer]);
 
   const handleSubmit = () => {
-    sent.current = { before: answer };
+    sent.current = { before: answer, text: comment };
     fetcher!.submit(
       {
         student_comment: comment,
@@ -81,7 +92,7 @@ const NewRegradeRequest = ({ loaderData }: Route.ComponentProps) => {
       },
       {
         method: 'POST',
-        action: `/student/${classSlug}/regrade-requests/new`,
+        action,
         encType: 'application/json',
       }
     );
@@ -99,7 +110,7 @@ const NewRegradeRequest = ({ loaderData }: Route.ComponentProps) => {
       okText="Request regrade/resubmit"
       title="Request regrade/resubmit"
       okButtonProps={{
-        disabled: !comment || !assignment,
+        disabled: !comment || !assignment || sending,
       }}
     >
       <Alert title="Explain your regrade/resubmit request below." type="info" showIcon banner />
@@ -109,7 +120,7 @@ const NewRegradeRequest = ({ loaderData }: Route.ComponentProps) => {
         TA responsible. Make sure to review your course regrade/resubmit policy before submitting.
       </p>
 
-      <Form layout="vertical">
+      <Form form={form} layout="vertical">
         <Form.Item label="Assignment" name="assignment" required>
           {/* Starting focus: antd 6's modal would otherwise focus its Close button. */}
           <Select
