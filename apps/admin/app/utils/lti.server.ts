@@ -1,5 +1,6 @@
 import { LtiRefusal } from '@classmoji/services/lti';
 import { prisma } from '~/utils/db.server';
+import { formatDateTime } from '~/utils/time';
 
 /**
  * Shared pieces of the Ops → LTI screens (routes/_shell.ops.lti*).
@@ -24,12 +25,35 @@ const MAX_VALUE = 300;
 const text = (value: unknown): string | null => {
   if (value === null || value === undefined) return null;
   if (typeof value === 'string') return value.slice(0, MAX_VALUE);
-  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
+  if (typeof value === 'boolean') return value ? 'yes' : 'no';
+  if (typeof value === 'number') return String(value);
   if (Array.isArray(value) && value.every(v => typeof v === 'string' || typeof v === 'number')) {
     return value.join(', ').slice(0, MAX_VALUE);
   }
   return JSON.stringify(value).slice(0, MAX_VALUE);
 };
+
+/** The words for each field a launch stores (`proofRecord`, and a bind's course title). */
+const LABELS: Record<string, string> = {
+  name: 'LMS name',
+  roles: 'Roles',
+  teaching_assistant: 'Teaching assistant',
+  tenant: 'Tenant',
+  host: 'LMS address',
+  at: 'Launched',
+  course_title: 'Course',
+};
+
+/** A field with no words of its own: its key, spaced and capitalized. */
+const labelFor = (key: string) => {
+  if (Object.hasOwn(LABELS, key)) return LABELS[key];
+  const words = key.replace(/_/g, ' ');
+  return words.charAt(0).toUpperCase() + words.slice(1);
+};
+
+/** A stored time as the page writes times, or null when it is not one. */
+const time = (value: unknown): string | null =>
+  typeof value === 'string' && !Number.isNaN(Date.parse(value)) ? formatDateTime(value) : null;
 
 /**
  * A stored `proof_launch` or `bind_launch` as label and value lines, in the
@@ -40,8 +64,8 @@ export function launchFields(json: unknown): LaunchField[] | null {
   if (!json || typeof json !== 'object' || Array.isArray(json)) return null;
   const fields: LaunchField[] = [];
   for (const [key, value] of Object.entries(json as Record<string, unknown>)) {
-    const shown = text(value);
-    if (shown !== null && shown !== '') fields.push([key, shown]);
+    const shown = (key === 'at' ? time(value) : null) ?? text(value);
+    if (shown !== null && shown !== '') fields.push([labelFor(key), shown]);
     if (fields.length >= MAX_FIELDS) break;
   }
   return fields;

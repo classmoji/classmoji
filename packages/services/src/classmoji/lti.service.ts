@@ -1256,10 +1256,20 @@ export async function setCourseLinkDisabled(
 // ─── The owner's view and actions ─────────────────────────────────────────────
 
 /**
+ * The LMS course's title a link's bind launch carried, or null (the launch
+ * named none, or the link was stored without one). The LMS's own text, for
+ * display only: the course key is what names the course.
+ */
+export function boundCourseTitle(bindLaunch: unknown): string | null {
+  const title = (bindLaunch as { course_title?: unknown } | null)?.course_title;
+  return typeof title === 'string' && title.trim() ? title : null;
+}
+
+/**
  * What the owner's settings screen and `lti_connections_list` show: the
  * caller's own installs (any classroom) and this classroom's course links,
  * with their state. Never another owner's install, a proof or bind launch
- * or a request address.
+ * (its course title apart) or a request address.
  */
 export async function connectionsForOwner(
   { userId, classroomId }: { userId: string; classroomId: string },
@@ -1292,6 +1302,7 @@ export async function connectionsForOwner(
       select: {
         id: true,
         course_key: true,
+        bind_launch: true,
         learner_accounts: true,
         embedded: true,
         gradebook_sync: true,
@@ -1326,7 +1337,11 @@ export async function connectionsForOwner(
           state === 'awaiting_first_launch' && i.platform.kind === 'canvas' && !i.canvas_host,
       };
     }),
-    courseLinks: links.map(l => ({ ...l, state: ltiRowState(l) })),
+    courseLinks: links.map(({ bind_launch, ...l }) => ({
+      ...l,
+      course_title: boundCourseTitle(bind_launch),
+      state: ltiRowState(l),
+    })),
     learnerAccounts: classroom?.lti_learner_accounts ?? null,
     otherClassroomsInOrganization: sharedOrganization,
     toolUrls: ltiToolUrls(),

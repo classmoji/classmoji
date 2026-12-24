@@ -49,6 +49,7 @@ import { recordView } from '~/utils/viewAudit.server';
 import { assertClassroomMutationAllowed, requireClassroomAdmin } from '~/utils/routeAuth.server';
 import type { Route } from './+types/route';
 import { CopyField } from './CopyField';
+import { courseraInPlay } from './courseraOrganization';
 import { LtiPermissions } from './LtiPermissions';
 import { fetchPlugin, saveZip } from './pluginDownload';
 
@@ -373,7 +374,8 @@ const SettingsLti = ({ loaderData }: Route.ComponentProps) => {
     });
 
   // A Canvas install names the school's Canvas address; no other kind has one.
-  const canvasChosen = platforms.find(p => p.id === platformId)?.kind === 'canvas';
+  const pickedKind = platforms.find(p => p.id === platformId)?.kind;
+  const canvasChosen = pickedKind === 'canvas';
   const register = () =>
     submit('register', {
       platform_id: platformId ?? '',
@@ -394,7 +396,7 @@ const SettingsLti = ({ loaderData }: Route.ComponentProps) => {
   const confirmUnbind = (link: (typeof courseLinks)[number]) =>
     modal.confirm({
       title: 'Unlink this course?',
-      content: `${link.platform.name} course ${link.course_key} stops opening this class. Students keep their membership and their work. Linking it again takes a new launch from the course and a new approval.`,
+      content: `${link.platform.name} course ${link.course_title ? `${link.course_title} (${link.course_key})` : link.course_key} stops opening this class. Students keep their membership and their work. Linking it again takes a new launch from the course and a new approval.`,
       okText: 'Unlink',
       okButtonProps: { danger: true },
       onOk: () => submit('unbind', { course_link_id: link.id }),
@@ -415,19 +417,21 @@ const SettingsLti = ({ loaderData }: Route.ComponentProps) => {
         </p>
       )}
 
-      <SettingSection
-        title={`One ${where} per Coursera course`}
-        description={`Each Coursera course lives in its own ${where}, used by no other class.`}
-      >
-        {otherClassroomsInOrganization > 0 && (
-          <p className="rounded-xl bg-amber-bg px-4 py-3 text-sm text-amber-ink ring-1 ring-amber-bord">
-            {otherClassroomsInOrganization === 1
-              ? `Another class uses this ${where}.`
-              : `${otherClassroomsInOrganization} other classes use this ${where}.`}{' '}
-            A Coursera course needs a {where} of its own.
-          </p>
-        )}
-      </SettingSection>
+      {courseraInPlay({ pickedKind, installs, courseLinks }) && (
+        <SettingSection
+          title={`One ${where} per Coursera course`}
+          description={`Each Coursera course lives in its own ${where}, used by no other class.`}
+        >
+          {otherClassroomsInOrganization > 0 && (
+            <p className="rounded-xl bg-amber-bg px-4 py-3 text-sm text-amber-ink ring-1 ring-amber-bord">
+              {otherClassroomsInOrganization === 1
+                ? `Another class uses this ${where}.`
+                : `${otherClassroomsInOrganization} other classes use this ${where}.`}{' '}
+              A Coursera course needs a {where} of its own.
+            </p>
+          )}
+        </SettingSection>
+      )}
 
       <SettingSection
         title="Tool URLs"
@@ -599,7 +603,12 @@ const SettingsLti = ({ loaderData }: Route.ComponentProps) => {
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
                   <div className="flex min-w-48 flex-1 flex-wrap items-center gap-2">
                     <span className="font-medium text-ink-1">{link.platform.name}</span>
-                    <span className="min-w-0 font-mono text-ink-2 break-all">
+                    {link.course_title && (
+                      <span className="min-w-0 text-ink-1 break-words">{link.course_title}</span>
+                    )}
+                    <span
+                      className={`min-w-0 font-mono break-all ${link.course_title ? 'text-xs text-ink-3' : 'text-ink-2'}`}
+                    >
                       {link.course_key}
                     </span>
                     <StatePill state={link.state} />

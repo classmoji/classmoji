@@ -58,6 +58,7 @@ vi.mock('@classmoji/services/lti', async importOriginal => {
     // The real refusal class and input rules: what the admin sees is theirs.
     LtiRefusal: actual.LtiRefusal,
     checkPlatformInput: actual.checkPlatformInput,
+    boundCourseTitle: actual.boundCourseTitle,
     listPlatforms: pass('listPlatforms'),
     isPlatformFrozen: pass('isPlatformFrozen'),
     createPlatform: pass('createPlatform'),
@@ -175,7 +176,7 @@ const linkRow = {
   embedded: true,
   bound_by: 'owner-1',
   approved_by: null,
-  bind_launch: { name: 'Grace Hopper', roles: ['Instructor'] },
+  bind_launch: { name: 'Grace Hopper', roles: ['Instructor'], course_title: 'Compilers' },
   approved_at: null,
   disabled_at: null,
   created_at: new Date(),
@@ -566,6 +567,22 @@ describe('tool keys', () => {
     mocks.listToolKeys.mockResolvedValue([{ canSign: true, retiredAt: null }]);
     await expect(post()).resolves.toMatchObject({ ok: true, rotation: true });
     expect(mocks.createToolKey.mock.calls[0][0].audit.data).toEqual({ rotation: true });
+  });
+});
+
+describe('the course links list', () => {
+  it('names the LMS course by its title beside its id, and by its id alone without one', async () => {
+    mocks.listCourseLinksForAdmin.mockResolvedValue([
+      linkRow,
+      { ...linkRow, id: 'link-2', bind_launch: { name: 'Grace Hopper' } },
+    ]);
+    const { rows } = (await call(links.loadLtiCourseLinks as Handler, '/ops/lti/links')) as {
+      rows: { courseKey: string; courseTitle: string | null }[];
+    };
+    expect(rows.map(r => [r.courseKey, r.courseTitle])).toEqual([
+      ['course-1', 'Compilers'],
+      ['course-1', null],
+    ]);
   });
 });
 

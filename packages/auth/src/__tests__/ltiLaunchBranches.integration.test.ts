@@ -728,6 +728,17 @@ describe.skipIf(!RUN)('LTI launch branches (real database)', async () => {
       ).toEqual({ ok: true });
       const link = await db.ltiCourseLink.findFirstOrThrow({ where: { platform_id: p.id } });
       expect(link.tenant).toBe('school.instructure.com');
+      // The course's title, as the bind launch carried it.
+      expect(link.bind_launch).toMatchObject({ course_title: 'Fake course' });
+      expect(lti.boundCourseTitle(link.bind_launch)).toBe('Fake course');
+      const seen = await lti.connectionsForOwner({ userId: owner.id, classroomId: classroom.id });
+      expect(seen.courseLinks).toHaveLength(1);
+      expect(seen.courseLinks[0]).toMatchObject({
+        course_key: 'canvas-course',
+        course_title: 'Fake course',
+      });
+      // The title alone: never the launch it came from.
+      expect(seen.courseLinks[0]).not.toHaveProperty('bind_launch');
       const row = await db.auditLog.findFirst({
         where: {
           classroom_id: classroom.id,

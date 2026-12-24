@@ -71,20 +71,6 @@ describe.skipIf(!RUN)('LTI grade targets from learner launches (real database)',
   let pageId = '';
   let assignmentId = '';
   let assignmentSlug = '';
-  const subs = [
-    'ada',
-    'bea',
-    'cal',
-    'dee',
-    'eve',
-    'fay',
-    'gus',
-    'hal',
-    'ivy',
-    'jon',
-    'kim',
-  ] as const;
-
   beforeAll(async () => {
     process.env.TRIGGER_SECRET_KEY = 'tr_dev_grade_target_test';
     owner = await h.createUser('Target owner');

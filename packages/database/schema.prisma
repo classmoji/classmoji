@@ -3814,8 +3814,9 @@ model LtiCourseLink {
   course_key           String
   classroom_id         String
   bound_by             String?
-  /// What the bind launch showed (LMS name, roles, tenant and host, time; no
-  /// email): apps/admin's approval screen only, never an audit row.
+  /// What the bind launch showed (LMS name, roles, tenant and host, time, the
+  /// course's title; no email): apps/admin's approval screen only (the title
+  /// alone also on the owner's LTI setup), never an audit row.
   bind_launch          Json?
   approved_at          DateTime?
   approved_by          String?

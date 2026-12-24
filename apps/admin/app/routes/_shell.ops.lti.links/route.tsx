@@ -95,7 +95,15 @@ const LinkCard = ({ row }: { row: CourseLinkRow }) => {
             ) : null}
           </div>
           <div className="text-xs text-ink-2">
-            {row.platform.name} · course <span className="break-all">{row.courseKey}</span>
+            {row.platform.name} · course{' '}
+            {row.courseTitle ? (
+              <>
+                <span className="text-ink-1 break-words">{row.courseTitle}</span>{' '}
+                <span className="text-[11px] text-ink-3 break-all">{row.courseKey}</span>
+              </>
+            ) : (
+              <span className="break-all">{row.courseKey}</span>
+            )}
             {row.tenant ? ` · ${row.tenant}` : ''} · install {row.install.clientId}
             {row.install.approved ? '' : ' (not approved)'}
           </div>

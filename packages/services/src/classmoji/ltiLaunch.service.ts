@@ -1409,7 +1409,7 @@ export async function bindCourse(
         classroom_id: classroomId,
         bound_by: userId,
         learner_accounts: mode,
-        bind_launch: proofRecord(claims),
+        bind_launch: { ...proofRecord(claims), course_title: claims.contextTitle },
       },
     });
     return { linkId: link.id, created: true };

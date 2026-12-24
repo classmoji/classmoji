@@ -40,6 +40,8 @@ export interface CourseLinkRow {
   };
   tenant: string;
   courseKey: string;
+  /** The LMS course's title, when its bind launch carried one. */
+  courseTitle: string | null;
   learnerAccounts: 'lms_only' | 'classmoji';
   embedded: boolean;
   boundBy: { id: string; name: string } | null;
@@ -76,6 +78,7 @@ export async function loadLtiCourseLinks({ request }: LoaderFunctionArgs) {
     },
     tenant: l.tenant,
     courseKey: l.course_key,
+    courseTitle: lti.boundCourseTitle(l.bind_launch),
     learnerAccounts: l.learner_accounts,
     embedded: l.embedded,
     boundBy: l.bound_by ? { id: l.bound_by, name: names.get(l.bound_by) ?? 'Unknown' } : null,
