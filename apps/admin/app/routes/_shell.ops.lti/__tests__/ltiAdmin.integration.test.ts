@@ -41,6 +41,7 @@ vi.mock('~/utils/audit.server', async importOriginal => {
 
 describe.skipIf(!RUN)('Ops → LTI: change and platform row together (integration)', async () => {
   const { prisma } = await import('~/utils/db.server');
+  const lti = await import('@classmoji/services/lti');
   const platforms = await import('../../_shell.ops.lti._index/route.server');
   const installs = await import('../../_shell.ops.lti.installs/route.server');
   const links = await import('../../_shell.ops.lti.links/route.server');
@@ -272,12 +273,17 @@ describe.skipIf(!RUN)('Ops → LTI: change and platform row together (integratio
         },
       });
     const link = await pending('first');
+    // The page loaded before the second class asked.
+    const early = lti.courseRequestsSeen([link]);
     const sibling = await pending('second');
+    const approve = {
+      intent: 'approve',
+      linkId: link.id,
+      seen: lti.courseRequestsSeen([link, sibling]),
+    };
 
     gate.breakRow = true;
-    expect(
-      (await post(links.ltiCourseLinksAction, { intent: 'approve', linkId: link.id })).error
-    ).toBeTruthy();
+    expect((await post(links.ltiCourseLinksAction, approve)).error).toBeTruthy();
     const classroom = await prisma.classroom.findUniqueOrThrow({ where: { id: ids.classroom } });
     expect(classroom.lti_learner_accounts).toBeNull();
     const unapproved = await prisma.ltiCourseLink.findUniqueOrThrow({ where: { id: link.id } });
@@ -285,9 +291,15 @@ describe.skipIf(!RUN)('Ops → LTI: change and platform row together (integratio
     expect(await prisma.ltiCourseLink.findUnique({ where: { id: sibling.id } })).not.toBeNull();
 
     gate.breakRow = false;
-    await expect(
-      post(links.ltiCourseLinksAction, { intent: 'approve', linkId: link.id })
-    ).resolves.toEqual({ ok: true, intent: 'approve', mode: 'lms_only', removedPending: 1 });
+    await expect(post(links.ltiCourseLinksAction, { ...approve, seen: early })).resolves.toEqual({
+      error: expect.stringContaining('changed after this page loaded'),
+    });
+    expect(await prisma.ltiCourseLink.findUnique({ where: { id: sibling.id } })).not.toBeNull();
+    expect(await rowsFor(link.id)).toHaveLength(0);
+    await expect(post(links.ltiCourseLinksAction, approve)).resolves.toEqual({
+      ok: true,
+      intent: 'approve',
+    });
     expect(await prisma.ltiCourseLink.findUnique({ where: { id: sibling.id } })).toBeNull();
     const rows = await rowsFor(link.id);
     expect(rows).toHaveLength(1);

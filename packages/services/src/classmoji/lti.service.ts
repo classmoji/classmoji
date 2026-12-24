@@ -97,6 +97,7 @@ export type LtiRefusalCode =
   | 'mode_not_canvas'
   | 'mode_not_ready'
   | 'course_bound'
+  | 'requests_changed'
   | 'install_has_links'
   | 'keys_unreadable'
   | 'install_disabled'
@@ -131,6 +132,8 @@ const MESSAGES: Record<LtiRefusalCode, string> = {
   mode_not_canvas: 'Classmoji-accounts mode needs every link of the class on a Canvas platform.',
   mode_not_ready: 'Classmoji-accounts mode is not available yet.',
   course_bound: 'That course is already linked to a class.',
+  requests_changed:
+    'The requests for this course changed after this page loaded. Reload it, then look again.',
   install_has_links: 'This install has course links. Reject or remove them first.',
   keys_unreadable:
     'Classmoji could not read a signing key from the keys URL. Check that it answers the ' +
@@ -1118,6 +1121,17 @@ export const listCourseLinksForAdmin = (db: Db = getPrisma()) =>
   });
 
 /**
+ * What an approval screen shows of a course's waiting requests, as one string:
+ * each request and its last change. The screen posts it back with the
+ * approval, which refuses when it differs (`requests_changed`).
+ */
+export const courseRequestsSeen = (requests: { id: string; updated_at: Date }[]): string =>
+  requests
+    .map(r => `${r.id}@${r.updated_at.getTime()}`)
+    .sort()
+    .join(',');
+
+/**
  * Approves a pending course link, under the classroom's row lock: sets the
  * classroom's learner-account mode from the link's (it never changes after
  * that), and deletes the course's other pending links (ending any session
@@ -1126,14 +1140,19 @@ export const listCourseLinksForAdmin = (db: Db = getPrisma()) =>
  * and while its classroom is not active, is archived or is an example. Refused too while another pending
  * link of the classroom requests a different mode, for `classmoji` while any
  * link of the classroom is not on a `canvas` platform, and for `classmoji`
- * while `LTI_CLASSMOJI_ACCOUNTS_READY` is off.
+ * while `LTI_CLASSMOJI_ACCOUNTS_READY` is off. With `seen`
+ * (`courseRequestsSeen`), refused when the course's requests are not the ones
+ * the admin saw: the approval deletes the others, and vouches for this one's
+ * launch.
  */
 export async function approveCourseLink(
   id: string,
   adminId: string,
   {
     audit,
+    seen,
   }: {
+    seen?: string;
     audit?: (result: {
       mode: LtiLearnerAccounts;
       removedPending: number;
@@ -1190,23 +1209,25 @@ export async function approveCourseLink(
     });
     if (bound) refuse('course_bound');
 
-    const removedLinks = await tx.ltiCourseLink.findMany({
+    const requests = await tx.ltiCourseLink.findMany({
       where: {
         platform_id: link.platform_id,
         tenant: link.tenant,
         course_key: link.course_key,
         approved_at: null,
-        id: { not: id },
       },
-      select: { id: true, classroom_id: true },
+      select: { id: true, classroom_id: true, updated_at: true },
       orderBy: { id: 'asc' },
     });
+    if (seen !== undefined && seen !== courseRequestsSeen(requests)) refuse('requests_changed');
+    const removedLinks = requests.flatMap(r =>
+      r.id === id ? [] : [{ id: r.id, classroom_id: r.classroom_id }]
+    );
     const removedIds = removedLinks.map(l => l.id);
     if (removedIds.length > 0) {
       await endLaunchSessions({ linkIds: removedIds }, tx);
       await tx.ltiCourseLink.deleteMany({ where: { id: { in: removedIds } } });
     }
-    const removed = { count: removedLinks.length };
     if (!classroomMode) {
       await tx.classroom.update({
         where: { id: link.classroom_id },
@@ -1219,10 +1240,10 @@ export async function approveCourseLink(
     });
     if (audit) {
       await tx.platformAuditLog.create({
-        data: audit({ mode, removedPending: removed.count, removedLinks }),
+        data: audit({ mode, removedPending: removedLinks.length, removedLinks }),
       });
     }
-    return { link: approved, mode, removedPending: removed.count };
+    return { link: approved, mode, removedPending: removedLinks.length };
   });
 }
 

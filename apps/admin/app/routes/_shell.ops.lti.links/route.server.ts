@@ -53,6 +53,8 @@ export interface CourseLinkRow {
   stop: lti.LtiLaunchStop | null;
   /** The other classes waiting for this same course: approving one removes their requests. */
   alsoAsked: string[];
+  /** The course's waiting requests as this page shows them, posted back with an approval. */
+  requestsSeen: string;
   createdAt: string;
 }
 
@@ -65,6 +67,8 @@ export async function loadLtiCourseLinks({ request }: LoaderFunctionArgs) {
   const sameCourse = (a: (typeof links)[number], b: (typeof links)[number]) =>
     a.platform.id === b.platform.id && a.tenant === b.tenant && a.course_key === b.course_key;
   const waiting = links.filter(l => !l.approved_at);
+  const requestsFor = (link: (typeof links)[number]) =>
+    link.approved_at ? [] : waiting.filter(o => sameCourse(o, link));
   const proofs = new Map(installs.map(i => [i.id, launchFields(i.proof_launch)]));
   const names = await userNames(links.flatMap(l => [l.bound_by, l.approved_by]));
   const rows = links.map((l): CourseLinkRow => ({
@@ -94,9 +98,10 @@ export async function loadLtiCourseLinks({ request }: LoaderFunctionArgs) {
     approvedAt: l.approved_at?.toISOString() ?? null,
     state: l.disabled_at ? 'off' : l.approved_at ? 'approved' : 'awaiting_approval',
     stop: lti.ltiLaunchStop(l),
-    alsoAsked: l.approved_at
-      ? []
-      : waiting.filter(o => o.id !== l.id && sameCourse(o, l)).map(o => o.classroom.name),
+    alsoAsked: requestsFor(l)
+      .filter(o => o.id !== l.id)
+      .map(o => o.classroom.name),
+    requestsSeen: lti.courseRequestsSeen(requestsFor(l)),
     createdAt: l.created_at.toISOString(),
   }));
   await auditListView(request, {
@@ -136,7 +141,9 @@ export async function ltiCourseLinksAction({ request }: ActionFunctionArgs) {
       });
 
     if (intent === 'approve') {
-      const result = await lti.approveCourseLink(linkId, admin.id, {
+      await lti.approveCourseLink(linkId, admin.id, {
+        // Always checked: a form that names none is refused.
+        seen: String(form.get('seen') ?? ''),
         // The other classrooms' pending links for this course that the
         // approval deleted, by id, with their classrooms.
         audit: ({ mode, removedPending, removedLinks }) =>
@@ -147,7 +154,7 @@ export async function ltiCourseLinksAction({ request }: ActionFunctionArgs) {
             removed_link_classrooms: [...new Set(removedLinks.map(l => l.classroom_id))],
           }),
       });
-      return { ok: true, intent, mode: result.mode, removedPending: result.removedPending };
+      return { ok: true, intent };
     }
     if (intent === 'reject') {
       await lti.rejectCourseLink(linkId, { audit: row('lti.course_link.reject') });

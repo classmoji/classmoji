@@ -1464,8 +1464,27 @@ describe.skipIf(!RUN)('LTI registry (real database)', async () => {
 
     it('approves: sets the mode once, deletes the course’s other pending links, writes its row', async () => {
       const winner = await link(ids.classX, 'course-1');
+      const beforeOther = lti.courseRequestsSeen([winner]);
       const other = await link(ids.classY, 'course-1');
+      const seen = lti.courseRequestsSeen([winner, other]);
+      // A request the admin did not see, or one bound again since: refused, nothing changed.
+      for (const stale of [beforeOther, '']) {
+        await expect(
+          lti.approveCourseLink(winner.id, ids.admin, { seen: stale })
+        ).rejects.toMatchObject({ code: 'requests_changed' });
+      }
+      const moved = await db.ltiCourseLink.update({
+        where: { id: winner.id },
+        data: { bind_launch: { name: 'Another launch' }, updated_at: new Date(Date.now() + 1000) },
+      });
+      await expect(lti.approveCourseLink(winner.id, ids.admin, { seen })).rejects.toMatchObject({
+        code: 'requests_changed',
+      });
+      expect(await db.ltiCourseLink.count({ where: { id: { in: [winner.id, other.id] } } })).toBe(
+        2
+      );
       const result = await lti.approveCourseLink(winner.id, ids.admin, {
+        seen: lti.courseRequestsSeen([moved, other]),
         audit: r => {
           expect(r.removedLinks).toEqual([{ id: other.id, classroom_id: ids.classY }]);
           return {

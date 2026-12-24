@@ -50,7 +50,7 @@ const LinkActions = ({ row, homeId }: { row: CourseLinkRow; homeId: string }) =>
           <>
             <ConfirmSubmit
               fetcher={approve}
-              fields={{ intent: 'approve', linkId: row.id }}
+              fields={{ intent: 'approve', linkId: row.id, seen: row.requestsSeen }}
               label="Approve"
               confirmLabel="Approve link"
               question={approveQuestion(row)}

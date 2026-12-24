@@ -58,6 +58,7 @@ vi.mock('@classmoji/services/lti', async importOriginal => {
     LtiRefusal: actual.LtiRefusal,
     checkPlatformInput: actual.checkPlatformInput,
     boundCourseTitle: actual.boundCourseTitle,
+    courseRequestsSeen: actual.courseRequestsSeen,
     listPlatforms: pass('listPlatforms'),
     isPlatformFrozen: pass('isPlatformFrozen'),
     createPlatform: pass('createPlatform'),
@@ -178,6 +179,7 @@ const linkRow = {
   approved_at: null,
   disabled_at: null,
   created_at: new Date(),
+  updated_at: new Date(),
 };
 
 beforeEach(() => {
@@ -494,13 +496,14 @@ describe('course links', () => {
         return { link: {}, ...result };
       }
     );
-    await expect(post({ intent: 'approve', linkId: 'link-1' })).resolves.toEqual({
-      ok: true,
-      intent: 'approve',
-      mode: 'lms_only',
-      removedPending: 2,
-    });
-    expect(mocks.approveCourseLink).toHaveBeenCalledWith('link-1', 'admin-1', expect.any(Object));
+    await expect(
+      post({ intent: 'approve', linkId: 'link-1', seen: 'link-1@5,link-8@6' })
+    ).resolves.toEqual({ ok: true, intent: 'approve' });
+    expect(mocks.approveCourseLink).toHaveBeenCalledWith(
+      'link-1',
+      'admin-1',
+      expect.objectContaining({ seen: 'link-1@5,link-8@6' })
+    );
     expect(mocks.auditCreate.mock.calls[0][0].data).toEqual({
       actor_id: 'admin-1',
       action: 'lti.course_link.approve',
@@ -523,6 +526,8 @@ describe('course links', () => {
     await expect(post({ intent: 'approve', linkId: 'link-1' })).resolves.toEqual({
       error: 'Another link of this class requests the other learner-account mode.',
     });
+    // A form that names no requests seen is still checked.
+    expect(mocks.approveCourseLink.mock.calls[0][2].seen).toBe('');
   });
 
   it('reject, and turn off', async () => {
@@ -563,7 +568,7 @@ describe('tool keys', () => {
 });
 
 describe('the course links list', () => {
-  type Row = { id: string; stop: string | null; alsoAsked: string[] };
+  type Row = { id: string; stop: string | null; alsoAsked: string[]; requestsSeen: string };
   const load = async (rows: unknown[]) => {
     mocks.listCourseLinksForAdmin.mockResolvedValue(rows);
     const data = (await call(links.loadLtiCourseLinks as Handler, '/ops/lti/links')) as {
@@ -593,6 +598,16 @@ describe('the course links list', () => {
       ['link-4', []],
       ['link-5', []],
     ]);
+  });
+
+  it('carries what it shows of the requests for a course, the same for each of them', async () => {
+    const at = (ms: number) => ({ updated_at: new Date(ms) });
+    const rows = await load([
+      { ...linkRow, ...at(5) },
+      other('link-2', 'CS 2', at(7)),
+      other('link-5', 'CS 5', { approved_at: new Date(), ...at(9) }),
+    ]);
+    expect(rows.map(r => r.requestsSeen)).toEqual(['link-1@5,link-2@7', 'link-1@5,link-2@7', '']);
   });
 
   it('says why an approved link cannot launch, the platform before the install', async () => {
