@@ -18,6 +18,10 @@ export const unlessSignedOut = <T>(gate: Promise<T>): Promise<T | null> =>
     throw error;
   });
 
-/** What such an action answers when `unlessSignedOut` is null. */
+/**
+ * What such an action answers when `unlessSignedOut` is null. `signedOut`
+ * tells the global fetcher to send nothing after it: a request that reloads
+ * the page's loaders would leave for the sign-in page.
+ */
 export const signedOutAnswer = (message: string = SESSION_ENDED) =>
-  data({ ok: false as const, error: message }, { status: 401 });
+  data({ ok: false as const, error: message, signedOut: true as const }, { status: 401 });
