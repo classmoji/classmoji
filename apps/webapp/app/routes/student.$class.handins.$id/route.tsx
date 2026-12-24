@@ -32,6 +32,7 @@ import { canMutate } from '~/utils/mutationRefusal.server';
 import { navFromItem } from '~/utils/navFrom';
 import {
   HANDIN_REFUSALS as REFUSALS,
+  HANDIN_SESSION_ENDED,
   PENDING_ACCEPT_MESSAGE as PENDING_ACCEPT,
   handInRefusalMessage,
   handInRefusalStatus,
@@ -266,6 +267,7 @@ const uploadFile = async (classSlug: string, assignmentId: string, file: File): 
       }),
     }
   );
+  if (started.status === 401) throw new Error(HANDIN_SESSION_ENDED);
   const answer = (await started.json().catch(() => null)) as {
     ok?: boolean;
     error?: string;
@@ -495,12 +497,12 @@ const HandInPage = ({ loaderData }: Route.ComponentProps) => {
                     return (
                       <li
                         key={f.id}
-                        className="flex items-center gap-3 rounded-lg ring-1 ring-line px-3 py-2 text-sm"
+                        className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg ring-1 ring-line px-3 py-2 text-sm"
                       >
                         <FileTypeIcon name={f.filename} />
                         <a
                           href={`/api/handin-file/${classSlug}/${f.id}`}
-                          className={`min-w-0 flex-1 truncate hover:underline ${kept ? 'text-ink-1 font-medium' : 'text-ink-4 line-through'}`}
+                          className={`min-w-0 flex-1 max-sm:basis-4/5 truncate hover:underline ${kept ? 'text-ink-1 font-medium' : 'text-ink-4 line-through'}`}
                         >
                           {f.filename}
                         </a>
@@ -561,12 +563,12 @@ const HandInPage = ({ loaderData }: Route.ComponentProps) => {
                         return (
                           <li
                             key={`${f.name}-${index}`}
-                            className={`flex items-center gap-3 rounded-lg ring-1 px-3 py-2 text-sm ${
+                            className={`flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg ring-1 px-3 py-2 text-sm ${
                               problem ? 'ring-rose-bord' : 'ring-line'
                             }`}
                           >
                             <FileTypeIcon name={f.name} />
-                            <span className="min-w-0 flex-1 truncate font-medium text-ink-1">
+                            <span className="min-w-0 flex-1 max-sm:basis-4/5 truncate font-medium text-ink-1">
                               {f.name}
                             </span>
                             <span className="text-xs text-ink-3 shrink-0">

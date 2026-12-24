@@ -17,6 +17,9 @@ const MB = 1024 * 1024;
 /** A pending student who needs no git account accepts on their classes page. */
 export const PENDING_ACCEPT_MESSAGE = 'Accept your invitation on your classes page to submit work.';
 
+/** A 401: signed out, or a launch from an LMS that has ended. */
+export const HANDIN_SESSION_ENDED = 'Your session has ended. Open this assignment again.';
+
 export const HANDIN_REFUSALS: Record<string, string> = {
   not_found: 'This assignment is not open for submissions.',
   not_student: 'Accept your class invitation to submit work.',
