@@ -23,6 +23,9 @@ export const KIND_LABEL: Record<PlatformInput['kind'], string> = {
   coursera: 'Coursera',
 };
 
+/** A card's buttons: at most half its width, so a question wraps beside the details. */
+export const CARD_ACTIONS = 'min-w-0 sm:max-w-[50%] sm:shrink-0';
+
 export type LtiState = 'awaiting_first_launch' | 'awaiting_approval' | 'approved' | 'off';
 
 /** Each waiting state says what it waits for, and who does it. */
@@ -225,7 +228,7 @@ export const ConfirmSubmit = <T,>({
         tabIndex={-1}
         className={`flex flex-wrap items-center gap-2 rounded-md ${align === 'end' ? 'justify-end' : ''} ${FOCUS_HOME}`}
       >
-        <span id={questionId} className="text-[11px] text-ink-2">
+        <span id={questionId} className="min-w-0 text-[11px] text-ink-2">
           {question}
         </span>
         <button type="submit" className={BTN_PRIMARY_XS} disabled={busy}>

@@ -181,6 +181,16 @@ const refuse = (code: LtiRefusalCode): never => {
   throw new LtiRefusal(code);
 };
 
+/**
+ * Whether LTI may be set up in a classroom: active, not archived and not an
+ * example. The owner's setup, a bind and a course link's approval read it.
+ */
+export const classTakesLti = (classroom: {
+  status: string;
+  is_archived: boolean;
+  is_example: boolean;
+}): boolean => classroom.status === 'ACTIVE' && !classroom.is_archived && !classroom.is_example;
+
 // ─── The owner's gate ─────────────────────────────────────────────────────────
 
 /** Why an OWNER may not set up LTI in this classroom, or null. */
@@ -203,10 +213,7 @@ export function ltiSetupRefusal(
 ): LtiSetupRefusal | null {
   if (!ltiOpenTo(userId)) return 'not_available';
   if (!ownerRow?.has_accepted_invite) return 'not_accepted';
-  if (classroom.status !== 'ACTIVE' || classroom.is_archived || classroom.is_example) {
-    return 'classroom_not_open';
-  }
-  return null;
+  return classTakesLti(classroom) ? null : 'classroom_not_open';
 }
 
 /**
@@ -1157,9 +1164,25 @@ export const listCourseLinksForAdmin = (db: Db = getPrisma()) =>
     orderBy: { created_at: 'desc' },
     include: {
       platform: { select: { id: true, name: true, kind: true, disabled_at: true } },
-      install: { select: { id: true, client_id: true, approved_at: true, disabled_at: true } },
+      install: {
+        select: {
+          id: true,
+          client_id: true,
+          approved_at: true,
+          disabled_at: true,
+          proof_launch: true,
+        },
+      },
       classroom: {
-        select: { id: true, slug: true, name: true, lti_learner_accounts: true, status: true },
+        select: {
+          id: true,
+          slug: true,
+          name: true,
+          lti_learner_accounts: true,
+          status: true,
+          is_archived: true,
+          is_example: true,
+        },
       },
     },
   });
@@ -1223,10 +1246,7 @@ export async function approveCourseLink(
     if (link.install.disabled_at) refuse('install_disabled');
     if (link.platform.disabled_at) refuse('platform_disabled');
     if (!link.install.approved_at) refuse('install_not_approved');
-    const room = link.classroom;
-    if (room.status !== 'ACTIVE' || room.is_archived || room.is_example) {
-      refuse('classroom_not_open');
-    }
+    if (!classTakesLti(link.classroom)) refuse('classroom_not_open');
 
     const mode = link.learner_accounts;
     const classroomMode = link.classroom.lti_learner_accounts;

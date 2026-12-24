@@ -58,6 +58,7 @@ vi.mock('@classmoji/services/lti', async importOriginal => {
     LtiRefusal: actual.LtiRefusal,
     checkPlatformInput: actual.checkPlatformInput,
     boundCourseTitle: actual.boundCourseTitle,
+    classTakesLti: actual.classTakesLti,
     courseRequestsSeen: actual.courseRequestsSeen,
     listPlatforms: pass('listPlatforms'),
     isPlatformFrozen: pass('isPlatformFrozen'),
@@ -164,13 +165,21 @@ const installRow = {
 const linkRow = {
   id: 'link-1',
   platform: { id: 'plat-1', name: 'Test LMS', kind: 'canvas', disabled_at: null },
-  install: { id: 'inst-1', client_id: 'client-1', approved_at: new Date(), disabled_at: null },
+  install: {
+    id: 'inst-1',
+    client_id: 'client-1',
+    approved_at: new Date(),
+    disabled_at: null,
+    proof_launch: PROOF,
+  },
   classroom: {
     id: 'class-1',
     slug: 'cs-1',
     name: 'CS 1',
     lti_learner_accounts: null,
     status: 'ACTIVE',
+    is_archived: false,
+    is_example: false,
   },
   tenant: '',
   course_key: 'course-1',
@@ -578,7 +587,13 @@ describe('tool keys', () => {
 });
 
 describe('the course links list', () => {
-  type Row = { id: string; stop: string | null; alsoAsked: string[]; requestsSeen: string };
+  type Row = {
+    id: string;
+    stop: string | null;
+    alsoAsked: string[];
+    requestsSeen: string;
+    classroom: { closed: string | null };
+  };
   const load = async (rows: unknown[]) => {
     mocks.listCourseLinksForAdmin.mockResolvedValue(rows);
     const data = (await call(links.loadLtiCourseLinks as Handler, '/ops/lti/links')) as {
@@ -641,6 +656,22 @@ describe('the course links list', () => {
       'install_off',
       'platform_off',
       'install_not_approved',
+    ]);
+  });
+
+  it('says why a class takes no course link, so it is not approved to be refused', async () => {
+    const room = (over: object) => ({ classroom: { ...linkRow.classroom, ...over } });
+    const rows = await load([
+      linkRow,
+      { ...linkRow, id: 'link-2', ...room({ is_archived: true }) },
+      { ...linkRow, id: 'link-3', ...room({ is_example: true }) },
+      { ...linkRow, id: 'link-4', ...room({ status: 'LOCKED' }) },
+    ]);
+    expect(rows.map(r => r.classroom.closed)).toEqual([
+      null,
+      'archived',
+      'example class',
+      'not active',
     ]);
   });
 

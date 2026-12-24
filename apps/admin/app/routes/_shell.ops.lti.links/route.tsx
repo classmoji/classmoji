@@ -2,6 +2,7 @@ import { Link, useFetcher, useLoaderData } from 'react-router';
 import { Pill } from '@classmoji/ui-components';
 import {
   ActionError,
+  CARD_ACTIONS,
   ConfirmSubmit,
   FOCUS_HOME,
   LaunchDetails,
@@ -54,7 +55,7 @@ const LinkActions = ({ row, homeId }: { row: CourseLinkRow; homeId: string }) =>
               label="Approve"
               confirmLabel="Approve link"
               question={approveQuestion(row)}
-              disabled={row.stop !== null}
+              disabled={row.stop !== null || row.classroom.closed !== null}
               homeId={homeId}
             />
             <ConfirmSubmit
@@ -96,9 +97,7 @@ const LinkCard = ({ row }: { row: CourseLinkRow }) => {
             </Link>
             <StatePill state={row.state} />
             <StopPill stop={row.stop} platform={row.platform} installId={row.install.id} />
-            {row.classroom.status !== 'ACTIVE' ? (
-              <Pill hue="neutral">{row.classroom.status.toLowerCase()}</Pill>
-            ) : null}
+            {row.classroom.closed ? <Pill hue="neutral">{row.classroom.closed}</Pill> : null}
           </div>
           <div className="text-xs text-ink-2">
             {row.platform.name} · course{' '}
@@ -140,7 +139,7 @@ const LinkCard = ({ row }: { row: CourseLinkRow }) => {
               : ''}
           </div>
         </div>
-        <div className="shrink-0">
+        <div className={CARD_ACTIONS}>
           <LinkActions row={row} homeId={linkCardId(row.id)} />
         </div>
       </div>

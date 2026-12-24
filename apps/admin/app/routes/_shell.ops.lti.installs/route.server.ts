@@ -33,7 +33,6 @@ export interface InstallRow {
   canvasHost: string | null;
   tenant: string | null;
   apiOrigin: string | null;
-  tokenUrl: string | null;
   registeredBy: { id: string; name: string } | null;
   approvedBy: string | null;
   proof: LaunchField[] | null;
@@ -75,7 +74,6 @@ export async function loadLtiInstalls({ request }: LoaderFunctionArgs) {
     canvasHost: i.canvas_host,
     tenant: i.tenant,
     apiOrigin: i.api_origin,
-    tokenUrl: i.token_url,
     registeredBy: i.registered_by
       ? { id: i.registered_by, name: names.get(i.registered_by) ?? 'Unknown' }
       : null,

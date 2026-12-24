@@ -41,6 +41,7 @@ import { isBlocked } from './ltiBlock.service.ts';
 import { lockClassroomUser, lockClassroomUserKey } from './ltiLocks.ts';
 import {
   classmojiAccountsReady,
+  classTakesLti,
   installApiOrigin,
   ltiUserKey,
   platformStamp,
@@ -1357,9 +1358,7 @@ export async function bindCourse(
       select: { status: true, is_archived: true, is_example: true, lti_learner_accounts: true },
     });
     if (!classroom) return { refused: 'not_owner' as const };
-    if (classroom.status !== 'ACTIVE' || classroom.is_archived || classroom.is_example) {
-      return { refused: 'class_not_open' as const };
-    }
+    if (!classTakesLti(classroom)) return { refused: 'class_not_open' as const };
     const owner = await tx.classroomMembership.findFirst({
       where: {
         classroom_id: classroomId,

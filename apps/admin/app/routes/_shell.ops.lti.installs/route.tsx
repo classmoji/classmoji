@@ -2,6 +2,7 @@ import { useFetcher, useLoaderData, Link } from 'react-router';
 import { Pill } from '@classmoji/ui-components';
 import {
   ActionError,
+  CARD_ACTIONS,
   ConfirmSubmit,
   FOCUS_HOME,
   installCardId,
@@ -101,7 +102,7 @@ const InstallCard = ({ row }: { row: InstallRow }) => (
           <StatePill state={row.state} />
           <StopPill stop={row.stop} platform={row.platform} />
         </div>
-        {row.state === 'awaiting_first_launch' ? <FirstLaunchHint row={row} /> : null}
+        {row.state === 'awaiting_first_launch' && !row.stop ? <FirstLaunchHint row={row} /> : null}
         <Detail label="Client ID" value={row.clientId} />
         <Detail label="Deployment ID" value={row.deploymentId} />
         {row.canvasHost ? <Detail label="Canvas address" value={row.canvasHost} /> : null}
@@ -123,7 +124,7 @@ const InstallCard = ({ row }: { row: InstallRow }) => (
           {` · ${row.courseLinks} course link${row.courseLinks === 1 ? '' : 's'}`}
         </div>
       </div>
-      <div className="shrink-0">
+      <div className={CARD_ACTIONS}>
         <InstallActions row={row} homeId={installCardId(row.id)} />
       </div>
     </div>

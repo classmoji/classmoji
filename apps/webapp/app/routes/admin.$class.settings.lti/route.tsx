@@ -612,9 +612,14 @@ const SettingsLti = ({ loaderData }: Route.ComponentProps) => {
                       </>
                     )}
                   </dl>
-                  {install.state === 'awaiting_first_launch' && !install.needs_canvas_host && (
-                    <FirstLaunchLine platform={install.platform} canvasHost={install.canvas_host} />
-                  )}
+                  {install.state === 'awaiting_first_launch' &&
+                    !install.launch_stop &&
+                    !install.needs_canvas_host && (
+                      <FirstLaunchLine
+                        platform={install.platform}
+                        canvasHost={install.canvas_host}
+                      />
+                    )}
                   {install.needs_canvas_host && (
                     <p className="text-xs text-amber-ink">
                       Withdraw this install and register it again with your Canvas address: it

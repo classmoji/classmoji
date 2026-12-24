@@ -29,13 +29,14 @@ import {
 
 export interface CourseLinkRow {
   id: string;
-  platform: { id: string; name: string; kind: string };
-  install: { id: string; clientId: string; approved: boolean; proof: LaunchField[] | null };
+  platform: { id: string; name: string };
+  install: { id: string; clientId: string; proof: LaunchField[] | null };
   classroom: {
     id: string;
     slug: string;
     name: string;
-    status: string;
+    /** Why it takes no course link (an approval is refused), or null. */
+    closed: 'not active' | 'archived' | 'example class' | null;
     learnerAccounts: 'lms_only' | 'classmoji' | null;
   };
   tenant: string;
@@ -60,31 +61,32 @@ export interface CourseLinkRow {
 
 export async function loadLtiCourseLinks({ request }: LoaderFunctionArgs) {
   const { user: admin } = await requirePlatformAdmin(request);
-  const [links, installs] = await Promise.all([
-    lti.listCourseLinksForAdmin(),
-    lti.listInstallsForAdmin(),
-  ]);
+  const links = await lti.listCourseLinksForAdmin();
   const sameCourse = (a: (typeof links)[number], b: (typeof links)[number]) =>
     a.platform.id === b.platform.id && a.tenant === b.tenant && a.course_key === b.course_key;
   const waiting = links.filter(l => !l.approved_at);
   const requestsFor = (link: (typeof links)[number]) =>
     link.approved_at ? [] : waiting.filter(o => sameCourse(o, link));
-  const proofs = new Map(installs.map(i => [i.id, launchFields(i.proof_launch)]));
   const names = await userNames(links.flatMap(l => [l.bound_by, l.approved_by]));
   const rows = links.map((l): CourseLinkRow => ({
     id: l.id,
-    platform: { id: l.platform.id, name: l.platform.name, kind: l.platform.kind },
+    platform: { id: l.platform.id, name: l.platform.name },
     install: {
       id: l.install.id,
       clientId: l.install.client_id,
-      approved: Boolean(l.install.approved_at),
-      proof: proofs.get(l.install.id) ?? null,
+      proof: launchFields(l.install.proof_launch),
     },
     classroom: {
       id: l.classroom.id,
       slug: l.classroom.slug,
       name: l.classroom.name,
-      status: l.classroom.status,
+      closed: lti.classTakesLti(l.classroom)
+        ? null
+        : l.classroom.is_archived
+          ? 'archived'
+          : l.classroom.is_example
+            ? 'example class'
+            : 'not active',
       learnerAccounts: l.classroom.lti_learner_accounts,
     },
     tenant: l.tenant,

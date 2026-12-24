@@ -110,7 +110,7 @@ import { freeUnmatchedKeyInTx } from './ltiBlock.service.ts';
 import { lockClassroomUserKey, lockCourseRoster as lockRoster } from './ltiLocks.ts';
 import { maskAddress } from './ltiMask.ts';
 import { readMemberships, type RosterEntry } from './ltiNrps.ts';
-import { ltiUserKey, platformStamp } from './lti.service.ts';
+import { classTakesLti, ltiUserKey, platformStamp } from './lti.service.ts';
 
 type Db = ReturnType<typeof getPrisma>;
 type Tx = Prisma.TransactionClient;
@@ -292,8 +292,7 @@ async function syncStands(
   return { refusal, columns: refusal === null && link.gradebook_sync };
 }
 
-const classOpen = ({ classroom }: LinkRow) =>
-  classroom.status === 'ACTIVE' && !classroom.is_archived && !classroom.is_example;
+const classOpen = ({ classroom }: LinkRow) => classTakesLti(classroom);
 
 const linkSetUp = (link: LinkRow) =>
   !!link.approved_at &&

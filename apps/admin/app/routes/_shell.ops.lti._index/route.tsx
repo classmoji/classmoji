@@ -3,6 +3,7 @@ import { Link, useFetcher, useLoaderData } from 'react-router';
 import { Pill } from '@classmoji/ui-components';
 import {
   ActionError,
+  CARD_ACTIONS,
   FOCUS_HOME,
   INPUT_CLASS,
   KIND_LABEL,
@@ -219,7 +220,7 @@ const PlatformCard = ({ row }: { row: PlatformRow }) => {
             </Link>
           </div>
         </div>
-        <div className="shrink-0 flex flex-wrap items-start gap-2 sm:justify-end">
+        <div className={`${CARD_ACTIONS} flex flex-wrap items-start gap-2 sm:justify-end`}>
           <button
             type="button"
             className={BTN_XS}
