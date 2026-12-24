@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useFetcher, useLoaderData } from 'react-router';
 import { Pill } from '@classmoji/ui-components';
 import {
@@ -19,7 +19,13 @@ export const action = ltiPlatformsAction;
 
 export const meta = () => [{ title: 'LTI platforms · Classmoji Admin' }];
 
-type Result = { ok?: boolean; error?: string; intent?: string; unapproved?: number };
+type Result = {
+  ok?: boolean;
+  error?: string;
+  intent?: string;
+  unapproved?: number;
+  updatedAt?: number;
+};
 
 const Field = ({
   label,
@@ -72,12 +78,25 @@ const FROZEN_HINT = 'Fixed: an install has been proven, or LMS users hold keys o
 export const PlatformForm = ({ row }: { row?: PlatformRow }) => {
   const fetcher = useFetcher<Result>();
   const [multiTenant, setMultiTenant] = useState(row?.multiTenant ?? false);
+  // The version this form's fields hold: the one it was opened with, then its
+  // own last save's. Not `row.updatedAt`, which follows the list as it reloads
+  // while the fields keep what they had.
+  const [heldAt, setHeldAt] = useState(row?.updatedAt);
+  const savedAt = fetcher.data?.updatedAt;
+  useEffect(() => {
+    if (savedAt !== undefined) setHeldAt(savedAt);
+  }, [savedAt]);
   const frozen = row?.frozen ?? false;
   const saved = fetcher.state === 'idle' && fetcher.data?.ok;
   return (
     <fetcher.Form method="post" className="flex flex-col gap-3">
       <input type="hidden" name="intent" value={row ? 'update' : 'create'} />
-      {row ? <input type="hidden" name="platformId" value={row.id} /> : null}
+      {row ? (
+        <>
+          <input type="hidden" name="platformId" value={row.id} />
+          <input type="hidden" name="updatedAt" value={heldAt} />
+        </>
+      ) : null}
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label="Name" name="name" defaultValue={row?.name} />
         {frozen && row ? (

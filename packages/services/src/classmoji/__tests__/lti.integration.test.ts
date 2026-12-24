@@ -341,7 +341,32 @@ describe.skipIf(!RUN)('LTI registry (real database)', async () => {
       const approved = () =>
         db.ltiInstall.count({ where: { platform_id: ids.platform, approved_at: { not: null } } });
       expect(await approved()).toBe(1);
-      const renamed = await lti.updatePlatform(ids.platform, platformInput({ name: 'Renamed' }));
+      const opened = await db.ltiPlatform.findUniqueOrThrow({ where: { id: ids.platform } });
+      const renamed = await lti.updatePlatform(ids.platform, platformInput({ name: 'Renamed' }), {
+        seenAt: opened.updated_at.getTime(),
+      });
+      expect(renamed.changed).toEqual(['name']);
+      // A form opened before that edit, or one that names no version: refused, nothing changed.
+      for (const seenAt of [opened.updated_at.getTime(), NaN]) {
+        await expect(
+          lti.updatePlatform(ids.platform, platformInput({ name: 'Stale' }), { seenAt })
+        ).rejects.toMatchObject({ code: 'platform_changed' });
+      }
+      const held = await db.ltiPlatform.findUniqueOrThrow({ where: { id: ids.platform } });
+      expect(held.name).toBe('Renamed');
+      expect(held.updated_at).toEqual(renamed.updatedAt);
+      // An edit that lands while the keys are read: decided again under the lock.
+      await expect(
+        lti.updatePlatform(ids.platform, platformInput({ name: 'Stale' }), {
+          seenAt: held.updated_at.getTime(),
+          probeKeys: async () => {
+            await db.ltiPlatform.update({
+              where: { id: ids.platform },
+              data: { name: 'Renamed', updated_at: new Date(Date.now() + 1000) },
+            });
+          },
+        })
+      ).rejects.toMatchObject({ code: 'platform_changed' });
       expect(renamed.unapprovedCount).toBe(0);
       expect(await approved()).toBe(1);
       await lti.updatePlatform(
@@ -519,6 +544,8 @@ describe.skipIf(!RUN)('LTI registry (real database)', async () => {
         }
       );
       expect(result).toEqual({
+        changed: ['name', 'token_url', 'api_origin'],
+        updatedAt: expect.any(Date),
         movedCount: 1,
         movedInstalls: [proven.id],
         unapprovedCount: 1,

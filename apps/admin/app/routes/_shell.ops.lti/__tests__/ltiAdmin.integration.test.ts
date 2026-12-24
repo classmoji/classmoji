@@ -141,10 +141,15 @@ describe.skipIf(!RUN)('Ops → LTI: change and platform row together (integratio
         await post(platforms.ltiPlatformsAction, {
           intent: 'update',
           platformId: ids.platform,
+          updatedAt: String(
+            (
+              await prisma.ltiPlatform.findUniqueOrThrow({ where: { id: ids.platform } })
+            ).updated_at.getTime()
+          ),
           ...edited,
         })
       ).error
-    ).toBeTruthy();
+    ).toBe('Could not save that. Try again.');
     expect(
       (
         await post(platforms.ltiPlatformsAction, {

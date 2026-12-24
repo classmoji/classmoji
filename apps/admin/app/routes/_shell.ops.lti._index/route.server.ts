@@ -51,6 +51,8 @@ export interface PlatformRow {
   courseLinks: number;
   /** The kind and `multi_tenant` can no longer change (`lti.isPlatformFrozen`). */
   frozen: boolean;
+  /** When it last changed (milliseconds): an edit form posts back the one it was opened with. */
+  updatedAt: number;
 }
 
 export async function loadLtiPlatforms({ request }: LoaderFunctionArgs) {
@@ -72,6 +74,7 @@ export async function loadLtiPlatforms({ request }: LoaderFunctionArgs) {
       installs: p._count.installs,
       courseLinks: p._count.course_links,
       frozen: frozen[i],
+      updatedAt: p.updated_at.getTime(),
     })),
   };
 }
@@ -119,17 +122,20 @@ export async function ltiPlatformsAction({ request }: ActionFunctionArgs) {
 
     if (intent === 'update') {
       const input = readPlatformInput(form);
-      // Which fields change, by name, for the row (checked and normalized as
-      // the service stores them; a refused value throws here, as it would there).
+      // Checked and normalized as the service stores them; a refused value
+      // throws here, as it would there.
       const next = lti.checkPlatformInput(input);
-      const changed = PLATFORM_FIELDS.filter(f => next[f] !== current[f]);
-      if (changed.length === 0) return { ok: true, intent, unapproved: 0 };
-      const { unapprovedCount } = await lti.updatePlatform(platformId, input, {
+      if (PLATFORM_FIELDS.every(f => next[f] === current[f])) {
+        return { ok: true, intent, unapproved: 0, updatedAt: current.updated_at.getTime() };
+      }
+      const { unapprovedCount, updatedAt } = await lti.updatePlatform(platformId, input, {
+        // Always checked: a form that names none is refused.
+        seenAt: Number(form.get('updatedAt') || NaN),
         audit: result =>
           row('lti.platform.update', platformId, {
             kind: next.kind,
             multi_tenant: next.multi_tenant,
-            changed: [...changed],
+            changed: result.changed,
             unapproved_count: result.unapprovedCount,
             unapproved_installs: result.unapprovedInstalls,
             moved_count: result.movedCount,
@@ -137,7 +143,7 @@ export async function ltiPlatformsAction({ request }: ActionFunctionArgs) {
             ended_session_users: result.endedSessionUsers,
           }),
       });
-      return { ok: true, intent, unapproved: unapprovedCount };
+      return { ok: true, intent, unapproved: unapprovedCount, updatedAt: updatedAt.getTime() };
     }
     if (intent === 'disable') {
       const disabled = form.get('disabled') === 'true';

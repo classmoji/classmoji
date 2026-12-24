@@ -84,6 +84,7 @@ export type LtiRefusalCode =
   | 'invalid_name'
   | 'platform_disabled'
   | 'issuer_taken'
+  | 'platform_changed'
   | 'kind_frozen'
   | 'multi_tenant_frozen'
   | 'already_registered'
@@ -119,6 +120,8 @@ const MESSAGES: Record<LtiRefusalCode, string> = {
   invalid_id: 'Client ID and deployment ID are each up to 255 visible characters, no spaces.',
   platform_disabled: 'That platform is turned off.',
   issuer_taken: 'Another platform has that issuer.',
+  platform_changed:
+    'This platform was changed after you opened this form. Reload the page, then edit it again.',
   kind_frozen: 'The kind cannot change once an install of the platform has been proven.',
   multi_tenant_frozen:
     'Multi-tenant cannot change once an install of the platform has been proven.',
@@ -570,6 +573,10 @@ export const PLATFORM_EDIT_AUDIT_IDS = 20;
 
 /** What a platform edit changed beyond the platform row. */
 export interface PlatformEditResult {
+  /** The fields it changed, by name, against the row as the edit found it. */
+  changed: (keyof PlatformInput)[];
+  /** The platform's new `updated_at`. */
+  updatedAt: Date;
   /** How many installs' approval it cleared (an admin approves them again). */
   unapprovedCount: number;
   /** The first PLATFORM_EDIT_AUDIT_IDS of them, by id. */
@@ -689,6 +696,9 @@ async function refuseEdit(
  *   - the platform's `updated_at` moves, which is the stamp every process
  *     compares its cached keys and access tokens against (`platformStamp`):
  *     what was cached before the edit is not used after it.
+ * With `seenAt` (the `updated_at` the form was opened with), an edit of a
+ * platform changed since is refused (`platform_changed`), so a form left open
+ * never puts back what another admin replaced.
  * The audit row gets counts and at most PLATFORM_EDIT_AUDIT_IDS ids of each.
  */
 export async function updatePlatform(
@@ -697,13 +707,23 @@ export async function updatePlatform(
   {
     audit,
     probeKeys = probePlatformKeys,
-  }: { audit?: (result: PlatformEditResult) => PlatformAuditRow; probeKeys?: KeysProbe } = {},
+    seenAt,
+  }: {
+    audit?: (result: PlatformEditResult) => PlatformAuditRow;
+    probeKeys?: KeysProbe;
+    /** Milliseconds; NaN (a form that names none) is refused like any other. */
+    seenAt?: number;
+  } = {},
   db: Db = getPrisma()
 ): Promise<PlatformEditResult> {
   const data = checkPlatformInput(input);
   // Refused early, before the probe; decided again under the lock.
   const seen = await db.ltiPlatform.findUnique({ where: { id } });
   if (!seen) return refuse('not_found');
+  const refuseStale = (row: { updated_at: Date }) => {
+    if (seenAt !== undefined && seenAt !== row.updated_at.getTime()) refuse('platform_changed');
+  };
+  refuseStale(seen);
   await refuseEdit(id, seen, data, db);
   await probeKeys(data.keys_url);
   return db.$transaction(
@@ -711,14 +731,18 @@ export async function updatePlatform(
       await tx.$queryRaw`SELECT id FROM lti_platforms WHERE id = ${id} FOR UPDATE`;
       const current = await tx.ltiPlatform.findUnique({ where: { id } });
       if (!current) return refuse('not_found');
+      refuseStale(current);
       await refuseEdit(id, current, data, tx);
+      const changed = (Object.keys(data) as (keyof PlatformInput)[]).filter(
+        field => data[field] !== current[field]
+      );
       const endsSessions =
         data.issuer !== current.issuer ||
         data.auth_url !== current.auth_url ||
         data.keys_url !== current.keys_url ||
         data.multi_tenant !== current.multi_tenant;
       const clearsApprovals = APPROVAL_FIELDS.some(field => data[field] !== current[field]);
-      await tx.ltiPlatform.update({ where: { id }, data });
+      const { updated_at: updatedAt } = await tx.ltiPlatform.update({ where: { id }, data });
       const installs = await tx.$queryRaw<
         {
           id: string;
@@ -758,6 +782,8 @@ export async function updatePlatform(
         ? (await endLaunchSessions({ platformId: id }, tx))[0].users
         : 0;
       const result: PlatformEditResult = {
+        changed,
+        updatedAt,
         unapprovedCount: unapproved.length,
         unapprovedInstalls: unapproved.slice(0, PLATFORM_EDIT_AUDIT_IDS),
         movedCount: moves.length,

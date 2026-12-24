@@ -39,6 +39,7 @@ const ROW = {
   installs: 1,
   courseLinks: 0,
   frozen: false,
+  updatedAt: 5,
 };
 
 describe('the platform form', () => {
@@ -47,6 +48,7 @@ describe('the platform form', () => {
     expect(html).toContain('<select name="kind"');
     expect(html).toMatch(/<input type="checkbox" name="multi_tenant"/);
     expect(html).not.toContain('Fixed: an install has been proven');
+    expect(html).toContain('<input type="hidden" name="updatedAt" value="5"/>');
   });
 
   it('shows a frozen platform’s kind and multi-tenant setting as fixed, sent as they are', () => {

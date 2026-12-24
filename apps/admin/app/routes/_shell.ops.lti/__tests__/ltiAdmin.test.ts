@@ -111,6 +111,8 @@ const rowFor = (fn: ReturnType<typeof vi.fn>) => {
   const audit = fn.mock.calls[0].at(-1).audit;
   return typeof audit === 'function'
     ? audit({
+        changed: ['auth_url'],
+        updatedAt: new Date(9),
         unapprovedCount: 1,
         unapprovedInstalls: ['inst-1'],
         movedCount: 0,
@@ -135,6 +137,7 @@ const STORED_PLATFORM = {
   ...PLATFORM_INPUT,
   multi_tenant: false,
   disabled_at: null,
+  updated_at: new Date(5),
 };
 
 const PROOF = { name: 'Ada Lovelace', roles: ['Instructor'], tenant: 'school.example.edu' };
@@ -202,7 +205,7 @@ beforeEach(() => {
   mocks.listInstallsForAdmin.mockResolvedValue([installRow]);
   mocks.listCourseLinksForAdmin.mockResolvedValue([linkRow]);
   mocks.listToolKeys.mockResolvedValue([]);
-  mocks.updatePlatform.mockResolvedValue({ unapprovedCount: 2 });
+  mocks.updatePlatform.mockResolvedValue({ unapprovedCount: 2, updatedAt: new Date(9) });
   mocks.createToolKey.mockResolvedValue({ signsFrom: new Date() });
 });
 
@@ -325,8 +328,10 @@ describe('platforms', () => {
         platformId: 'plat-1',
         ...PLATFORM_INPUT,
         auth_url: 'https://lms.example.edu/auth2',
+        updatedAt: '5',
       })
-    ).resolves.toEqual({ ok: true, intent: 'update', unapproved: 2 });
+    ).resolves.toEqual({ ok: true, intent: 'update', unapproved: 2, updatedAt: 9 });
+    expect(mocks.updatePlatform.mock.calls[0][2].seenAt).toBe(5);
     expect(rowFor(mocks.updatePlatform)).toMatchObject({
       action: 'lti.platform.update',
       target_id: 'plat-1',
@@ -361,7 +366,9 @@ describe('platforms', () => {
       error: expect.stringMatching(/^API origin: .*Turn on Multi-tenant/),
     });
     await post({ intent: 'update', platformId: 'plat-1', ...pattern, multi_tenant: 'on' });
-    expect(rowFor(mocks.updatePlatform).data.changed).toEqual(['api_origin', 'multi_tenant']);
+    expect(mocks.updatePlatform).toHaveBeenCalledTimes(1);
+    // A form that names no version it was opened with is still checked.
+    expect(mocks.updatePlatform.mock.calls[0][2].seenAt).toBeNaN();
   });
 
   it('the list says which platforms are frozen, as the service decides for each', async () => {
@@ -389,7 +396,7 @@ describe('platforms', () => {
     mocks.platformFind.mockResolvedValue({ ...STORED_PLATFORM, multi_tenant: true });
     await expect(
       post({ intent: 'update', platformId: 'plat-1', ...PLATFORM_INPUT, multi_tenant: 'true' })
-    ).resolves.toEqual({ ok: true, intent: 'update', unapproved: 0 });
+    ).resolves.toEqual({ ok: true, intent: 'update', unapproved: 0, updatedAt: 5 });
     expect(mocks.updatePlatform).not.toHaveBeenCalled();
   });
 
