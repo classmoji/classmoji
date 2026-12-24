@@ -503,12 +503,14 @@ describe('the keys cache', () => {
       expect(await launch()).toBe('passed');
     });
 
-    it('keys withdrawn within their hour are dropped by the refetch an unknown key causes', async () => {
+    it('a made-up key cannot take the cached keys away within their hour', async () => {
       const { state, launch, wait } = platform();
       expect(await launch()).toBe('passed');
-      state.served = [];
+      Object.assign(state, { up: false, failure: new LtiFetchError('HTTP_ERROR', 404) });
       wait(KEYS_REFETCH_MIN_MS);
       expect(await launch(rotated())).toBe('keys_unreachable');
+      expect(await launch()).toBe('passed');
+      wait(KEYS_TTL_MS);
       expect(await launch()).toBe('keys_unreachable');
     });
 

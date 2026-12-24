@@ -597,7 +597,7 @@ describe('the invite acceptance a webhook makes', () => {
     expect(order).toEqual(['accept', 'update']);
   });
 
-  it('both runs end a launch’s claim once, after every class is accepted or already was', async () => {
+  it('both runs end a launch’s claim once, before any class is accepted', async () => {
     const of = (id: string) => ({
       id,
       classroom_id: `class-${id}`,
@@ -617,13 +617,31 @@ describe('the invite acceptance a webhook makes', () => {
     await runMemberAdded(memberAdded);
     expect(mocks.clearLaunchEnrolment).toHaveBeenCalledExactlyOnceWith(GIT_ORG_ID, 'user-1');
     await run();
-    expect(order).toEqual(['m-1', 'm-2', 'clear', 'm-1', 'm-2', 'clear']);
+    expect(order).toEqual(['clear', 'm-1', 'm-2', 'clear', 'm-1', 'm-2']);
   });
 
-  it('a launch’s claim that cannot be ended fails the run, so it is tried again', async () => {
-    const down = new Error('database down');
-    mocks.clearLaunchEnrolment.mockRejectedValueOnce(down);
-    await expect(runMemberAdded(memberAdded)).rejects.toBe(down);
+  it('a launch’s claim that cannot be ended costs no class its acceptance or repos', async () => {
+    mocks.clearLaunchEnrolment.mockRejectedValueOnce(new Error('database down'));
+    mocks.findRepositoriesByClassroomSlug.mockResolvedValue([repository()]);
+    await runMemberAdded(memberAdded);
+    expect(mocks.acceptPendingInvite).toHaveBeenCalledOnce();
+    expect(mocks.createRepositoriesTrigger).toHaveBeenCalledOnce();
+  });
+
+  it('one class whose repos cannot be made leaves the classes after it pending', async () => {
+    const of = (id: string) => ({
+      id,
+      classroom_id: `class-${id}`,
+      role: 'STUDENT',
+      classroom: { git_org_id: GIT_ORG_ID, slug: id },
+    });
+    mocks.findMembershipsByUserId.mockResolvedValue([of('m-1'), of('m-2')]);
+    mocks.findRepositoriesByClassroomSlug.mockResolvedValue([repository()]);
+    const refused = new Error('trigger refused');
+    mocks.createRepositoriesTrigger.mockRejectedValueOnce(refused);
+    await expect(runMemberAdded(memberAdded)).rejects.toBe(refused);
+    // Pending, so the class picker runs the activation again for all of them.
+    expect(mocks.acceptPendingInvite.mock.calls.map(([id]) => id)).toEqual(['m-1']);
   });
 
   it("member_added accepts a co-owner's membership like any other", async () => {

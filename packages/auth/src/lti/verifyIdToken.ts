@@ -133,9 +133,11 @@ async function readKeys(keysUrl: string, freshFor: number, fetcher: FetchKeys): 
     withdrawn = saysGone(error);
   }
   if (!keys) {
-    // Unless a later fetch stored newer ones.
+    // Unless a later fetch stored newer ones, or they still have their hour:
+    // a token with a made-up key can set off a fetch at any moment.
     const stored = keysCache.get(keysUrl);
-    if (withdrawn && stored && stored.freshFor <= freshFor) keysCache.delete(keysUrl);
+    const hourOver = stored && Date.now() - stored.fetchedAt > KEYS_TTL_MS;
+    if (withdrawn && hourOver && stored.freshFor <= freshFor) keysCache.delete(keysUrl);
     throw new IdTokenError('keys_unreachable');
   }
   const entry: KeysEntry = {
