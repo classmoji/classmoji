@@ -286,11 +286,15 @@ export async function handleLtiLogin(request: Request): Promise<Response> {
   if (!framed && ltiLaunch.initiationOriginAsks(platform.kind, initiatedFrom)) {
     unconfirmed = true;
   } else if (!(await ltiLaunch.initiationOriginAllowed(platform, clientId, initiatedFrom))) {
-    // A Canvas page, by its address, that no install of the client names:
-    // opening it again fails alike, so the notice says why.
+    // A Canvas page, by its address, that no install of the client names, or
+    // a client registered with none: opening it again fails alike, so the
+    // notice says why.
     if (platform.kind === 'canvas' && ltiLaunch.exactHttpsOrigin(initiatedFrom)) {
       console.info('[lti] launch refused: initiation_origin');
-      return noticeAnswer('other_address', [], await noticeSources());
+      const reason = (await ltiLaunch.clientHasNoAddress(platform.id, clientId))
+        ? 'register_again'
+        : 'other_address';
+      return noticeAnswer(reason, [], await noticeSources());
     }
     return refuse('initiation_origin', [], await noticeSources());
   }
@@ -304,6 +308,8 @@ export async function handleLtiLogin(request: Request): Promise<Response> {
     c: clientId,
     e: Date.now() + LTI_STATE_TTL_S * 1000,
     ...(unconfirmed ? { u: 1 } : {}),
+    // The page that sent a framed login: a refused launch's notice may show there.
+    ...(framed && initiatedFrom ? { o: initiatedFrom } : {}),
     // Canvas: the login's hint, keyed-hashed, for the launch to compare with
     // its token's LTI 1.1 user id (`LaunchClaims.loginMatches`). Never the hint.
     ...(platform.kind === 'canvas' ? { h: loginHintMark(loginHint) } : {}),
@@ -468,14 +474,15 @@ export async function handleLtiLaunch(request: Request): Promise<Response> {
   ) {
     return refuse('no_state', expire, await unverifiedSources());
   }
-  // The login's own platform and client frame every refusal from here,
-  // switched off or not. A platform gone frames nothing: its refusal is the
+  // The page the login came from frames every refusal from here, when the
+  // login's platform and client hold it, switched off or not. A platform gone frames nothing: its refusal is the
   // notice screen, which no frame shows.
   const platform = await ltiLaunch.findPlatformById(state.p);
   if (!platform) return refuse('not_set_up', expire);
   const clientId = state.c;
+  const sentFrom = typeof state.o === 'string' ? state.o : null;
   const clientSources = async () =>
-    framed ? ltiLaunch.noticeFrameOrigins(platform, clientId) : null;
+    framed ? ltiLaunch.noticeFrameOrigins(platform, clientId, sentFrom) : null;
   if (platform.disabled_at) return refuse('not_set_up', expire, await clientSources());
   if (!idToken) return refuse('bad_request', expire, await clientSources());
   // A login taken unconfirmed asks first, at top level only: never in a frame.

@@ -313,12 +313,21 @@ describe.skipIf(!RUN)('a Canvas launch inside the course frame (real database)',
 
   it("a launch with the login's state but no id_token is a notice inside the frame", async () => {
     const { data, state } = await framedLogin();
+    // Another school's install of the client: the notice names only the login's page.
+    await h.createInstall(install.platform, {
+      registeredBy: owner.id,
+      clientId: install.clientId,
+      tenant: 'other-school.instructure.com',
+    });
     const refused = await launchPost(
       new Jar(),
       { state, lti_storage_target: TARGET, lti_storage_state: data.value! },
       { ...FRAMED, ...SAME_ORIGIN }
     );
     await expectFramedNotice(refused);
+    await db.ltiInstall.deleteMany({
+      where: { client_id: install.clientId, tenant: 'other-school.instructure.com' },
+    });
     // Unframed, the same refusal is the notice screen.
     const login2 = await framedLogin();
     const unframed = await launchPost(

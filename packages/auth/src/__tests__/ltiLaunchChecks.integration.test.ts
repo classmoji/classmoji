@@ -211,7 +211,7 @@ describe.skipIf(!RUN)('LTI login and launch checks (real database)', async () =>
       }
     });
 
-    it('shows a refusal in the frame of the origins held for the platform, and no other', async () => {
+    it('shows a refusal in the frame of the address that sent it, when the platform holds that address', async () => {
       const inFrame = (target: FakeInstall, origin: string) =>
         handlers.handleLtiLogin(
           new Request(`${WEBAPP}/lti/login`, {
@@ -241,12 +241,18 @@ describe.skipIf(!RUN)('LTI login and launch checks (real database)', async () =>
         where: { id: i.id },
         data: { api_origin: 'https://canvas.school.example' },
       });
+      // Another school's install of the same client: its address is never named.
+      await h.createInstall(p, {
+        registeredBy: owner.id,
+        clientId: i.clientId,
+        tenant: 'canvas.other-school.example',
+      });
       const home = 'https://canvas.school.example';
       const shown = async (response: Response, text: string, sources: string) => {
         expect(response.status).toBe(200);
         const html = await response.text();
         expect(html).toContain(text);
-        expect(html).not.toMatch(/<form|<button|<a |canvas\.school/);
+        expect(html).not.toMatch(/<form|<button|<a |canvas\.(other-)?school/);
         expect(response.headers.get('content-security-policy')).toMatch(
           new RegExp(`frame-ancestors ${sources}(;|$)`)
         );
@@ -258,15 +264,16 @@ describe.skipIf(!RUN)('LTI login and launch checks (real database)', async () =>
       await db.ltiPlatform.update({ where: { id: p.id }, data: off });
       await shown(await inFrame(i, home), 'Not connected', home);
       await db.ltiPlatform.update({ where: { id: p.id }, data: on });
-      await db.ltiInstall.update({ where: { id: i.id }, data: off });
+      const ofClient = { client_id: i.clientId };
+      await db.ltiInstall.updateMany({ where: ofClient, data: off });
       await shown(await inFrame(i, home), 'Not connected', home);
-      await db.ltiInstall.update({ where: { id: i.id }, data: on });
+      await db.ltiInstall.updateMany({ where: ofClient, data: on });
 
       // The platform's own pattern covers the school's other Canvas address.
       const alias = 'https://school.instructure.com';
-      await shown(await inFrame(i, alias), 'Canvas address', `${home} ${alias}`);
-      // Another site is never listed.
-      await shown(await inFrame(i, 'https://elsewhere.example'), 'Canvas address', home);
+      await shown(await inFrame(i, alias), 'Canvas address', alias);
+      // Another site frames nothing, and is told no address.
+      expectRefused(await inFrame(i, 'https://elsewhere.example'), 'other_address');
       expectRefused(await inFrame({ ...i, clientId: 'no-such' }, home), 'not_set_up');
     });
 
@@ -339,7 +346,8 @@ describe.skipIf(!RUN)('LTI login and launch checks (real database)', async () =>
       }
       expectRefused(await initiate(vanity, { method: 'GET' }));
 
-      // A pending install registered with no address takes no initiation at all.
+      // A pending install registered with no address takes no initiation at all,
+      // and says to register it again with one.
       const none = await h.createInstall(canvas, {
         registeredBy: owner.id,
         proven: false,
@@ -347,7 +355,7 @@ describe.skipIf(!RUN)('LTI login and launch checks (real database)', async () =>
       });
       expectRefused(
         await initiate(none, { method: 'POST', origin: 'https://school.instructure.com' }),
-        'other_address'
+        'register_again'
       );
 
       // A single-tenant Canvas: its registered address too.

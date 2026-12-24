@@ -6,8 +6,8 @@
  */
 
 export const LTI_NOTICES = {
-  // Any state that opens nothing: no link, one waiting for approval or turned
-  // off, or a connection (install, platform) that is.
+  // No link, or a link or connection (install, platform) that is turned off or
+  // not approved yet; a waiting link's staff get `bind_waiting`.
   not_set_up: {
     title: 'Not connected',
     body: "This course isn't connected to Classmoji.",

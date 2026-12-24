@@ -398,34 +398,56 @@ export async function clientFrameOrigins(
 
 /**
  * The origins that may show a refused login's or launch's notice in the
- * platform's frame, a page with no action in it: those the client's proven
- * installs pinned, switched off or not, and `origin` (the request's own) where
- * the platform's API pattern covers it (`https://*.instructure.com`).
+ * platform's frame, a page with no action in it: Coursera's, or, for Canvas,
+ * `origin` (the page that sent the login), when a proven install of the client
+ * pinned it, switched off or not, or the platform's API pattern covers it
+ * (`https://*.instructure.com`). No other address of the client is named.
  */
 export async function noticeFrameOrigins(
   platform: { id: string; kind: string; api_origin: string },
   clientId: string,
-  origin: string | null = null,
+  origin: string | null,
   db: Db = getPrisma()
 ): Promise<string[]> {
   if (platform.kind === 'coursera') return platformFrameOrigins(platform);
-  if (platform.kind !== 'canvas') return [];
+  const exact = exactHttpsOrigin(origin);
+  if (platform.kind !== 'canvas' || !exact) return [];
+  if (
+    platform.api_origin.startsWith('https://*.') &&
+    exact.endsWith(platform.api_origin.slice('https://*'.length))
+  ) {
+    return [exact];
+  }
   const installs = await db.ltiInstall.findMany({
     where: { platform_id: platform.id, client_id: clientId, proven_at: { not: null } },
     select: { api_origin: true, tenant: true },
     take: 50,
   });
-  const exact = exactHttpsOrigin(origin);
-  const covered =
-    exact !== null &&
-    platform.api_origin.startsWith('https://*.') &&
-    exact.endsWith(platform.api_origin.slice('https://*'.length));
-  return [
-    ...new Set([
-      ...installs.flatMap(install => platformFrameOrigins(platform, install)),
-      ...(covered ? [exact] : []),
-    ]),
-  ];
+  return installs.some(install => platformFrameOrigins(platform, install).includes(exact))
+    ? [exact]
+    : [];
+}
+
+/**
+ * Whether every switched-on install of a Canvas client was registered with no
+ * Canvas address and awaits its proof launch: registering it again with one is
+ * the way on.
+ */
+export async function clientHasNoAddress(
+  platformId: string,
+  clientId: string,
+  db: Db = getPrisma()
+): Promise<boolean> {
+  const addressed = await db.ltiInstall.findFirst({
+    where: {
+      platform_id: platformId,
+      client_id: clientId,
+      disabled_at: null,
+      OR: [{ proven_at: { not: null } }, { canvas_host: { not: null } }],
+    },
+    select: { id: true },
+  });
+  return addressed === null;
 }
 
 /** The exact https origin `value` is (no path, no trailing slash), or null. */
