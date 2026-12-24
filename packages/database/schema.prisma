@@ -1654,6 +1654,9 @@ model AssignmentSubmissionUpload {
   size_bytes    Int
   storage_key   String
   created_at    DateTime @default(now())
+  /// Set when a hand-in took the upload. The row stays until the sweep, which
+  /// deletes its key again: the signed URL can write it until it expires.
+  used_at       DateTime?
 
   classroom  Classroom  @relation(fields: [classroom_id], references: [id], onDelete: Cascade)
   assignment Assignment @relation(fields: [assignment_id], references: [id], onDelete: Cascade)

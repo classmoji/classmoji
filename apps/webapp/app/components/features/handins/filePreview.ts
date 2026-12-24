@@ -22,6 +22,26 @@ export const PREVIEW_NOTEBOOK_MAX_BYTES = 10 * 1024 * 1024;
 export const PREVIEW_DOCUMENT_MAX_BYTES = 50 * 1024 * 1024;
 /** The most entries of a zip listed. */
 export const PREVIEW_ZIP_MAX_ENTRIES = 2000;
+/** A zip listing more entries than this is not opened in the page at all. */
+export const PREVIEW_ZIP_MAX_LISTED = 20_000;
+
+/**
+ * How many entries a zip says it holds, read from its end-of-central-directory
+ * record without parsing the directory; null when the record is not found or
+ * the count is the zip64 marker (too many to say). Checked before the zip is
+ * handed to the unpacker, which would read every entry's header first.
+ */
+export const zipEntryCount = (bytes: Uint8Array): number | null => {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  // The record is 22 bytes plus a comment of at most 65,535.
+  const first = Math.max(0, bytes.byteLength - 22 - 0xffff);
+  for (let at = bytes.byteLength - 22; at >= first; at -= 1) {
+    if (view.getUint32(at, true) !== 0x06054b50) continue;
+    const count = view.getUint16(at + 10, true);
+    return count === 0xffff ? null : count;
+  }
+  return null;
+};
 
 export type PreviewKind = 'text' | 'image' | 'pdf' | 'zip' | 'notebook' | 'none';
 

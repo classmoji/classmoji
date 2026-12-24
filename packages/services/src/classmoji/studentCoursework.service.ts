@@ -70,7 +70,7 @@ import * as quizAttemptService from './quizAttempt.service.ts';
 import { netQuizExtensionHours } from './quizGradeItems.service.ts';
 import { waivedAssignmentIdsForStudent } from './quizLateWaiver.service.ts';
 import { findScaleByClassroomId } from './emojiMapping.service.ts';
-import { ownStatesForStudent } from './assignmentSubmission.service.ts';
+import { handInHoursForStudent, ownStatesForStudent } from './assignmentSubmission.service.ts';
 
 export type CourseworkType = 'REPO' | 'QUIZ' | 'FORM' | 'SUBMISSION';
 
@@ -630,7 +630,8 @@ export const listForStudent = async ({
             studentId: userId,
             assignments: handInAssignments,
           }),
-          netQuizExtensionHours({
+          // Their own hours, or their team's on a team assignment.
+          handInHoursForStudent({
             classroomId,
             studentId: userId,
             assignmentIds: handInAssignments.map(a => a.id),

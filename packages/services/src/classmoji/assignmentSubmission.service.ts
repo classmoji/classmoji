@@ -122,6 +122,26 @@ const unnamedHandInKeys = async (keys: readonly string[]): Promise<string[]> => 
   }
 };
 
+/** The object keys of every file a team handed in (read before the team is deleted). */
+export const handInObjectKeysForTeam = async (
+  classroomId: string,
+  slug: string
+): Promise<string[]> => {
+  if (!isId(classroomId) || !isId(slug)) return [];
+  try {
+    const files = await getPrisma().assignmentSubmissionFile.findMany({
+      where: {
+        submission: { classroom_id: classroomId, team: { classroom_id: classroomId, slug } },
+      },
+      select: { storage_key: true },
+    });
+    return files.map(row => row.storage_key);
+  } catch (error) {
+    reportError(error, { surface: 'handin.cleanup-read' });
+    return [];
+  }
+};
+
 /** The object keys of every file handed in, or being uploaded, on these assignments (read before they are deleted). */
 export const handInObjectKeysForAssignments = async (
   assignmentIds: readonly string[]
@@ -519,7 +539,7 @@ export const startUpload = async ({
     });
     if (graded > 0) return 'graded';
     const underWay = await tx.assignmentSubmissionUpload.count({
-      where: { assignment_id: assignmentId, student_id: studentId },
+      where: { assignment_id: assignmentId, student_id: studentId, used_at: null },
     });
     if (underWay >= HANDIN_PENDING_UPLOADS_MAX) return 'too_many_uploads';
     const [stored, reserved] = await Promise.all([
@@ -528,7 +548,7 @@ export const startUpload = async ({
         _sum: { size_bytes: true },
       }),
       tx.assignmentSubmissionUpload.aggregate({
-        where: { classroom_id: classroomId },
+        where: { classroom_id: classroomId, used_at: null },
         _sum: { size_bytes: true },
       }),
     ]);
@@ -660,6 +680,7 @@ export const submitOwn = async ({
             classroom_id: classroomId,
             assignment_id: assignmentId,
             student_id: studentId,
+            used_at: null,
           },
           select: {
             id: true,
@@ -804,10 +825,17 @@ export const submitOwn = async ({
           rowId = created.id;
         }
         if (copies.length > 0) {
-          // The reservations become files. One already gone (handed in from
-          // another tab, or swept) takes the whole hand-in back.
-          const { count } = await tx.assignmentSubmissionUpload.deleteMany({
-            where: { id: { in: copies.map(c => c.upload.id) }, student_id: studentId },
+          // The reservations become files. One already used (handed in from
+          // another tab) or swept takes the whole hand-in back. A used row
+          // stays until the sweep: its signed URL can still write its key
+          // until it expires, and the sweep deletes that key once more.
+          const { count } = await tx.assignmentSubmissionUpload.updateMany({
+            where: {
+              id: { in: copies.map(c => c.upload.id) },
+              student_id: studentId,
+              used_at: null,
+            },
+            data: { used_at: now },
           });
           if (count !== copies.length) throw new HandInRolledBack('upload_missing');
           await tx.assignmentSubmissionFile.createMany({
@@ -1054,6 +1082,59 @@ export const findOwn = async ({
  * rows: assignment id → submission time, late hours and the released grade.
  * Scoped to the classroom; a student with none on an assignment has no key.
  */
+/**
+ * assignment id → the hours past the deadline this student has on it: their
+ * own, or on a team assignment the most any member of their team bought (the
+ * owner rule, `ownerExtensionHours`). `teamSets` and `tagged` are passed by a
+ * caller that has read them already.
+ */
+export const handInHoursForStudent = async ({
+  classroomId,
+  studentId,
+  assignmentIds,
+  teamSets,
+  tagged,
+}: {
+  classroomId: string;
+  studentId: string;
+  assignmentIds: readonly string[];
+  teamSets?: Map<string, HandInTeams>;
+  tagged?: readonly { id: string; team_tag_id: string | null }[];
+}): Promise<Map<string, number>> => {
+  const out = new Map<string, number>();
+  const ids = assignmentIds.filter(isId);
+  if (ids.length === 0) return out;
+  const teamAssignments =
+    tagged ??
+    (await getPrisma().assignment.findMany({
+      where: { id: { in: ids }, module: { classroom_id: classroomId }, team_tag_id: { not: null } },
+      select: { id: true, team_tag_id: true },
+    }));
+  const sets =
+    teamSets ??
+    (await loadHandInTeams(
+      classroomId,
+      teamAssignments.map(a => a.team_tag_id)
+    ));
+  const membersByAssignment = new Map<string, string[]>();
+  for (const a of teamAssignments) {
+    const set = a.team_tag_id ? sets.get(a.team_tag_id) : undefined;
+    const team = set?.teams.get(set.teamOf.get(studentId) ?? '');
+    if (team) membersByAssignment.set(a.id, team.memberIds);
+  }
+  const studentIds = [...new Set([studentId, ...[...membersByAssignment.values()].flat()])];
+  const byStudent = await netQuizExtensionHoursByStudent({
+    classroomId,
+    studentIds,
+    assignmentIds: ids,
+  });
+  for (const id of ids) {
+    const who = membersByAssignment.get(id) ?? [studentId];
+    out.set(id, Math.max(0, ...who.map(s => byStudent.get(s)?.get(id) ?? 0)));
+  }
+  return out;
+};
+
 export const ownStatesForStudent = async ({
   classroomId,
   studentId,
@@ -1121,11 +1202,7 @@ export const ownStatesForStudent = async ({
         grade_emoji: true,
       },
     }),
-    netQuizExtensionHoursByStudent({
-      classroomId,
-      studentIds: [studentId],
-      assignmentIds: ids,
-    }),
+    handInHoursForStudent({ classroomId, studentId, assignmentIds: ids, teamSets, tagged }),
   ]);
   // A team's hand-in counts only on the assignment whose set has that team for them.
   const rows = found.filter(
@@ -1140,7 +1217,7 @@ export const ownStatesForStudent = async ({
       lateHours: handInLateHours({
         submittedAt: row.submitted_at,
         deadline: a.student_deadline,
-        extensionHours: Math.max(0, hours.get(studentId)?.get(row.assignment_id) ?? 0),
+        extensionHours: hours.get(row.assignment_id) ?? 0,
         isLateOverride: row.is_late_override,
       }),
       isLateOverride: row.is_late_override,
@@ -1173,6 +1250,8 @@ export interface StaffHandInRow {
    * grade counts a missing hand-in (`handInGradeItem`). Null with no deadline.
    */
   dueAt: Date | null;
+  /** How many comments this student's or team's thread holds. */
+  comments: number;
   submission: {
     id: string;
     submittedAt: Date;
@@ -1244,6 +1323,13 @@ export const listForStaff = async ({
     }),
   ]);
   type Row = (typeof rows)[number];
+  // How many comments each thread holds (a student may ask before handing in).
+  const counted = await prisma.assignmentSubmissionComment.groupBy({
+    by: ['student_id', 'team_id'],
+    where: { classroom_id: classroomId, assignment_id: assignmentId },
+    _count: { _all: true },
+  });
+  const commentsOf = new Map(counted.map(c => [c.team_id ?? c.student_id ?? '', c._count._all]));
   // A creator's own test student's hand-in reads like anyone's (not withheld).
   const viewerIsTestStudent = await isTestStudent(classroomId, viewerId);
   const hoursOf = (ids: readonly string[]) =>
@@ -1294,6 +1380,7 @@ export const listForStaff = async ({
         noTeam: false,
         isOwn,
         dueAt: effectiveDeadline(assignment.student_deadline, extensionHours),
+        comments: commentsOf.get(team.id) ?? 0,
         submission: submissionOf(byTeam.get(team.id), extensionHours, withheld),
       });
     }
@@ -1305,6 +1392,7 @@ export const listForStaff = async ({
         noTeam: true,
         isOwn: !viewerIsTestStudent && person.id === viewerId,
         dueAt: effectiveDeadline(assignment.student_deadline, hoursOf([person.id])),
+        comments: 0,
         submission: null,
       });
     }
@@ -1325,6 +1413,7 @@ export const listForStaff = async ({
       noTeam: false,
       isOwn,
       dueAt: effectiveDeadline(assignment.student_deadline, extensionHours),
+      comments: commentsOf.get(person.id) ?? 0,
       submission: submissionOf(byStudent.get(person.id), extensionHours, withheld),
     });
   }
@@ -1799,12 +1888,24 @@ export const findFileForDownload = async ({
           id: true,
           assignment_id: true,
           student_id: true,
+          team_id: true,
+          assignment: { select: { team_tag_id: true } },
           team: { select: { memberships: { where: { user_id: viewerId }, select: { id: true } } } },
         },
       },
     },
   });
   if (!file) return null;
+  // A student gets a team's file only when that team is theirs on this
+  // assignment (the team of its set they joined first), as every other read.
+  if (!viewerIsTeachingTeam && file.submission.team_id) {
+    const owner = ownerOf(
+      file.submission.assignment,
+      await teamsOfAssignment(classroomId, file.submission.assignment),
+      viewerId
+    );
+    if (owner.kind !== 'team' || owner.team.id !== file.submission.team_id) return null;
+  }
   return {
     filename: handInFilename(file.filename),
     contentType: file.content_type,
@@ -1886,8 +1987,9 @@ export const submittedForGradebook = async (
         graded:
           row.grade_emoji !== null &&
           !withholdsOwnFeedback({
+            // Their own, or their team's: a teammate's cell carries the same grade.
             isOwnSubmission:
-              viewerId !== undefined && studentId === viewerId && !viewerIsTestStudent,
+              viewerId !== undefined && owners.includes(viewerId) && !viewerIsTestStudent,
             gradesReleased: row.assignment.grades_released,
           }),
       };
@@ -1997,18 +2099,21 @@ export const loadHandInGradeItems = async ({
   for (const studentId of studentIds) {
     const items: GradedItem[] = [];
     for (const assignment of open) {
-      if (
-        withholdsOwnFeedback({
-          isOwnSubmission: viewerId !== undefined && studentId === viewerId && !viewerIsTestStudent,
-          gradesReleased: assignment.grades_released,
-        })
-      ) {
-        continue;
-      }
       // A team assignment: the team's hand-in and hours. With no team, the
       // student has no hand-in (it counts as missing once past due).
       const set = assignment.team_tag_id ? teamSets.get(assignment.team_tag_id) : undefined;
       const team = set?.teams.get(set.teamOf.get(studentId) ?? '');
+      // The viewer's own hand-in, or their team's (a teammate's item carries
+      // the same grade), counts only once released.
+      const isOwn =
+        viewerId !== undefined &&
+        !viewerIsTestStudent &&
+        (studentId === viewerId || Boolean(team?.memberIds.includes(viewerId)));
+      if (
+        withholdsOwnFeedback({ isOwnSubmission: isOwn, gradesReleased: assignment.grades_released })
+      ) {
+        continue;
+      }
       const ownerKey = assignment.team_tag_id ? (team ? `t:${team.id}` : null) : `s:${studentId}`;
       const hourIds = team ? team.memberIds : [studentId];
       const item = handInGradeItem({

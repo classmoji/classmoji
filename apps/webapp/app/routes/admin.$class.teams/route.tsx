@@ -89,14 +89,17 @@ const AdminTeams = ({ loaderData }: Route.ComponentProps) => {
       >
         {localOnly ? (
           // Students need no git account here: the team is only ever a Classmoji row.
-          <p className="text-sm text-ink-2">Deletes the team and its memberships from Classmoji.</p>
+          <p className="text-sm text-ink-2">
+            Deletes the team and its memberships from Classmoji, with its file upload submissions,
+            their grades and comments.
+          </p>
         ) : (
           <>
             <p className="text-sm text-ink-2">
               Deletes the team from Classmoji, with its memberships and its {web.terms.repo} records
-              (submissions, grades and analytics). The {web.label}{' '}
-              {web.isGitLab ? 'subgroup' : 'team'} and the {web.terms.repos} stay in the{' '}
-              {web.terms.org} unless you choose otherwise.
+              (submissions, grades and analytics) and its file upload submissions, their grades and
+              comments. The {web.label} {web.isGitLab ? 'subgroup' : 'team'} and the{' '}
+              {web.terms.repos} stay in the {web.terms.org} unless you choose otherwise.
             </p>
             <Checkbox
               className="mt-3"

@@ -17,6 +17,7 @@ CREATE TABLE "assignment_submission_uploads" (
     "size_bytes" INTEGER NOT NULL,
     "storage_key" TEXT NOT NULL,
     "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "used_at" TIMESTAMP(3),
 
     CONSTRAINT "assignment_submission_uploads_pkey" PRIMARY KEY ("id")
 );

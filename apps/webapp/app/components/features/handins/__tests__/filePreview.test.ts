@@ -25,6 +25,7 @@ import {
   readEntry,
   stripAnsi,
   zipRows,
+  zipEntryCount,
   type EntryStream,
 } from '../filePreview';
 
@@ -83,6 +84,22 @@ describe('text', () => {
 });
 
 describe("a zip's listing", () => {
+  it('reads the entry count from the end record, and gives none for zip64 or no record', () => {
+    const record = (count: number, comment = 0) => {
+      const bytes = new Uint8Array(30 + 22 + comment);
+      const view = new DataView(bytes.buffer);
+      view.setUint32(30, 0x06054b50, true);
+      view.setUint16(30 + 10, count, true);
+      view.setUint16(30 + 20, comment, true);
+      return bytes;
+    };
+    expect(zipEntryCount(record(3))).toBe(3);
+    expect(zipEntryCount(record(41_000, 12))).toBe(41_000);
+    expect(zipEntryCount(record(0xffff))).toBeNull();
+    expect(zipEntryCount(new Uint8Array(100))).toBeNull();
+    expect(zipEntryCount(new Uint8Array(5))).toBeNull();
+  });
+
   it('lists files in path order, each folder once, without the archive tool’s entries', () => {
     const { rows, hidden } = zipRows([
       'proj/src/b.py',

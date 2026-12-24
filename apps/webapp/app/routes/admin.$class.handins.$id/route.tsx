@@ -2,7 +2,13 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useFetcher, useNavigate, useSearchParams } from 'react-router';
 import { Input, Select, Switch } from 'antd';
 import dayjs from 'dayjs';
-import { IconChevronLeft, IconChevronRight, IconDownload, IconX } from '@tabler/icons-react';
+import {
+  IconChevronLeft,
+  IconChevronRight,
+  IconDownload,
+  IconMessage,
+  IconX,
+} from '@tabler/icons-react';
 import { Avatar, Button, Panel, Pill, useCallout } from '@classmoji/ui-components';
 
 import { ClassmojiService } from '@classmoji/services';
@@ -333,6 +339,9 @@ const HandInsPage = ({ loaderData }: Route.ComponentProps) => {
   const releaseFetcher = useFetcher<ActionResult>();
   const busy = fetcher.state !== 'idle';
   const [feedback, setFeedback] = useState(selected?.feedback ?? '');
+  // The student or team whose thread is open from the list, with nothing submitted yet.
+  const [asking, setAsking] = useState<string | null>(null);
+  const askingRow = rows.find(row => row.student.id === asking && !row.submission) ?? null;
   const [filter, setFilter] = useState<Filter>('all');
   const [query, setQuery] = useState('');
   const [fileId, setFileId] = useState<string | null>(null);
@@ -545,11 +554,14 @@ const HandInsPage = ({ loaderData }: Route.ComponentProps) => {
               <tbody>
                 {visible.map(row => {
                   const s = row.submission;
+                  // Nothing submitted yet, but the thread can be read (a
+                  // student may ask before submitting).
+                  const ask = !s && !row.noTeam ? () => setAsking(row.student.id) : undefined;
                   return (
                     <tr
                       key={row.student.id}
-                      className={`border-t border-line ${s ? 'cursor-pointer hover:bg-panel-hover' : ''}`}
-                      onClick={s ? () => open(s.id) : undefined}
+                      className={`border-t border-line ${s || ask ? 'cursor-pointer hover:bg-panel-hover' : ''}`}
+                      onClick={s ? () => open(s.id) : ask}
                     >
                       <td className="px-3 py-2.5">
                         <div className="flex items-center gap-2.5 min-w-0">
@@ -595,6 +607,15 @@ const HandInsPage = ({ loaderData }: Route.ComponentProps) => {
                         )}
                       </td>
                       <td className="px-3 py-2.5 text-right">
+                        {row.comments > 0 && (
+                          <span
+                            className="mr-3 inline-flex items-center gap-1 text-xs text-ink-3"
+                            title={`${row.comments} ${row.comments === 1 ? 'comment' : 'comments'}`}
+                          >
+                            <IconMessage size={14} />
+                            {row.comments}
+                          </span>
+                        )}
                         {s && (
                           <button
                             type="button"
@@ -616,6 +637,33 @@ const HandInsPage = ({ loaderData }: Route.ComponentProps) => {
             </table>
           )}
         </Panel>
+        {askingRow && (
+          <Panel className="p-5 sm:p-6">
+            <div className="mb-3 flex items-center justify-between gap-3">
+              <div className="text-sm">
+                <span className="font-medium text-ink-1">{studentName(askingRow)}</span>
+                <span className="text-ink-3"> · nothing submitted yet</span>
+              </div>
+              <button
+                type="button"
+                aria-label="Close comments"
+                className="text-ink-3 hover:text-ink-1"
+                onClick={() => setAsking(null)}
+              >
+                <IconX size={16} />
+              </button>
+            </div>
+            <SubmissionComments
+              key={askingRow.student.id}
+              classSlug={classSlug}
+              assignmentId={assignment.id}
+              studentId={askingRow.student.id}
+              team={askingRow.team !== null}
+              canWrite={canGrade}
+              viewerId={loaderData.viewerId}
+            />
+          </Panel>
+        )}
       </div>
     );
   }

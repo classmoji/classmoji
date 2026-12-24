@@ -24,6 +24,7 @@ const mocks = vi.hoisted(() => ({
   findSelfFormedForStudent: vi.fn(),
   feedbackFindMany: vi.fn(),
   ownStatesForStudent: vi.fn(),
+  handInHoursForStudent: vi.fn(),
 }));
 
 vi.mock('@classmoji/database', () => ({
@@ -55,6 +56,7 @@ vi.mock('../quizGradeItems.service.ts', () => ({
 }));
 vi.mock('../assignmentSubmission.service.ts', () => ({
   ownStatesForStudent: (...a: unknown[]) => mocks.ownStatesForStudent(...a),
+  handInHoursForStudent: (...a: unknown[]) => mocks.handInHoursForStudent(...a),
 }));
 vi.mock('../quizLateWaiver.service.ts', () => ({
   waivedAssignmentIdsForStudent: (...a: unknown[]) => mocks.waivedAssignmentIdsForStudent(...a),
@@ -184,6 +186,7 @@ beforeEach(() => {
   mocks.waivedAssignmentIdsForStudent.mockResolvedValue(new Set());
   mocks.feedbackFindMany.mockResolvedValue([]);
   mocks.ownStatesForStudent.mockResolvedValue(new Map());
+  mocks.handInHoursForStudent.mockResolvedValue(new Map());
 });
 
 describe('listForStudent — SUBMISSION (hand-in) rows', () => {
@@ -198,7 +201,7 @@ describe('listForStudent — SUBMISSION (hand-in) rows', () => {
   it('is missing past the due date plus the hours the student bought, not before', async () => {
     mocks.listForClassroom.mockResolvedValue([handIn('h-bought', -2), handIn('h-short', -10)]);
     // Five hours bought on each: 2h past due is still open, 10h past is missing.
-    mocks.netQuizExtensionHours.mockResolvedValue(
+    mocks.handInHoursForStudent.mockResolvedValue(
       new Map([
         ['h-bought', 5],
         ['h-short', 5],
@@ -210,8 +213,8 @@ describe('listForStudent — SUBMISSION (hand-in) rows', () => {
     const byId = new Map(rows.map(r => [r.assignmentId, r]));
     expect(byId.get('h-bought')).toMatchObject({ type: 'SUBMISSION', missing: false });
     expect(byId.get('h-short')).toMatchObject({ type: 'SUBMISSION', missing: true });
-    // Only this student's hours, on the hand-ins.
-    expect(mocks.netQuizExtensionHours).toHaveBeenCalledWith({
+    // This student's hours (their team's on a team assignment), on the hand-ins.
+    expect(mocks.handInHoursForStudent).toHaveBeenCalledWith({
       classroomId: 'class-1',
       studentId: 'stu-1',
       assignmentIds: ['h-bought', 'h-short'],

@@ -133,7 +133,10 @@ export const loader = async ({ params, request, url }: Route.LoaderArgs) => {
   };
 };
 
-type ActionResult = { ok: true; message: string } | { ok: false; error: string };
+type ActionResult =
+  | { ok: true; message: string }
+  // `retryUploads`: the uploads named are gone, so the files are sent again.
+  | { ok: false; error: string; retryUploads?: boolean };
 
 /** The students with a submission being saved by this process. */
 const handingIn = new Set<string>();
@@ -214,6 +217,7 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
           error: handInRefusalMessage(result.reason, {
             withoutGit: studentsWithoutGit(classroom),
           }),
+          retryUploads: result.reason === 'upload_missing',
         } satisfies ActionResult,
         { status: handInRefusalStatus(result.reason) }
       );
@@ -292,6 +296,14 @@ const HandInPage = ({ loaderData }: Route.ComponentProps) => {
   const status = useRef<HTMLElement>(null);
   // The answer already told to the student, so a re-render tells it once.
   const told = useRef<ActionResult | undefined>(undefined);
+
+  // The uploads named are gone (swept, or used by a submit whose answer was
+  // lost): forget their ids, so the next try uploads the files again.
+  useEffect(() => {
+    if (fetcher.state === 'idle' && fetcher.data && !fetcher.data.ok && fetcher.data.retryUploads) {
+      uploaded.current.clear();
+    }
+  }, [fetcher.state, fetcher.data]);
 
   // A submission that went through: say so, show its receipt, and start again
   // from what is stored.

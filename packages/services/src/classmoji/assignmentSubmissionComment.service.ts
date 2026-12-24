@@ -401,6 +401,8 @@ export const deleteComment = async ({
     return refused('not_found');
   }
   if (row.author_id !== callerId && !access.canModerate) return refused('not_allowed');
+  // A pending member writes nothing, a delete of their own comment included.
+  if (!access.canWrite && !access.canModerate) return refused('pending');
 
   const { count } = await prisma.assignmentSubmissionComment.deleteMany({
     where: { id: row.id, classroom_id: classroomId },

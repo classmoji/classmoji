@@ -18,7 +18,13 @@ import {
   type FeedbackPlace,
 } from '@classmoji/utils';
 import useStore from '~/store';
-import { studentsWithoutGit } from '@classmoji/utils';
+import {
+  HANDIN_FILE_MAX_BYTES,
+  HANDIN_MAX_FILES,
+  HANDIN_SUBMISSION_MAX_BYTES,
+  studentsWithoutGit,
+} from '@classmoji/utils';
+import { formatBytes } from '~/components/features/media/mediaUploadOptions';
 
 import { type AssignmentRowData } from './AssignmentsTable';
 import { groupTemplateOptions, type TemplateRepository } from '~/utils/templateSearch';
@@ -948,7 +954,7 @@ const AssignmentFormModal = ({
           <Form.Item
             name="description"
             label="Instructions"
-            extra="Shown to students once the assignment opens. They upload up to 5 files (50 MB each, 100 MB in all; a zip for a project), with optional notes, and may submit again until it is graded. Work submitted after the deadline is marked late."
+            extra={`Shown to students once the assignment opens. They upload up to ${HANDIN_MAX_FILES} files (${formatBytes(HANDIN_FILE_MAX_BYTES)} each, ${formatBytes(HANDIN_SUBMISSION_MAX_BYTES)} in all; a zip for a project), with optional notes, and may submit again until it is graded. Work submitted after the deadline is marked late.`}
           >
             <Input.TextArea rows={5} />
           </Form.Item>

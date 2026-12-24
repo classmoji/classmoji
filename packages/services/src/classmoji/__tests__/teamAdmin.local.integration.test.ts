@@ -393,6 +393,8 @@ describe.skipIf(!RUN)('Classmoji-only teams (integration)', () => {
         removed_from_provider: false,
         repos_deleted: 0,
         deleted_repo_names: [],
+        provider_repos_deleted: 0,
+        provider_repos_left: {},
       }),
     ]);
     expect(git.calls).toBe(0);

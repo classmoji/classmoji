@@ -399,6 +399,15 @@ describe.skipIf(!RUN)('team hand-ins, against the database', () => {
     expect(await get(ids.ownerY, true, ids.y)).toBeNull();
     expect(await get(ids.sy, false, ids.y)).toBeNull();
 
+    // C also joins Alpha later: their team on this assignment stays Beta (the
+    // one joined first), so Alpha's file is still not theirs.
+    const extra = await prisma.teamMembership.create({
+      data: { team_id: ids.alpha, user_id: ids.c },
+      select: { id: true },
+    });
+    expect(await get(ids.c)).toBeNull();
+    await prisma.teamMembership.delete({ where: { id: extra.id } });
+
     // C's own view is Beta's hand-in, without a word of Alpha's.
     const c = await own(ids.c);
     expect(c!.team).toMatchObject({ id: ids.beta });
@@ -517,6 +526,39 @@ describe.skipIf(!RUN)('team hand-ins, against the database', () => {
     expect(cells[ids.c]).toEqual({ submitted: true, graded: false });
     expect(cells[ids.e]).toBeUndefined();
     expect(cells[ids.f]).toBeUndefined();
+
+    // The teacher is on Beta: Beta's unreleased grade is withheld from them on
+    // every member's row, not only their own. The owner reads it.
+    await prisma.assignmentSubmission.updateMany({
+      where: { assignment_id: ids.teamWork, team_id: ids.beta },
+      data: { grade_emoji: 'star' },
+    });
+    const asTeacher = (await svc.submittedForGradebook(ids.x, { viewerId: ids.teacher }))[
+      ids.teamWork
+    ]!;
+    expect(asTeacher[ids.c]).toEqual({ submitted: true, graded: false });
+    expect(asTeacher[ids.teacher]).toEqual({ submitted: true, graded: false });
+    expect(asTeacher[ids.a]).toEqual({ submitted: true, graded: true });
+    const teacherItems = await svc.loadHandInGradeItems({
+      classroomId: ids.x,
+      userIds: [ids.c],
+      viewerId: ids.teacher,
+    });
+    expect(JSON.stringify([...teacherItems])).not.toContain(ids.teamWork);
+    const ownerItems = await svc.loadHandInGradeItems({
+      classroomId: ids.x,
+      userIds: [ids.c],
+      viewerId: ids.owner,
+    });
+    expect(JSON.stringify([...ownerItems])).toContain(ids.teamWork);
+    const asOwner = (await svc.submittedForGradebook(ids.x, { viewerId: ids.owner }))[
+      ids.teamWork
+    ]!;
+    expect(asOwner[ids.c]).toEqual({ submitted: true, graded: true });
+    await prisma.assignmentSubmission.updateMany({
+      where: { assignment_id: ids.teamWork, team_id: ids.beta },
+      data: { grade_emoji: null },
+    });
 
     // Graded: no member changes it any more.
     expect(await submit(ids.a, ids.teamWork, 'late change')).toMatchObject({

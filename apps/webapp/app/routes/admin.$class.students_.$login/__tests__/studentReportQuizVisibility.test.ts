@@ -346,6 +346,7 @@ describe('student report loader — quiz grade items', () => {
       quizzesVisible: true,
       userIds: ['u-1'],
       releasedHandInsOnly: false,
+      viewerId: 'staff-1',
     });
     // A counted zero reaches the page as an item, so the total and the row show it.
     expect(data.quizItems).toEqual([ITEM]);

@@ -138,7 +138,9 @@ export const addStudents = async ({
   // Users with a Gitlab account on this classroom's instance, by id → their
   // Gitlab username (what activation looks them up by).
   const readyOnGitLab = new Map<string, string>();
-  if (org?.provider === 'GITLAB' && existingUsers.length > 0) {
+  // Not where students need no git account: joining is their decision (they
+  // click Accept), and nothing is activated on Gitlab for them.
+  if (org?.provider === 'GITLAB' && existingUsers.length > 0 && !studentsWithoutGit(classroom)) {
     const instanceId = org.gitlab_instance_id ?? null;
     const accounts = await getPrisma().account.findMany({
       where: { user_id: { in: existingUsers.map(u => u.id) }, provider_id: 'gitlab' },

@@ -15,6 +15,8 @@ import {
   previewKind,
   readEntry,
   zipRows,
+  zipEntryCount,
+  PREVIEW_ZIP_MAX_LISTED,
   type EntryStream,
   type Notebook,
   type ZipRow,
@@ -91,6 +93,10 @@ const prepare = async (name: string, load: Load, nested: boolean): Promise<Shown
     if (nested) return { state: 'none', why: 'Download the zip to open a zip inside it.' };
     const bytes = await load(PREVIEW_DOCUMENT_MAX_BYTES);
     if (bytes === 'too_large') return { state: 'none', why: TOO_LARGE };
+    const listed = zipEntryCount(bytes as Uint8Array);
+    if (listed === null || listed > PREVIEW_ZIP_MAX_LISTED) {
+      return { state: 'none', why: 'This zip has too many files to show here. Download it.' };
+    }
     const { default: JSZip } = await import('jszip');
     const zip = await JSZip.loadAsync(bytes);
     const { rows, hidden } = zipRows(Object.keys(zip.files).filter(path => !zip.files[path]!.dir));
@@ -314,10 +320,13 @@ const hrefFor = (classSlug: string, fileId: string) =>
   `/api/handin-file/${encodeURIComponent(classSlug)}/${fileId}`;
 
 /** Reads a submitted file from the download route, under the cap asked for. */
-const useFileLoad = (classSlug: string, file: ViewableFile | null): Load | null =>
-  useMemo<Load | null>(() => {
-    if (!file) return null;
-    const { sizeBytes, id } = file;
+const useFileLoad = (classSlug: string, file: ViewableFile | null): Load | null => {
+  // By id and size, not the object: a revalidated loader hands over a new
+  // object for the same file, which must not fetch it again.
+  const id = file?.id;
+  const sizeBytes = file?.sizeBytes;
+  return useMemo<Load | null>(() => {
+    if (id === undefined || sizeBytes === undefined) return null;
     return async maxBytes => {
       // Its stored size decides before anything is fetched.
       if (sizeBytes > maxBytes) return 'too_large';
@@ -326,7 +335,8 @@ const useFileLoad = (classSlug: string, file: ViewableFile | null): Load | null 
       const bytes = new Uint8Array(await response.arrayBuffer());
       return bytes.byteLength > maxBytes ? 'too_large' : bytes;
     };
-  }, [classSlug, file]);
+  }, [classSlug, id, sizeBytes]);
+};
 
 /** One submitted file shown in the page itself: fills the box it is put in. */
 export const HandInFilePreview = ({

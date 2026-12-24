@@ -971,9 +971,12 @@ describe.skipIf(!RUN)('hand-ins, against the database', () => {
       for (const sizeBytes of [0, -1, 1.5, Number.NaN, HANDIN_FILE_MAX_BYTES + 1]) {
         expect(await start({ sizeBytes })).toMatchObject({ reason: 'file_too_large' });
       }
-      expect(await prisma.assignmentSubmissionUpload.count({ where: { student_id: ids.b } })).toBe(
-        0
-      );
+      // None of them reserved anything (an upload already handed in keeps its row).
+      expect(
+        await prisma.assignmentSubmissionUpload.count({
+          where: { student_id: ids.b, used_at: null },
+        })
+      ).toBe(0);
     });
 
     it('stores the name made safe, at a key of the classroom', async () => {
@@ -1067,8 +1070,16 @@ describe.skipIf(!RUN)('hand-ins, against the database', () => {
         where: { submission_id: out.submissionId },
       });
       expect(row).toMatchObject({ filename: 'mine.txt', size_bytes: 4 });
-      // The reservation is gone with its object; the same upload hands in nothing twice.
-      expect(await prisma.assignmentSubmissionUpload.count({ where: { id: mine } })).toBe(0);
+      // The reservation is used and its object gone (its row stays until the
+      // sweep, counted nowhere); the same upload hands in nothing twice.
+      expect(
+        await prisma.assignmentSubmissionUpload.count({ where: { id: mine, used_at: null } })
+      ).toBe(0);
+      expect(
+        await prisma.assignmentSubmissionUpload.count({
+          where: { id: mine, used_at: { not: null } },
+        })
+      ).toBe(1);
       expect(bucket.has(`h/${ids.x}/u/${mine}`)).toBe(false);
       expect(await submit(ids.b, [mine])).toMatchObject({ reason: 'upload_missing' });
       // What was handed in is the copy: writing the upload's key again changes nothing.

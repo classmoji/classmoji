@@ -134,6 +134,8 @@ export const loader = async ({ request, params }: Route.LoaderArgs) => {
             quizzesVisible,
             userIds: [studentId],
             releasedHandInsOnly: studentId === viewerId,
+            // A teammate's report: the viewer's own team's grade only once released.
+            viewerId,
           })
         : new Map<string, GradedItem[]>(),
       // The quizzes on which staff waived this student's late penalty (#813):

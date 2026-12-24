@@ -42,6 +42,9 @@ ALTER TABLE "assignment_submission_comments" ADD COLUMN "team_id" TEXT;
 ALTER TABLE "assignment_submission_comments" ALTER COLUMN "student_id" DROP NOT NULL;
 ALTER TABLE "assignment_submission_comments" ADD CONSTRAINT "assignment_submission_comments_team_id_fkey"
   FOREIGN KEY ("team_id") REFERENCES "teams"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+-- A thread is a student's or a team's, never both or neither.
+ALTER TABLE "assignment_submission_comments" ADD CONSTRAINT "assignment_submission_comments_owner_check"
+  CHECK (("student_id" IS NULL) <> ("team_id" IS NULL));
 CREATE INDEX "assignment_submission_comments_assignment_id_team_id_create_idx"
   ON "assignment_submission_comments"("assignment_id", "team_id", "created_at");
 
