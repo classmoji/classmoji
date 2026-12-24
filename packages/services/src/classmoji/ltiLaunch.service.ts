@@ -42,7 +42,6 @@ import { lockClassroomUser, lockClassroomUserKey } from './ltiLocks.ts';
 import {
   classmojiAccountsReady,
   installApiOrigin,
-  LTI_ADMINS_ONLY,
   ltiUserKey,
   platformStamp,
   provenApiOrigin,
@@ -479,7 +478,7 @@ export async function installsFor(
  * Whether a verified launch can lead anywhere, so a ticket is worth storing:
  * an approved install with an approved link, a course with no approved link
  * (a bind), or an install awaiting its proof (a principal Instructor or
- * Administrator). Everything else answers "Not set up yet" with nothing
+ * Administrator). Everything else answers `not_set_up` with nothing
  * stored. Disabled rows and a platform with no replay check lead nowhere.
  * `className`: the class an approved link opens (what "Continue as …?" names
  * when the launch leads past every notice, `launchBeforeAsking`).
@@ -603,7 +602,7 @@ interface ResolvedLink {
     is_archived: boolean;
     lti_learner_accounts: LearnerAccountsMode | null;
   };
-  install: { id: string; prerollout_user_keys: string[] };
+  install: { id: string };
   embedded: boolean;
   test_student_id: string | null;
 }
@@ -790,14 +789,6 @@ export async function decideLaunch(
     userId = resolved.test_student_id;
   } else {
     const pairing = await pairedUser(link.classroom_id, userKey, mode!, db);
-    // Before rollout, a key with no pairing here is linked or made only when listed.
-    if (
-      !pairing.paired &&
-      LTI_ADMINS_ONLY &&
-      !resolved.install.prerollout_user_keys.includes(userKey)
-    ) {
-      return { kind: 'notice', reason: 'not_set_up' };
-    }
     userId = pairing.userId;
     pairedHere = pairing.paired;
   }
@@ -872,9 +863,8 @@ export async function decideLaunch(
  * What an unconfirmed launch's question may say, from `decideLaunch` for a
  * browser with no session, writing nothing: `notice`, a notice no session
  * could turn into a screen or a way in (`noticeShowsInFrame`: a class not
- * open to learners, a learner the rollout list leaves out, a blocked key, a
- * mode the platform cannot take), which refuses it before any question; else
- * `namesClass`, whether it leads past every notice (another session's notice,
+ * open to learners, a blocked key, a mode the platform cannot take), which
+ * refuses it before any question; else `namesClass`, whether it leads past every notice (another session's notice,
  * such as a class closed to all but its owners, names no class).
  */
 export async function launchBeforeAsking(
@@ -1679,13 +1669,6 @@ async function enrolOnce(
         const pairing = await pairedUser(classroomId, userKey, mode!, tx);
         if (pairing.userId !== seen.userId) return { retry: true as const };
         if (expectUser && pairing.userId !== expectUser) return { refused: 'expired' as const };
-        if (
-          !pairing.paired &&
-          LTI_ADMINS_ONLY &&
-          !link.install.prerollout_user_keys.includes(userKey)
-        ) {
-          return { refused: 'not_set_up' as const };
-        }
         if (pairWith) {
           // The confirm links only a key that pairs with nobody here.
           if (pairing.paired) return { refused: 'refused' as const };

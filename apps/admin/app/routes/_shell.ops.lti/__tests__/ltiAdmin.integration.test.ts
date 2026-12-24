@@ -159,7 +159,7 @@ describe.skipIf(!RUN)('Ops → LTI: change and platform row together (integratio
     expect(await rowsFor(ids.platform)).toHaveLength(1);
   });
 
-  it('an install: turned off, keys and delete unchanged without the row', async () => {
+  it('an install: turned off and delete unchanged without the row', async () => {
     ids.install = (
       await prisma.ltiInstall.create({
         data: {
@@ -174,7 +174,6 @@ describe.skipIf(!RUN)('Ops → LTI: change and platform row together (integratio
     gate.breakRow = true;
     const installChanges: Record<string, string>[] = [
       { intent: 'disable', disabled: 'true' },
-      { intent: 'prerollout', keys: `${ids.platform}|sub-1` },
       { intent: 'delete' },
     ];
     for (const fields of installChanges) {
@@ -183,19 +182,25 @@ describe.skipIf(!RUN)('Ops → LTI: change and platform row together (integratio
     }
     const after = await prisma.ltiInstall.findUniqueOrThrow({ where: { id: ids.install } });
     expect(after.disabled_at).toBeNull();
-    expect(after.prerollout_user_keys).toEqual([]);
 
     gate.breakRow = false;
     await expect(
       post(installs.ltiInstallsAction, {
         installId: ids.install,
-        intent: 'prerollout',
-        keys: `${ids.platform}|sub-1`,
+        intent: 'disable',
+        disabled: 'true',
       })
-    ).resolves.toEqual({ ok: true, intent: 'prerollout', keys: 1 });
+    ).resolves.toEqual({ ok: true, intent: 'disable' });
     const rows = await rowsFor(ids.install);
     expect(rows).toHaveLength(1);
-    expect(rows[0].data).toEqual({ platform_id: ids.platform, keys: 1 });
+    expect(rows[0].data).toEqual({ platform_id: ids.platform, disabled: true });
+    await expect(
+      post(installs.ltiInstallsAction, {
+        installId: ids.install,
+        intent: 'disable',
+        disabled: 'false',
+      })
+    ).resolves.toEqual({ ok: true, intent: 'disable' });
   });
 
   it('a course link: reject and turn off unchanged without the row', async () => {

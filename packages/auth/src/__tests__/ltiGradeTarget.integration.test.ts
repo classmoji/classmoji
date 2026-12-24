@@ -89,8 +89,7 @@ describe.skipIf(!RUN)('LTI grade targets from learner launches (real database)',
     process.env.TRIGGER_SECRET_KEY = 'tr_dev_grade_target_test';
     owner = await h.createUser('Target owner');
     p = await h.createPlatform({ kind: 'other' });
-    const keys = await Promise.all(subs.map(s => h.userKey(p, s)));
-    i = await h.createInstall(p, { registeredBy: owner.id, prerollout: keys });
+    i = await h.createInstall(p, { registeredBy: owner.id });
     classroom = await h.createClassroom(owner.id);
     link = await h.createLink(i, classroom.id, { courseKey: 'course-1', boundBy: owner.id });
     stamp = lti.platformStamp(await db.ltiPlatform.findUniqueOrThrow({ where: { id: p.id } }));

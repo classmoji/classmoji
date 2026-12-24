@@ -89,7 +89,6 @@ describe.skipIf(!RUN)('LTI link screen: provider sign-in (real database)', async
   let owner: { id: string };
   let install: FakeInstall;
   let classroom: { id: string };
-  const SUBS: string[] = [];
 
   beforeAll(async () => {
     vi.stubGlobal('fetch', stubFetch);
@@ -118,8 +117,6 @@ describe.skipIf(!RUN)('LTI link screen: provider sign-in (real database)', async
   /** A fresh learner's link screen: the jar, its state id and nonce. */
   async function linkScreen() {
     const sub = `prov-${randomBytes(4).toString('hex')}`;
-    SUBS.push(await h.userKey(install.platform, sub));
-    await db.ltiInstall.update({ where: { id: install.id }, data: { prerollout_user_keys: SUBS } });
     const jar = new Jar();
     const response = await h.launch(jar, install, { sub });
     expect(where(response)).toMatch(/^\/lti\/link\?state=/);

@@ -10,7 +10,7 @@
  *
  * WHO: the OWNER (`requireClassroomAdmin`), then the one LTI rule both this
  * screen and the MCP's `lti_*` tools read, `ltiSetupRefusal`:
- *   - `not_available` (LTI is for platform admins only, `LTI_ADMINS_ONLY`): a 404,
+ *   - `not_available` (LTI setup is for platform admins only, `LTI_ADMINS_ONLY`): a 404,
  *     as if the screen did not exist, recording nothing;
  *   - `not_accepted` (an OWNER whose invite is not accepted): refused and
  *     recorded as `role` (owner setup is an accepted owner's);
@@ -67,7 +67,7 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
   });
   const { userId, classroom, membership } = gate;
   const setup = lti.ltiSetupRefusal(userId, classroom, membership);
-  // While LTI is for platform admins only: answered as if the screen did not exist,
+  // While LTI setup is for platform admins only: answered as if the screen did not exist,
   // recorded nowhere.
   if (setup === 'not_available') throw notFound();
   const viewingAs = Boolean(gate.impersonatedBy);

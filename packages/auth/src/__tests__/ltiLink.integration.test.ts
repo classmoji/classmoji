@@ -81,18 +81,12 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
   let classroom: { id: string; slug: string; name: string };
   let courseKey: string;
   let link: { id: string };
-  const SUBS: string[] = [];
 
   afterAll(() => h.cleanup());
   afterEach(() => trigger.mockClear());
 
-  /** A fresh learner `sub`, listed for rollout on the install. */
-  async function learner() {
-    const sub = `learner-${randomBytes(4).toString('hex')}`;
-    SUBS.push(await h.userKey(install.platform, sub));
-    await db.ltiInstall.update({ where: { id: install.id }, data: { prerollout_user_keys: SUBS } });
-    return sub;
-  }
+  /** A fresh learner `sub`. */
+  const learner = () => `learner-${randomBytes(4).toString('hex')}`;
 
   /** A set-up Classmoji account with a password (address verified). */
   async function account(options: { verified?: boolean; login?: string } = {}) {
@@ -199,7 +193,7 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
   /** A learner's launch session from the LMS-only course, in `jar`: its token and user. */
   async function launchSession(jar: Jar) {
     const { contextId } = await lmsOnlyCourse();
-    const sub = await learner();
+    const sub = learner();
     expect(where(await h.launch(jar, install, { sub, contextId }))).toMatch(/^\/student\//);
     const token = jar.sessionToken()!;
     const userId = (await h.userOfKey(await h.userKey(install.platform, sub)))!;
@@ -222,7 +216,7 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
 
   describe('where a launch leads', () => {
     it('a learner with no pairing gets the link screen, with a state and a nonce cookie', async () => {
-      const sub = await learner();
+      const sub = learner();
       const { jar, stateId, nonce } = await toLinkScreen(sub);
       const state = await ltiLink.readLink(stateId, nonce);
       expect(state?.classroomId).toBe(classroom.id);
@@ -242,10 +236,6 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
         mode: 'classmoji',
       });
       const sub = `x-${randomBytes(3).toString('hex')}`;
-      await db.ltiInstall.update({
-        where: { id: other.id },
-        data: { prerollout_user_keys: [await h.userKey(platform, sub)] },
-      });
       const response = await h.launch(new Jar(), other, { sub });
       expect(where(response)).toBe('/lti/notice?reason=not_set_up');
     });
@@ -253,7 +243,7 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
 
   describe('the link session', () => {
     it('a password sign-in naming the link screen is stamped and reaches nothing else', async () => {
-      const sub = await learner();
+      const sub = learner();
       const user = await account();
       const { jar, stateId, nonce } = await toLinkScreen(sub);
       const response = await signInFromLink(jar, user.email!, stateId);
@@ -295,7 +285,7 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
     });
 
     it('a sign-in naming a state the cookie does not hold is refused, and makes no session', async () => {
-      const sub = await learner();
+      const sub = learner();
       const user = await account();
       const { stateId } = await toLinkScreen(sub);
       const stranger = new Jar();
@@ -306,7 +296,7 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
     });
 
     it('a sign-up naming a state the cookie does not hold is refused', async () => {
-      const sub = await learner();
+      const sub = learner();
       const { stateId } = await toLinkScreen(sub);
       const email = `new-${randomUUID()}@example.test`;
       const response = await h.postJson(new Jar(), '/sign-up/email', {
@@ -331,7 +321,7 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
 
   describe('the create path', () => {
     it('an email sign-up, then one code: verifies, finishes the account and links it', async () => {
-      const sub = await learner();
+      const sub = learner();
       const { jar, stateId, nonce } = await toLinkScreen(sub);
       const email = `new-${randomUUID()}@example.test`;
       expect((await signUp(jar, stateId, email)).status).toBe(200);
@@ -369,7 +359,7 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
       const taken = await account();
       const answers: string[][] = [];
       for (const email of [taken.email!, `free-${randomUUID()}@example.test`]) {
-        const sub = await learner();
+        const sub = learner();
         const { jar, stateId } = await toLinkScreen(sub);
         await signUp(jar, stateId, email);
         const sent = await h.postJson(jar, '/lti/link/code/send', { state: stateId });
@@ -398,7 +388,7 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
         where: { id: bare.id },
         data: { emailVerified: false },
       });
-      const { jar, stateId } = await toLinkScreen(await learner());
+      const { jar, stateId } = await toLinkScreen(learner());
       expect((await signUp(jar, stateId, row.email!)).status).toBe(200);
       const sent = await json(await h.postJson(jar, '/lti/link/code/send', { state: stateId }));
       expect(sent.sent).toBe(true);
@@ -443,7 +433,7 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
             data: { classroom_id: other.id, user_id: holder.id, role: 'ASSISTANT' },
           });
         }
-        const { jar, stateId } = await toLinkScreen(await learner());
+        const { jar, stateId } = await toLinkScreen(learner());
         expect((await signUp(jar, stateId, email!)).status).toBe(200);
         await h.postJson(jar, '/lti/link/code/send', { state: stateId });
         const code = await codeSentTo(email!);
@@ -503,7 +493,7 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
       await db.classroomMembership.create({
         data: { classroom_id: classroom.id, user_id: holder.id, role: 'STUDENT' },
       });
-      const { jar, stateId, nonce } = await toLinkScreen(await learner());
+      const { jar, stateId, nonce } = await toLinkScreen(learner());
       expect((await signUp(jar, stateId, email!)).status).toBe(200);
       await h.postJson(jar, '/lti/link/code/send', { state: stateId });
       const first = (await codeSentTo(email!))!;
@@ -570,7 +560,7 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
       // Made elsewhere (an earlier attempt, or by someone who knows the
       // address): the sign-up removes its password, so no one keeps a way in.
       const elsewhere = await account({ verified: false });
-      const sub = await learner();
+      const sub = learner();
       const { jar, stateId } = await toLinkScreen(sub);
       expect((await signUp(jar, stateId, elsewhere.email!)).status).toBe(200);
       expect(await db.account.count({ where: { user_id: elsewhere.id } })).toBe(0);
@@ -589,7 +579,7 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
 
     it('never finishes a stripped account that has a sign-in method again (a reset that failed, or one added since)', async () => {
       const elsewhere = await account({ verified: false });
-      const sub = await learner();
+      const sub = learner();
       const { jar, stateId } = await toLinkScreen(sub);
       expect((await signUp(jar, stateId, elsewhere.email!)).status).toBe(200);
       await db.account.create({
@@ -608,7 +598,7 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
     });
 
     it('a sign-up begun under one launch finishes under the next', async () => {
-      const sub = await learner();
+      const sub = learner();
       const first = await toLinkScreen(sub);
       const email = `relaunch-${randomUUID()}@example.test`;
       expect((await signUp(first.jar, first.stateId, email)).status).toBe(200);
@@ -630,7 +620,7 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
     });
 
     it('a second sign-up for the same address in the same state still finishes that account', async () => {
-      const sub = await learner();
+      const sub = learner();
       const { jar, stateId } = await toLinkScreen(sub);
       const email = `again-${randomUUID()}@example.test`;
       expect((await signUp(jar, stateId, email)).status).toBe(200);
@@ -656,7 +646,7 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
       const { max } = ltiLaunch.LTI_LIMITS.link_create_verify;
       const answers: string[][] = [];
       for (const email of [taken.email!, `tries-${randomUUID()}@example.test`]) {
-        const sub = await learner();
+        const sub = learner();
         const { jar, stateId, nonce } = await toLinkScreen(sub);
         await signUp(jar, stateId, email);
         const made = await db.user.findFirst({ where: { email, NOT: { id: taken.id } } });
@@ -685,7 +675,7 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
     });
 
     it('on the create path, a wrong code keeps the link and the right one then opens the class', async () => {
-      const sub = await learner();
+      const sub = learner();
       const { jar, stateId } = await toLinkScreen(sub);
       const email = `retry-${randomUUID()}@example.test`;
       expect((await signUp(jar, stateId, email)).status).toBe(200);
@@ -703,7 +693,7 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
     });
 
     it('a wrong password answers the same bytes for an existing and a missing address', async () => {
-      const sub = await learner();
+      const sub = learner();
       const user = await account();
       const { jar, stateId } = await toLinkScreen(sub);
       const existing = await signInFromLink(jar, user.email!, stateId, 'wrong password 123456');
@@ -767,7 +757,7 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
 
     /** The learner's create path for the account's address: whether a code went out and it finished. */
     async function learnerSignsUp(email: string) {
-      const sub = await learner();
+      const sub = learner();
       const { jar, stateId } = await toLinkScreen(sub);
       expect((await signUp(jar, stateId, email)).status).toBe(200);
       await h.postJson(jar, '/lti/link/code/send', { state: stateId });
@@ -878,7 +868,7 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
 
     it('a trace left after the code went out refuses the finish (checked again when verifying)', async () => {
       const holder = await account({ verified: false });
-      const sub = await learner();
+      const sub = learner();
       const { jar, stateId } = await toLinkScreen(sub);
       expect((await signUp(jar, stateId, holder.email!)).status).toBe(200);
       await h.postJson(jar, '/lti/link/code/send', { state: stateId });
@@ -900,7 +890,7 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
     it('a stripped account the learner finishes takes the name the learner typed, not its maker’s', async () => {
       const holder = await account({ verified: false });
       await db.user.update({ where: { id: holder.id }, data: { name: 'Someone Else' } });
-      const sub = await learner();
+      const sub = learner();
       const { jar, stateId } = await toLinkScreen(sub);
       expect((await signUp(jar, stateId, holder.email!)).status).toBe(200);
       await h.postJson(jar, '/lti/link/code/send', { state: stateId });
@@ -919,13 +909,13 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
     it('no session, another user’s full session, a confined session, no cookie', async () => {
       // Each refusal ends its link screen: a fresh one for each.
       for (const path of ['/lti/link/code/send', '/lti/link/confirm', '/lti/link/code/verify']) {
-        const { jar, stateId } = await toLinkScreen(await learner());
+        const { jar, stateId } = await toLinkScreen(learner());
         const none = await json(await h.postJson(jar, path, { state: stateId, code: '12345678' }));
         expect(none).toMatchObject({ refused: 'not_signed_in', final: true });
       }
 
       // A full session (not made by this link screen) is not the link session.
-      const { jar, stateId } = await toLinkScreen(await learner());
+      const { jar, stateId } = await toLinkScreen(learner());
       const other = await account();
       await h.signIn(jar, other.id);
       const full = await json(await h.postJson(jar, '/lti/link/code/send', { state: stateId }));
@@ -933,7 +923,7 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
       expect(trigger).not.toHaveBeenCalled();
 
       // A stale or foreign cookie: the state is not this browser's.
-      const live = await toLinkScreen(await learner());
+      const live = await toLinkScreen(learner());
       const stranger = new Jar();
       const foreign = await json(
         await h.postJson(stranger, '/lti/link/code/send', { state: live.stateId })
@@ -951,7 +941,7 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
 
   describe('the code and the confirm', () => {
     it('links the signed-in account: code to its address, confirm pairs, enrols and ends the flow', async () => {
-      const sub = await learner();
+      const sub = learner();
       const user = await account({ login: `octo-${randomBytes(2).toString('hex')}` });
       const { jar, stateId, nonce } = await toLinkScreen(sub);
       await signInFromLink(jar, user.email!, stateId);
@@ -1033,7 +1023,7 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
         },
       });
       const lineitem = `${install.platform.issuer}/api/lti/courses/1/line_items/${tag}`;
-      const sub = await learner();
+      const sub = learner();
       const user = await account();
       const jar = new Jar();
       const response = await h.launch(jar, install, {
@@ -1066,7 +1056,7 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
     });
 
     it('only the user a code was sent to verifies it, and a code works only under its state', async () => {
-      const sub = await learner();
+      const sub = learner();
       const alice = await account();
       const bob = await account();
       const { jar, stateId } = await toLinkScreen(sub);
@@ -1093,7 +1083,7 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
     });
 
     it('refuses an account with another LMS identity in the class, and an unfinished one', async () => {
-      const sub = await learner();
+      const sub = learner();
       const user = await account();
       await db.ltiClassroomIdentity.create({
         data: {
@@ -1109,7 +1099,7 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
       expect(trigger).not.toHaveBeenCalled();
 
       const unfinished = await account({ verified: false });
-      const sub2 = await learner();
+      const sub2 = learner();
       const two = await toLinkScreen(sub2);
       const state = (await ltiLink.readLink(two.stateId, two.nonce))!;
       const result = await ltiLink.sendLinkCode({
@@ -1122,7 +1112,7 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
     });
 
     it('runs the launch branches again: a link switched off, the platform kind changed', async () => {
-      const sub = await learner();
+      const sub = learner();
       const user = await account();
       const { jar, stateId } = await toLinkScreen(sub);
       await signInFromLink(jar, user.email!, stateId);
@@ -1143,7 +1133,7 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
         await db.ltiCourseLink.update({ where: { id: link.id }, data: { disabled_at: null } });
       }
 
-      const sub2 = await learner();
+      const sub2 = learner();
       const two = await toLinkScreen(sub2);
       await signInFromLink(two.jar, user.email!, two.stateId);
       await db.ltiPlatform.update({ where: { id: install.platform.id }, data: { kind: 'other' } });
@@ -1164,7 +1154,7 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
   describe('the Join screen', () => {
     /** A learner already linked to `user` in this class; answers the key and sub. */
     async function linkedLearner(user: { id: string }) {
-      const sub = await learner();
+      const sub = learner();
       const key = await h.userKey(install.platform, sub);
       await db.account.create({
         data: { user_id: user.id, provider_id: 'lti-linked', account_id: key },
@@ -1233,7 +1223,7 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
 
     /** The link screen, signed in as `user`, its code verified. */
     async function verifiedLink(user: { email: string | null }) {
-      const sub = await learner();
+      const sub = learner();
       const { jar, stateId } = await toLinkScreen(sub);
       await signInFromLink(jar, user.email!, stateId);
       await h.postJson(jar, '/lti/link/code/send', { state: stateId });
@@ -1296,7 +1286,7 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
       'Join enrols no one into a class that is %s, and its launch shows no Join screen',
       async (_label, change) => {
         const user = await account();
-        const sub = await learner();
+        const sub = learner();
         const key = await h.userKey(install.platform, sub);
         await db.account.create({
           data: { user_id: user.id, provider_id: 'lti-linked', account_id: key },
@@ -1342,7 +1332,7 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
           has_accepted_invite: true,
         },
       });
-      const sub = await learner();
+      const sub = learner();
       const key = await h.userKey(install.platform, sub);
       await db.account.create({
         data: { user_id: user.id, provider_id: 'lti-linked', account_id: key },
@@ -1371,7 +1361,7 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
     it('a link confirm for a staff user opens no session and hands back no token', async () => {
       const user = await account();
       await h.createClassroom(user.id);
-      const sub = await learner();
+      const sub = learner();
       const opened = await ltiLaunch.openLaunch(await h.claimsFor(install, { sub }), {
         linkId: link.id,
         test: false,
@@ -1390,7 +1380,7 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
     // MUTATION: return the opening's token when the full session is kept → this fails.
     it('a launch that keeps the linked user’s own full session hands back no token', async () => {
       const user = await account();
-      const sub = await learner();
+      const sub = learner();
       const key = await h.userKey(install.platform, sub);
       await db.account.create({
         data: { user_id: user.id, provider_id: 'lti-linked', account_id: key },
@@ -1418,7 +1408,7 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
         classroomMembership.enrolledByLaunchAlone(classroom.id, userId);
       const linked = async (pending: boolean) => {
         const user = await account();
-        const sub = await learner();
+        const sub = learner();
         const account_id = await h.userKey(install.platform, sub);
         await db.account.create({
           data: { user_id: user.id, provider_id: 'lti-linked', account_id },
@@ -1481,7 +1471,7 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
 
     it('accepting a staff invitation ends the person’s launch session at its next read', async () => {
       const { staffInvite } = (await import('@classmoji/services')).ClassmojiService;
-      const sub = await learner();
+      const sub = learner();
       const user = await account();
       const key = await h.userKey(install.platform, sub);
       await db.account.create({
@@ -1528,7 +1518,7 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
 
     it('a linked user with staff powers gets no launch session', async () => {
       const user = await account();
-      const sub = await learner();
+      const sub = learner();
       const key = await h.userKey(install.platform, sub);
       await db.account.create({
         data: { user_id: user.id, provider_id: 'lti-linked', account_id: key },
@@ -1567,7 +1557,7 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
     // launch carries → the stray launch session stays; this fails.
     it("a signed-out staff-powers launch ends the launch sessions under the cookie's other spelling", async () => {
       const user = await account();
-      const sub = await learner();
+      const sub = learner();
       const key = await h.userKey(install.platform, sub);
       await db.account.create({
         data: { user_id: user.id, provider_id: 'lti-linked', account_id: key },
@@ -1598,7 +1588,7 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
     // the launch sessions beside it → the stray one stays; this fails.
     it('a staff-powers launch keeps its full session and ends the launch sessions beside it', async () => {
       const user = await account();
-      const sub = await learner();
+      const sub = learner();
       const key = await h.userKey(install.platform, sub);
       await db.account.create({
         data: { user_id: user.id, provider_id: 'lti-linked', account_id: key },
@@ -1643,7 +1633,7 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
 
   /** A sign-up on a fresh link screen, its code sent: the jar, state, address, code and account. */
   async function createPathWithCode() {
-    const sub = await learner();
+    const sub = learner();
     const screen = await toLinkScreen(sub);
     const email = `made-${randomUUID()}@example.test`;
     expect((await signUp(screen.jar, screen.stateId, email)).status).toBe(200);
@@ -1670,7 +1660,7 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
           { classroom_id: classroom.id, user_id: ta.id, role: 'STUDENT' },
         ],
       });
-      const sub = await learner();
+      const sub = learner();
       const key = await h.userKey(install.platform, sub);
       await db.account.create({
         data: { user_id: ta.id, provider_id: 'lti-linked', account_id: key },
@@ -1752,7 +1742,7 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
 
   describe('View as never reaches the link flow', () => {
     it('a sign-in or sign-up from the link screen under View as is refused, and makes nothing', async () => {
-      const sub = await learner();
+      const sub = learner();
       const { jar, stateId } = await toLinkScreen(sub);
       const viewed = await account();
       const user = await account();
@@ -1765,7 +1755,7 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
     });
 
     it('the code send refuses it, and sends nothing to the address the screen took', async () => {
-      const sub = await learner();
+      const sub = learner();
       const { jar, stateId } = await toLinkScreen(sub);
       const email = `typed-${randomUUID()}@example.test`;
       expect((await signUp(jar, stateId, email)).status).toBe(200);
@@ -1793,14 +1783,14 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
     });
 
     it('the link screen answers View as, never the state', async () => {
-      const sub = await learner();
+      const sub = learner();
       const { jar, stateId } = await toLinkScreen(sub);
       await viewAs(jar, (await account()).id);
       expect(await screenOf(jar, stateId)).toBe('viewing_as');
     });
 
     it('a View as session that has ended is not View as: the screen and the send go on', async () => {
-      const sub = await learner();
+      const sub = learner();
       const { jar, stateId } = await toLinkScreen(sub);
       const email = `ended-${randomUUID()}@example.test`;
       expect((await signUp(jar, stateId, email)).status).toBe(200);
@@ -1819,7 +1809,7 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
 
   describe('which refusals end the link', () => {
     it('a wrong code keeps the link: the screen asks again, and the right code then verifies', async () => {
-      const sub = await learner();
+      const sub = learner();
       const user = await account();
       const { jar, stateId, nonce } = await toLinkScreen(sub);
       await signInFromLink(jar, user.email!, stateId);
@@ -1842,7 +1832,7 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
     });
 
     it('the wrong-code limit ends the state and clears its cookie', async () => {
-      const sub = await learner();
+      const sub = learner();
       const user = await account();
       const { jar, stateId, nonce } = await toLinkScreen(sub);
       await signInFromLink(jar, user.email!, stateId);
@@ -1863,7 +1853,7 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
     });
 
     it('a confirm with no link session ends the state and clears its cookie', async () => {
-      const sub = await learner();
+      const sub = learner();
       const { jar, stateId, nonce } = await toLinkScreen(sub);
       const refused = await json(await h.postJson(jar, '/lti/link/confirm', { state: stateId }));
       expect(refused).toMatchObject({ refused: 'not_signed_in', final: true });
@@ -1872,9 +1862,9 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
     });
 
     it('a request naming another state than the one its cookie holds ends neither', async () => {
-      const first = await toLinkScreen(await learner());
+      const first = await toLinkScreen(learner());
       // A second launch in the same browser: the cookie now holds its state.
-      const second = await toLinkScreen(await learner(), first.jar);
+      const second = await toLinkScreen(learner(), first.jar);
       const refused = await json(
         await h.postJson(first.jar, '/lti/link/code/send', { state: first.stateId })
       );
@@ -1888,7 +1878,7 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
     });
 
     it('the link cookie carries no Domain', async () => {
-      const sub = await learner();
+      const sub = learner();
       const response = await h.launch(new Jar(), install, { sub });
       const set = response.headers.getSetCookie().find(c => c.startsWith('classmoji.lti_link='));
       expect(set).toBeDefined();
@@ -1898,7 +1888,7 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
 
   describe('the create form', () => {
     it('is filled with the LMS address on the first signed-out load only', async () => {
-      const sub = await learner();
+      const sub = learner();
       const { jar, stateId } = await toLinkScreen(sub);
       const first = await screenOf(jar, stateId);
       expect(first).toMatchObject({ prefillEmail: `${sub}@lms.example` });
@@ -1907,7 +1897,7 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
     });
 
     it('is never filled for a browser holding the link session', async () => {
-      const sub = await learner();
+      const sub = learner();
       const user = await account();
       const { jar, stateId } = await toLinkScreen(sub);
       await signInFromLink(jar, user.email!, stateId);
@@ -1941,7 +1931,7 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
     // Join enrols the account and "This isn't my account" disowns it; fails.
     it('a Join whose launch claims are past their age enrols nothing and disowns nothing', async () => {
       const user = await account();
-      const sub = await learner();
+      const sub = learner();
       const key = await h.userKey(install.platform, sub);
       await db.account.create({
         data: { user_id: user.id, provider_id: 'lti-linked', account_id: key },
@@ -1971,7 +1961,7 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
     it('a Join opens only for the account it was shown for: one the key moved to is refused', async () => {
       const shown = await account();
       const other = await account();
-      const sub = await learner();
+      const sub = learner();
       const key = await h.userKey(install.platform, sub);
       await db.account.create({
         data: { user_id: other.id, provider_id: 'lti-linked', account_id: key },
@@ -1999,7 +1989,7 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
     it('a Join enrols nobody when the key was linked to another account after the screen named one', async () => {
       const shown = await account();
       const other = await account();
-      const sub = await learner();
+      const sub = learner();
       const key = await h.userKey(install.platform, sub);
       await db.account.create({
         data: { user_id: shown.id, provider_id: 'lti-linked', account_id: key },
@@ -2024,7 +2014,7 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
 
     it('Join’s “This isn’t my account” refuses a stale state: the linked account stays', async () => {
       const user = await account();
-      const sub = await learner();
+      const sub = learner();
       const key = await h.userKey(install.platform, sub);
       await db.account.create({
         data: { user_id: user.id, provider_id: 'lti-linked', account_id: key },
@@ -2048,7 +2038,7 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
   describe('Join and the browser’s own session', () => {
     async function joinScreen() {
       const user = await account();
-      const sub = await learner();
+      const sub = learner();
       const key = await h.userKey(install.platform, sub);
       await db.account.create({
         data: { user_id: user.id, provider_id: 'lti-linked', account_id: key },
@@ -2185,7 +2175,7 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
      * user. `afterSignUp` runs between the sign-up and the code.
      */
     async function createAndOpen(jar: Jar, afterSignUp?: () => Promise<void>) {
-      const { stateId } = await toLinkScreen(await learner(), jar);
+      const { stateId } = await toLinkScreen(learner(), jar);
       const email = `new-${randomUUID()}@example.test`;
       expect((await signUp(jar, stateId, email)).status).toBe(200);
       const made = await db.user.findFirstOrThrow({ where: { email } });
@@ -2278,7 +2268,7 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
 
   describe('the link notices', () => {
     it('count once per link against the key’s daily cap, whatever the addresses', async () => {
-      const sub = await learner();
+      const sub = learner();
       const user = await account();
       const { jar, stateId } = await toLinkScreen(sub);
       await signInFromLink(jar, user.email!, stateId);
@@ -2336,7 +2326,7 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
       await db.classroomMembership.create({
         data: { classroom_id: classroom.id, user_id: user.id, role, has_accepted_invite: true },
       });
-      const sub = await learner();
+      const sub = learner();
       const key = await h.userKey(install.platform, sub);
       await db.account.create({
         data: { user_id: user.id, provider_id: 'lti-linked', account_id: key },
@@ -2389,7 +2379,7 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
           has_accepted_invite: true,
         },
       });
-      const sub = await learner();
+      const sub = learner();
       const { jar, stateId } = await toLinkScreen(sub);
       await signInFromLink(jar, user.email!, stateId);
       await h.postJson(jar, '/lti/link/code/send', { state: stateId });
@@ -2419,7 +2409,7 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
           has_accepted_invite: true,
         })),
       });
-      const sub = await learner();
+      const sub = learner();
       const key = await h.userKey(install.platform, sub);
       await db.account.create({
         data: { user_id: user.id, provider_id: 'lti-linked', account_id: key },
@@ -2483,7 +2473,7 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
     async function staffElsewhere({ paired = true }: { paired?: boolean } = {}) {
       const user = await account();
       await h.createClassroom(user.id);
-      const sub = await learner();
+      const sub = learner();
       const key = await h.userKey(install.platform, sub);
       await db.account.create({
         data: { user_id: user.id, provider_id: 'lti-linked', account_id: key },
@@ -2689,7 +2679,7 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
     it('a staff user who links on the link screen with no role here gets the Join after sign-in', async () => {
       const user = await account();
       await h.createClassroom(user.id);
-      const sub = await learner();
+      const sub = learner();
       const { jar, stateId } = await toLinkScreen(sub);
       await signInFromLink(jar, user.email!, stateId);
       await h.postJson(jar, '/lti/link/code/send', { state: stateId });
@@ -2721,7 +2711,7 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
       async (_label, change, paired) => {
         const bob = await account();
         const alice = await account();
-        const sub = await learner();
+        const sub = learner();
         const key = await h.userKey(install.platform, sub);
         await db.account.create({
           data: { user_id: bob.id, provider_id: 'lti-linked', account_id: key },
@@ -2757,13 +2747,13 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
       ['LOCKED', { status: 'LOCKED' as const }],
       ['archived', { is_archived: true }],
     ] as const)('a class that is %s offers no new account', async (_label, change) => {
-      const sub = await learner();
+      const sub = learner();
       const before = await toLinkScreen(sub);
       const typed = `closing-${randomUUID()}@example.test`;
       expect((await signUp(before.jar, before.stateId, typed)).status).toBe(200);
       h.track('users', (await db.user.findFirstOrThrow({ where: { email: typed } })).id);
       const withCode = await createPathWithCode();
-      const fresh = await toLinkScreen(await learner());
+      const fresh = await toLinkScreen(learner());
       await db.classroom.update({ where: { id: classroom.id }, data: change });
       try {
         const state = (await ltiLink.readLink(fresh.stateId, fresh.nonce))!;
@@ -2807,7 +2797,7 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
         boundBy: owner.id,
         mode: 'lms_only',
       });
-      const sub = await learner();
+      const sub = learner();
       const key = await h.userKey(install.platform, sub);
       const linked = await account();
       await db.account.create({
@@ -2833,7 +2823,7 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
   describe('after an undo or a report', () => {
     /** A learner linked and opened in the class: the jar holds its confined session. */
     async function openedLearner() {
-      const sub = await learner();
+      const sub = learner();
       const user = await account();
       const { jar, stateId } = await toLinkScreen(sub);
       await signInFromLink(jar, user.email!, stateId);
@@ -2960,7 +2950,7 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
 
     /** A sign-up on a fresh link screen: its state as stored, and the address. */
     async function signedUp() {
-      const screen = await toLinkScreen(await learner());
+      const screen = await toLinkScreen(learner());
       const email = `step-${randomUUID()}@example.test`;
       expect((await signUp(screen.jar, screen.stateId, email)).status).toBe(200);
       h.track('users', (await db.user.findFirstOrThrow({ where: { email } })).id);
@@ -3026,7 +3016,6 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
       });
       const sub = `step-${randomBytes(4).toString('hex')}`;
       const key = await h.userKey(platform, sub);
-      await db.ltiInstall.update({ where: { id: own.id }, data: { prerollout_user_keys: [key] } });
       return { platform, install: own, classroom: room, link: made, sub, key };
     }
 
@@ -3046,8 +3035,6 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
       'the link unapproved': w =>
         db.ltiCourseLink.update({ where: { id: w.link.id }, data: { approved_at: null } }),
       'the course unbound': w => db.ltiCourseLink.delete({ where: { id: w.link.id } }),
-      'the key taken off the rollout list': w =>
-        db.ltiInstall.update({ where: { id: w.install.id }, data: { prerollout_user_keys: [] } }),
       'the class unpublished': w =>
         db.classroom.update({ where: { id: w.classroom.id }, data: { status: 'UNPUBLISHED' } }),
       'a block on the key': w =>
@@ -3177,7 +3164,7 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
     }
     /** A sign-in on a fresh link screen: the jar, its state, the sub and the account. */
     async function signedIn() {
-      const sub = await learner();
+      const sub = learner();
       const user = await account();
       const screen = await toLinkScreen(sub);
       await signInFromLink(screen.jar, user.email!, screen.stateId);

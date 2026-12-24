@@ -477,10 +477,6 @@ export const describeAdminAction = (action: string, data: unknown): string => {
       return `turned an LTI install ${d.disabled ? 'off' : 'on'}`;
     case 'lti.install.delete':
       return 'deleted an LTI install';
-    case 'lti.install.prerollout_keys': {
-      const n = typeof d.keys === 'number' ? d.keys : 0;
-      return `set ${n} pre-rollout learner${n === 1 ? '' : 's'} on an LTI install`;
-    }
     case 'lti.course_link.approve': {
       const mode = d.mode === 'classmoji' ? 'Classmoji accounts' : 'LMS only';
       const n = typeof d.removed_pending === 'number' ? d.removed_pending : 0;

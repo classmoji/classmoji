@@ -46,7 +46,7 @@ describe.skipIf(!RUN)(
       owner = await h.createUser('Hooks owner');
       const p = await h.createPlatform();
       learnerKey = await h.userKey(p, 'learner-1');
-      install = await h.createInstall(p, { registeredBy: owner.id, prerollout: [learnerKey] });
+      install = await h.createInstall(p, { registeredBy: owner.id });
       const classroom = await h.createClassroom(owner.id);
       await h.createLink(install, classroom.id, { courseKey: 'course-1', boundBy: owner.id });
     });

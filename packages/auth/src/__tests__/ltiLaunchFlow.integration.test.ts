@@ -10,7 +10,7 @@
  * Covers: a learner launch provisioning a launch-only account, its STUDENT
  * membership, its audit row and a confined session with the right cookies;
  * the confined session's default deny and its classroom confinement; replay,
- * a wrong audience, another browser's state, a refusal before rollout; a
+ * a wrong audience, another browser's state; a
  * block; a staff launch; a sign-in path ending the confined session.
  *
  * Runs only against a local database that is not the shared dev one:
@@ -152,7 +152,6 @@ describe.skipIf(!RUN)('LTI launch against a fake platform (real database)', asyn
         registered_by: owner.id,
         proven_at: new Date(),
         approved_at: new Date(),
-        prerollout_user_keys: [learnerKey],
       },
     });
     ids.install = install.id;
@@ -471,20 +470,9 @@ describe.skipIf(!RUN)('LTI launch against a fake platform (real database)', asyn
     expect(stolen.headers.get('location')).toBe('/lti/notice?reason=expired');
   });
 
-  it('before rollout, a learner not on the install list is not provisioned', async () => {
-    const done = await launch(new Jar(), { sub: 'not-listed' });
-    expect(done.headers.get('location')).toBe('/lti/notice?reason=not_set_up');
-    const key = ltiUserKey({ id: ids.platform, multi_tenant: false }, 'not-listed');
-    expect(await db.account.count({ where: { provider_id: 'lti', account_id: key } })).toBe(0);
-  });
-
   it('a blocked learner is told to ask their instructor', async () => {
     const blockedSub = 'blocked-learner';
     const key = ltiUserKey({ id: ids.platform, multi_tenant: false }, blockedSub);
-    await db.ltiInstall.update({
-      where: { id: ids.install },
-      data: { prerollout_user_keys: [learnerKey, key] },
-    });
     await db.ltiLaunchBlock.create({ data: { classroom_id: ids.classroom, user_key: key } });
     const done = await launch(new Jar(), { sub: blockedSub });
     expect(done.headers.get('location')).toBe('/lti/notice?reason=ask_instructor');

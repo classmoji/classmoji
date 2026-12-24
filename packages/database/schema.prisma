@@ -3788,8 +3788,6 @@ model LtiInstall {
   approved_at          DateTime?
   approved_by          String?
   disabled_at          DateTime?
-  /// While LTI is for platform admins only, the only LMS user keys a Learner launch may provision.
-  prerollout_user_keys String[]  @default([])
   created_at           DateTime  @default(now())
   updated_at           DateTime  @default(now()) @updatedAt
 

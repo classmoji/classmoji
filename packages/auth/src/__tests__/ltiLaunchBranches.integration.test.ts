@@ -14,7 +14,8 @@
  *  - a Coursera learner sees only the item, "Continue as B?" or an error;
  *  - Canvas: act-as and field-absent launches refused, Student View opening
  *    only the test student with the acting id on its rows;
- *  - before rollout, an unlisted learner creates and links nothing;
+ *  - every learner of an approved course gets in; a course link or install
+ *    waiting for approval, turned off or rejected lets no one in and makes nothing;
  *  - a learner's or test student's launch replaces another learner's launch
  *    session without asking; someone else's full session is asked first,
  *    also when it is sent beside a launch session, and continuing ends both.
@@ -683,7 +684,6 @@ describe.skipIf(!RUN)('LTI launch branches (real database)', async () => {
       // A new launch from D2 gets no bind screen, and its learners are not let in.
       expect(where(await h.launch(jar, d2, course))).toBe('/lti/notice?reason=not_set_up');
       const key = await h.userKey(p, 'two-dep-learner');
-      await db.ltiInstall.update({ where: { id: d2.id }, data: { prerollout_user_keys: [key] } });
       expect(
         where(await h.launch(new Jar(), d2, { sub: 'two-dep-learner', contextId: 'shared-course' }))
       ).toBe('/lti/notice?reason=not_set_up');
@@ -1170,13 +1170,13 @@ describe.skipIf(!RUN)('LTI launch branches (real database)', async () => {
     });
   });
 
-  /** A platform, an approved install and link into a fresh classroom, with these keys listed. */
+  /** A platform, an approved install and link into a fresh classroom, and the keys of `subs`. */
   async function course(
     options: { kind?: 'other' | 'coursera'; subs?: string[]; courseKey?: string } = {}
   ) {
     const p = await h.createPlatform({ kind: options.kind ?? 'other' });
     const keys = await Promise.all((options.subs ?? []).map(s => h.userKey(p, s)));
-    const i = await h.createInstall(p, { registeredBy: owner.id, prerollout: keys });
+    const i = await h.createInstall(p, { registeredBy: owner.id });
     const classroom = await h.createClassroom(owner.id);
     const link = await h.createLink(i, classroom.id, {
       courseKey: options.courseKey ?? 'course-1',
@@ -1389,11 +1389,11 @@ describe.skipIf(!RUN)('LTI launch branches (real database)', async () => {
       });
       expect(await continued.json()).toEqual({ redirect: `/student/${classroom.slug}` });
 
-      // Errors: blocked, unlisted before rollout, a stale ticket.
+      // Errors: blocked, a course no class is linked to, a stale ticket.
       await db.ltiLaunchBlock.create({ data: { classroom_id: classroom.id, user_key: keys[1]! } });
       const errors = [
         await h.launch(new Jar(), i, { sub: 'mooc-blocked', contextId: 'ondemand~C1!~S1' }),
-        await h.launch(new Jar(), i, { sub: 'mooc-unlisted', contextId: 'ondemand~C1!~S1' }),
+        await h.launch(new Jar(), i, { sub: 'mooc-1', contextId: 'ondemand~C9!~S1' }),
         await h.follow(new Jar(), '/api/auth/lti/continue?ticket=stale'),
       ];
       for (const response of errors) expect(where(response)).toMatch(/^\/lti\/notice\?reason=/);
@@ -1410,20 +1410,20 @@ describe.skipIf(!RUN)('LTI launch branches (real database)', async () => {
         apiOrigin: 'https://*.instructure.com',
       });
       const tenant = 'school.instructure.com';
-      const listed = await h.userKey(p, 'canvas-learner', tenant);
-      const i = await h.createInstall(p, { registeredBy: owner.id, tenant, prerollout: [listed] });
+      const learnerKey = await h.userKey(p, 'canvas-learner', tenant);
+      const i = await h.createInstall(p, { registeredBy: owner.id, tenant });
       const classroom = await h.createClassroom(owner.id);
       const link = await h.createLink(i, classroom.id, {
         courseKey: 'canvas-1',
         boundBy: owner.id,
       });
-      return { p, i, classroom, link, listed };
+      return { p, i, classroom, link, learnerKey };
     }
 
     // MUTATION: map `act_as` or `no_act_as_field` to the generic notice →
     // "open it again" advice that fails the same way; this fails.
     it('refuses an act-as launch with its own notice, and one without the act-as field', async () => {
-      const { i, listed } = await canvasCourse();
+      const { i, learnerKey } = await canvasCourse();
       const base = { sub: 'canvas-learner', contextId: 'canvas-1' };
       const acting = await h.launch(new Jar(), i, {
         ...base,
@@ -1438,16 +1438,16 @@ describe.skipIf(!RUN)('LTI launch branches (real database)', async () => {
         custom: { masquerading_user: '4242' },
       });
       expect(where(actingStaff)).toBe('/lti/notice?reason=act_as');
-      expect(await h.userOfKey(listed)).toBeNull();
+      expect(await h.userOfKey(learnerKey)).toBeNull();
       // Unexpanded, the learner opens normally.
       expect((await h.launch(new Jar(), i, base)).status).toBe(302);
-      expect(await h.userOfKey(listed)).not.toBeNull();
+      expect(await h.userOfKey(learnerKey)).not.toBeNull();
     });
 
     // MUTATION: drop the course-role check from readLaunchClaims → a staff launch
     // that refreshes the link's endpoints; this fails.
     it('refuses a launch with no course role (a concluded enrollment) before it changes anything', async () => {
-      const { i, link, listed } = await canvasCourse();
+      const { i, link, learnerKey } = await canvasCourse();
       const before = await db.ltiCourseLink.findUniqueOrThrow({ where: { id: link.id } });
       const lineitems = 'https://school.instructure.com/api/lti/courses/1/line_items';
       const concluded = await h.launch(new Jar(), i, {
@@ -1465,7 +1465,7 @@ describe.skipIf(!RUN)('LTI launch branches (real database)', async () => {
           where: { resource_type: 'LTI_CONNECTION', resource_id: link.id },
         })
       ).toBe(0);
-      expect(await h.userOfKey(listed)).toBeNull();
+      expect(await h.userOfKey(learnerKey)).toBeNull();
     });
 
     it('a TestUser launch with the expanded field opens only the test student, its rows carrying the field', async () => {
@@ -1526,14 +1526,14 @@ describe.skipIf(!RUN)('LTI launch branches (real database)', async () => {
     });
 
     it('a launch that accepts a pending membership records it', async () => {
-      const { i, classroom, listed } = await canvasCourse();
+      const { i, classroom, learnerKey } = await canvasCourse();
       // The learner's account and a pending STUDENT row exist before the launch.
       const learner = await db.user.create({
         data: { name: 'Pending learner', lti_created_at: new Date() },
       });
       h.track('users', learner.id);
       await db.account.create({
-        data: { user_id: learner.id, provider_id: 'lti', account_id: listed },
+        data: { user_id: learner.id, provider_id: 'lti', account_id: learnerKey },
       });
       await db.classroomMembership.create({
         data: {
@@ -1913,25 +1913,100 @@ describe.skipIf(!RUN)('LTI launch branches (real database)', async () => {
     });
   });
 
-  describe('before rollout', () => {
-    it('a learner not on the install’s list creates and links nothing', async () => {
-      const { p, i, classroom } = await course({ subs: [] });
-      const usersBefore = await db.user.count();
-      expect(
-        where(await h.launch(new Jar(), i, { sub: 'unlisted', name: 'Unlisted Person' }))
-      ).toBe('/lti/notice?reason=not_set_up');
-      const key = await h.userKey(p, 'unlisted');
+  describe('who a learner launch lets in', () => {
+    const NAME = 'First Launch Person';
+    /** Nothing was made for `key`: no account, pairing, course identity, membership or session. */
+    async function expectNothingMade(key: string, classroomId: string) {
       expect(await h.userOfKey(key)).toBeNull();
       expect(await db.ltiClassroomIdentity.count({ where: { user_key: key } })).toBe(0);
       expect(await db.ltiCourseIdentity.count({ where: { user_key: key } })).toBe(0);
-      expect(await db.user.count({ where: { name: 'Unlisted Person' } })).toBe(0);
+      expect(await db.user.count({ where: { name: NAME } })).toBe(0);
       expect(
         await db.classroomMembership.count({
-          where: { classroom_id: classroom.id, role: 'STUDENT' },
+          where: { classroom_id: classroomId, role: 'STUDENT' },
         })
       ).toBe(0);
-      expect(usersBefore).toBeGreaterThan(0);
-    });
+      expect(await db.session.count({ where: { lti_classroom_id: classroomId } })).toBe(0);
+    }
+
+    // Each row: the course as it stands, and the one step that opens it.
+    const closed: [
+      string,
+      (c: Awaited<ReturnType<typeof course>>) => Promise<unknown>,
+      (c: Awaited<ReturnType<typeof course>>) => Promise<unknown>,
+    ][] = [
+      [
+        'a course link waiting for approval',
+        c => db.ltiCourseLink.update({ where: { id: c.link.id }, data: { approved_at: null } }),
+        c => lti.approveCourseLink(c.link.id, owner.id),
+      ],
+      [
+        'an install waiting for approval',
+        c => db.ltiInstall.update({ where: { id: c.i.id }, data: { approved_at: null } }),
+        c => lti.approveInstall(c.i.id, owner.id),
+      ],
+      [
+        'a course link turned off',
+        c => lti.setCourseLinkDisabled(c.link.id, true),
+        c => lti.setCourseLinkDisabled(c.link.id, false),
+      ],
+      [
+        'an install turned off',
+        c => lti.setInstallDisabled(c.i.id, true),
+        c => lti.setInstallDisabled(c.i.id, false),
+      ],
+      [
+        'a rejected course link',
+        async c => {
+          await db.ltiCourseLink.update({ where: { id: c.link.id }, data: { approved_at: null } });
+          await lti.rejectCourseLink(c.link.id);
+        },
+        async c => {
+          const again = await h.createLink(c.i, c.classroom.id, {
+            courseKey: 'course-1',
+            boundBy: owner.id,
+            approved: false,
+          });
+          await lti.approveCourseLink(again.id, owner.id);
+        },
+      ],
+    ];
+
+    // MUTATION: refuse a key nobody named beforehand → every row's last launch fails;
+    // skip the link's or the install's state → its row's first fails.
+    it.each(closed)(
+      '%s: a learner makes nothing, and gets in once it is approved and on',
+      async (_label, shut, open) => {
+        const c = await course();
+        const sub = `first-${randomBytes(4).toString('hex')}`;
+        const key = await h.userKey(c.p, sub);
+        await shut(c);
+        // An install that opens nothing is refused at its login already.
+        const login = await h.login(new Jar(), c.i);
+        const refused = login.location
+          ? await h.launch(new Jar(), c.i, { sub, name: NAME })
+          : login.response;
+        expect(where(refused)).toBe('/lti/notice?reason=not_set_up');
+        await expectNothingMade(key, c.classroom.id);
+
+        await open(c);
+        const jar = new Jar();
+        expect(where(await h.launch(jar, c.i, { sub, name: NAME }))).toBe(
+          `/student/${c.classroom.slug}`
+        );
+        const user = await db.user.findUniqueOrThrow({
+          where: { id: (await h.userOfKey(key))! },
+        });
+        expect(user.lti_created_at).not.toBeNull();
+        expect(await sessionsOf(user.id, c.classroom.id)).toHaveLength(1);
+        expect(
+          await db.classroomMembership.count({
+            where: { classroom_id: c.classroom.id, user_id: user.id, role: 'STUDENT' },
+          })
+        ).toBe(1);
+        await db.user.update({ where: { id: user.id }, data: { name: 'Seen' } });
+      }
+    );
   });
 
   describe('a launch over another learner’s launch session', () => {

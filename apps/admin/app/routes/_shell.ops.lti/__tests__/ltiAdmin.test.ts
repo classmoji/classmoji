@@ -29,7 +29,6 @@ const mocks = vi.hoisted(() => ({
   approveInstall: vi.fn(),
   setInstallDisabled: vi.fn(),
   deleteInstall: vi.fn(),
-  setPrerolloutUserKeys: vi.fn(),
   listCourseLinksForAdmin: vi.fn(),
   approveCourseLink: vi.fn(),
   rejectCourseLink: vi.fn(),
@@ -59,7 +58,6 @@ vi.mock('@classmoji/services/lti', async importOriginal => {
     // The real refusal class and input rules: what the admin sees is theirs.
     LtiRefusal: actual.LtiRefusal,
     checkPlatformInput: actual.checkPlatformInput,
-    parsePrerolloutKeys: actual.parsePrerolloutKeys,
     listPlatforms: pass('listPlatforms'),
     isPlatformFrozen: pass('isPlatformFrozen'),
     createPlatform: pass('createPlatform'),
@@ -70,7 +68,6 @@ vi.mock('@classmoji/services/lti', async importOriginal => {
     approveInstall: pass('approveInstall'),
     setInstallDisabled: pass('setInstallDisabled'),
     deleteInstall: pass('deleteInstall'),
-    setPrerolloutUserKeys: pass('setPrerolloutUserKeys'),
     listCourseLinksForAdmin: pass('listCourseLinksForAdmin'),
     approveCourseLink: pass('approveCourseLink'),
     rejectCourseLink: pass('rejectCourseLink'),
@@ -158,7 +155,6 @@ const installRow = {
   approved_at: null,
   disabled_at: null,
   created_at: new Date(),
-  prerollout_user_keys: ['plat-1|sub-1'],
   _count: { course_links: 0 },
 };
 
@@ -192,7 +188,6 @@ beforeEach(() => {
   mocks.installFind.mockResolvedValue({
     platform_id: 'plat-1',
     disabled_at: null,
-    prerollout_user_keys: [],
   });
   mocks.linkFind.mockResolvedValue({
     classroom_id: 'class-1',
@@ -476,35 +471,6 @@ describe('installs', () => {
       action: 'lti.install.delete',
       target_id: 'inst-1',
     });
-  });
-
-  it('pre-rollout keys: the count only, never a key', async () => {
-    await expect(
-      post({ intent: 'prerollout', installId: 'inst-1', keys: 'plat-1|sub-a\nplat-1|t|sub-b' })
-    ).resolves.toEqual({ ok: true, intent: 'prerollout', keys: 2 });
-    expect(mocks.setPrerolloutUserKeys).toHaveBeenCalledWith(
-      'inst-1',
-      ['plat-1|sub-a', 'plat-1|t|sub-b'],
-      expect.any(Object)
-    );
-    const row = rowFor(mocks.setPrerolloutUserKeys);
-    expect(row).toMatchObject({
-      action: 'lti.install.prerollout_keys',
-      data: { platform_id: 'plat-1', keys: 2 },
-    });
-    expect(JSON.stringify(row)).not.toContain('sub-a');
-  });
-
-  it('pre-rollout keys: malformed ones are refused, the same ones write nothing', async () => {
-    const answer = await post({ intent: 'prerollout', installId: 'inst-1', keys: 'no-bar' });
-    expect(answer.error).toMatch(/One LMS user key per line/);
-    mocks.installFind.mockResolvedValue({
-      platform_id: 'plat-1',
-      disabled_at: null,
-      prerollout_user_keys: ['plat-1|sub-a'],
-    });
-    await post({ intent: 'prerollout', installId: 'inst-1', keys: 'plat-1|sub-a' });
-    expect(mocks.setPrerolloutUserKeys).not.toHaveBeenCalled();
   });
 
   it('an install that is not there answers as missing', async () => {

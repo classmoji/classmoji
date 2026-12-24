@@ -283,7 +283,7 @@ const ClassmojiService = {
   // Address codes (sign-up, address changes, LMS link) and the support
   // confirmation link: one service, one stored shape, one set of limits.
   addressCode: addressCodeService,
-  // The LTI registry: platforms, installs, course links and the rollout flags.
+  // The LTI registry: platforms, installs, course links and the flags in code.
   lti: ltiService,
   ltiBlock: ltiBlockService,
   ltiPairing: ltiPairingService,

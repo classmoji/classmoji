@@ -47,11 +47,11 @@ describe.skipIf(!RUN)('the confined session’s end (real database)', async () =
   });
   afterAll(() => h.cleanup());
 
-  /** A fresh platform, install, classroom and link, with `sub` listed. */
+  /** A fresh platform, install, classroom and link, with `sub`'s key. */
   async function setup(sub = 'learner-1') {
     const p = await h.createPlatform();
     const key = await h.userKey(p, sub);
-    const install = await h.createInstall(p, { registeredBy: owner.id, prerollout: [key] });
+    const install = await h.createInstall(p, { registeredBy: owner.id });
     const classroom = await h.createClassroom(owner.id);
     const link = await h.createLink(install, classroom.id, {
       courseKey: 'course-1',
@@ -275,16 +275,6 @@ describe.skipIf(!RUN)('the confined session’s end (real database)', async () =
   });
 
   describe('the classroom’s status, by the app’s entry rule', () => {
-    /** Lists a second learner's key on the install, so only the class status refuses it. */
-    async function listed(install: FakeInstall, sub: string) {
-      const key = await h.userKey(install.platform, sub);
-      await db.ltiInstall.update({
-        where: { id: install.id },
-        data: { prerollout_user_keys: { push: key } },
-      });
-      return key;
-    }
-
     // MUTATION: refuse a LOCKED class to its members at launch, or end their sessions → this fails.
     it('a LOCKED class opens to a member, read-only: the gate admits the session and the mutation rule refuses its writes', async () => {
       const { install, key, classroom } = await setup();
@@ -332,7 +322,7 @@ describe.skipIf(!RUN)('the confined session’s end (real database)', async () =
         const { install, key, classroom, link } = await setup();
         const member = await launched(install, key);
         const before = await h.epoch(member.userId);
-        const newKey = await listed(install, 'newcomer');
+        const newKey = await h.userKey(install.platform, 'newcomer');
         await db.classroom.update({ where: { id: classroom.id }, data: change });
 
         const refused = await h.launch(new Jar(), install, { sub: 'newcomer' });
@@ -379,7 +369,7 @@ describe.skipIf(!RUN)('the confined session’s end (real database)', async () =
 
     it('a LOCKED class accepts a member’s pending invite, as an active one does', async () => {
       const { install, classroom } = await setup();
-      const key = await listed(install, 'invited');
+      const key = await h.userKey(install.platform, 'invited');
       const invited = await db.user.create({
         data: { name: 'Invited learner', lti_created_at: new Date() },
       });
@@ -922,10 +912,6 @@ describe.skipIf(!RUN)('the confined session’s end (real database)', async () =
       if ('refused' in opened) throw new Error(opened.refused);
       return opened;
     };
-    await db.ltiInstall.update({
-      where: { id: ctx.install.id },
-      data: { prerollout_user_keys: { push: await h.userKey(ctx.p, 'chooser-other') } },
-    });
     const theirs = await launch(otherClaims);
     const mine = await launch(claims);
     const again = await launch(claims, [
@@ -1136,36 +1122,41 @@ describe.skipIf(!RUN)('the confined session’s end (real database)', async () =
       expect(again).toHaveProperty('sessionId');
     });
 
-    it('a launch arriving while a switch-off holds the install is refused and makes nothing', async () => {
-      const ctx = await setup('late');
-      const held = deferred();
-      const release = deferred();
-      const switching = db.$transaction(
-        async tx => {
-          await tx.ltiInstall.update({
-            where: { id: ctx.install.id },
-            data: { disabled_at: new Date() },
-          });
-          held.resolve();
-          await release.promise;
-        },
-        { timeout: 15_000 }
-      );
-      await held.promise;
-      const claims = await h.claimsFor(ctx.install, { sub: 'late' });
-      const opening = ltiLaunch.openLaunch(claims, {
-        linkId: ctx.link.id,
-        test: false,
-        token: randomBytes(24).toString('base64url'),
-        ip: null,
-        userAgent: null,
-      });
-      await until(() => waitingStatement('%FOR SHARE%'));
-      release.resolve();
-      await switching;
-      await expect(opening).resolves.toEqual({ refused: 'not_set_up' });
-      expect(await h.userOfKey(ctx.key)).toBeNull();
-      expect(await db.session.count({ where: { lti_course_link_id: ctx.link.id } })).toBe(0);
-    });
+    it.each(['install', 'course link'])(
+      'a launch arriving while a switch-off holds the %s is refused and makes nothing',
+      async row => {
+        const ctx = await setup('late');
+        const held = deferred();
+        const release = deferred();
+        const switching = db.$transaction(
+          async tx => {
+            const data = { disabled_at: new Date() };
+            if (row === 'install') {
+              await tx.ltiInstall.update({ where: { id: ctx.install.id }, data });
+            } else {
+              await tx.ltiCourseLink.update({ where: { id: ctx.link.id }, data });
+            }
+            held.resolve();
+            await release.promise;
+          },
+          { timeout: 15_000 }
+        );
+        await held.promise;
+        const claims = await h.claimsFor(ctx.install, { sub: 'late' });
+        const opening = ltiLaunch.openLaunch(claims, {
+          linkId: ctx.link.id,
+          test: false,
+          token: randomBytes(24).toString('base64url'),
+          ip: null,
+          userAgent: null,
+        });
+        await until(() => waitingStatement('%FOR SHARE%'));
+        release.resolve();
+        await switching;
+        await expect(opening).resolves.toEqual({ refused: 'not_set_up' });
+        expect(await h.userOfKey(ctx.key)).toBeNull();
+        expect(await db.session.count({ where: { lti_course_link_id: ctx.link.id } })).toBe(0);
+      }
+    );
   });
 });

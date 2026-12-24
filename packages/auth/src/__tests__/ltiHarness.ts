@@ -246,7 +246,6 @@ export function makeHarness(keysByUrl: Map<string, unknown>) {
       proven?: boolean;
       approved?: boolean;
       tenant?: string | null;
-      prerollout?: string[];
       /**
        * A Canvas install's registered address. A pending Canvas install gets
        * the default launch's return URL host (`school.instructure.com`) unless
@@ -283,7 +282,6 @@ export function makeHarness(keysByUrl: Map<string, unknown>) {
         tenant: options.tenant ?? null,
         api_origin: apiOrigin,
         canvas_host: canvasHost,
-        prerollout_user_keys: options.prerollout ?? [],
       },
     });
     return { id: row.id, platform, clientId, deploymentId, tenant: row.tenant };

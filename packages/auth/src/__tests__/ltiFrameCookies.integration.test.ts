@@ -152,7 +152,6 @@ describe.skipIf(!RUN)('launch session cookies on https (real database)', async (
   /** `request` answered as the webapp answers it: through its root middleware. */
   const throughRoot = (request: Request, answer: (request: Request) => Promise<Response>) =>
     frameCookieMiddleware({ request }, () => answer(request));
-  const { ltiUserKey } = await import('@classmoji/services/lti');
   const db = getPrisma();
 
   let privateKey: KeyLike;
@@ -247,7 +246,6 @@ describe.skipIf(!RUN)('launch session cookies on https (real database)', async (
         registered_by: owner.id,
         proven_at: new Date(),
         approved_at: new Date(),
-        prerollout_user_keys: [ltiUserKey(platform, LEARNER), ltiUserKey(platform, LEARNER_B)],
       },
     });
     ids.install = install.id;

@@ -41,17 +41,12 @@ describe.skipIf(!RUN)('LTI login and launch checks (real database)', async () =>
   let platform: FakePlatform;
   let install: FakeInstall;
   let classroom: { id: string; slug: string };
-  let learnerKey = '';
 
   beforeAll(async () => {
     owner = await h.createUser('Checks owner');
     classroom = await h.createClassroom(owner.id);
     platform = await h.createPlatform();
-    learnerKey = await h.userKey(platform, 'learner-1');
-    install = await h.createInstall(platform, {
-      registeredBy: owner.id,
-      prerollout: [learnerKey],
-    });
+    install = await h.createInstall(platform, { registeredBy: owner.id });
     await h.createLink(install, classroom.id, { courseKey: 'course-1', boundBy: owner.id });
   });
 
@@ -580,12 +575,7 @@ describe.skipIf(!RUN)('LTI login and launch checks (real database)', async () =>
 
     it('on a multi-tenant platform, refuses a launch from a tenant other than the pinned one', async () => {
       const p = await h.createPlatform({ multiTenant: true });
-      const key = await h.userKey(p, 'learner-1', 'tenant-a');
-      const i = await h.createInstall(p, {
-        registeredBy: owner.id,
-        tenant: 'tenant-a',
-        prerollout: [key],
-      });
+      const i = await h.createInstall(p, { registeredBy: owner.id, tenant: 'tenant-a' });
       await h.createLink(i, classroom.id, { courseKey: 'mt-course', boundBy: owner.id });
       await refusedWith({ guid: 'tenant-b', contextId: 'mt-course' }, 'not_set_up', i);
       await refusedWith({ contextId: 'mt-course' }, 'refused', i);
@@ -696,7 +686,6 @@ describe.skipIf(!RUN)('LTI login and launch checks (real database)', async () =>
       const signedIn = await h.createUser('Email owner');
       await h.createClassroom(signedIn.id);
       const sub = `email-learner-${h.suffix}`;
-      const key = await h.userKey(p, sub);
       const pending = await db.ltiInstall.create({
         data: {
           platform_id: p.id,
@@ -724,7 +713,7 @@ describe.skipIf(!RUN)('LTI login and launch checks (real database)', async () =>
       expect(noticeOf(proof)).toBe('/lti/notice?reason=proven');
       await db.ltiInstall.update({
         where: { id: i.id },
-        data: { approved_at: new Date(), prerollout_user_keys: [key] },
+        data: { approved_at: new Date() },
       });
       // A bind (the screen's state holds the address for the screen), then the bind itself.
       const bind = await h.launch(ownerJar, i, {
@@ -788,10 +777,6 @@ describe.skipIf(!RUN)('LTI login and launch checks (real database)', async () =>
       const hint = `log-sentinel-hint-${h.suffix}`;
       const name = `Log Sentinel ${h.suffix}`;
       const email = `log-sentinel-${h.suffix}@lms.example`;
-      await db.ltiInstall.update({
-        where: { id: install.id },
-        data: { prerollout_user_keys: { push: await h.userKey(platform, sub) } },
-      });
       const lines: string[] = [];
       const show = (value: unknown): string => {
         if (typeof value === 'string') return value;
@@ -819,7 +804,7 @@ describe.skipIf(!RUN)('LTI login and launch checks (real database)', async () =>
         expect(leadsToContinue(posted)).toBe(true);
         const opened = await h.follow(jar, posted.headers.get('location')!);
         expect(opened.headers.get('location') ?? '').not.toMatch(/notice/);
-        // Refusals at the login, at the checks, and before rollout.
+        // Refusals at the login, at the checks, and in a course no class is linked to.
         await h.login(new Jar(), { ...install, clientId: 'no-such-client' }, { login_hint: hint });
         const other = new Jar();
         const second = await h.login(other, install, { login_hint: hint });
@@ -829,7 +814,7 @@ describe.skipIf(!RUN)('LTI login and launch checks (real database)', async () =>
           await h.idToken(install, second.nonce, { ...claims, aud: 'someone-else' })
         );
         expect(noticeOf(refused)).toBe('/lti/notice?reason=refused');
-        await h.launch(new Jar(), install, { sub: `${sub}-unlisted`, name, email });
+        await h.launch(new Jar(), install, { ...claims, contextId: 'log-unlinked' });
       } finally {
         for (const spy of spies) spy.mockRestore();
       }

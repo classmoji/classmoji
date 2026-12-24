@@ -39,12 +39,10 @@
  *      curl -s $PLATFORM/jwks.json
  *
  * 4. Register the platform, an approved install and an approved course link
- *    into a classroom you own (by slug), with the learners allowed before
- *    rollout:
+ *    into a classroom you own (by slug):
  *
  *      DATABASE_URL=postgresql://classmoji:classmoji@localhost:5432/classmoji_lti \
- *      node scripts/lti-fake-platform.mjs seed --public $PLATFORM --classroom <slug> \
- *        --learner fake-learner-1 --learner fake-learner-2
+ *      node scripts/lti-fake-platform.mjs seed --public $PLATFORM --classroom <slug>
  *
  *    `seed --print` prints the SQL instead of running it. The platform row is
  *    keyed by its issuer ($PLATFORM): a new tunnel address is a new platform.
@@ -114,7 +112,7 @@ const FAMILY = { other: null, canvas: 'canvas', coursera: 'Coursera' };
 
 function parseArgs(argv) {
   const [command, ...rest] = argv;
-  const options = { learner: [], refuse: [] };
+  const options = { refuse: [] };
   for (let i = 0; i < rest.length; i++) {
     const arg = rest[i];
     if (!arg.startsWith('--')) continue;
@@ -124,8 +122,7 @@ function parseArgs(argv) {
       continue;
     }
     const value = rest[++i];
-    if (name === 'learner') options.learner.push(value);
-    else if (name === 'refuse') options.refuse.push(value);
+    if (name === 'refuse') options.refuse.push(value);
     else options[name] = value;
   }
   return { command, options };
@@ -142,10 +139,6 @@ const escapeHtml = value =>
     /[&<>"']/g,
     c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]
   );
-
-/** The LMS user key the webapp computes for a sub (`ltiUserKey`, single tenant). */
-const keyPart = part => part.replace(/[%|\s]/gu, c => encodeURIComponent(c));
-const userKey = (platformId, sub) => `${platformId}|${keyPart(sub)}`;
 
 // ─── serve ────────────────────────────────────────────────────────────────────
 
@@ -473,7 +466,6 @@ function seedStatements(options) {
     clientId: options.client ?? 'fake-client',
     deploymentId: options.deployment ?? 'fake-deployment',
     course: options.course ?? 'fake-course',
-    learners: options.learner.length > 0 ? options.learner : ['fake-learner-1'],
   };
 }
 
@@ -504,12 +496,11 @@ async function seed(options) {
   if (options.print) {
     // For a new issuer only (the printed platform id is fresh); fill in the two placeholders.
     const installId = randomUUID();
-    const keys = s.learners.map(sub => userKey(platformId, sub));
     console.log(`-- Fake LMS ${s.issuer}: replace <classroom id> and <owner id> (an accepted OWNER), then run in order.
 INSERT INTO lti_platforms (id, name, issuer, auth_url, keys_url, api_origin, token_url, kind, replay_checked_at)
   VALUES ('${platformId}', 'Fake LMS', '${s.issuer}', '${s.issuer}/auth', '${s.issuer}/jwks.json', '${s.issuer}', '${s.issuer}/token', '${s.kind}', now());
-INSERT INTO lti_installs (id, platform_id, client_id, deployment_id, registered_by, proven_at, approved_at, prerollout_user_keys)
-  VALUES ('${installId}', '${platformId}', '${s.clientId}', '${s.deploymentId}', '<owner id>', now(), now(), ARRAY[${keys.map(k => `'${k}'`).join(', ')}]);
+INSERT INTO lti_installs (id, platform_id, client_id, deployment_id, registered_by, proven_at, approved_at)
+  VALUES ('${installId}', '${platformId}', '${s.clientId}', '${s.deploymentId}', '<owner id>', now(), now());
 INSERT INTO lti_course_links (id, install_id, platform_id, course_key, classroom_id, bound_by, approved_at, learner_accounts)
   VALUES ('${randomUUID()}', '${installId}', '${platformId}', '${s.course}', '<classroom id>', '<owner id>', now(), '${s.mode}');
 UPDATE classrooms SET lti_learner_accounts = '${s.mode}' WHERE id = '<classroom id>' AND lti_learner_accounts IS NULL;`);
@@ -549,11 +540,10 @@ UPDATE classrooms SET lti_learner_accounts = '${s.mode}' WHERE id = '<classroom 
     await client.query('DELETE FROM lti_course_links WHERE platform_id = $1', [id]);
     await client.query('DELETE FROM lti_installs WHERE platform_id = $1', [id]);
     const installId = randomUUID();
-    const keys = s.learners.map(sub => userKey(id, sub));
     await client.query(
-      `INSERT INTO lti_installs (id, platform_id, client_id, deployment_id, registered_by, proven_at, approved_at, prerollout_user_keys)
-       VALUES ($1, $2, $3, $4, $5, now(), now(), $6)`,
-      [installId, id, s.clientId, s.deploymentId, ownerId, keys]
+      `INSERT INTO lti_installs (id, platform_id, client_id, deployment_id, registered_by, proven_at, approved_at)
+       VALUES ($1, $2, $3, $4, $5, now(), now())`,
+      [installId, id, s.clientId, s.deploymentId, ownerId]
     );
     await client.query(
       `INSERT INTO lti_course_links (id, install_id, platform_id, course_key, classroom_id, bound_by, approved_at, learner_accounts)
@@ -567,7 +557,7 @@ UPDATE classrooms SET lti_learner_accounts = '${s.mode}' WHERE id = '<classroom 
     );
     await client.query('COMMIT');
     console.log(
-      `[fake-lms] seeded: platform ${id} (${s.issuer}), install ${installId}, course "${s.course}" → ${classroom[0].name}; learners allowed before rollout: ${s.learners.join(', ')}`
+      `[fake-lms] seeded: platform ${id} (${s.issuer}), install ${installId}, course "${s.course}" → ${classroom[0].name}`
     );
   } catch (error) {
     await client.query('ROLLBACK').catch(() => {});

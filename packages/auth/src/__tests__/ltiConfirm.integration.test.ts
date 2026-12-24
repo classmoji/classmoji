@@ -51,10 +51,7 @@ describe.skipIf(!RUN)('LTI: a Coursera launch asked about first (real database)'
     for (const sub of ['mooc-1', 'mooc-2', 'mooc-3', 'mooc-4', 'mooc-5', 'mooc-6']) {
       learners[sub] = await h.userKey(platform, sub);
     }
-    coursera = await h.createInstall(platform, {
-      registeredBy: owner.id,
-      prerollout: Object.values(learners),
-    });
+    coursera = await h.createInstall(platform, { registeredBy: owner.id });
     await h.createLink(coursera, classroom.id, { courseKey: 'C1', boundBy: owner.id });
     closed = await h.createClassroom(owner.id, { name: 'Closed class' });
     await db.classroom.update({ where: { id: closed.id }, data: { status: 'UNPUBLISHED' } });
@@ -62,6 +59,11 @@ describe.skipIf(!RUN)('LTI: a Coursera launch asked about first (real database)'
     locked = await h.createClassroom(owner.id, { name: 'Locked class' });
     await db.classroom.update({ where: { id: locked.id }, data: { status: 'LOCKED' } });
     await h.createLink(coursera, locked.id, { courseKey: 'C5', boundBy: owner.id });
+    const off = await h.createLink(coursera, (await h.createClassroom(owner.id)).id, {
+      courseKey: 'C6',
+      boundBy: owner.id,
+    });
+    await db.ltiCourseLink.update({ where: { id: off.id }, data: { disabled_at: new Date() } });
     pending = await h.createInstall(platform, { registeredBy: owner.id, proven: false });
     unlinked = await h.createInstall(platform, { registeredBy: owner.id });
     canvas = await h.createInstall(
@@ -454,8 +456,8 @@ describe.skipIf(!RUN)('LTI: a Coursera launch asked about first (real database)'
         ['unpublished', { sub: 'mooc-1', contextId: 'ondemand~C4!~S1' }, 'class_not_open'],
         // LOCKED, and the learner is not a member.
         ['locked', { sub: 'mooc-1', contextId: 'ondemand~C5!~S1' }, 'class_not_open'],
-        // Not on the rollout list.
-        ['rollout', { sub: 'mooc-unlisted', contextId: 'ondemand~C1!~S1' }, 'not_set_up'],
+        // The course's link is turned off.
+        ['link off', { sub: 'mooc-1', contextId: 'ondemand~C6!~S1' }, 'not_set_up'],
       ];
       for (const [, o, reason] of cases) {
         const rows = await confirmRows();

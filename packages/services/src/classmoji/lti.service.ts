@@ -14,7 +14,9 @@
  *     (`ltiSetupRefusal`, read by the webapp's `admin.$class.settings.lti` and
  *     the MCP's `lti_*` tools), each change with its `audit_logs` row for the
  *     caller's actor (`LTI_CONNECTION`). Binding a course is launch-only.
- *   - While `LTI_ADMINS_ONLY` is on, LTI is for platform admins only.
+ *   - While `LTI_ADMINS_ONLY` is on, that owner setup is for platform admins
+ *     only. A launch reads no such flag: an approved install and course link
+ *     take every learner the LMS vouches for.
  *
  * The LMS user key (`ltiUserKey`) names one LMS user everywhere.
  */
@@ -1085,38 +1087,6 @@ export async function deleteInstall(
   });
 }
 
-const USER_KEY_TEXT = /^[^\s|]{1,255}(?:\|[^\s|]{1,255}){1,2}$/;
-
-/**
- * While LTI is for platform admins only, the only LMS user keys a Learner launch may provision.
- * One per line.
- */
-export function parsePrerolloutKeys(text: string): string[] | null {
-  const keys = [
-    ...new Set(
-      text
-        .split(/[\s,]+/)
-        .map(k => k.trim())
-        .filter(Boolean)
-    ),
-  ];
-  if (keys.length > 200 || keys.some(key => !USER_KEY_TEXT.test(key))) return null;
-  return keys;
-}
-
-export function setPrerolloutUserKeys(
-  id: string,
-  keys: string[],
-  { audit }: { audit?: PlatformAuditRow } = {},
-  db: Db = getPrisma()
-) {
-  return withPlatformAudit(
-    db.ltiInstall.update({ where: { id }, data: { prerollout_user_keys: keys } }),
-    audit,
-    db
-  );
-}
-
 // ─── Course links ─────────────────────────────────────────────────────────────
 
 /** Course links as apps/admin lists them (bind data included: admin screens only). */
@@ -1266,7 +1236,7 @@ export async function rejectCourseLink(
   });
 }
 
-/** Turns a course link off (launches answer "Not set up yet") or on; off ends its sessions. */
+/** Turns a course link off (launches answer the `not_set_up` notice) or on; off ends its sessions. */
 export async function setCourseLinkDisabled(
   id: string,
   disabled: boolean,
@@ -1288,8 +1258,8 @@ export async function setCourseLinkDisabled(
 /**
  * What the owner's settings screen and `lti_connections_list` show: the
  * caller's own installs (any classroom) and this classroom's course links,
- * with their state. Never another owner's install, a proof or bind launch,
- * a request address or pre-rollout keys.
+ * with their state. Never another owner's install, a proof or bind launch
+ * or a request address.
  */
 export async function connectionsForOwner(
   { userId, classroomId }: { userId: string; classroomId: string },

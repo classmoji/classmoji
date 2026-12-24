@@ -1,12 +1,6 @@
 import { useFetcher, useLoaderData, Link } from 'react-router';
 import { Pill } from '@classmoji/ui-components';
-import {
-  ActionError,
-  ConfirmSubmit,
-  INPUT_CLASS,
-  LaunchDetails,
-  StatePill,
-} from '~/components/lti';
+import { ActionError, ConfirmSubmit, LaunchDetails, StatePill } from '~/components/lti';
 import { BTN_PRIMARY_XS, BTN_XS, Empty, Sheet } from '~/components/ui';
 import { formatDateTime } from '~/utils/time';
 import { loadLtiInstalls, ltiInstallsAction } from './route.server';
@@ -17,7 +11,7 @@ export const action = ltiInstallsAction;
 
 export const meta = () => [{ title: 'LTI installs · Classmoji Admin' }];
 
-type Result = { ok?: boolean; error?: string; intent?: string; keys?: number };
+type Result = { ok?: boolean; error?: string; intent?: string };
 
 const Detail = ({ label, value }: { label: string; value: string | null }) => (
   <div className="text-xs">
@@ -79,41 +73,6 @@ const InstallActions = ({ row }: { row: InstallRow }) => {
   );
 };
 
-/** The LMS user keys a Learner launch may provision while LTI is for platform admins only. */
-const PrerolloutKeys = ({ row }: { row: InstallRow }) => {
-  const fetcher = useFetcher<Result>();
-  return (
-    <fetcher.Form method="post" className="flex flex-col gap-1.5">
-      <input type="hidden" name="intent" value="prerollout" />
-      <input type="hidden" name="installId" value={row.id} />
-      <label className="text-[11px] uppercase tracking-wider text-ink-4" htmlFor={`keys-${row.id}`}>
-        Pre-rollout learners ({row.prerolloutKeys.length})
-      </label>
-      <textarea
-        id={`keys-${row.id}`}
-        name="keys"
-        rows={3}
-        defaultValue={row.prerolloutKeys.join('\n')}
-        placeholder={`${row.platform.id}|<sub>`}
-        className={`${INPUT_CLASS} font-mono text-xs`}
-        spellCheck={false}
-      />
-      <div className="flex items-center justify-end gap-2">
-        <span className="text-[11px] text-ink-3 mr-auto">
-          One LMS user key per line: platform id|sub, or platform id|tenant|sub.
-        </span>
-        {fetcher.state === 'idle' && fetcher.data?.ok ? (
-          <span className="text-[11px] text-ink-3">Saved</span>
-        ) : null}
-        <ActionError error={fetcher.data?.error} />
-        <button type="submit" className={BTN_XS} disabled={fetcher.state !== 'idle'}>
-          Save keys
-        </button>
-      </div>
-    </fetcher.Form>
-  );
-};
-
 const InstallCard = ({ row }: { row: InstallRow }) => (
   <div className="rounded-xl ring-1 ring-line p-4 flex flex-col gap-3">
     <div className="flex flex-col gap-3 sm:flex-row sm:justify-between">
@@ -148,10 +107,7 @@ const InstallCard = ({ row }: { row: InstallRow }) => (
         <InstallActions row={row} />
       </div>
     </div>
-    <div className="grid gap-4 sm:grid-cols-2">
-      <LaunchDetails title="First launch" fields={row.proof} />
-      <PrerolloutKeys row={row} />
-    </div>
+    <LaunchDetails title="First launch" fields={row.proof} />
   </div>
 );
 
@@ -161,8 +117,8 @@ const LtiInstalls = () => {
     <Sheet className="min-h-[calc(100vh-14rem)]">
       <p className="text-xs text-ink-3 mb-3 px-1">
         Client and deployment IDs owners registered. The first launch proves one; approve it once
-        that launch shows the registrant on the expected LMS. While LTI is for platform admins only,
-        only the listed learners can launch into it.
+        that launch shows the registrant on the expected LMS. Learners get in through a course link
+        approved on it.
       </p>
       {rows.length === 0 ? (
         <Empty title="No installs yet" hint="They appear here once an owner registers one." />

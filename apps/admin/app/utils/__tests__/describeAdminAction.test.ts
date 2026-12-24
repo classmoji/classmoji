@@ -192,9 +192,6 @@ describe('describeAdminAction: the LTI registry', () => {
       'turned an LTI install on'
     );
     expect(describeAdminAction('lti.install.delete', {})).toBe('deleted an LTI install');
-    expect(describeAdminAction('lti.install.prerollout_keys', { keys: 1 })).toBe(
-      'set 1 pre-rollout learner on an LTI install'
-    );
     expect(
       describeAdminAction('lti.course_link.approve', { mode: 'lms_only', removed_pending: 2 })
     ).toBe('approved an LTI course link (LMS only; 2 other pending links removed)');

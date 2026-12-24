@@ -228,7 +228,6 @@ beforeEach(() => {
       approved_at: null,
       disabled_at: null,
       request_ip: 'hashed-address',
-      prerollout_user_keys: ['p1|learner'],
       proof_launch: { roles: ['x'] },
     },
   });
@@ -536,7 +535,7 @@ describe('the tools', () => {
       install: { id: 'i1', state: 'awaiting_first_launch' },
     });
     const text = JSON.stringify(json);
-    for (const hidden of ['request_ip', 'hashed-address', 'prerollout', 'proof_launch']) {
+    for (const hidden of ['request_ip', 'hashed-address', 'proof_launch']) {
       expect(text).not.toContain(hidden);
     }
   });

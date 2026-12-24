@@ -16,14 +16,13 @@ import {
  * Its first launch proves it and stores what that launch showed
  * (`proof_launch`: an LMS name and roles); a platform admin then approves it,
  * which the service refuses while the platform has no login-replay check.
- * While LTI is for platform admins only, its pre-rollout LMS user keys are the only learners a
- * launch may provision.
+ * The install and a course link approved, every learner the LMS vouches for gets in.
  *
  * The list names LMS users (the proof launches) and registrants, so each load
  * writes its platform VIEW row before the data goes out (none for HEAD).
  * Each change is saved with its platform row in ONE transaction; the row
  * holds ids and counts, never a launch, a name or a key. A request that
- * changes nothing (the switch already that way, the same keys) writes neither.
+ * changes nothing (the switch already that way) writes neither.
  */
 
 export interface InstallRow {
@@ -44,7 +43,6 @@ export interface InstallRow {
   state: LtiState;
   createdAt: string;
   courseLinks: number;
-  prerolloutKeys: string[];
 }
 
 export const installState = (i: {
@@ -88,7 +86,6 @@ export async function loadLtiInstalls({ request }: LoaderFunctionArgs) {
     state: installState(i),
     createdAt: i.created_at.toISOString(),
     courseLinks: i._count.course_links,
-    prerolloutKeys: i.prerollout_user_keys,
   }));
   await auditListView(request, {
     actorId: admin.id,
@@ -100,9 +97,6 @@ export async function loadLtiInstalls({ request }: LoaderFunctionArgs) {
   return { rows };
 }
 
-const PRE_ROLLOUT_HELP =
-  'One LMS user key per line: <platform id>|<sub>, or <platform id>|<tenant>|<sub>; at most 200.';
-
 export async function ltiInstallsAction({ request }: ActionFunctionArgs) {
   const { user: admin } = await requirePlatformAdmin(request);
   const form = await request.formData();
@@ -113,7 +107,7 @@ export async function ltiInstallsAction({ request }: ActionFunctionArgs) {
   try {
     const install = await prisma.ltiInstall.findUnique({
       where: { id: installId },
-      select: { platform_id: true, disabled_at: true, prerollout_user_keys: true },
+      select: { platform_id: true, disabled_at: true },
     });
     if (!install) return notFound();
     const row = (
@@ -143,18 +137,6 @@ export async function ltiInstallsAction({ request }: ActionFunctionArgs) {
     if (intent === 'delete') {
       await lti.deleteInstall(installId, { audit: row('lti.install.delete') });
       return { ok: true, intent };
-    }
-    if (intent === 'prerollout') {
-      const keys = lti.parsePrerolloutKeys(String(form.get('keys') ?? ''));
-      if (!keys) return { error: PRE_ROLLOUT_HELP };
-      if (keys.join('\n') === install.prerollout_user_keys.join('\n')) {
-        return { ok: true, intent, keys: keys.length };
-      }
-      // The count only: each key names an LMS user.
-      await lti.setPrerolloutUserKeys(installId, keys, {
-        audit: row('lti.install.prerollout_keys', { keys: keys.length }),
-      });
-      return { ok: true, intent, keys: keys.length };
     }
   } catch (error: unknown) {
     return ltiActionError(error, 'install');

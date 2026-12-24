@@ -932,7 +932,7 @@ describe.skipIf(!RUN)('LTI registry (real database)', async () => {
       expect(seenByB.installs.length).toBeGreaterThan(0);
       const bRows = await db.ltiInstall.findMany({ where: { registered_by: ids.ownerB } });
       expect(seenByB.installs.map(i => i.id).sort()).toEqual(bRows.map(r => r.id).sort());
-      expect(JSON.stringify(seenByB)).not.toMatch(/request_ip|proof_launch|prerollout/);
+      expect(JSON.stringify(seenByB)).not.toMatch(/request_ip|proof_launch|bind_launch/);
     });
   });
 

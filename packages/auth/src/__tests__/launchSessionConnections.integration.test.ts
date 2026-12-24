@@ -49,7 +49,6 @@ describe.skipIf(!RUN)('app connections and launch sessions (real database)', asy
   let owner: { id: string };
   let install: FakeInstall;
   let classroom: { id: string; slug: string };
-  const keys: string[] = [];
 
   beforeAll(async () => {
     owner = await h.createUser('Connections owner');
@@ -95,8 +94,6 @@ describe.skipIf(!RUN)('app connections and launch sessions (real database)', asy
     await db.user.update({ where: { id: user.id }, data: { emailVerified: true } });
     const sub = `conn-${randomBytes(4).toString('hex')}`;
     const key = await h.userKey(install.platform, sub);
-    keys.push(key);
-    await db.ltiInstall.update({ where: { id: install.id }, data: { prerollout_user_keys: keys } });
     await db.account.createMany({
       data: [
         {
@@ -288,11 +285,6 @@ describe.skipIf(!RUN)('app connections and launch sessions (real database)', asy
       const query = await connectedQuery(user.id);
       // A learner with no link yet, on the link screen.
       const sub = `conn-new-${randomBytes(4).toString('hex')}`;
-      keys.push(await h.userKey(install.platform, sub));
-      await db.ltiInstall.update({
-        where: { id: install.id },
-        data: { prerollout_user_keys: keys },
-      });
       const jar = new Jar();
       const screen = await h.launch(jar, install, { sub });
       expect(where(screen)).toMatch(/^\/lti\/link\?state=/);

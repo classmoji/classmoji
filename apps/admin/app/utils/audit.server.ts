@@ -30,7 +30,6 @@ export type LtiAuditAction =
   | 'lti.install.approve'
   | 'lti.install.disable'
   | 'lti.install.delete'
-  | 'lti.install.prerollout_keys'
   | 'lti.course_link.approve'
   | 'lti.course_link.reject'
   | 'lti.course_link.disable'

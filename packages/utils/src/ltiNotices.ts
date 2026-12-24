@@ -6,9 +6,11 @@
  */
 
 export const LTI_NOTICES = {
+  // Any state that opens nothing: no link, one waiting for approval or turned
+  // off, or a connection (install, platform) that is.
   not_set_up: {
-    title: 'Not set up yet',
-    body: "This course isn't connected to Classmoji yet.",
+    title: 'Not connected',
+    body: "This course isn't connected to Classmoji.",
   },
   class_not_open: {
     title: "This class isn't open",
@@ -187,7 +189,7 @@ export const STUDENT_VIEW_NOTES = {
   browser: "Student View can't open in this browser. Try Chrome or Firefox, or update Safari.",
   class_not_open: "Student View can't open this class: it isn't open to students.",
   not_set_up:
-    "Student View can't open this class: student launches aren't set up for this course yet.",
+    "Student View can't open this class: this course isn't connected to Classmoji for students.",
   ask_instructor:
     "Student View can't open this class: the course's test student is blocked from it.",
 } as const satisfies Record<StudentViewCause, string>;

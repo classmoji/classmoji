@@ -11,8 +11,8 @@
  *  - a framed launch that needs a screen a frame may not show answers "Open
  *    in a new tab", whose handoff `/lti/resume` takes from a same-origin post
  *    only, once, and turns into a first-party ticket;
- *  - a framed launch refused by its claims and records alone (a learner not
- *    on the install's pre-rollout list) is a notice inside the frame; one the
+ *  - a framed launch refused by its claims and records alone (a learner in a
+ *    class with no approved learner-accounts mode) is a notice inside the frame; one the
  *    browser's own session could change (an instructor in a course not bound
  *    yet, a staff launch into a class open only to its owners) opens in a new
  *    tab, where the owner's session gets the bind; a blocked learner, a class
@@ -97,13 +97,9 @@ describe.skipIf(!RUN)('a Canvas launch inside the course frame (real database)',
       multiTenant: true,
       apiOrigin: 'https://*.instructure.com',
     });
-    const listed = await h.userKey(platform, 'frame-learner', TENANT);
-    const listedB = await h.userKey(platform, 'frame-learner-b', TENANT);
-    const listedC = await h.userKey(platform, 'frame-learner-c', TENANT);
     install = await h.createInstall(platform, {
       registeredBy: owner.id,
       tenant: TENANT,
-      prerollout: [listed, listedB, listedC],
     });
     await db.ltiInstall.update({
       where: { id: install.id },
@@ -113,6 +109,8 @@ describe.skipIf(!RUN)('a Canvas launch inside the course frame (real database)',
     slug = classroom.slug;
     classroomId = classroom.id;
     await h.createLink(install, classroom.id, { courseKey: 'canvas-1', boundBy: owner.id });
+    const modeless = await h.createClassroom(owner.id, { mode: null });
+    await h.createLink(install, modeless.id, { courseKey: 'canvas-modeless', boundBy: owner.id });
   });
 
   const learner = { sub: 'frame-learner', contextId: 'canvas-1' };
@@ -772,22 +770,19 @@ describe.skipIf(!RUN)('a Canvas launch inside the course frame (real database)',
   }
 
   // MUTATION: send every framed notice to a new tab → this test and the frame rule's fail.
-  it('a learner not on the pre-rollout list gets the notice inside the frame, not a new tab', async () => {
-    const answered = await framedContinue(new Jar(), { ...learner, sub: 'frame-unlisted' });
+  it('a learner in a class with no approved mode gets the notice inside the frame, not a new tab', async () => {
+    const answered = await framedContinue(new Jar(), { ...learner, contextId: 'canvas-modeless' });
     expect(answered.status).toBe(200);
     expect(answered.headers.get('location')).toBeNull();
     expect(frameAncestors(answered)).toBe(`https://${TENANT}`);
     const html = await answered.text();
-    expect(html).toContain('Not set up yet');
+    expect(html).toContain('Not connected');
     expect(html).not.toMatch(NEW_TAB_HANDOFF);
     expect(answered.headers.getSetCookie().some(c => c.includes('session_token'))).toBe(false);
 
     // Top level, the same launch is the notice screen.
     const jar = new Jar();
-    const top = await h.launch(jar, install, {
-      ...learner,
-      sub: 'frame-unlisted',
-    });
+    const top = await h.launch(jar, install, { ...learner, contextId: 'canvas-modeless' });
     expect(top.status).toBe(302);
     expect(top.headers.get('location')).toBe('/lti/notice?reason=not_set_up');
   });
@@ -815,12 +810,12 @@ describe.skipIf(!RUN)('a Canvas launch inside the course frame (real database)',
   it('the frame rule: a notice only the claims and records decide shows in the frame', async () => {
     const { launch: ltiLaunch } = await h.m();
     const signedOut = { userId: null, confined: false, viewingAs: false };
-    const unlisted = await ltiLaunch.decideLaunch(
-      await h.claimsFor(install, { ...learner, sub: 'frame-unlisted' }),
+    const modeless = await ltiLaunch.decideLaunch(
+      await h.claimsFor(install, { ...learner, contextId: 'canvas-modeless' }),
       signedOut
     );
-    expect(unlisted).toEqual({ kind: 'notice', reason: 'not_set_up' });
-    expect(ltiLaunch.noticeShowsInFrame(unlisted)).toBe(true);
+    expect(modeless).toEqual({ kind: 'notice', reason: 'not_set_up' });
+    expect(ltiLaunch.noticeShowsInFrame(modeless)).toBe(true);
     const unbound = await ltiLaunch.decideLaunch(
       await h.claimsFor(install, {
         ...learner,
@@ -861,14 +856,6 @@ describe.skipIf(!RUN)('a Canvas launch inside the course frame (real database)',
         }),
         signedOut
       );
-    // The learners these cases launch as are listed before rollout.
-    const keys = await Promise.all(
-      ['frame-sv-n', 'frame-sv-k'].map(sub => h.userKey(install.platform, sub, TENANT))
-    );
-    await db.ltiInstall.update({
-      where: { id: install.id },
-      data: { prerollout_user_keys: { push: keys } },
-    });
     const expectPair = async (contextId: string, reason: string, sub = 'frame-sv-n') => {
       const view = await decide(contextId, `${sub}-test`, true);
       expect(view).toEqual({ kind: 'notice', reason, bySession: true });

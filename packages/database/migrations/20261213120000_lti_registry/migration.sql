@@ -78,7 +78,6 @@ CREATE TABLE "lti_installs" (
     "approved_at" TIMESTAMP(3),
     "approved_by" TEXT,
     "disabled_at" TIMESTAMP(3),
-    "prerollout_user_keys" TEXT[] DEFAULT ARRAY[]::TEXT[],
     "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updated_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
 

@@ -43,7 +43,6 @@ const ACTION_CHIP: Record<string, { label: string; hue: PillHue }> = {
   'lti.install.approve': { label: 'LTI install approved', hue: 'mint' },
   'lti.install.disable': { label: 'LTI install on/off', hue: 'indigo' },
   'lti.install.delete': { label: 'LTI install deleted', hue: 'rose' },
-  'lti.install.prerollout_keys': { label: 'LTI learners set', hue: 'indigo' },
   'lti.course_link.approve': { label: 'LTI link approved', hue: 'mint' },
   'lti.course_link.reject': { label: 'LTI link rejected', hue: 'rose' },
   'lti.course_link.disable': { label: 'LTI link on/off', hue: 'indigo' },

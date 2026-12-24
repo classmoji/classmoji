@@ -4,7 +4,7 @@
  * (`courseraPluginZip`), for the course's Plugin Manager.
  *
  * WHO: the course link screen's OWNER (`requireClassroomAdmin`), under the same
- * LTI rule (`ltiSetupRefusal`: a 404 while LTI is for platform admins only,
+ * LTI rule (`ltiSetupRefusal`: a 404 while LTI setup is for platform admins only,
  * refused as `role` for an owner whose invite is not accepted and as
  * `feature_off` in a class that is not open). Refused under View
  * as: the plugin is the owner's setup, as the screen's actions are. A link of

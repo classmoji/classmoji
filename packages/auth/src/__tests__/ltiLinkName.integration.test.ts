@@ -60,7 +60,6 @@ describe.skipIf(!RUN)('whose LMS login is linked (real database)', async () => {
   let owner: { id: string };
   let install: FakeInstall;
   let classroom: { id: string; slug: string };
-  const keys: string[] = [];
 
   beforeAll(async () => {
     owner = await h.createUser('Name owner');
@@ -84,8 +83,6 @@ describe.skipIf(!RUN)('whose LMS login is linked (real database)', async () => {
   async function learner() {
     const sub = `name-${randomBytes(4).toString('hex')}`;
     const key = await h.userKey(install.platform, sub);
-    keys.push(key);
-    await db.ltiInstall.update({ where: { id: install.id }, data: { prerollout_user_keys: keys } });
     return { sub, key };
   }
 
