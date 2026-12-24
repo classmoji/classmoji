@@ -178,7 +178,7 @@ export async function previewGithubMerge(
 
 export type MergeConfirmResult =
   | { merged: true; github: string | null }
-  | { merged: false; reason: MergeRefusal | 'signed_out' | 'viewing_as' };
+  | { merged: false; reason: MergeRefusal | 'signed_out' | 'viewing_as' | 'error' };
 
 /**
  * The merge, for this session's proof. Afterwards: the cached Github tokens
@@ -191,7 +191,14 @@ export async function confirmGithubMerge(
 ): Promise<MergeConfirmResult> {
   const own = await ownSession(request);
   if ('refused' in own) return { merged: false, reason: own.refused };
-  const result = await applyMerge(getPrisma(), { ...own, path }, mergeRules());
+  let result: Awaited<ReturnType<typeof applyMerge>>;
+  try {
+    result = await applyMerge(getPrisma(), { ...own, path }, mergeRules());
+  } catch (error: unknown) {
+    // Rolled back whole: nothing was changed, and the person is told so.
+    reportError(error, { surface: 'auth.account_merge.confirm' });
+    return { merged: false, reason: 'error' };
+  }
   if (!result.merged) return result;
 
   clearTokenCache(result.oldUserId);

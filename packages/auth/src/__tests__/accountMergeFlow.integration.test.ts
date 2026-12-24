@@ -42,6 +42,17 @@ vi.mock('better-auth', () => ({
   }),
 }));
 
+/** Stands in for the merge itself, when a test needs it to fail. */
+const hooks = vi.hoisted(() => ({ applyMerge: null as null | (() => never) }));
+vi.mock('../accountMerge.ts', async importOriginal => {
+  const actual = await importOriginal<typeof import('../accountMerge.ts')>();
+  return {
+    ...actual,
+    applyMerge: (...args: Parameters<typeof actual.applyMerge>) =>
+      hooks.applyMerge ? hooks.applyMerge() : actual.applyMerge(...args),
+  };
+});
+
 const { confirmGithubMerge, finishGithubMergeProof, previewGithubMerge, startGithubMergeProof } =
   await import('../accountMergeFlow.ts');
 const { githubAccountForCode } = await import('../accountMerge.ts');
@@ -198,6 +209,8 @@ describe.skipIf(!RUN)('account merge requests (integration)', () => {
     expect(url.searchParams.get('client_id')).toBe('client-id');
     expect(url.searchParams.get('redirect_uri')).toBe(CALLBACK);
     expect(url.searchParams.get('state')).toMatch(/^cmerge\.[\w-]{43}$/);
+    // Github asks which account each time.
+    expect(url.searchParams.get('prompt')).toBe('select_account');
     expect(url.toString()).not.toContain('client-secret');
   });
 
@@ -334,21 +347,25 @@ describe.skipIf(!RUN)('account merge requests (integration)', () => {
     const fetch = githubAnswering({ code: old.github });
     vi.stubGlobal('fetch', fetch);
 
-    // A proof the person made themselves, before an admin viewed as them.
+    const viewAs = () => {
+      signedIn.cached = { ...me, ...(cached ? { impersonatedBy: 'an-admin' } : {}) };
+      signedIn.stored = { ...me, ...(stored ? { impersonatedBy: 'an-admin' } : {}) };
+    };
+
+    // A sign-in the person began themselves, before an admin viewed as them.
     signIn(me);
-    const state = (await start()).searchParams.get('state')!;
-    await answer(state);
     const pending = (await start()).searchParams.get('state')!;
-
-    signedIn.cached = { ...me, ...(cached ? { impersonatedBy: 'an-admin' } : {}) };
-    signedIn.stored = { ...me, ...(stored ? { impersonatedBy: 'an-admin' } : {}) };
-    fetch.mockClear();
-
+    viewAs();
     expect(await startGithubMergeProof(get('/api/account-merge'), 'settings')).toEqual({
       refused: 'viewing_as',
     });
     expect(location(await answer(pending))).toBe('/settings/connections?merge=expired');
     expect(fetch).not.toHaveBeenCalled();
+
+    // The person finishes it: a ready proof. Viewing as them cannot use it.
+    signIn(me);
+    expect(location(await answer(pending))).toBe('/settings/connections?merge=ready');
+    viewAs();
     expect(await previewGithubMerge(get('/api/account-merge'))).toEqual({
       status: 'refused',
       reason: 'viewing_as',
@@ -358,6 +375,26 @@ describe.skipIf(!RUN)('account merge requests (integration)', () => {
       reason: 'viewing_as',
     });
     expect(await prisma.user.count({ where: { id: old.userId } })).toBe(1);
+  });
+
+  it('tells the person nothing was changed when the merge fails, and changes nothing', async () => {
+    const me = await person('me');
+    const old = await withGithub('old');
+    signIn(me);
+    vi.stubGlobal('fetch', githubAnswering({ code: old.github }));
+    await answer((await start()).searchParams.get('state')!);
+
+    hooks.applyMerge = () => {
+      throw new Error('deadlock detected');
+    };
+    expect(await confirmGithubMerge(get('/api/account-merge'), '/api/account-merge')).toEqual({
+      merged: false,
+      reason: 'error',
+    });
+    hooks.applyMerge = null;
+    expect(await prisma.user.count({ where: { id: old.userId } })).toBe(1);
+    // The proof was not used up.
+    expect(await previewGithubMerge(get('/api/account-merge'))).toMatchObject({ status: 'ready' });
   });
 
   it('does nothing for a signed-out request', async () => {

@@ -113,7 +113,7 @@ const LINK_ERRORS: Record<string, string> = {
     'That account already belongs to another Classmoji account. Sign out and sign in with it to use it.',
   // A Github account, which an empty old account can hand over (GithubAccountMerge).
   github_on_another_account:
-    'That Github account is connected to another Classmoji account. If that account is yours and empty, you can move Github to this one: the class list and Settings, Connected accounts, show how.',
+    'That Github account is connected to another Classmoji account. If that account is yours and empty, you can move Github to this one: the class list and Settings, Connections, show how.',
   gitlab_already_connected: 'Your Classmoji account already has another Gitlab connected.',
 };
 

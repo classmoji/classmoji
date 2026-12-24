@@ -160,6 +160,9 @@ export function githubProofUrl(input: {
   url.searchParams.set('client_id', input.clientId);
   url.searchParams.set('redirect_uri', input.redirectUri);
   url.searchParams.set('state', input.state);
+  // Github asks which account, every time: the person acts, and can pick
+  // another account than the one the browser happens to be signed in to.
+  url.searchParams.set('prompt', 'select_account');
   return url.toString();
 }
 
@@ -223,7 +226,12 @@ export async function githubAccountForCode(input: {
  *                                     the settings page or a notice reads
  *                                     them; an account with no class gets no
  *                                     notice;
- *   account_merge_proofs.user_id      its own unfinished proofs.
+ *   account_merge_proofs.user_id      its own unfinished proofs;
+ *   survey_responses.user_id          the "how did you hear of us" prompt
+ *                                     every account with no class is shown:
+ *                                     a skip holds nothing, and an answer
+ *                                     moves to the account that stays
+ *                                     (carrySurveyAnswers).
  *
  * Every other foreign key to `users` counts: one row and the account is not
  * empty. That includes a key added after this was written, since the keys
@@ -235,6 +243,7 @@ export const SIGN_IN_LEFTOVERS: ReadonlySet<string> = new Set([
   'user_activity_days.user_id',
   'notification_preferences.user_id',
   'account_merge_proofs.user_id',
+  'survey_responses.user_id',
 ]);
 
 /**
@@ -332,6 +341,11 @@ export async function accountContent(
        WHERE EXISTS (SELECT 1 FROM ${Prisma.raw(`"${table}"`)}
                       WHERE ${Prisma.raw(`"${column}"`)} = ${userId})`);
   }
+  // Pages and decks it edited since their last push name it in a list.
+  checks.push(Prisma.sql`
+    SELECT 'collab_docs.editors' AS "relation"
+     WHERE EXISTS (SELECT 1 FROM "collab_docs"
+                    WHERE "editors" @> ${JSON.stringify([{ userId }])}::jsonb)`);
   const rows = await db.$queryRaw<{ relation: string }[]>(Prisma.join(checks, ' UNION ALL '));
   for (const row of rows) found.push(row.relation);
   return found;
@@ -355,7 +369,7 @@ interface MergePlan {
 
 type MergeDecision =
   | ({ ok: true } & MergePlan)
-  | { ok: false; reason: MergeRefusal; content?: string[] };
+  | { ok: false; reason: MergeRefusal; content?: string[]; otherUserId?: string };
 
 /** What merging the holder of Github account `githubAccountId` into `userId` would do. */
 async function decideMerge(
@@ -363,10 +377,12 @@ async function decideMerge(
   input: { userId: string; githubAccountId: string; now: Date },
   rules: MergeRules
 ): Promise<MergeDecision> {
+  let otherUserId: string | undefined;
   const refuse = (reason: MergeRefusal, content?: string[]): MergeDecision => ({
     ok: false,
     reason,
     ...(content ? { content } : {}),
+    ...(otherUserId ? { otherUserId } : {}),
   });
 
   const account = await db.account.findUnique({
@@ -377,6 +393,7 @@ async function decideMerge(
   });
   if (!account) return refuse('not_linked');
   if (account.user_id === input.userId) return refuse('same_account');
+  otherUserId = account.user_id;
 
   const ownGithub = await db.account.count({
     where: { user_id: input.userId, provider_id: 'github' },
@@ -481,12 +498,34 @@ export type MergeResult =
  *
  * One transaction. The proof is deleted first, by a statement that returns
  * it, so of two requests at once only one holds it; the transaction commits
- * that deletion whatever it decides. Then the Github account's row and both
+ * that deletion whatever it decides (an error rolls everything back, the
+ * proof's use included, and nothing is changed). Then the Github account's row and both
  * users' rows are locked (users in id order) and the decision is made again:
  * a row that references the old account cannot be added while its row is
  * locked. A refusal changes nothing else and writes one `account.merge.refused`
  * row; a merge writes `account.merge`.
  */
+/**
+ * The old account's answers to the sign-up survey go to the account that
+ * stays, for each question that account has not answered itself (a skip is
+ * not an answer, and gives way). What is left goes with the old account.
+ */
+async function carrySurveyAnswers(tx: Tx, oldUserId: string, userId: string): Promise<number> {
+  await tx.$executeRaw`
+    DELETE FROM "survey_responses" mine
+     WHERE mine."user_id" = ${userId} AND mine."answer" = 'skipped'
+       AND EXISTS (SELECT 1 FROM "survey_responses" theirs
+                    WHERE theirs."user_id" = ${oldUserId}
+                      AND theirs."question_key" = mine."question_key"
+                      AND theirs."answer" <> 'skipped')`;
+  return tx.$executeRaw`
+    UPDATE "survey_responses" theirs SET "user_id" = ${userId}
+     WHERE theirs."user_id" = ${oldUserId} AND theirs."answer" <> 'skipped'
+       AND NOT EXISTS (SELECT 1 FROM "survey_responses" mine
+                        WHERE mine."user_id" = ${userId}
+                          AND mine."question_key" = theirs."question_key")`;
+}
+
 export async function applyMerge(
   prisma: PrismaClient,
   input: { sessionId: string; userId: string; path?: string | null; now?: Date },
@@ -534,12 +573,20 @@ export async function applyMerge(
       if (!decision.ok) {
         await audit('account.merge.refused', {
           reason: decision.reason,
+          provider_account_id: githubAccountId,
+          // The account the Github account is on, when there is one.
+          other_user_id: decision.otherUserId ?? null,
           // Which relations held rows, never the rows.
           ...(decision.content ? { content: decision.content.slice(0, 20) } : {}),
         });
         return { merged: false, reason: decision.reason } as const;
       }
       const { account, oldUser } = decision;
+      // The account judged must be one whose row is locked: a Github account
+      // connected between the lock and the decision is not.
+      if (!locked.some(row => row.user_id === oldUser.id)) {
+        throw new Error('account merge: the Github account changed hands meanwhile');
+      }
 
       const sessions = await tx.session.findMany({
         where: { user_id: oldUser.id },
@@ -560,6 +607,7 @@ export async function applyMerge(
       // Its sessions, password and sign-in leftovers go with it (cascades); a
       // row anywhere else would have refused the merge above, and a key that
       // restricts refuses the delete.
+      const surveyAnswersMoved = await carrySurveyAnswers(tx, oldUser.id, input.userId);
       await tx.session.deleteMany({ where: { user_id: oldUser.id } });
       await tx.user.delete({ where: { id: oldUser.id } });
 
@@ -568,6 +616,7 @@ export async function applyMerge(
         provider_account_id: githubAccountId,
         sessions_ended: sessions.length,
         sign_ins_removed: decision.signInsRemoved,
+        survey_answers_moved: surveyAnswersMoved,
       });
       return {
         merged: true,

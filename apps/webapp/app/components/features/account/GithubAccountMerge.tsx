@@ -153,8 +153,10 @@ export const GithubAccountMerge = ({
 
   if (done) return null;
 
+  // Too many attempts leaves the proof as it is: the dialog stays, and says so.
+  const slowDown = confirm.data?.merged === false && confirm.data.reason === 'slow';
   const refusedCode =
-    confirm.data && !confirm.data.merged
+    confirm.data && !confirm.data.merged && !slowDown
       ? confirm.data.reason
       : merge && merge !== 'ready'
         ? merge
@@ -162,7 +164,7 @@ export const GithubAccountMerge = ({
           ? preview.data.reason
           : null;
   if (refusedCode) {
-    const refusal = REFUSALS[refusedCode] ?? UNKNOWN_REFUSAL;
+    const refusal = Object.hasOwn(REFUSALS, refusedCode) ? REFUSALS[refusedCode] : UNKNOWN_REFUSAL;
     return (
       <InlineNotice tone="error" className={className}>
         {refusal.text}
@@ -247,6 +249,11 @@ export const GithubAccountMerge = ({
             to the account you are signed in to now, which keeps everything it has.
           </p>
           <p className="mt-3 text-sm font-medium text-ink-0">This cannot be undone.</p>
+          {slowDown && (
+            <InlineNotice tone="error" className="mt-3">
+              {REFUSALS.slow.text} Nothing was changed.
+            </InlineNotice>
+          )}
         </Modal>
       </>
     );

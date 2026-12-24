@@ -554,6 +554,19 @@ describe('select-organization with a staff invitation', () => {
     expect(await run()).toMatchObject({ openInvite: { role: 'OWNER' }, inviteClosed: null });
   });
 
+  it('offers the merge only for a Github account that is on another Classmoji account', async () => {
+    findById.mockResolvedValue({ ...SERVICE_USER, memberships: [] });
+    const code = 'account_already_linked_to_different_user';
+    expect(await run(`?connect=github&error=${code}`)).toMatchObject({ githubElsewhere: true });
+    // Gitlab's connect answers with the same code: the plain message, no offer.
+    const gitlab = await run(`?error=${code}`);
+    expect(gitlab).toMatchObject({ githubElsewhere: false });
+    expect(gitlab.linkError).toContain('already belongs to another Classmoji account');
+    expect(await run('?connect=github&error=unable_to_link_account')).toMatchObject({
+      githubElsewhere: false,
+    });
+  });
+
   it('shows none while viewing as someone: a card carries the link that accepts it', async () => {
     const { getAuthSession } = await import('@classmoji/auth/server');
     vi.mocked(getAuthSession).mockResolvedValueOnce({

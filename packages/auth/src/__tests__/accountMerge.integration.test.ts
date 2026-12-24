@@ -52,6 +52,7 @@ describe.skipIf(!RUN)('account merge (integration)', () => {
     });
     await prisma.staffInvite.deleteMany({ where: { email: { endsWith: `${suite}@merge.test` } } });
     await prisma.auditLog.deleteMany({ where: { user_id: { in: userIds } } });
+    await prisma.collabDoc.deleteMany({ where: { classroom_id: { in: classroomIds } } });
     await prisma.classroom.deleteMany({ where: { id: { in: classroomIds } } });
     await prisma.gitOrganization.deleteMany({ where: { id: { in: orgIds } } });
     await prisma.user.deleteMany({ where: { id: { in: userIds } } });
@@ -303,6 +304,7 @@ describe.skipIf(!RUN)('account merge (integration)', () => {
           provider_account_id: old.githubAccountId,
           sessions_ended: 2,
           sign_ins_removed: 1,
+          survey_answers_moved: 0,
         },
       });
       // Ids and counts only: no address, no name.
@@ -310,6 +312,39 @@ describe.skipIf(!RUN)('account merge (integration)', () => {
 
       // Used once.
       expect(await applyMerge(prisma, me, rules)).toEqual({ merged: false, reason: 'no_proof' });
+    });
+
+    it('with only a skipped sign-up survey, is empty; an answer moves to the account that stays', async () => {
+      const me = await person('me');
+      const old = await oldAccount();
+      const answer = (user_id: string, question_key: string, value: string) =>
+        prisma.surveyResponse.create({
+          data: { user_id, question_key, answer: value, context: 'unknown' },
+        });
+      await answer(old.userId, 'q-skipped', 'skipped');
+      await answer(old.userId, 'q-answered', 'a-teacher');
+      // The account that stays skipped this one, and answered that one itself.
+      await answer(me.userId, 'q-answered', 'skipped');
+      await answer(old.userId, 'q-both', 'theirs');
+      await answer(me.userId, 'q-both', 'mine');
+      await prove(me, old.githubAccountId);
+
+      expect(await previewMerge(prisma, me, rules)).toMatchObject({ status: 'ready' });
+      expect(await applyMerge(prisma, me, rules)).toMatchObject({ merged: true });
+      const kept = await prisma.surveyResponse.findMany({
+        where: { user_id: me.userId },
+        orderBy: { question_key: 'asc' },
+        select: { question_key: true, answer: true },
+      });
+      expect(kept).toEqual([
+        { question_key: 'q-answered', answer: 'a-teacher' },
+        { question_key: 'q-both', answer: 'mine' },
+      ]);
+      expect(await prisma.surveyResponse.count({ where: { user_id: old.userId } })).toBe(0);
+      const row = await prisma.platformAuditLog.findFirstOrThrow({
+        where: { target_id: me.userId, action: 'account.merge' },
+      });
+      expect(row.data).toMatchObject({ survey_answers_moved: 1 });
     });
 
     it('reports the "View as" sessions it ended', async () => {
@@ -515,6 +550,24 @@ describe.skipIf(!RUN)('account merge (integration)', () => {
         },
       ],
       [
+        'a page or deck it edited',
+        'collab_docs.editors',
+        async old =>
+          prisma.collabDoc.create({
+            data: {
+              kind: 'page',
+              doc_id: randomUUID(),
+              classroom_id: await classroom(),
+              state: Buffer.from([]),
+              schema_version: 1,
+              editors: [
+                { userId: randomUUID(), name: 'Someone else' },
+                { userId: old.userId, name: 'old' },
+              ],
+            },
+          }),
+      ],
+      [
         'a row in a table nobody listed',
         `${extraTable}.user_id`,
         old => prisma.$executeRawUnsafe(`INSERT INTO "${extraTable}" VALUES ($1)`, old.userId),
@@ -546,6 +599,9 @@ describe.skipIf(!RUN)('account merge (integration)', () => {
         expect(rows[0]!.data).toMatchObject({
           reason: 'not_empty',
           content: expect.arrayContaining([relation]),
+          // Which Github account, and whose account it is on.
+          provider_account_id: old.githubAccountId,
+          other_user_id: old.userId,
         });
 
         // The refusal used the proof.
