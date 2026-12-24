@@ -1,12 +1,11 @@
 import { Modal, Alert, Input, Form, Select } from 'antd';
-import { useEffect, useState } from 'react';
-import { useFetcher, useLocation, useNavigate, useParams } from 'react-router';
-import { useCallout } from '@classmoji/ui-components';
+import { useEffect, useRef, useState } from 'react';
+import { useLocation, useNavigate, useParams } from 'react-router';
 
 import { tasks } from '@trigger.dev/sdk';
 
 import type { Route } from './+types/route';
-import { useDisclosure } from '~/hooks';
+import { useDisclosure, useGlobalFetcher } from '~/hooks';
 import { signedOutAnswer, unlessSignedOut } from '~/utils/sessionEnded';
 import { ClassmojiService } from '@classmoji/services';
 import {
@@ -37,16 +36,20 @@ const NewRegradeRequest = ({ loaderData }: Route.ComponentProps) => {
   const { show, close, visible } = useDisclosure();
   const [assignment, setAssignment] = useState(null);
   const [comment, setComment] = useState('');
-  const fetcher = useFetcher<{ success?: string; error?: string }>();
-  const callout = useCallout();
-  const busy = fetcher.state !== 'idle';
+  const { fetcher } = useGlobalFetcher();
+  const answer = fetcher?.data as { success?: string; error?: string } | null | undefined;
+  // While the request sent waits for its answer: the answer before it.
+  const sent = useRef<{ before: unknown } | null>(null);
   const navigate = useNavigate();
   const { class: classSlug } = useParams();
-  const { state } = useLocation();
+  const { state, key } = useLocation();
 
+  // On arrival, and on coming back to this address while a request is sent.
   useEffect(() => {
+    sent.current = null;
     show();
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
 
   useEffect(() => {
     if (state?.assignment) {
@@ -54,17 +57,24 @@ const NewRegradeRequest = ({ loaderData }: Route.ComponentProps) => {
     }
   }, [state]);
 
-  // Leaves only once the request is in: a refused one keeps the comment here.
+  // The form closes as the request is sent, over the list it opened from, and
+  // the global fetcher reports the answer. A refused one opens it again, with
+  // what was typed.
   useEffect(() => {
-    if (fetcher.state !== 'idle' || !fetcher.data?.success) return;
-    callout.show({ variant: 'success', title: fetcher.data.success, autoDismissMs: 2000 });
-    close();
-    navigate(`/student/${classSlug}/regrade-requests`);
+    if (!sent.current || answer === sent.current.before) return;
+    if (answer?.success) {
+      sent.current = null;
+      navigate(`/student/${classSlug}/regrade-requests`);
+    } else if (answer?.error) {
+      sent.current = null;
+      show();
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [fetcher.state, fetcher.data]);
+  }, [answer]);
 
   const handleSubmit = () => {
-    fetcher.submit(
+    sent.current = { before: answer };
+    fetcher!.submit(
       {
         student_comment: comment,
         git_repo_assignment_id: assignment,
@@ -75,6 +85,7 @@ const NewRegradeRequest = ({ loaderData }: Route.ComponentProps) => {
         encType: 'application/json',
       }
     );
+    close();
   };
 
   return (
@@ -87,12 +98,9 @@ const NewRegradeRequest = ({ loaderData }: Route.ComponentProps) => {
       onOk={handleSubmit}
       okText="Request regrade/resubmit"
       title="Request regrade/resubmit"
-      destroyOnHidden
       okButtonProps={{
         disabled: !comment || !assignment,
-        loading: busy,
       }}
-      cancelButtonProps={{ disabled: busy }}
     >
       <Alert title="Explain your regrade/resubmit request below." type="info" showIcon banner />
 
@@ -119,7 +127,6 @@ const NewRegradeRequest = ({ loaderData }: Route.ComponentProps) => {
         <Form.Item label="Comment" name="comment" required>
           <Input.TextArea rows={8} value={comment} onChange={e => setComment(e.target.value)} />
         </Form.Item>
-        {!busy && fetcher.data?.error && <Alert title={fetcher.data.error} type="error" showIcon />}
       </Form>
     </Modal>
   );
