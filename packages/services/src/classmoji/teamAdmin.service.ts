@@ -718,19 +718,26 @@ const storedTeamId = (
     ? scopeGitlabId(gitOrganization.gitlab_instance_id ?? null, id)
     : String(id);
 
+const TEAM_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
 /**
  * Resolve a team by slug OR id, ALWAYS scoped to the classroom. Every mutation
  * starts here, which is what keeps a caller from naming a team in a classroom
- * they were not authorized for (or a classroom team with no local row).
+ * they were not authorized for (or a classroom team with no local row). A name
+ * that is one team's slug and another's id names neither.
  */
 const resolveTeam = async (classroomId: string, slugOrId: string) => {
-  const team = await getPrisma().team.findFirst({
-    where: {
-      classroom_id: classroomId,
-      OR: [{ slug: slugOrId }, { id: slugOrId }],
-    },
-  });
-  if (!team) {
+  const named = {
+    classroom_id: classroomId,
+    OR: [{ slug: slugOrId }, { id: slugOrId }],
+  };
+  const team = await getPrisma().team.findFirst({ where: named });
+  // Only a value shaped like an id can be both.
+  const other =
+    team && TEAM_ID.test(slugOrId)
+      ? await getPrisma().team.findFirst({ where: { ...named, NOT: { id: team.id } } })
+      : null;
+  if (!team || other) {
     throw new TeamServiceError(
       'team_not_found',
       `[team] no team "${slugOrId}" in classroom ${classroomId}`

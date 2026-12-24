@@ -174,10 +174,12 @@ export const findStudentByLoginInClassroom = async (classroomId: string, login: 
     where: {
       classroom_id: classroomId,
       role: 'STUDENT',
-      // Their git username in this classroom, or their user id: a student
+      // Their user id, or else their git username in this classroom: a student
       // with no username here (one who needs no git account) is
       // addressed by id (`memberPathKey` in @classmoji/utils).
-      user: { OR: [whereGitUsername(login, scope), { id: login }] },
+      user: (await isStudentId(classroomId, login))
+        ? { id: login }
+        : whereGitUsername(login, scope),
     },
     select: {
       id: true,
@@ -197,6 +199,13 @@ export const findStudentByLoginInClassroom = async (classroomId: string, login: 
   });
   return membership ? { ...membership, user: withLogin(membership.user, provider) } : null;
 };
+
+/** Whether `key` is the user id of a student of this classroom. */
+const isStudentId = async (classroomId: string, key: string): Promise<boolean> =>
+  (await getPrisma().classroomMembership.findFirst({
+    where: { classroom_id: classroomId, role: 'STUDENT', user_id: key },
+    select: { id: true },
+  })) !== null;
 
 /**
  * Find all memberships for a user

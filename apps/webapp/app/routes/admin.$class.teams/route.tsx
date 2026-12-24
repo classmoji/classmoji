@@ -186,7 +186,7 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
     // The team service records the delete (TEAMS / DELETE).
     result = await ClassmojiService.teamAdmin.deleteTeam({
       classroomId: classroom.id,
-      slugOrId: team.slug,
+      slugOrId: team.id ?? team.slug,
       deleteOnProvider: deleteOnGitHub === true,
       actor: await auditActor(request, gate, 'web:teams.delete'),
     });
