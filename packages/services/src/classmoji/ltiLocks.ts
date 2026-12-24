@@ -20,7 +20,7 @@ export async function lockClassroomUser(tx: Tx, classroomId: string, userId: str
 
 /**
  * Locks (git organization, user) until the caller's transaction ends: a
- * launch's decision that it alone joined them, and the clearing of it
+ * launch's decision that it alone put them in the class, and the clearing of it
  * (`clearLaunchEnrolment`). A launch takes it after the user and key locks.
  */
 export async function lockOrganizationUser(tx: Tx, gitOrgId: string, userId: string) {

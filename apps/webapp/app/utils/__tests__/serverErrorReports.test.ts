@@ -22,6 +22,7 @@ const mocks = vi.hoisted(() => ({
   classroomFindById: vi.fn(),
   getInstallationToken: vi.fn(),
   taskTrigger: vi.fn(),
+  clearLaunchEnrolment: vi.fn(),
 }));
 
 vi.mock('@classmoji/services', () => ({
@@ -31,7 +32,10 @@ vi.mock('@classmoji/services', () => ({
       create: (...a: unknown[]) => mocks.auditCreate(...a),
       record: (...a: unknown[]) => mocks.auditCreate(...a),
     },
-    classroomMembership: { updateById: vi.fn(), clearLaunchEnrolment: vi.fn() },
+    classroomMembership: {
+      updateById: vi.fn(),
+      clearLaunchEnrolment: (...a: unknown[]) => mocks.clearLaunchEnrolment(...a),
+    },
     user: { currentGithubLogin: (...a: unknown[]) => mocks.currentGithubLogin(...a) },
     classroom: { findById: (...a: unknown[]) => mocks.classroomFindById(...a) },
     gitlabInstance: { defaultHost: () => 'https://gitlab.com' },
@@ -178,6 +182,18 @@ describe('joinGitOrganization (Github)', () => {
     expect(capture).toHaveBeenCalledWith(failure, {
       surface: 'join.github.invite',
       tags: { classroom_id: 'class-x', tool: 'web:roster.join_link', status: 502 },
+    });
+  });
+
+  it('a launch’s claim that cannot be ended is reported, and the join goes on', async () => {
+    const failure = new Error('database down');
+    mocks.clearLaunchEnrolment.mockRejectedValue(failure);
+
+    expect(await run()).toMatchObject({ ok: true, outcome: 'invited' });
+    expect(mocks.auditCreate).toHaveBeenCalledTimes(1);
+    expect(capture).toHaveBeenCalledExactlyOnceWith(failure, {
+      surface: 'join.launch_flag',
+      tags: { classroom_id: 'class-x', tool: 'web:roster.join_link' },
     });
   });
 

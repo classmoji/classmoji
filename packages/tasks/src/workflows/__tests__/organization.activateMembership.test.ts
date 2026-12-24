@@ -597,12 +597,19 @@ describe('the invite acceptance a webhook makes', () => {
     expect(order).toEqual(['accept', 'update']);
   });
 
-  it('both runs end a launch’s claim to have joined them, once each class is accepted or already was', async () => {
+  it('both runs end a launch’s claim once, after every class is accepted or already was', async () => {
+    const of = (id: string) => ({
+      id,
+      classroom_id: `class-${id}`,
+      role: 'STUDENT',
+      classroom: { git_org_id: GIT_ORG_ID, slug: id },
+    });
+    mocks.findMembershipsByUserId.mockResolvedValue([of('m-1'), of('m-2')]);
     const order: string[] = [];
     // Accepted already, by the launch.
     mocks.acceptPendingInvite.mockResolvedValue({ accepted: false });
-    mocks.updateMembershipById.mockImplementation(async () => {
-      order.push('update');
+    mocks.updateMembershipById.mockImplementation(async (id: string) => {
+      order.push(id);
     });
     mocks.clearLaunchEnrolment.mockImplementation(async () => {
       order.push('clear');
@@ -610,8 +617,13 @@ describe('the invite acceptance a webhook makes', () => {
     await runMemberAdded(memberAdded);
     expect(mocks.clearLaunchEnrolment).toHaveBeenCalledExactlyOnceWith(GIT_ORG_ID, 'user-1');
     await run();
-    expect(mocks.clearLaunchEnrolment).toHaveBeenCalledTimes(2);
-    expect(order).toEqual(['update', 'clear', 'update', 'clear']);
+    expect(order).toEqual(['m-1', 'm-2', 'clear', 'm-1', 'm-2', 'clear']);
+  });
+
+  it('a launch’s claim that cannot be ended fails the run, so it is tried again', async () => {
+    const down = new Error('database down');
+    mocks.clearLaunchEnrolment.mockRejectedValueOnce(down);
+    await expect(runMemberAdded(memberAdded)).rejects.toBe(down);
   });
 
   it("member_added accepts a co-owner's membership like any other", async () => {

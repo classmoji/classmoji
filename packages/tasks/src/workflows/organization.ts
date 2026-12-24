@@ -141,6 +141,7 @@ async function activateMembership(
     return;
   }
 
+  const accepted: typeof relevantMemberships = [];
   for (const membership of relevantMemberships) {
     // The acceptance is written first only while the invite is still
     // pending, and recorded then (a redelivery, or an invite already
@@ -159,11 +160,15 @@ async function activateMembership(
       if ((error as { code?: unknown })?.code !== 'P2025') throw error;
       continue;
     }
-    // Accepted already or not: they are in the organization now, so a removal
-    // treats them as any other student. After the accept, which a launch at
-    // this moment reads.
-    await ClassmojiService.classroomMembership.clearLaunchEnrolment(gitOrganizationId, user.id);
+    accepted.push(membership);
+  }
 
+  // Accepted already or not: they are in the organization now, so a removal
+  // treats them as any other student. A student a launch enrolled gets here
+  // with no git step: adding them to a team invites them to the organization.
+  await ClassmojiService.classroomMembership.clearLaunchEnrolment(gitOrganizationId, user.id);
+
+  for (const membership of accepted) {
     // Only students get assignment repos. The class creator's test student
     // ("Student view") gets its repos from the normal create/release flow; joining
     // the git organization is not what admits it.

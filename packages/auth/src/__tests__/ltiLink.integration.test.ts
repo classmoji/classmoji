@@ -1418,22 +1418,28 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
         db.classroomMembership.findFirstOrThrow({
           where: { classroom_id: classroom.id, user_id: userId, role: 'STUDENT' },
         });
-      const add = (classroomId: string, userId: string, has_accepted_invite: boolean) =>
+      const add = (
+        classroomId: string,
+        userId: string,
+        has_accepted_invite: boolean,
+        role: 'OWNER' | 'TEACHER' | 'ASSISTANT' | 'STUDENT' = 'STUDENT'
+      ) =>
         db.classroomMembership.create({
-          data: {
-            classroom_id: classroomId,
-            user_id: userId,
-            role: 'STUDENT',
-            has_accepted_invite,
-          },
+          data: { classroom_id: classroomId, user_id: userId, role, has_accepted_invite },
         });
       const leave = (userId: string) =>
         db.classroomMembership.deleteMany({
           where: { classroom_id: classroom.id, user_id: userId },
         });
       /** Another class, of the same git organization unless `elsewhere`. */
-      const otherClass = async ({ elsewhere = false } = {}) => {
+      const otherClass = async ({ elsewhere = false, studentsUseGit = true } = {}) => {
         const other = await h.createClassroom(owner.id);
+        if (!studentsUseGit) {
+          await db.classroom.update({
+            where: { id: other.id },
+            data: { students_use_git: false },
+          });
+        }
         if (!elsewhere) {
           const { git_org_id } = await db.classroom.findUniqueOrThrow({
             where: { id: classroom.id },
@@ -1462,10 +1468,23 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
           }
           expect((await row(user.id)).has_accepted_invite).toBe(true);
         };
-        return { id: user.id, sub, launch };
+        /** The same launch, by someone with staff powers: the Join, then their own session. */
+        const staffLaunch = async () => {
+          await ltiLaunch.openLaunch(await h.claimsFor(install, { sub }), {
+            linkId: link.id,
+            test: false,
+            token: randomBytes(24).toString('base64url'),
+            ip: null,
+            userAgent: null,
+            joined: true,
+            staffJoin: true,
+          });
+          expect((await row(user.id)).has_accepted_invite).toBe(true);
+        };
+        return { id: user.id, sub, launch, staffLaunch };
       };
 
-      it('a launch that makes the membership, and one that accepts a pending one', async () => {
+      it('a launch that makes the membership, not one that accepts a pending one', async () => {
         const joined = await person();
         expect(await alone(joined.id)).toBe(false);
         await joined.launch();
@@ -1474,11 +1493,11 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
         await joined.launch();
         expect(await alone(joined.id)).toBe(true);
 
+        // On the roster first: the roster put them in the class.
         const pending = await person();
         await add(classroom.id, pending.id, false);
-        expect(await alone(pending.id)).toBe(false);
         await pending.launch();
-        expect(await alone(pending.id)).toBe(true);
+        expect(await alone(pending.id)).toBe(false);
       });
 
       it('not someone already in the class who then launches', async () => {
@@ -1517,12 +1536,9 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
 
       it('not someone invited to the organization who launches before accepting on the git host', async () => {
         const same = await person();
-        const pending = await add(classroom.id, same.id, false);
+        await add(classroom.id, same.id, false);
         await joinedGit(classroom.id, same.id); // invited
         await same.launch();
-        expect(await alone(same.id)).toBe(true);
-        await accept(pending.id);
-        await joinedGit(classroom.id, same.id); // member_added
         expect(await alone(same.id)).toBe(false);
 
         // Invited through another class, which they leave first.
@@ -1531,49 +1547,31 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
         const invited = await add(other.id, across.id, false);
         await joinedGit(other.id, across.id);
         await across.launch();
+        expect(await alone(across.id)).toBe(false);
         await accept(invited.id);
-        await joinedGit(other.id, across.id);
         await db.classroomMembership.delete({ where: { id: invited.id } });
         expect(await alone(across.id)).toBe(false);
       });
 
-      it('not someone who joined another class of the organization some other way, as staff included', async () => {
-        for (const role of ['STUDENT', 'ASSISTANT'] as const) {
-          const joined = await person();
-          await db.classroomMembership.create({
-            data: {
-              classroom_id: (await otherClass()).id,
-              user_id: joined.id,
-              role,
-              has_accepted_invite: true,
-            },
-          });
-          if (role === 'STUDENT') await joined.launch();
-          else {
-            // Staff powers: the Join, then their own session.
-            await ltiLaunch.openLaunch(await h.claimsFor(install, { sub: joined.sub }), {
-              linkId: link.id,
-              test: false,
-              token: randomBytes(24).toString('base64url'),
-              ip: null,
-              userAgent: null,
-              joined: true,
-              staffJoin: true,
-            });
+      it('not someone in another class of the organization some other way, pending and staff included', async () => {
+        for (const role of ['STUDENT', 'ASSISTANT', 'TEACHER'] as const) {
+          for (const accepted of [true, false]) {
+            const joined = await person();
+            await add((await otherClass()).id, joined.id, accepted, role);
+            if (role === 'STUDENT') await joined.launch();
+            else await joined.staffLaunch();
+            expect(await alone(joined.id), `${role} ${accepted}`).toBe(false);
           }
-          expect((await row(joined.id)).has_accepted_invite).toBe(true);
-          expect(await alone(joined.id)).toBe(false);
         }
       });
 
-      it('still them with a class of the organization a launch joined, one pending, one left, or one elsewhere', async () => {
+      it('still them with a class of the organization a launch joined, one left, or one elsewhere', async () => {
         const student = await person();
         const launched = await add((await otherClass()).id, student.id, true);
         await db.classroomMembership.update({
           where: { id: launched.id },
           data: { enrolled_by_launch: true },
         });
-        await add((await otherClass()).id, student.id, false);
         const left = await add((await otherClass()).id, student.id, true);
         await db.classroomMembership.delete({ where: { id: left.id } });
         const elsewhere = await otherClass({ elsewhere: true });
@@ -1590,6 +1588,50 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
         expect(await alone(classmate.id)).toBe(false);
       });
 
+      it('still them with a class whose students need no git account, joined before or after; not its staff', async () => {
+        const noGit = await otherClass({ studentsUseGit: false });
+        for (const accepted of [true, false]) {
+          const before = await person();
+          await add(noGit.id, before.id, accepted);
+          await before.launch();
+          expect(await alone(before.id)).toBe(true);
+        }
+        const after = await person();
+        await after.launch();
+        const { id } = await add(noGit.id, after.id, false);
+        const audit = { source: 'test', actor: null };
+        await members.acceptPendingInvite(id, audit);
+        expect(await alone(after.id)).toBe(true);
+
+        // Staff of such a class take the git step.
+        const staff = await person();
+        await add(noGit.id, staff.id, true, 'ASSISTANT');
+        await staff.staffLaunch();
+        expect(await alone(staff.id)).toBe(false);
+      });
+
+      it('still them with a class they own, whose rows are made with no git step', async () => {
+        const creator = await person();
+        const own = await otherClass();
+        await add(own.id, creator.id, true, 'OWNER');
+        await members.grantOwnerCompanions(own.id, creator.id);
+        await creator.staffLaunch();
+        expect(await alone(creator.id)).toBe(true);
+
+        // Someone else owning a class they are in is nothing of theirs.
+        const student = await person();
+        await add(own.id, student.id, true);
+        await student.launch();
+        expect(await alone(student.id)).toBe(false);
+
+        // Their own class, and another they joined.
+        const both = await person();
+        await add((await otherClass()).id, both.id, true, 'OWNER');
+        await add((await otherClass()).id, both.id, true);
+        await both.staffLaunch();
+        expect(await alone(both.id)).toBe(false);
+      });
+
       it('a launch and a git step at once: whichever is second sees the first', async () => {
         const { lockOrganizationUser } = await import('@classmoji/services/lti-locks');
         const { git_org_id } = await db.classroom.findUniqueOrThrow({
@@ -1597,9 +1639,13 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
         });
         const pause = () => new Promise(resolve => setTimeout(resolve, 300));
 
-        // The step holds the lock: the launch waits, then reads what it accepted.
+        // The step holds the lock: the launch waits, then reads what it cleared.
         const behind = await person();
-        const pending = await add((await otherClass()).id, behind.id, false);
+        const other = await add((await otherClass()).id, behind.id, true);
+        await db.classroomMembership.update({
+          where: { id: other.id },
+          data: { enrolled_by_launch: true },
+        });
         let opened: Promise<void> | undefined;
         await db.$transaction(async tx => {
           await lockOrganizationUser(tx, git_org_id, behind.id);
@@ -1607,8 +1653,8 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
           await pause();
           expect(await tx.classroomMembership.count({ where: { user_id: behind.id } })).toBe(1);
           await tx.classroomMembership.update({
-            where: { id: pending.id },
-            data: { has_accepted_invite: true },
+            where: { id: other.id },
+            data: { enrolled_by_launch: false },
           });
         });
         await opened;
@@ -1644,8 +1690,7 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
         expect(await alone(back.id)).toBe(true);
 
         await leave(back.id);
-        await add(classroom.id, back.id, true);
-        expect(await alone(back.id)).toBe(false);
+        await add(classroom.id, back.id, false);
         await back.launch();
         expect(await alone(back.id)).toBe(false);
       });

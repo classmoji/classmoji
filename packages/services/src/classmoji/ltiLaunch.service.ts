@@ -1992,26 +1992,31 @@ async function enrolOnce(
       });
       let membershipId: string | null = null;
       let acceptedNow = false;
-      // The launch alone joins them, unless they already joined a class of
-      // this git organization some other way (`enrolledByLaunchAlone`).
-      const launchAlone = async () =>
-        !(await tx.classroomMembership.findFirst({
+      if (!existing) {
+        // The launch alone puts them in the class, unless they are in one of
+        // this git organization some other way, a pending invite included: that
+        // may have brought them into the organization (`enrolledByLaunchAlone`).
+        // Not so a class whose students need no git account (its staff do),
+        // nor one they own: its creator's rows are made with no git step.
+        const otherWay = await tx.classroomMembership.findFirst({
           where: {
             user_id: userId,
-            has_accepted_invite: true,
             enrolled_by_launch: false,
-            classroom: { git_org_id: gitOrgId },
+            NOT: { role: 'STUDENT', classroom: { students_use_git: false } },
+            classroom: {
+              git_org_id: gitOrgId,
+              memberships: { none: { user_id: userId, role: 'OWNER' } },
+            },
           },
           select: { id: true },
-        }));
-      if (!existing) {
+        });
         const created = await tx.classroomMembership.create({
           data: {
             classroom_id: classroomId,
             user_id: userId,
             role: 'STUDENT',
             has_accepted_invite: true,
-            enrolled_by_launch: await launchAlone(),
+            enrolled_by_launch: !otherWay,
             is_test_student: test,
           },
           select: { id: true },
@@ -2020,7 +2025,7 @@ async function enrolOnce(
       } else if (!existing.has_accepted_invite) {
         await tx.classroomMembership.update({
           where: { id: existing.id },
-          data: { has_accepted_invite: true, enrolled_by_launch: await launchAlone() },
+          data: { has_accepted_invite: true },
         });
         acceptedNow = true;
       }

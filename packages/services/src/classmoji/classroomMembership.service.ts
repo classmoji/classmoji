@@ -7,7 +7,6 @@ import getPrisma, {
   whereGitUsername,
 } from '@classmoji/database';
 import { withLogin, withLogins } from '@classmoji/utils';
-import { reportError } from '@classmoji/utils/error-report';
 import { findClassroomGitProvider, findClassroomGitScope } from './classroomGitProvider.ts';
 import * as planOwnerService from './planOwner.service.ts';
 import {
@@ -556,30 +555,25 @@ export const acceptPendingInvite = async (
 };
 
 /**
- * This person joined a class's git organization through Classmoji or on the
- * git host itself (the webapp's `joinGitOrganization` did something, or the
- * activation ran), so none of their memberships in it is a launch's doing
- * alone. Called after the change it follows is written, under the lock a
- * launch decides its flag under. Never throws: a failure is reported, and the
- * join stands.
+ * This person joined a class's git organization, or was invited to it, through
+ * Classmoji or on the git host itself (the webapp's `joinGitOrganization` did
+ * something, or the activation ran), so none of their memberships in it is a
+ * launch's doing alone. Under the lock a launch decides its flag under.
  */
 export const clearLaunchEnrolment = async (gitOrgId: string, userId: string): Promise<void> => {
-  try {
-    await getPrisma().$transaction(async tx => {
-      await lockOrganizationUser(tx, gitOrgId, userId);
-      await tx.classroomMembership.updateMany({
-        where: { user_id: userId, enrolled_by_launch: true, classroom: { git_org_id: gitOrgId } },
-        data: { enrolled_by_launch: false },
-      });
+  await getPrisma().$transaction(async tx => {
+    await lockOrganizationUser(tx, gitOrgId, userId);
+    await tx.classroomMembership.updateMany({
+      where: { user_id: userId, enrolled_by_launch: true, classroom: { git_org_id: gitOrgId } },
+      data: { enrolled_by_launch: false },
     });
-  } catch (error) {
-    reportError(error, { surface: 'membership.launch_flag', tags: { git_org_id: gitOrgId } });
-  }
+  });
 };
 
 /**
- * Whether an LMS launch alone made or accepted this person's STUDENT
- * membership: `has_accepted_invite` then says nothing about the class's git
+ * Whether an LMS launch alone put this person in the class: it made their
+ * STUDENT membership, and nothing else of theirs concerned the class's git
+ * organization. `has_accepted_invite` then says nothing about that
  * organization, since Classmoji never invited them there or added them to it.
  */
 export const enrolledByLaunchAlone = async (

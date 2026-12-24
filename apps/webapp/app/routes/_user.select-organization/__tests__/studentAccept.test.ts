@@ -205,7 +205,8 @@ describe('Accept as a student who needs no git account', () => {
       },
       { scope: { userId: 'user-1', classroomId: 'class-n' } }
     );
-    expect(mocks.clearLaunchEnrolment).toHaveBeenCalledExactlyOnceWith('org-n', 'user-1');
+    // Nothing here concerned the git organization.
+    expect(mocks.clearLaunchEnrolment).not.toHaveBeenCalled();
   });
 
   it('an accepted membership changes nothing and writes no row', async () => {
