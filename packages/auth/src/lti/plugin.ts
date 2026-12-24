@@ -394,7 +394,7 @@ async function openForBrowser(
   claims: LaunchClaims,
   outcome: { linkId: string; test: boolean },
   current: BrowserSession | null,
-  extra: { joined?: boolean; expectUser?: string; framed?: boolean } = {}
+  extra: { joined?: boolean; expectUser?: string; framed?: boolean; replace?: boolean } = {}
 ): Promise<string> {
   const opened = await openLaunchForBrowser(ctx, claims, outcome, current, extra);
   return 'notice' in opened ? notice(opened.notice) : opened.path;
@@ -410,7 +410,14 @@ async function openLaunchForBrowser(
   claims: LaunchClaims,
   outcome: { linkId: string; test: boolean },
   current: BrowserSession | null,
-  extra: { joined?: boolean; expectUser?: string; framed?: boolean; refresh?: boolean }
+  extra: {
+    joined?: boolean;
+    expectUser?: string;
+    framed?: boolean;
+    refresh?: boolean;
+    /** The browser's full session ends whoever holds it: they agreed on "Continue as". */
+    replace?: boolean;
+  }
 ): Promise<{ path: string; sessionId: string | null } | { notice: ltiLaunch.NoticeReason }> {
   const token = generateId(32);
   // A launch (`refresh`) may refresh one of the launch sessions the jar holds
@@ -426,7 +433,7 @@ async function openLaunchForBrowser(
     userAgent: ctx.headers?.get('user-agent') ?? null,
     joined: extra.joined,
     expectUser: extra.expectUser,
-    keepSessionOf: fullSessionUser(current),
+    keepSessionOf: extra.replace ? null : fullSessionUser(current),
     refreshSessions: ownLaunches,
   });
   if ('refused' in opened) {
@@ -758,11 +765,13 @@ const linkAnswer = z.object({
 /**
  * The "Continue as" screen's state: the launch's claims, its LMS address left
  * out (the screen and the open need none), when it comes from the Join
- * screen, the Join it continues, and `own` when the sign-in it ends is the
- * learner's own (`ownSessionOpens`).
+ * screen, the Join it continues, `asked`, whose sign-in the screen asks about
+ * (the only one continuing may end), and `own` when that is the learner's own
+ * (`ownSessionOpens`).
  */
 interface ContinueAsState extends Record<string, unknown> {
   claims: LaunchClaims;
+  asked: string;
   join?: { linkId: string; userId: string };
   own?: boolean;
 }
@@ -902,6 +911,7 @@ export const lti = ({ addressProof }: { addressProof?: ltiLink.LinkAddressProof 
                 'continue-as',
                 {
                   claims: { ...claims, email: null },
+                  asked: current?.userId ?? '',
                   ...(outcome.own ? { own: true } : {}),
                 } satisfies ContinueAsState,
                 binding,
@@ -1212,6 +1222,7 @@ export const lti = ({ addressProof }: { addressProof?: ltiLink.LinkAddressProof 
               'continue-as',
               {
                 claims: { ...data.claims, email: null },
+                asked: current.userId,
                 join: { linkId: data.linkId, userId: data.userId },
                 ...(own ? { own } : {}),
               } satisfies ContinueAsState,
@@ -1253,15 +1264,17 @@ export const lti = ({ addressProof }: { addressProof?: ltiLink.LinkAddressProof 
           }
           // (`requestViewingAs` reads every session cookie `browserSession` can.)
           const current = await browserSession(ctx);
-          // Continuing signs the current session out, then follows the launch signed out.
-          await endBrowserSession(ctx, current, { clearCookies: Boolean(current) });
-          const outcome = await ltiLaunch.decideLaunch(data.claims, {
-            userId: null,
-            confined: false,
-            viewingAs: false,
-          });
+          const full = current && !current.confined ? current : null;
+          // Someone else is signed in here than the screen asked about: nobody
+          // agreed to end that sign-in.
+          if (full && full.userId !== data.asked) return ctx.json({ redirect: notice('expired') });
+          // The launch is decided first, so a refusal signs nobody out. `replace`:
+          // the sign-in asked about does not open the class, and ends once the
+          // launch has opened.
+          const signedOut = { userId: null, confined: false, viewingAs: false };
           // From the Join screen: the launch must still lead to that Join.
           if (data.join) {
+            const outcome = await ltiLaunch.decideLaunch(data.claims, signedOut);
             if (
               outcome.kind !== 'join' ||
               outcome.linkId !== data.join.linkId ||
@@ -1271,18 +1284,30 @@ export const lti = ({ addressProof }: { addressProof?: ltiLink.LinkAddressProof 
                 redirect: notice(outcome.kind === 'notice' ? outcome.reason : 'expired'),
               });
             }
+            const replace =
+              full !== null &&
+              (full.userId !== data.join.userId ||
+                !(await ltiLaunch.ownSessionOpens(outcome.classroomId, full.userId)));
             return ctx.json({
               redirect: await openForBrowser(
                 ctx,
                 data.claims,
                 { linkId: data.join.linkId, test: false },
-                null,
-                { joined: true, expectUser: data.join.userId }
+                current,
+                { joined: true, expectUser: data.join.userId, replace }
               ),
             });
           }
+          let outcome = await ltiLaunch.decideLaunch(
+            data.claims,
+            full ? { userId: full.userId, confined: false, viewingAs: false } : signedOut
+          );
+          const replace = outcome.kind === 'continue_as';
+          if (replace) outcome = await ltiLaunch.decideLaunch(data.claims, signedOut);
           if (outcome.kind === 'open') {
-            return ctx.json({ redirect: await openForBrowser(ctx, data.claims, outcome, null) });
+            return ctx.json({
+              redirect: await openForBrowser(ctx, data.claims, outcome, current, { replace }),
+            });
           }
           if (outcome.kind === 'notice') return ctx.json({ redirect: notice(outcome.reason) });
           return ctx.json({ redirect: notice('expired') });

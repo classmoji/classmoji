@@ -12,8 +12,9 @@ import type { Route } from './+types/route';
 /**
  * GET /lti/continue-as?state= — an LMS launch for learner B in a browser
  * signed in as A: "You're signed in as A. Continue as B?". Continuing posts
- * the state to /api/auth/lti/continue-as, which signs A out and opens the
- * launch as B; never a silent swap.
+ * the state to /api/auth/lti/continue-as, which opens the launch as B and
+ * signs A out; never a silent swap, and nobody is signed out when the launch
+ * is refused or someone other than A is signed in by then.
  *
  * `own`: the sign-in is this learner's own, which does not open a class whose
  * students need Github or Gitlab (`ownSessionOpens`); continuing ends it and
@@ -98,6 +99,8 @@ const ContinueAs = () => {
               You&rsquo;re signed in as{' '}
               <span className="font-medium text-ink-0">{currentName}</span>.
             </>
+          ) : own ? (
+            <>You&rsquo;re signed in to Classmoji.</>
           ) : (
             <>You&rsquo;re signed in as someone else.</>
           )}{' '}

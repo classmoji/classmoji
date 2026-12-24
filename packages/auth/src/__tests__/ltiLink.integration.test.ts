@@ -2113,6 +2113,79 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
       ).toMatchObject({ has_accepted_invite: true });
     });
 
+    // MUTATION: end the browser's session before deciding again → each of these fails.
+    describe('“Continue as” signs nobody out unless the class opens', () => {
+      const continueAs = async (jar: Jar, asked: string) =>
+        String(
+          (await json(await h.postJson(jar, '/lti/continue-as', { state: stateOf(asked) })))
+            .redirect
+        );
+      const live = (token: string) => db.session.count({ where: { token } });
+      const joinedAs = (userId: string) =>
+        db.classroomMembership.count({ where: { classroom_id: classroom.id, user_id: userId } });
+      /** The Join screen's answer: "Continue as", for the browser's session. */
+      const askedFromJoin = async (jar: Jar, sub: string) => {
+        const screen = await h.launch(jar, install, { sub });
+        const body = await json(
+          await h.postJson(jar, '/lti/join', { state: stateOf(where(screen)), choice: 'join' })
+        );
+        expect(String(body.redirect)).toMatch(/^\/lti\/continue-as\?state=/);
+        return String(body.redirect);
+      };
+
+      it('someone else signed in since the screen asked: kept, and nothing joined', async () => {
+        const { user, sub } = await joinScreen();
+        const jar = new Jar();
+        await h.signIn(jar, (await account()).id);
+        const asked = await askedFromJoin(jar, sub);
+        const bob = await h.signIn(jar, (await account()).id);
+        expect(await continueAs(jar, asked)).toBe('/lti/notice?reason=expired');
+        expect(await live(bob)).toBe(1);
+        expect(jar.sessionToken()).toBe(bob);
+        expect(await joinedAs(user.id)).toBe(0);
+      });
+
+      it('the launch leads to that Join no more: kept, with the notice', async () => {
+        const { user, sub, key } = await joinScreen();
+        const jar = new Jar();
+        const alice = await h.signIn(jar, (await account()).id);
+        const asked = await askedFromJoin(jar, sub);
+        await db.account.deleteMany({ where: { provider_id: 'lti-linked', account_id: key } });
+        expect(await continueAs(jar, asked)).toBe('/lti/notice?reason=expired');
+        expect(await live(alice)).toBe(1);
+        expect(jar.sessionToken()).toBe(alice);
+        expect(await joinedAs(user.id)).toBe(0);
+      });
+
+      it('their own sign-in opens the class by then: kept, and the class opens, from Join and from a launch', async () => {
+        const { user, sub } = await joinScreen();
+        const jar = new Jar();
+        const own = await h.signIn(jar, user.id);
+        const fromJoin = await askedFromJoin(jar, sub);
+        const opensWithoutGit = async (asked: string) => {
+          await db.classroom.update({
+            where: { id: classroom.id },
+            data: { students_use_git: false },
+          });
+          try {
+            expect(await continueAs(jar, asked)).toMatch(/^\/student\//);
+          } finally {
+            await db.classroom.update({
+              where: { id: classroom.id },
+              data: { students_use_git: true },
+            });
+          }
+          expect(jar.sessionToken()).toBe(own);
+          expect(await live(own)).toBe(1);
+        };
+        await opensWithoutGit(fromJoin);
+        expect(await joinedAs(user.id)).toBe(1);
+        const fromLaunch = where(await h.launch(jar, install, { sub }));
+        expect(fromLaunch).toMatch(/^\/lti\/continue-as\?state=/);
+        await opensWithoutGit(fromLaunch);
+      });
+    });
+
     // The class's students need git; this session opens no class without it.
     it('the same user’s full session with no git account is asked first, then opens a launch session', async () => {
       const { user, sub } = await joinScreen();
