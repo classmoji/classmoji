@@ -566,12 +566,17 @@ describe('findStudentByLoginInClassroom', () => {
 
     await membershipService.findStudentByLoginInClassroom('c1', 'ada');
 
-    expect(findFirstMock).toHaveBeenCalledExactlyOnceWith({
+    // A student with this user id first, then the username in the classroom.
+    expect(findFirstMock).toHaveBeenCalledTimes(2);
+    expect(findFirstMock).toHaveBeenCalledWith({
+      where: { classroom_id: 'c1', role: 'STUDENT', user_id: 'ada' },
+      select: { id: true },
+    });
+    expect(findFirstMock).toHaveBeenLastCalledWith({
       where: {
         classroom_id: 'c1',
         role: 'STUDENT',
-        // Their username in the classroom, or their user id (a student with no git account).
-        user: { OR: [whereGitUsername('ada', 'GITHUB'), { id: 'ada' }] },
+        user: whereGitUsername('ada', 'GITHUB'),
       },
       select: {
         id: true,
