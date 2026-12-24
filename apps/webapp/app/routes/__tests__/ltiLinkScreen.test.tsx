@@ -69,6 +69,7 @@ vi.mock('@classmoji/database', () => ({
 vi.mock('@classmoji/services/lti-launch', () => ({
   readState: (...a: unknown[]) => mocks.readState(...a),
   bindableClassrooms: (...a: unknown[]) => mocks.bindableClassrooms(...a),
+  waitingClassroomIds: async () => new Set(['c1']),
 }));
 vi.mock('@classmoji/services/gitlab-instance', () => ({ defaultConfigured: () => true }));
 vi.mock('@classmoji/services/lti-link', () => ({
@@ -952,7 +953,7 @@ describe('bind screen: its issuer’s only', () => {
     mocks.bindableClassrooms.mockResolvedValue([{ id: 'c1', name: 'Web Dev', slug: 'wd' }]);
     const data = (await load()) as { signedIn: boolean; classrooms: unknown[] };
     expect(data.signedIn).toBe(true);
-    expect(data.classrooms).toHaveLength(1);
+    expect(data.classrooms).toMatchObject([{ id: 'c1', waiting: true }]);
   });
 
   it('its issuer with registration left to do finishes it and comes back', async () => {
@@ -1030,6 +1031,26 @@ describe('bind screen modes', () => {
       body: { state: STATE, classroomId: 'c1', mode: 'classmoji' },
     });
     expect(container.textContent).toContain('Waiting for approval');
+  });
+
+  it('names the class whose link waits, picked first, and posts another chosen', async () => {
+    const data = bindData(['lms_only']);
+    mocks.loaderData = {
+      ...data,
+      classrooms: [
+        { ...data.classrooms[0], id: 'c0', name: 'Algorithms', waiting: false },
+        { ...data.classrooms[0], waiting: true },
+      ],
+    };
+    await render(BindScreen);
+    expect(container.textContent).toContain('The link to Web Dev is waiting for approval.');
+    const radio = (id: string) => container.querySelector<HTMLInputElement>(`input[value=${id}]`)!;
+    expect(radio('c1').checked).toBe(true);
+    await click(radio('c0'));
+    fetchMock.mockReturnValueOnce(answer({ ok: true }));
+    await click(button('Link course'));
+    expect(posted(0).body.classroomId).toBe('c0');
+    expect(container.textContent).toContain('linked to Algorithms');
   });
 
   it('one offered: shown fixed, and posted', async () => {

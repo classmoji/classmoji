@@ -29,6 +29,9 @@ import type { Route } from './+types/route';
  * offering both asks which. The mode can't be changed later. When the mode in
  * force changed since the screen was made, the endpoint answers
  * `mode_changed` with a new state, and the screen loads again from it.
+ *
+ * A class whose link to this course waits for approval is shown so, and picked
+ * first: its owner may choose another, which takes its place (`bindCourse`).
  */
 
 export const headers = () => ({
@@ -90,6 +93,7 @@ export const loader = async ({ request, url }: Route.LoaderArgs) => {
   });
   const modeSet = new Map(modes.map(m => [m.id, m.lti_learner_accounts]));
   const noGit = new Set(modes.filter(studentsWithoutGit).map(m => m.id));
+  const waiting = await ltiLaunch.waitingClassroomIds(state);
   return {
     signedIn: true as const,
     stateId,
@@ -100,6 +104,7 @@ export const loader = async ({ request, url }: Route.LoaderArgs) => {
       modes: offeredModes(state.offered[c.id]),
       modeSet: modeSet.get(c.id) != null,
       noGit: noGit.has(c.id),
+      waiting: waiting.has(c.id),
     })),
   };
 };
@@ -139,7 +144,8 @@ const REFUSALS: Record<string, string> = {
 const Bind = () => {
   const data = useLoaderData<typeof loader>();
   const navigate = useNavigate();
-  const [chosen, setChosen] = useState<string | null>(data.classrooms[0]?.id ?? null);
+  const waiting = data.classrooms.find(c => c.waiting);
+  const [chosen, setChosen] = useState<string | null>((waiting ?? data.classrooms[0])?.id ?? null);
   // The mode picked for each class that offers more than one.
   const [picked, setPicked] = useState<Record<string, Mode>>({});
   const [busy, setBusy] = useState(false);
@@ -224,6 +230,12 @@ const Bind = () => {
               </p>
             ) : (
               <>
+                {waiting && (
+                  <p className="mt-6 text-sm text-ink-2">
+                    The link to {waiting.name} is waiting for approval. You can choose another
+                    class.
+                  </p>
+                )}
                 <fieldset className="mt-6 space-y-2">
                   <legend className="mb-2 text-sm font-medium text-ink-1">Link it to</legend>
                   {data.classrooms.map(c => (

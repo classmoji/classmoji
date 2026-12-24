@@ -758,13 +758,9 @@ export async function decideLaunch(
       return { kind: 'notice', reason: 'expired' };
     }
     const classrooms = await bindableClassrooms(viewer.userId, db);
-    // The owner whose class asked for this course waits; another may ask too.
-    if (
-      classrooms.length === 0 ||
-      waiting.some(link => classrooms.some(c => c.id === link.classroom_id))
-    ) {
-      return bySessionNotice(reason);
-    }
+    // An owner whose class asked for this course may choose again (the screen
+    // shows the choice that waits); an owner of another class may ask too.
+    if (classrooms.length === 0) return bySessionNotice(reason);
     return { kind: 'bind', classrooms, installId: proven.id, tenant };
   }
 
@@ -1129,6 +1125,22 @@ export async function bindableClassrooms(userId: string, db: Db | Tx = getPrisma
   return rows.map(r => r.classroom);
 }
 
+/** Of the classes a bind screen offers, those a link of its course waits for approval with. */
+export async function waitingClassroomIds(state: BindState, db: Db = getPrisma()) {
+  const links = await db.ltiCourseLink.findMany({
+    where: {
+      platform_id: state.claims.platformId,
+      tenant: state.tenant,
+      course_key: state.claims.courseKey,
+      classroom_id: { in: Object.keys(state.offered) },
+      approved_at: null,
+      disabled_at: null,
+    },
+    select: { classroom_id: true },
+  });
+  return new Set(links.map(l => l.classroom_id));
+}
+
 const proofRecord = (claims: LaunchClaims) => ({
   name: claims.name,
   roles: claims.roles.context,
@@ -1430,8 +1442,10 @@ export async function bindOffers(
  * addresses (`linkEndpoints`), so its first sync needs no other launch.
  * A link of the course to this classroom that waits for approval is kept and
  * takes this launch's install, proof and addresses, and its binder: what an
- * admin approves is the launch made last. An approved link never moves (the
- * course is `course_bound`). Audited for the owner.
+ * admin approves is the launch made last. The owner's own waiting links of the
+ * course to other classrooms they own are deleted: this choice takes their
+ * place. An approved link never moves (the course is `course_bound`). Audited
+ * for the owner, in each classroom changed.
  */
 export async function bindCourse(
   {
@@ -1498,57 +1512,83 @@ export async function bindCourse(
     ) {
       return { refused: 'mode_not_offered' as const };
     }
-    if (await approvedLinkFor(claims, state.tenant, tx))
-      return { refused: 'course_bound' as const };
     const fromLaunch = {
       install_id: install.id,
       bound_by: userId,
       bind_launch: { ...proofRecord(claims), course_title: claims.contextTitle },
       ...linkEndpoints(claims, install, platform),
     };
+    const course = {
+      platform_id: claims.platformId,
+      tenant: state.tenant,
+      course_key: claims.courseKey,
+    };
+    // Before this classroom's link is read or written: an approval holds the
+    // link it approves while it deletes the course's others.
+    const replaced: { id: string; classroom_id: string }[] = [];
+    for (const other of await tx.ltiCourseLink.findMany({
+      where: {
+        ...course,
+        classroom_id: { not: classroomId },
+        approved_at: null,
+        disabled_at: null,
+        bound_by: userId,
+        classroom: {
+          memberships: { some: { user_id: userId, role: 'OWNER', has_accepted_invite: true } },
+        },
+      },
+      select: { id: true, classroom_id: true },
+    })) {
+      const { count } = await tx.ltiCourseLink.deleteMany({
+        where: { id: other.id, approved_at: null },
+      });
+      if (count > 0) replaced.push(other);
+    }
+    if (await approvedLinkFor(claims, state.tenant, tx))
+      return { refused: 'course_bound' as const };
     // Waiting for approval, since the course has no approved link; an approval
     // of it holds the classroom's row, as this does.
     const existing = await tx.ltiCourseLink.findFirst({
-      where: {
-        platform_id: claims.platformId,
-        tenant: state.tenant,
-        course_key: claims.courseKey,
-        classroom_id: classroomId,
-      },
+      where: { ...course, classroom_id: classroomId },
       select: { id: true },
     });
     if (existing) {
       await tx.ltiCourseLink.update({ where: { id: existing.id }, data: fromLaunch });
-      return { linkId: existing.id, installId: install.id, created: false };
+      return { linkId: existing.id, installId: install.id, created: false, replaced };
     }
     const link = await tx.ltiCourseLink.create({
       data: {
         ...fromLaunch,
-        platform_id: claims.platformId,
-        tenant: state.tenant,
-        course_key: claims.courseKey,
+        ...course,
         classroom_id: classroomId,
         learner_accounts: mode,
       },
     });
-    return { linkId: link.id, installId: install.id, created: true };
+    return { linkId: link.id, installId: install.id, created: true, replaced };
   });
   if ('refused' in result) return result;
-  await recordForActor(
-    { userId, role: 'OWNER', tool: 'lti:bind' },
-    {
-      classroomId,
+  const actor = { userId, role: 'OWNER' as const, tool: 'lti:bind' };
+  for (const link of result.replaced) {
+    await recordForActor(actor, {
+      classroomId: link.classroom_id,
       resourceType: 'LTI_CONNECTION',
-      resourceId: result.linkId,
-      action: result.created ? 'CREATE' : 'UPDATE',
-      data: {
-        kind: 'course_link',
-        platform_id: claims.platformId,
-        install_id: result.installId,
-        learner_accounts: mode,
-      },
-    }
-  );
+      resourceId: link.id,
+      action: 'DELETE',
+      data: { kind: 'course_link', platform_id: claims.platformId },
+    });
+  }
+  await recordForActor(actor, {
+    classroomId,
+    resourceType: 'LTI_CONNECTION',
+    resourceId: result.linkId,
+    action: result.created ? 'CREATE' : 'UPDATE',
+    data: {
+      kind: 'course_link',
+      platform_id: claims.platformId,
+      install_id: result.installId,
+      learner_accounts: mode,
+    },
+  });
   return { linkId: result.linkId };
 }
 

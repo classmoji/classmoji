@@ -199,14 +199,15 @@ describe.skipIf(!RUN)('LTI launch branches (real database)', async () => {
   });
 
   describe('what a pending link holds', () => {
-    /** Launches the course as the owner and binds it to `classroomId`. */
+    /** Launches the course as its owner (`userId`) and binds it to `classroomId`. */
     async function bind(
       install: FakeInstall,
       classroomId: string,
-      options: Parameters<typeof h.idToken>[2]
+      options: Parameters<typeof h.idToken>[2],
+      userId = owner.id
     ) {
       const jar = new Jar();
-      await h.signIn(jar, owner.id);
+      await h.signIn(jar, userId);
       const screen = await h.launch(jar, install, { roles: instructor, ...options });
       expect(where(screen)).toMatch(/^\/lti\/bind\?state=/);
       const posted = await h.postJson(jar, '/lti/bind', {
@@ -246,7 +247,7 @@ describe.skipIf(!RUN)('LTI launch branches (real database)', async () => {
       ]);
     });
 
-    it('says a waiting course waits: its owner and staff that it waits for approval, a learner that it is not open', async () => {
+    it('says a waiting course waits: a signed-out instructor that it waits for approval, a learner that it is not open; its owner chooses again', async () => {
       const p = await h.createPlatform();
       const i = await h.createInstall(p, { registeredBy: owner.id });
       const room = await h.createClassroom(owner.id, { mode: null });
@@ -257,7 +258,17 @@ describe.skipIf(!RUN)('LTI launch branches (real database)', async () => {
         if (userId) await h.signIn(jar, userId);
         return where(await h.launch(jar, i, { ...course, roles, ...over }));
       };
-      expect(await as(owner.id, instructor)).toBe('/lti/notice?reason=bind_waiting');
+      expect(await as(owner.id, instructor)).toMatch(/^\/lti\/bind\?state=/);
+      const teacher = await h.createUser('Waiting teacher');
+      await db.classroomMembership.create({
+        data: {
+          classroom_id: room.id,
+          user_id: teacher.id,
+          role: 'TEACHER',
+          has_accepted_invite: true,
+        },
+      });
+      expect(await as(teacher.id, instructor)).toBe('/lti/notice?reason=bind_waiting');
       expect(await as(null, instructor)).toBe('/lti/notice?reason=bind_waiting');
       expect(await as(null, [ROLE('Learner')])).toBe('/lti/notice?reason=class_not_open');
       // Another course, or the owner of another class, is not that link's.
@@ -270,6 +281,44 @@ describe.skipIf(!RUN)('LTI launch branches (real database)', async () => {
       const rival = await h.createUser('Rival owner');
       await h.createClassroom(rival.id, { mode: null });
       expect(await as(rival.id, instructor)).toMatch(/^\/lti\/bind\?state=/);
+    });
+
+    it("an owner's other class takes the waiting link's place; another owner's request stays", async () => {
+      const p = await h.createPlatform();
+      const i = await h.createInstall(p, { registeredBy: owner.id });
+      const [wrong, right] = [
+        await h.createClassroom(owner.id, { mode: null }),
+        await h.createClassroom(owner.id, { mode: null }),
+      ];
+      const rival = await h.createUser('Other owner');
+      const theirs = await h.createClassroom(rival.id, { mode: null });
+      const course = { contextId: 'wrong-class' };
+      await bind(i, theirs.id, course, rival.id);
+      await bind(i, wrong.id, course);
+      const elsewhere = { contextId: 'another-course' };
+      await bind(i, wrong.id, elsewhere);
+      const before = await linksOf(wrong.id);
+      expect(before).toHaveLength(2);
+
+      await bind(i, right.id, course);
+      expect(await linksOf(right.id)).toHaveLength(1);
+      expect(await linksOf(theirs.id)).toHaveLength(1);
+      const left = await linksOf(wrong.id);
+      expect(left).toHaveLength(1);
+      expect(left[0]!.course_key).not.toBe((await linksOf(right.id))[0]!.course_key);
+      const gone = before.find(l => l.id !== left[0]!.id)!;
+      expect(
+        await db.auditLog.findMany({
+          where: { resource_id: gone.id, action: 'DELETE' },
+          select: { classroom_id: true, user_id: true, data: true },
+        })
+      ).toEqual([
+        {
+          classroom_id: wrong.id,
+          user_id: owner.id,
+          data: expect.objectContaining({ tool: 'lti:bind', kind: 'course_link' }),
+        },
+      ]);
     });
 
     it('linked again through another install, a waiting link moves to it; an approved one stays', async () => {
@@ -793,12 +842,13 @@ describe.skipIf(!RUN)('LTI launch branches (real database)', async () => {
         deploymentId: 'dep-2',
       });
       const x = await h.createClassroom(owner.id, { mode: null, name: 'Class X' });
-      const y = await h.createClassroom(owner.id, { mode: null, name: 'Class Y' });
+      const other = await h.createUser('Class Y owner');
+      const y = await h.createClassroom(other.id, { mode: null, name: 'Class Y' });
       // Two browsers (each screen's state is bound to its browser's ticket cookie).
       const jar = new Jar();
       const jar2 = new Jar();
       await h.signIn(jar, owner.id);
-      await h.signIn(jar2, owner.id);
+      await h.signIn(jar2, other.id);
       const course = { roles: instructor, contextId: 'shared-course' };
 
       // Both bind screens while nothing is bound: two pending links, X and Y.
@@ -820,13 +870,13 @@ describe.skipIf(!RUN)('LTI launch branches (real database)', async () => {
       await lti.approveCourseLink(l1.id, owner.id);
       expect(await db.ltiCourseLink.count({ where: { install_id: d2.id } })).toBe(0);
       // D2's screen opened again and posted after: refused, the course has an approved link.
-      const again = await h.launch(jar2, d1, course);
+      const again = await h.launch(jar, d1, course);
       // D1 is now a staff launch into X, landing in its owner's section.
       expect(where(again)).toBe(`/admin/${x.slug}/dashboard`);
       const d2Claims = await h.claimsFor(d2, course);
       const refused = await ltiLaunch.bindCourse({
         state: {
-          issuedTo: owner.id,
+          issuedTo: other.id,
           claims: d2Claims,
           installId: d2.id,
           tenant: '',
@@ -834,7 +884,7 @@ describe.skipIf(!RUN)('LTI launch branches (real database)', async () => {
         },
         classroomId: y.id,
         mode: 'lms_only',
-        userId: owner.id,
+        userId: other.id,
       });
       expect(refused).toEqual({ refused: 'course_bound' });
       expect(await db.ltiCourseLink.count({ where: { install_id: d2.id } })).toBe(0);
