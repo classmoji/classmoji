@@ -290,7 +290,7 @@ Rows that belong to one feature. The rules a gate or feature author must follow 
 - Starting an upload (`api.handin-upload`) writes no row: nothing is handed in until the submit names the upload.
 - Staff reads write one VIEW row each: the list or one submission (`web:handins.view`, `web:handins.submission`), a file download (`web:handins.file`) and a student's or team's comment thread (`web:handins.comments`). A person's own hand-in, files and thread write none. Under View as they do: the student page (`web:handins.own`), a download and the thread each write one.
 - The staff page records a refused grade of the caller's own or own team's hand-in as `self`.
-- A class made for students without a git account carries `students_use_git` in its create row; turning it off for good writes a SETTINGS row with the count of students sent back to pending. A student joining such a class is recorded `outcome: 'joined'`, `without_git: true`.
+- A class made for students without a git account carries `students_use_git` in its create row; turning it off for good writes a SETTINGS row with the count of students sent back to pending. The refusal for a class with an LMS course link writes no row. A student joining such a class is recorded `outcome: 'joined'`, `without_git: true`.
 
 ### Page comments
 - Writes record `page_comment` / `page_comment_reaction` / `page_comment_thread` rows: ids and body length, never the text.
