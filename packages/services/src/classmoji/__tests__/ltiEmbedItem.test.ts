@@ -120,7 +120,13 @@ describe('embedClassName', () => {
     const { db, findFirst } = linkDb({ classroom: { name: 'Web Dev' } });
     expect(await embedClassName(LINK, db)).toBe('Web Dev');
     expect(findFirst).toHaveBeenCalledWith({
-      where: { id: LINK, approved_at: { not: null }, disabled_at: null },
+      where: {
+        id: LINK,
+        approved_at: { not: null },
+        disabled_at: null,
+        install: { approved_at: { not: null }, disabled_at: null },
+        platform: { disabled_at: null },
+      },
       select: { classroom: { select: { name: true } } },
     });
   });

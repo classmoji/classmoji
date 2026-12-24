@@ -139,7 +139,12 @@ describe.skipIf(!RUN)('LTI: a Coursera launch asked about first (real database)'
         { origin: 'null', 'sec-fetch-dest': 'iframe' }
       );
       expect(framed.location).toBeNull();
-      expect(where(framed.response)).toBe('/lti/notice?reason=refused');
+      // The notice shows in Coursera's frame.
+      expect(framed.response.status).toBe(200);
+      expect(await framed.response.text()).toContain('couldn');
+      expect(framed.response.headers.get('content-security-policy')).toContain(
+        'frame-ancestors https://www.coursera.org'
+      );
       expect(framed.response.headers.getSetCookie()).toEqual([]);
     });
 

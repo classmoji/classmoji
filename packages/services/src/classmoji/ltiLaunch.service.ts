@@ -396,8 +396,40 @@ export async function clientFrameOrigins(
   return [...new Set(installs.flatMap(install => platformFrameOrigins(platform, install)))];
 }
 
+/**
+ * The origins that may show a refused login's or launch's notice in the
+ * platform's frame, a page with no action in it: those the client's proven
+ * installs pinned, switched off or not, and `origin` (the request's own) where
+ * the platform's API pattern covers it (`https://*.instructure.com`).
+ */
+export async function noticeFrameOrigins(
+  platform: { id: string; kind: string; api_origin: string },
+  clientId: string,
+  origin: string | null = null,
+  db: Db = getPrisma()
+): Promise<string[]> {
+  if (platform.kind === 'coursera') return platformFrameOrigins(platform);
+  if (platform.kind !== 'canvas') return [];
+  const installs = await db.ltiInstall.findMany({
+    where: { platform_id: platform.id, client_id: clientId, proven_at: { not: null } },
+    select: { api_origin: true, tenant: true },
+    take: 50,
+  });
+  const exact = exactHttpsOrigin(origin);
+  const covered =
+    exact !== null &&
+    platform.api_origin.startsWith('https://*.') &&
+    exact.endsWith(platform.api_origin.slice('https://*'.length));
+  return [
+    ...new Set([
+      ...installs.flatMap(install => platformFrameOrigins(platform, install)),
+      ...(covered ? [exact] : []),
+    ]),
+  ];
+}
+
 /** The exact https origin `value` is (no path, no trailing slash), or null. */
-const exactHttpsOrigin = (value: string | null | undefined): string | null => {
+export const exactHttpsOrigin = (value: string | null | undefined): string | null => {
   if (!value) return null;
   try {
     const url = new URL(value);
@@ -473,8 +505,9 @@ export async function installsFor(
  * Whether a verified launch can lead anywhere, so a ticket is worth storing:
  * an approved install with an approved link, a course with no approved link
  * (a bind), or an install awaiting its proof (a principal Instructor or
- * Administrator). Everything else answers `not_set_up` with nothing
- * stored. Disabled rows lead nowhere.
+ * Administrator). Everything else answers `notice` (`not_set_up`, or that the
+ * course's link waits for approval: `waitingNotice`) with nothing stored.
+ * Disabled rows lead nowhere.
  * `className`: the class an approved link opens (what "Continue as …?" names
  * when the launch leads past every notice, `launchBeforeAsking`).
  */
@@ -482,7 +515,12 @@ export async function launchCanLead(
   claims: LaunchClaims,
   platform: LaunchPlatform,
   db: Db = getPrisma()
-): Promise<{ lead: boolean; installId: string | null; className?: string }> {
+): Promise<{
+  lead: boolean;
+  installId: string | null;
+  className?: string;
+  notice?: NoticeReason;
+}> {
   if (platform.disabled_at) return { lead: false, installId: null };
   const { proven, pending } = await installsFor(claims, db);
   if (!proven) {
@@ -499,8 +537,36 @@ export async function launchCanLead(
   const link = await approvedLinkFor(claims, proven.tenant ?? '', db);
   if (link)
     return { lead: !link.disabled_at, installId: proven.id, className: link.classroom.name };
-  return { lead: isPrincipalInstructor(claims.roles), installId: proven.id };
+  if (isPrincipalInstructor(claims.roles)) return { lead: true, installId: proven.id };
+  const waiting = await waitingLinksFor(claims, proven, db);
+  return {
+    lead: false,
+    installId: proven.id,
+    ...(waiting.length > 0 ? { notice: waitingNotice(claims) } : {}),
+  };
 }
+
+/** The course's links through this install that wait for approval (a class may each ask for one). */
+const waitingLinksFor = (
+  claims: Pick<LaunchClaims, 'platformId' | 'courseKey'>,
+  install: { id: string; tenant: string | null },
+  db: Db | Tx
+) =>
+  db.ltiCourseLink.findMany({
+    where: {
+      platform_id: claims.platformId,
+      tenant: install.tenant ?? '',
+      course_key: claims.courseKey,
+      install_id: install.id,
+      approved_at: null,
+      disabled_at: null,
+    },
+    select: { classroom_id: true },
+  });
+
+/** What a launch from a course whose link waits for approval says: staff wait for it, learners ask. */
+const waitingNotice = (claims: Pick<LaunchClaims, 'roles'>): NoticeReason =>
+  isLearnerLaunch(claims.roles) ? 'class_not_open' : 'bind_waiting';
 
 const approvedLinkFor = (
   claims: Pick<LaunchClaims, 'platformId' | 'courseKey'>,
@@ -660,15 +726,23 @@ export async function decideLaunch(
   // that can take it gets the bind screen.
   if (!link) {
     if (!proven.approved_at) return { kind: 'notice', reason: 'not_set_up' };
-    if (!isPrincipalInstructor(claims.roles)) return { kind: 'notice', reason: 'not_set_up' };
+    const waiting = await waitingLinksFor(claims, proven, db);
+    const reason = waiting.length > 0 ? waitingNotice(claims) : 'not_set_up';
+    if (!isPrincipalInstructor(claims.roles)) return { kind: 'notice', reason };
     // An owner's own session could get the bind screen.
-    if (!viewer.userId || viewer.confined) return bySessionNotice('not_set_up');
+    if (!viewer.userId || viewer.confined) return bySessionNotice(reason);
     // Verified before a platform edit: no bind screen (the bind checks again).
     if (platformStamp(platform) !== claims.platformStamp) {
       return { kind: 'notice', reason: 'expired' };
     }
     const classrooms = await bindableClassrooms(viewer.userId, db);
-    if (classrooms.length === 0) return bySessionNotice('not_set_up');
+    // The owner whose class asked for this course waits; another may ask too.
+    if (
+      classrooms.length === 0 ||
+      waiting.some(link => classrooms.some(c => c.id === link.classroom_id))
+    ) {
+      return bySessionNotice(reason);
+    }
     return { kind: 'bind', classrooms, installId: proven.id, tenant };
   }
 
@@ -2252,9 +2326,10 @@ export async function resolveItem(
 const LINK_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 /**
- * The name of the class an approved, enabled course link opens, for the
- * plugin item's card (`/lti/embed`: "Open <class> once"); null when `linkId`
- * names no such link. A course link id is unguessable: the plugin's frame
+ * The name of the class an approved, enabled course link opens (its install
+ * approved, and neither it nor the platform switched off), for the plugin
+ * item's card (`/lti/embed`: "Open <class> once"); null when `linkId` names no
+ * such link. A course link id is unguessable: the plugin's frame
  * holds one because the course's author put it there.
  */
 export async function embedClassName(
@@ -2263,7 +2338,13 @@ export async function embedClassName(
 ): Promise<string | null> {
   if (!linkId || !LINK_ID_RE.test(linkId)) return null;
   const link = await db.ltiCourseLink.findFirst({
-    where: { id: linkId, approved_at: { not: null }, disabled_at: null },
+    where: {
+      id: linkId,
+      approved_at: { not: null },
+      disabled_at: null,
+      install: { approved_at: { not: null }, disabled_at: null },
+      platform: { disabled_at: null },
+    },
     select: { classroom: { select: { name: true } } },
   });
   return link?.classroom.name ?? null;

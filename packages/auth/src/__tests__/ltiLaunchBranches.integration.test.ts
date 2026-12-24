@@ -246,6 +246,32 @@ describe.skipIf(!RUN)('LTI launch branches (real database)', async () => {
       ]);
     });
 
+    it('says a waiting course waits: its owner and staff that it waits for approval, a learner that it is not open', async () => {
+      const p = await h.createPlatform();
+      const i = await h.createInstall(p, { registeredBy: owner.id });
+      const room = await h.createClassroom(owner.id, { mode: null });
+      const course = { contextId: 'waiting-course' };
+      await bind(i, room.id, course);
+      const as = async (userId: string | null, roles: string[], over = {}) => {
+        const jar = new Jar();
+        if (userId) await h.signIn(jar, userId);
+        return where(await h.launch(jar, i, { ...course, roles, ...over }));
+      };
+      expect(await as(owner.id, instructor)).toBe('/lti/notice?reason=bind_waiting');
+      expect(await as(null, instructor)).toBe('/lti/notice?reason=bind_waiting');
+      expect(await as(null, [ROLE('Learner')])).toBe('/lti/notice?reason=class_not_open');
+      // Another course, or the owner of another class, is not that link's.
+      expect(await as(null, instructor, { contextId: 'other-course' })).toBe(
+        '/lti/notice?reason=not_set_up'
+      );
+      expect(await as(null, [ROLE('Learner')], { contextId: 'other-course' })).toBe(
+        '/lti/notice?reason=not_set_up'
+      );
+      const rival = await h.createUser('Rival owner');
+      await h.createClassroom(rival.id, { mode: null });
+      expect(await as(rival.id, instructor)).toMatch(/^\/lti\/bind\?state=/);
+    });
+
     it('linked again through another install, a waiting link moves to it; an approved one stays', async () => {
       const p = await h.createPlatform();
       const first = await h.createInstall(p, { registeredBy: owner.id });
@@ -2125,7 +2151,7 @@ describe.skipIf(!RUN)('LTI launch branches (real database)', async () => {
     // skip the link's or the install's state → its row's first fails.
     it.each(closed)(
       '%s: a learner makes nothing, and gets in once it is approved and on',
-      async (_label, shut, open) => {
+      async (label, shut, open) => {
         const c = await course();
         const sub = `first-${randomBytes(4).toString('hex')}`;
         const key = await h.userKey(c.p, sub);
@@ -2135,7 +2161,9 @@ describe.skipIf(!RUN)('LTI launch branches (real database)', async () => {
         const refused = login.location
           ? await h.launch(new Jar(), c.i, { sub, name: NAME })
           : login.response;
-        expect(where(refused)).toBe('/lti/notice?reason=not_set_up');
+        expect(where(refused)).toBe(
+          `/lti/notice?reason=${label === 'a course link waiting for approval' ? 'class_not_open' : 'not_set_up'}`
+        );
         await expectNothingMade(key, c.classroom.id);
 
         await open(c);

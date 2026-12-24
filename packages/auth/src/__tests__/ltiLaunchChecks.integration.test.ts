@@ -170,10 +170,10 @@ describe.skipIf(!RUN)('LTI login and launch checks (real database)', async () =>
       new URL(response.headers.get('location')!).pathname === '/auth' &&
       response.headers.getSetCookie().some(c => c.startsWith('classmoji.lti_state.'));
 
-    /** Refused with the generic notice, before any state cookie. */
-    function expectRefused(response: Response) {
+    /** Refused before any state cookie; `reason` is the notice. */
+    function expectRefused(response: Response, reason = 'refused') {
       expect(response.status).toBe(303);
-      expect(noticeOf(response)).toBe('/lti/notice?reason=refused');
+      expect(noticeOf(response)).toBe(`/lti/notice?reason=${reason}`);
       expect(response.headers.getSetCookie()).toEqual([]);
     }
 
@@ -204,18 +204,76 @@ describe.skipIf(!RUN)('LTI login and launch checks (real database)', async () =>
       ).toBe(true);
     });
 
+    it('says, for Canvas, a POST from an address no install names came from another address', async () => {
+      for (const origin of ['https://elsewhere.example', 'https://school-b.instructure.com']) {
+        const response = await initiate(canvasInstall, { method: 'POST', origin });
+        expectRefused(response, 'other_address');
+      }
+    });
+
+    it('shows a refusal in the frame of the origins held for the platform, and no other', async () => {
+      const inFrame = (target: FakeInstall, origin: string) =>
+        handlers.handleLtiLogin(
+          new Request(`${WEBAPP}/lti/login`, {
+            method: 'POST',
+            headers: {
+              'content-type': 'application/x-www-form-urlencoded',
+              origin,
+              'sec-fetch-dest': 'iframe',
+            },
+            body: new URLSearchParams({
+              iss: target.platform.issuer,
+              login_hint: 'h',
+              client_id: target.clientId,
+            }).toString(),
+          })
+        );
+      const p = await h.createPlatform({
+        kind: 'canvas',
+        multiTenant: true,
+        apiOrigin: 'https://*.instructure.com',
+      });
+      const i = await h.createInstall(p, {
+        registeredBy: owner.id,
+        tenant: 'canvas.school.example',
+      });
+      await db.ltiInstall.update({
+        where: { id: i.id },
+        data: { api_origin: 'https://canvas.school.example' },
+      });
+      const home = 'https://canvas.school.example';
+      const shown = async (response: Response, text: string, sources: string) => {
+        expect(response.status).toBe(200);
+        const html = await response.text();
+        expect(html).toContain(text);
+        expect(html).not.toMatch(/<form|<button|<a |canvas\.school/);
+        expect(response.headers.get('content-security-policy')).toMatch(
+          new RegExp(`frame-ancestors ${sources}(;|$)`)
+        );
+        expect(response.headers.getSetCookie()).toEqual([]);
+      };
+      const off = { disabled_at: new Date() };
+      const on = { disabled_at: null };
+
+      await db.ltiPlatform.update({ where: { id: p.id }, data: off });
+      await shown(await inFrame(i, home), 'Not connected', home);
+      await db.ltiPlatform.update({ where: { id: p.id }, data: on });
+      await db.ltiInstall.update({ where: { id: i.id }, data: off });
+      await shown(await inFrame(i, home), 'Not connected', home);
+      await db.ltiInstall.update({ where: { id: i.id }, data: on });
+
+      // The platform's own pattern covers the school's other Canvas address.
+      const alias = 'https://school.instructure.com';
+      await shown(await inFrame(i, alias), 'Canvas address', `${home} ${alias}`);
+      // Another site is never listed.
+      await shown(await inFrame(i, 'https://elsewhere.example'), 'Canvas address', home);
+      expectRefused(await inFrame({ ...i, clientId: 'no-such' }, home), 'not_set_up');
+    });
+
     it.each([
       ['a GET link', { method: 'GET' as const }],
-      [
-        'a POST from another site',
-        { method: 'POST' as const, origin: 'https://elsewhere.example' },
-      ],
       ['a POST with a null origin', { method: 'POST' as const, origin: 'null' }],
       ['a POST with no origin', { method: 'POST' as const, origin: null }],
-      [
-        'a POST from another Canvas tenant',
-        { method: 'POST' as const, origin: 'https://school-b.instructure.com' },
-      ],
       ['a POST naming a path', { method: 'POST' as const, origin: `${SCHOOL}/courses/1` }],
       ['a POST over http', { method: 'POST' as const, origin: 'http://school-a.instructure.com' }],
     ])('refuses, for Canvas, %s', async (_label, how) => {
@@ -274,7 +332,10 @@ describe.skipIf(!RUN)('LTI login and launch checks (real database)', async () =>
         'http://canvas.school.example',
         'null',
       ]) {
-        expectRefused(await initiate(vanity, { method: 'POST', origin }));
+        expectRefused(
+          await initiate(vanity, { method: 'POST', origin }),
+          origin.startsWith('https://') ? 'other_address' : 'refused'
+        );
       }
       expectRefused(await initiate(vanity, { method: 'GET' }));
 
@@ -285,7 +346,8 @@ describe.skipIf(!RUN)('LTI login and launch checks (real database)', async () =>
         canvasHost: null,
       });
       expectRefused(
-        await initiate(none, { method: 'POST', origin: 'https://school.instructure.com' })
+        await initiate(none, { method: 'POST', origin: 'https://school.instructure.com' }),
+        'other_address'
       );
 
       // A single-tenant Canvas: its registered address too.
@@ -304,7 +366,8 @@ describe.skipIf(!RUN)('LTI login and launch checks (real database)', async () =>
         )
       ).toBe(true);
       expectRefused(
-        await initiate(fixedAwaiting, { method: 'POST', origin: 'https://other.school.example' })
+        await initiate(fixedAwaiting, { method: 'POST', origin: 'https://other.school.example' }),
+        'other_address'
       );
     });
 
@@ -316,7 +379,8 @@ describe.skipIf(!RUN)('LTI login and launch checks (real database)', async () =>
         canvasHost: 'school-b.instructure.com',
       });
       expectRefused(
-        await initiate(pending, { method: 'POST', origin: 'https://school-b.instructure.com' })
+        await initiate(pending, { method: 'POST', origin: 'https://school-b.instructure.com' }),
+        'other_address'
       );
       expect(startsLogin(await initiate(pending, { method: 'POST', origin: SCHOOL }))).toBe(true);
     });

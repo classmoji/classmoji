@@ -3,7 +3,7 @@
  * the webapp's resource routes (React Router's origin check skips resource
  * routes; better-auth's router refuses a form post carrying a cookie):
  *
- *  - `handleLtiLogin` (GET|POST /lti/login): the platform's login initiation.
+ *  - `handleLtiLogin` (POST /lti/login): the platform's login initiation.
  *    Finds the platform by `iss`, checks the client ID belongs to an approved
  *    install or one awaiting its proof, sets a signed login-state cookie and
  *    redirects to the platform's auth URL. Its one database write is its
@@ -256,7 +256,7 @@ export async function linkScreen(request: Request, stateId: string | null) {
 /** What the signed login state keeps of a Canvas `login_hint`. */
 const loginHintMark = (hint: string) => ltiLaunch.ltiHmac('login_hint', hint);
 
-/** GET|POST /lti/login. */
+/** POST /lti/login (a GET is refused with the generic notice). */
 export async function handleLtiLogin(request: Request): Promise<Response> {
   if (!(await ltiLaunch.hitLimit('login_ip', ipKey(request)))) return refuse('rate_limited');
   const params = await readParams(request, 16 * 1024);
@@ -267,20 +267,32 @@ export async function handleLtiLogin(request: Request): Promise<Response> {
   const clientId = param(params, 'client_id', 255);
   if (!issuer || !loginHint || !clientId) return refuse('bad_request');
   const platform = await ltiLaunch.findPlatformByIssuer(issuer);
-  if (!platform || platform.disabled_at) return refuse('unknown_platform');
-  if (!(await ltiLaunch.clientKnown(platform.id, clientId))) return refuse('unknown_client');
+  if (!platform) return refuse('unknown_platform');
+  const framed = isFramedRequest(request.headers);
+  const initiatedFrom = request.headers.get('origin');
+  // Inside the LMS's frame, a refusal is a notice that frame may show.
+  const noticeSources = async () =>
+    framed ? ltiLaunch.noticeFrameOrigins(platform, clientId, initiatedFrom) : null;
+  if (platform.disabled_at) return refuse('unknown_platform', [], await noticeSources());
+  if (!(await ltiLaunch.clientKnown(platform.id, clientId))) {
+    return refuse('unknown_client', [], await noticeSources());
+  }
   // An LMS initiates with a POST from its own pages: anything else is
   // refused before a state is made, except a
   // top-level Coursera POST whose Origin is `null`, taken unconfirmed: its
   // launch asks "Continue as …?" before anything opens (`u` in the state).
-  const framed = isFramedRequest(request.headers);
   let unconfirmed = false;
-  const initiatedFrom = request.headers.get('origin');
   if (request.method !== 'POST') return refuse('initiation_origin');
   if (!framed && ltiLaunch.initiationOriginAsks(platform.kind, initiatedFrom)) {
     unconfirmed = true;
   } else if (!(await ltiLaunch.initiationOriginAllowed(platform, clientId, initiatedFrom))) {
-    return refuse('initiation_origin');
+    // A Canvas page, by its address, that no install of the client names:
+    // opening it again fails alike, so the notice says why.
+    if (platform.kind === 'canvas' && ltiLaunch.exactHttpsOrigin(initiatedFrom)) {
+      console.info('[lti] launch refused: initiation_origin');
+      return noticeAnswer('other_address', [], await noticeSources());
+    }
+    return refuse('initiation_origin', [], await noticeSources());
   }
 
   const state = ltiLaunch.randomToken(24);
@@ -456,14 +468,15 @@ export async function handleLtiLaunch(request: Request): Promise<Response> {
   ) {
     return refuse('no_state', expire, await unverifiedSources());
   }
-  // The login's own platform and client frame every refusal from here. A
-  // platform gone or switched off frames nothing: its refusal is the notice
-  // screen, which no frame shows.
+  // The login's own platform and client frame every refusal from here,
+  // switched off or not. A platform gone frames nothing: its refusal is the
+  // notice screen, which no frame shows.
   const platform = await ltiLaunch.findPlatformById(state.p);
-  if (!platform || platform.disabled_at) return refuse('not_set_up', expire);
+  if (!platform) return refuse('not_set_up', expire);
   const clientId = state.c;
   const clientSources = async () =>
-    framed ? ltiLaunch.clientFrameOrigins(platform, [clientId]) : null;
+    framed ? ltiLaunch.noticeFrameOrigins(platform, clientId) : null;
+  if (platform.disabled_at) return refuse('not_set_up', expire, await clientSources());
   if (!idToken) return refuse('bad_request', expire, await clientSources());
   // A login taken unconfirmed asks first, at top level only: never in a frame.
   const unconfirmed = state.u === 1;
@@ -522,7 +535,15 @@ export async function handleLtiLaunch(request: Request): Promise<Response> {
 
   // A ticket only when the launch can lead somewhere.
   const lead = await ltiLaunch.launchCanLead(claims, platform);
-  if (!lead.lead) return refuse('not_set_up', expire, await launchSources());
+  if (!lead.lead) {
+    if (lead.notice) {
+      console.info(`[lti] launch refused: ${lead.notice}`);
+      return noticeAnswer(lead.notice, expire, await launchSources());
+    }
+    // A switched-off install frames no other page; its notice shows.
+    const own = await launchSources();
+    return refuse('not_set_up', expire, own?.length ? own : await clientSources());
+  }
 
   const binding = ltiLaunch.randomToken(32);
   if (unconfirmed) {

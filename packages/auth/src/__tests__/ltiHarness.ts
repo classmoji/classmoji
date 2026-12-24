@@ -206,7 +206,9 @@ export function makeHarness(keysByUrl: Map<string, unknown>) {
   ): Promise<FakePlatform> {
     const { db } = await m();
     const kind = options.kind ?? 'coursera';
-    const issuer = `https://fake-lms-${suffix}-${randomBytes(3).toString('hex')}.example`;
+    // A Coursera platform's addresses are on coursera.org.
+    const top = kind === 'coursera' ? 'coursera.org' : 'example';
+    const issuer = `https://fake-lms-${suffix}-${randomBytes(3).toString('hex')}.${top}`;
     const pair = await generateKeyPair('RS256');
     const kid = `kid-${randomBytes(3).toString('hex')}`;
     const jwk = await exportJWK(pair.publicKey);

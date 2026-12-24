@@ -30,11 +30,16 @@ export const LTI_NOTICES = {
   },
   proven: {
     title: 'Connection checked',
-    body: 'Classmoji approves this connection next. Launches open once it is approved.',
+    body: 'Classmoji approves this connection next. After that, open Classmoji from your course again to link the course to your class.',
   },
   wrong_address: {
     title: "This isn't the Canvas address you registered",
     body: 'Open Classmoji from the Canvas address you entered when you registered it, or withdraw the install in Classmoji under Settings, LTI and register it again with this address.',
+  },
+  // The login came from a Canvas address no install of the client names.
+  other_address: {
+    title: "This isn't the Canvas address Classmoji was set up with",
+    body: "Open Classmoji from the address it was registered with. If this is your school's Canvas address, ask whoever set up Classmoji to check it in Classmoji under Settings, LTI, or to contact Classmoji support.",
   },
   register_again: {
     title: 'Register this install again',
