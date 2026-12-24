@@ -510,8 +510,13 @@ describe('the keys cache', () => {
       wait(KEYS_REFETCH_MIN_MS);
       expect(await launch(rotated())).toBe('keys_unreachable');
       expect(await launch()).toBe('passed');
+      // Nor is that answer forgotten: an outage at the hour keeps nothing in use.
+      Object.assign(state, { failure: new LtiFetchError('TIMEOUT') });
       wait(KEYS_TTL_MS);
       expect(await launch()).toBe('keys_unreachable');
+      Object.assign(state, { up: true });
+      wait(KEYS_REFETCH_MIN_MS);
+      expect(await launch()).toBe('passed');
     });
 
     it('a class launching as the key changes shares one fetch, and passes', async () => {

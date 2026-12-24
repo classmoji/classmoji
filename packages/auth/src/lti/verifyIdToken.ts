@@ -15,10 +15,12 @@
  * Keys over an hour old are refetched. While that fails, the cached ones are
  * used until they are four hours old, then every launch is refused until the
  * platform answers. An answer that says the keys are gone (JSON with no usable
- * key, a 404 or a 410) withdraws them: they are dropped, and launches are
- * refused until it gives some. Any other failure (no connection, a timeout, a
- * 5xx, a rate limit's 403 or 429, a redirect, a page) says nothing about the
- * keys. A launch with no keys it may use joins the fetch under way.
+ * key, a 404 or a 410) withdraws them: they are used for the rest of their
+ * hour at most, then launches are refused until it gives some. (Not dropped at
+ * once: a token with a made-up key can cause that fetch at any moment.) Any
+ * other failure (no connection, a timeout, a 5xx, a rate limit's 403 or 429, a
+ * redirect, a page) says nothing about the keys. A launch with no keys it may
+ * use joins the fetch under way.
  *
  * Checks here: the signature, `iss`, `aud` naming the client ID and no one
  * else, `azp` (equal to it when present), `exp`, `iat` within ten minutes, and
@@ -83,6 +85,8 @@ interface KeysEntry {
    * later (the database's clock may run ahead of this process's).
    */
   freshFor: number;
+  /** The platform has since said they are gone: never used past their hour. */
+  withdrawn?: boolean;
 }
 
 const keysCache = new Map<string, KeysEntry>();
@@ -133,11 +137,9 @@ async function readKeys(keysUrl: string, freshFor: number, fetcher: FetchKeys): 
     withdrawn = saysGone(error);
   }
   if (!keys) {
-    // Unless a later fetch stored newer ones, or they still have their hour:
-    // a token with a made-up key can set off a fetch at any moment.
+    // Unless a later fetch stored newer ones.
     const stored = keysCache.get(keysUrl);
-    const hourOver = stored && Date.now() - stored.fetchedAt > KEYS_TTL_MS;
-    if (withdrawn && hourOver && stored.freshFor <= freshFor) keysCache.delete(keysUrl);
+    if (withdrawn && stored && stored.freshFor <= freshFor) stored.withdrawn = true;
     throw new IdTokenError('keys_unreachable');
   }
   const entry: KeysEntry = {
@@ -171,7 +173,8 @@ async function keysFor(keysUrl: string, stamp: number, fetcher: FetchKeys): Prom
     const stored = keysCache.get(keysUrl);
     // Fetched before the platform's last edit: never used.
     if (!stored || stored.freshFor < stamp) return null;
-    return Date.now() - stored.fetchedAt <= limit ? stored : null;
+    const usableFor = stored.withdrawn ? KEYS_TTL_MS : limit;
+    return Date.now() - stored.fetchedAt <= usableFor ? stored : null;
   };
   const current = cached(KEYS_TTL_MS);
   if (current) return current;
