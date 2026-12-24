@@ -85,6 +85,10 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
 
   const data = await request.json();
 
+  // The page shows the team with this slug; its id names that team and no other.
+  const teamRef = async () =>
+    (await ClassmojiService.team.findBySlugAndClassroomId(slug, classroom.id))?.id ?? slug;
+
   // Map the typed service failures onto the `{ error, action }` payload the
   // global fetcher turns into a toast; anything else keeps bubbling.
   const run = async <T>(actionType: string, work: () => Promise<T>) => {
@@ -106,10 +110,10 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
       const { members } = data as { members?: string[] };
 
       const actor = await auditActor(request, gate, 'web:teams.add_members');
-      const result = await run(ActionTypes.ADD_TEAM_MEMBER, () =>
+      const result = await run(ActionTypes.ADD_TEAM_MEMBER, async () =>
         ClassmojiService.teamAdmin.addTeamMembers({
           classroomId: classroom.id,
-          slugOrId: slug,
+          slugOrId: await teamRef(),
           logins: members ?? [],
           actor,
         })
@@ -145,10 +149,10 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
       const { login } = data as { login: string };
 
       const actor = await auditActor(request, gate, 'web:teams.remove_member');
-      const result = await run(ActionTypes.REMOVE_TEAM_MEMBER, () =>
+      const result = await run(ActionTypes.REMOVE_TEAM_MEMBER, async () =>
         ClassmojiService.teamAdmin.removeTeamMember({
           classroomId: classroom.id,
-          slugOrId: slug,
+          slugOrId: await teamRef(),
           login,
           actor,
         })
@@ -170,10 +174,10 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
       const { tags } = data as { tags?: string[] };
 
       const actor = await auditActor(request, gate, 'web:teams.add_tags');
-      const result = await run(ActionTypes.ADD_TEAM_TAG, () =>
+      const result = await run(ActionTypes.ADD_TEAM_TAG, async () =>
         ClassmojiService.teamAdmin.addTeamTags({
           classroomId: classroom.id,
-          slugOrId: slug,
+          slugOrId: await teamRef(),
           tagIds: tags ?? [],
           actor,
         })
@@ -217,10 +221,10 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
       const { newName } = data as { newName?: string };
 
       const actor = await auditActor(request, gate, 'web:teams.rename');
-      const result = await run(ActionTypes.RENAME_TEAM, () =>
+      const result = await run(ActionTypes.RENAME_TEAM, async () =>
         ClassmojiService.teamAdmin.renameTeam({
           classroomId: classroom.id,
-          slugOrId: slug,
+          slugOrId: await teamRef(),
           newName: newName ?? '',
           actor,
         })

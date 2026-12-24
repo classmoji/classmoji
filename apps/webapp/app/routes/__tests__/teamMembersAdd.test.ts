@@ -14,6 +14,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
   requireClassroomAdmin: vi.fn(),
   addTeamMembers: vi.fn(),
+  teamBySlug: vi.fn(),
 }));
 
 vi.mock('@classmoji/auth/request-impersonator', () => ({ requestImpersonator: async () => null }));
@@ -25,6 +26,7 @@ vi.mock('~/utils/routeAuth.server', () => ({
 
 vi.mock('@classmoji/services', () => ({
   ClassmojiService: {
+    team: { findBySlugAndClassroomId: (...a: unknown[]) => mocks.teamBySlug(...a) },
     teamAdmin: { addTeamMembers: (...a: unknown[]) => mocks.addTeamMembers(...a) },
   },
   TeamServiceError: class TeamServiceError extends Error {},
@@ -46,6 +48,7 @@ const post = (body: Record<string, unknown>) =>
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.teamBySlug.mockResolvedValue({ id: 'team-x-id' });
   mocks.requireClassroomAdmin.mockResolvedValue({
     userId: 'owner-x',
     classroom: { id: 'class-x', status: 'ACTIVE' },
@@ -62,9 +65,11 @@ describe('addMembersToTeam', () => {
 
     const result = await post({ members: ['student-of-class-y'], classroomId: 'class-y' });
 
+    // The team the page shows: the one with the slug in the address.
+    expect(mocks.teamBySlug).toHaveBeenCalledWith('team-x', 'class-x');
     expect(mocks.addTeamMembers).toHaveBeenCalledWith({
       classroomId: 'class-x',
-      slugOrId: 'team-x',
+      slugOrId: 'team-x-id',
       logins: ['student-of-class-y'],
       actor: {
         userId: 'owner-x',

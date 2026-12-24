@@ -3,8 +3,8 @@
  *
  * - `findStudentByLoginInClassroom` reads the student with that user id;
  *   otherwise the one with that username.
- * - a team named by a value that is one team's slug and another's id is
- *   refused, and neither changes; each team's own id still names it.
+ * - `teamAdmin` acts on the team with that id; otherwise on the one with that
+ *   slug.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import getPrisma from '@classmoji/database';
@@ -59,7 +59,7 @@ describe.skipIf(!RUN_DB_SUITES)('lookups by id or name (integration)', () => {
     }
   });
 
-  it('a value naming two teams changes neither; each id names its own', async () => {
+  it('acts on the team with the id before one with that slug', async () => {
     const prisma = getPrisma();
     const team = (name: string, slug: string) =>
       prisma.team.create({ data: { classroom_id: fx.X.id, name, slug } });
@@ -67,11 +67,16 @@ describe.skipIf(!RUN_DB_SUITES)('lookups by id or name (integration)', () => {
     const namesake = await team('Namesake', target.id);
     const remove = (slugOrId: string) =>
       teamAdmin.deleteTeam({ classroomId: fx.X.id, slugOrId, actor: null });
-    await expect(remove(target.id)).rejects.toMatchObject({ code: 'team_not_found' });
-    expect(await prisma.team.count({ where: { id: { in: [target.id, namesake.id] } } })).toBe(2);
-    await remove(namesake.id);
-    expect(await prisma.team.findUnique({ where: { id: target.id } })).not.toBeNull();
+    const left = async () =>
+      (await prisma.team.findMany({ where: { id: { in: [target.id, namesake.id] } } })).map(
+        t => t.id
+      );
     await remove(target.id);
-    expect(await prisma.team.count({ where: { id: { in: [target.id, namesake.id] } } })).toBe(0);
+    expect(await left()).toEqual([namesake.id]);
+    await remove(namesake.id);
+    expect(await left()).toEqual([]);
+    const bySlug = await team('By slug', `${fx.suite}-by-slug`);
+    await remove(bySlug.slug);
+    expect(await prisma.team.findUnique({ where: { id: bySlug.id } })).toBeNull();
   });
 });
