@@ -3,6 +3,7 @@ import { redirect, useLoaderData, useRevalidator } from 'react-router';
 
 import { Button, Logo, Panel } from '@classmoji/ui-components';
 import { linkCallbackMessage, linkScreen } from '@classmoji/auth/lti';
+import { getAuthSession } from '@classmoji/auth/server';
 import * as ltiLink from '@classmoji/services/lti-link';
 import * as gitlabInstance from '@classmoji/services/gitlab-instance';
 import GitLabIcon from '~/components/ui/display/gitlab.svg';
@@ -31,7 +32,8 @@ import type { Route } from './+types/route';
  * A wrong code or name asks again (a code checked counts toward the limits on tries).
  * Every other refusal of a step ends the link: the screen says so, with no
  * more controls, and the learner opens the class from Canvas again. A
- * browser viewing as someone gets the View as notice.
+ * browser viewing as someone gets the View as notice. A browser holding a full
+ * sign-in is told that continuing ends it.
  *
  * INTENTIONALLY NOT GATED BY A CLASSROOM ROLE: the gate is the link state
  * itself. `linkScreen` answers only when the browser's link cookie holds this
@@ -69,6 +71,8 @@ export const loader = async ({ request, url }: Route.LoaderArgs) => {
     lmsEmail: view.lmsEmail,
     ask: view.ask,
     signedIn: link.userId !== null,
+    // A full session in this browser, which opening the class ends (`linkOpened`).
+    otherSignIn: (await getAuthSession(request)) !== null,
     account: view.account,
     refusalMessage: view.refusal ? ltiLink.LINK_REFUSAL_MESSAGES[view.refusal] : null,
     member: view.member,
@@ -993,6 +997,12 @@ const LtiLink = () => {
           <Logo size={40} />
         </div>
         {body}
+        {data.otherSignIn && !linked && !cancelled && !ended && (
+          <p className="mt-6 text-center text-sm text-ink-2">
+            Continuing opens this class from your LMS and ends your other Classmoji sign-in in this
+            browser.
+          </p>
+        )}
       </Panel>
     </main>
   );
