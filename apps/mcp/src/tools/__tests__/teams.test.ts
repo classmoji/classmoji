@@ -760,9 +760,16 @@ describe('team_members_add', () => {
   });
 
   it('takes a member’s user id only where students need no git account', async () => {
-    mocks.addTeamMembers.mockResolvedValue({ audit: WRITTEN, succeeded: [], failed: [] });
-    const memberships = await mocks.findMembershipsByClassroomId('class-1');
-    const userId = String(memberships[0].user.id);
+    mocks.addTeamMembers.mockResolvedValue({
+      audit: WRITTEN,
+      succeeded: [],
+      failed: [],
+      noGitAccountUserIds: [],
+    });
+    const userId = '5c1d8e0b-3f47-4a62-9b8e-7d2c6a1f4e90';
+    mocks.findMembershipsByClassroomId.mockResolvedValue([
+      { role: 'STUDENT', user_id: userId, user: { id: userId, login: null } },
+    ]);
 
     // A classroom whose students have git accounts: a user id names no one.
     await expect(

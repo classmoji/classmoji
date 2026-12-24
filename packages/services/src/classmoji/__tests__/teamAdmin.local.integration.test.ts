@@ -300,7 +300,7 @@ describe.skipIf(!RUN)('Classmoji-only teams (integration)', () => {
         actor: actor(X, 'web:teams.add_members'),
       })
     );
-    expect(added.value.succeeded).toEqual([{ login: X.studentId }]);
+    expect(added.value.succeeded).toEqual([{ login: X.studentId, user_id: X.studentId }]);
     expect(added.value.failed).toEqual([{ login: Y.studentId, error: 'not_found' }]);
     expect(added.rows).toEqual([
       row(X, team.id, 'UPDATE', {
