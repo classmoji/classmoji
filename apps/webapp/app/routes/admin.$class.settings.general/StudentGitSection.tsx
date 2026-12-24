@@ -5,15 +5,36 @@ import { SettingSection } from '~/components';
 
 /**
  * Shown only while the class's students need no git account: the one-way
- * switch to a class with student repositories.
+ * switch to a class with student repositories. A class linked to an LMS
+ * course can't switch (`requireGitForStudents` refuses it), so it says why.
  */
-const StudentGitSection = ({ platform }: { platform: 'Github' | 'Gitlab' }) => {
+const StudentGitSection = ({
+  platform,
+  lmsLinked,
+}: {
+  platform: 'Github' | 'Gitlab';
+  lmsLinked: boolean;
+}) => {
   const { fetcher } = useGlobalFetcher();
   const submit = () =>
     fetcher!.submit(
       {},
       { action: '?/requireStudentGit', method: 'POST', encType: 'application/json' }
     );
+
+  if (lmsLinked) {
+    return (
+      <SettingSection
+        title="Student accounts"
+        description={`Students need no ${platform} account, so the class has no student repositories.`}
+      >
+        <p className="text-sm text-ink-3">
+          This class is linked to an LMS course, whose students may have no {platform} account. To
+          give repository assignments, unlink the course on LMS settings first.
+        </p>
+      </SettingSection>
+    );
+  }
 
   return (
     <SettingSection

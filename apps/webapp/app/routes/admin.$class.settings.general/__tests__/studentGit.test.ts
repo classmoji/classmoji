@@ -66,6 +66,18 @@ describe('requireStudentGit', () => {
     });
   });
 
+  it('says why a class linked to an LMS course is refused', async () => {
+    mocks.requireGitForStudents.mockResolvedValue({
+      changed: false,
+      refused: 'lms_linked',
+      studentsReset: 0,
+    });
+
+    const answer = await post();
+    expect(answer.success).toBeUndefined();
+    expect(answer.error).toMatch(/linked to an LMS course.*Unlink the course first/);
+  });
+
   it('says so when the class already requires one', async () => {
     mocks.requireGitForStudents.mockResolvedValue({ changed: false, studentsReset: 0 });
 

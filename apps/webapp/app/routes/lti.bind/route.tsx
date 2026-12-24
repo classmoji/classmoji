@@ -6,6 +6,7 @@ import { getAuthSession } from '@classmoji/auth/server';
 import { ticketBinding } from '@classmoji/auth/lti';
 import * as ltiLaunch from '@classmoji/services/lti-launch';
 import getPrisma from '@classmoji/database';
+import { studentsWithoutGit } from '@classmoji/utils';
 import type { Route } from './+types/route';
 
 /**
@@ -75,9 +76,10 @@ export const loader = async ({ request, url }: Route.LoaderArgs) => {
   const classrooms = owned.filter(c => offeredIds.has(c.id));
   const modes = await getPrisma().classroom.findMany({
     where: { id: { in: classrooms.map(c => c.id) } },
-    select: { id: true, lti_learner_accounts: true },
+    select: { id: true, lti_learner_accounts: true, students_use_git: true },
   });
   const modeSet = new Map(modes.map(m => [m.id, m.lti_learner_accounts]));
+  const noGit = new Set(modes.filter(studentsWithoutGit).map(m => m.id));
   return {
     signedIn: true as const,
     stateId,
@@ -87,6 +89,7 @@ export const loader = async ({ request, url }: Route.LoaderArgs) => {
       name: c.name,
       modes: offeredModes(state.offered[c.id]),
       modeSet: modeSet.get(c.id) != null,
+      noGit: noGit.has(c.id),
     })),
   };
 };
@@ -101,6 +104,12 @@ const MODE_COPY: Record<Mode, { label: string; body: string }> = {
     body: 'each learner links their own Classmoji account (Github, Gitlab or email)',
   },
 };
+
+/** A mode's line; a class whose students need no git account names none. */
+const modeBody = (mode: Mode, noGit: boolean) =>
+  mode === 'classmoji' && noGit
+    ? 'each learner links their own Classmoji account'
+    : MODE_COPY[mode].body;
 
 /** The line under a mode: it holds for good. */
 const FOR_GOOD =
@@ -242,7 +251,7 @@ const Bind = () => {
                         />
                         <span className="text-sm text-ink-2">
                           <span className="font-medium text-ink-0">{MODE_COPY[mode].label}</span>{' '}
-                          &mdash; {MODE_COPY[mode].body}
+                          &mdash; {modeBody(mode, selected.noGit)}
                         </span>
                       </label>
                     ))}
@@ -252,7 +261,7 @@ const Bind = () => {
                 {selected && selected.modes.length === 1 && selectedMode && (
                   <p className="mt-4 text-sm text-ink-2">
                     <span className="font-medium text-ink-1">{MODE_COPY[selectedMode].label}:</span>{' '}
-                    {MODE_COPY[selectedMode].body}.
+                    {modeBody(selectedMode, selected.noGit)}.
                     {selected.modeSet ? ' This class already uses it.' : ` ${FOR_GOOD}`}
                   </p>
                 )}
