@@ -22,7 +22,7 @@ In a class that is locked or unpublished, owners can still change every setting.
 | **Class status** | **Active** | See [Class status](#class-status) below. |
 | **Archive** | Not archived | See [Archive](#archive) below. |
 | **Default Student Page > Landing page** | **Dashboard** | Where students land when they open the class: the dashboard, or one of your published pages. |
-| **Course time zone** | Not set | The zone used for dates on the public schedule and in Ask Moji. While it is not set, Ask Moji uses each student's browser time zone and the public schedule uses UTC. Inside Classmoji, everyone still sees dates in their own browser's zone. **Use my time zone** fills in yours. |
+| **Course time zone** | Your browser's time zone when you created the class | The zone used for dates on the public schedule and in Ask Moji. A class can have none: clear the field, which then reads **Not set** (older classes may have none either). Then Ask Moji uses each student's browser time zone and the public schedule uses UTC. Inside Classmoji, everyone still sees dates in their own browser's zone. **Use my time zone** fills in yours. |
 | **Features > Recent Viewers** | On | Shows who has recently viewed each page. |
 | **Features > Recently Viewed** | On | Gives each member their own **Recently viewed** list on the dashboard. |
 
@@ -64,7 +64,7 @@ On a **Gitlab** class the tab has one action, **Repair webhooks**. See [Use Gitl
 - **Emoji Mapping**: your grading scale. See [Grading scales](/docs/instructors/grading#grading-scales).
 - **Grading Options**:
   - **Late penalty points per hour** (default 0). See [Late penalties](/docs/instructors/grading#late-penalties).
-  - **Show students an estimated grade** (default off). When on, students see a course grade computed from released grades only.
+  - **Show students an estimated grade** (default off). When on, a student's course grade computed from released grades only is available to them. No page of the student web app shows it yet: a student reads it through the [MCP server](/docs/instructors/mcp-server), where `my_grades` returns it.
 - **Letter Grade Mapping**: the minimum score for each letter. **Reset to defaults** replaces your mappings with the standard A–F scale. See [Letter grades](/docs/instructors/grading#letter-grades).
 
 ## AI

@@ -5,6 +5,7 @@ description: Create slide decks, upload or link existing slides, present them, a
 
 import Screenshot from '~/components/Screenshot.astro';
 import imgSlides from './img-slides.png';
+import imgSlidesNew from './img-slides-new.png';
 
 The **Slides** page lists everything you show in class. Each row is one of three kinds, marked by a chip next to its title:
 
@@ -14,14 +15,16 @@ The **Slides** page lists everything you show in class. Each row is one of three
 - A file (`pdf`, `ppt`, `pptx` or `key`): a document students download.
 - **link**: slides that live on another site. The destination's host is shown under the title.
 
-Owners and teachers manage this page. Assistants see the same list without the controls, with a **Draft** badge on unpublished rows.
+Owners and teachers manage this page. Assistants see the same list without the controls, with a **Draft** badge on unpublished rows. Their list has no **New slide** button, so an assistant edits decks but does not start one from the app.
 
 ## Add slides
 
 Go to **Slides** and click **New slide**. The **New Slide** screen opens in a new tab and asks where the slides come from.
 
+<Screenshot src={imgSlidesNew} alt="The New Slide page with the three sources: Start blank, Upload a file and Link a URL" frame url="slides.classmoji.io/cs-101/new" size="lg" />
+
 - **Start blank**: enter a **Title** and click **Create deck**. The new deck opens in the editor.
-- **Upload a file**: enter a **Title**, choose a **File**, and click **Upload file**. PDF, PowerPoint and Keynote files are accepted, up to 35 MB. A Pro class with media storage accepts larger files, and the form shows the limit that applies to your class. Students download the file under its original name. There is no in-browser viewer.
+- **Upload a file**: enter a **Title**, choose a **File**, and click **Upload file**. PDF, PowerPoint and Keynote files are accepted, up to 35 MB. A Pro class on a server with media storage accepts files up to 2 GB, within the class's 10 GB of media storage, and the form shows the limit that applies to your class. Students download the file under its original name. There is no in-browser viewer.
 - **Link a URL**: enter a **Title** and a **Link**, then click **Add link**. The link must start with `https://`. Classmoji controls who sees the link, not who can open the destination, so set sharing on the other site as well.
 
 After uploading a file or adding a link you land back on the **Slides** list.
@@ -113,9 +116,15 @@ With live editing on, a deck's editor changes:
 
 - The header shows who else is in the deck and a sync status: **Synced**, **Syncing**, **Offline** or **Connecting**.
 - Edits are shared as you make them. There is no save button. Click **Done** to leave edit mode. If your latest changes haven't synced yet, Classmoji asks whether to **Stay** or **Leave anyway**.
-- One person edits a slide at a time. A slide someone else is on is read-only for you and shows "*Name* is editing". If that person goes idle or leaves, **Take over** appears.
+- One person edits a slide at a time. A slide someone else is on is read-only for you and shows "*Name* is editing". **Take over** appears once that person has made no edit for 60 seconds, or 30 seconds after their connection drops.
 - **Save version** writes the deck to the course repository right away, with an optional note of up to 200 characters. The header shows **Saved to GitHub** or **Not saved to GitHub yet**.
 - **Present** saves the latest edits first. If that takes too long, the presentation opens with a notice to refresh in a moment.
+
+## Locked and unpublished classes
+
+In a class the owner has locked or unpublished, only the owner can change slides. For a teacher or assistant, creating, editing, replacing and deleting are refused with "This class is in read-only mode. The owner has locked it." or "This class has been unpublished by the owner."
+
+Decks themselves stay open: the status in the table above still decides who can open one by its link, so a **Public** deck stays public. To stop that, set the deck back to **Draft**.
 
 ## Delete
 

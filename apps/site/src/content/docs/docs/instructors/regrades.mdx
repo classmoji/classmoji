@@ -5,6 +5,7 @@ description: Where regrade and resubmit requests appear, what an open request bl
 
 import Screenshot from '~/components/Screenshot.astro';
 import imgRegradeRequests from './img-regrade-requests.png';
+import imgRegradeResolve from './img-regrade-resolve.png';
 
 A student who thinks a grade is wrong, or who has fixed their work and wants it looked at again, files a regrade/resubmit request with a comment. The request stays **In Review** until someone on the teaching team resolves it.
 
@@ -39,7 +40,7 @@ A resolved quiz request also says what happened under its status: **Score adjust
 
 ## What an open request blocks
 
-While a repository submission's latest request is **In Review**, its grade can change only by resolving that request. The ordinary grade controls for that submission are disabled on the assignment page, in the grading queue and in the gradebook, with the message "You must resolve this submission's open regrade request in order to assign a new grade." The server refuses the change too, including through the [MCP server](/docs/instructors/mcp-server).
+While a repository submission's latest request is **In Review**, its grade can change only by resolving that request. The ordinary grade controls for that submission are disabled on the assignment page, in the grading queue and in the gradebook, with the message "You must resolve this submission’s open regrade request in order to assign a new grade." The server refuses the change with the same message, and so does the [MCP server](/docs/instructors/mcp-server): its tools that add or remove a grade answer with the refusal `open_regrade`.
 
 Other submissions are unaffected. Once the request is resolved, the grade controls work again.
 
@@ -61,6 +62,8 @@ The student gets an email with the outcome. The resolved request keeps who resol
 
 A quiz request is about one completed attempt, and it is resolved by adjusting that attempt's score or keeping it.
 
+<Screenshot src={imgRegradeResolve} alt="The Resolve request dialog for a quiz attempt, showing the student comment, Adjust score and Keep score, and the reply box" frame url="app.classmoji.io/admin/cs-101/regrade-requests" size="lg" />
+
 Click **Resolve** on the requests page, or open the attempt (**View**) and use the form in its **In Review** banner. Owners, teachers and assistants can resolve; nobody resolves a request on their own attempt.
 
 1. Read the **Student comment**.
@@ -77,7 +80,7 @@ Differences from a repository request:
 
 ## What the student sees
 
-Students have their own **Regrade/Resubmit** page listing their requests, with a **Request regrade/resubmit** button. They pick one of their repository assignments and must write a comment. For a quiz, they click **Request regrade/resubmit** on the completed attempt.
+Students have their own **Regrade/Resubmit** page listing their requests, with a **Request regrade/resubmit** button. The **Assignment** list offers every repository assignment they have a submission for, graded or not, their team's included, and they must write a comment. Only a student's own individual submission can carry a request: one filed on a team's submission is refused. For a quiz, they click **Request regrade/resubmit** on the completed attempt.
 
 On their list, **My Comment** shows what they wrote and **Grader Reply** shows your reply, with who replied and when, beside the request's status.
 

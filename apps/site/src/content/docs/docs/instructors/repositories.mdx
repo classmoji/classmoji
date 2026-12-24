@@ -46,7 +46,7 @@ Row actions on a repository:
 - **Publish** (draft) or **Sync** (published)
 - **⋮**: **Edit assignment** (when the row stands for a single assignment), then, once published, **Autograde**, **Update student repositories** and **Calculate contributions** (group repos), and **Delete**
 
-Click a repository's name to open its own page: one row per student (or team) repo, with last push, commits, autograding, and each assignment's submission, grader and grade. Its **Status** selector switches the repository between **Draft** and **Published**, which is where you unpublish one. Unpublishing hides the repository from students; their repos are not deleted. The page also has **Autograde** and a menu with **Edit repository**, **Assign graders**, **Update repositories**, and, for group repos, **Calculate contributions** and **Export commits (CSV)**.
+Click a repository's name to open its own page: one row per student (or team) repo, with last push, commits, autograding, and each assignment's submission, grader and grade. Its **Status** selector switches the repository between **Draft** and **Published**, which is where you unpublish one. Unpublishing hides the repository from students; their repos are not deleted. The page also has **Autograde** and a menu with **Edit repository**, **Assign graders**, **Update repositories** (Github classrooms only), and, for group repos, **Calculate contributions** and **Export commits (CSV)**.
 
 ### Publishing a repository
 
@@ -61,6 +61,8 @@ When you publish, Classmoji creates a copy of the template repo for every studen
 After publishing, hit **Sync** if something is missing. A student joined late and doesn't have a repo, a repo's setup stopped part way, or a release date passed and an issue didn't show up. Sync checks for gaps and fills them in; assignments open in a repo only once its setup has finished. That's all it does.
 
 **Update student repositories** (in the **⋮** menu) is different: it opens a pull request in each student repo carrying the changes you made to the template since it was copied. A repo whose setup hasn't yet made its `updates` branch is skipped. Once its setup finishes (Sync finishes one that stopped), run it again to bring that repo up to date.
+
+On Gitlab, **Update student repositories** in the list's **⋮** menu does the same with a merge request in each student repository. The repository's own page leaves **Update repositories** out of its menu in a Gitlab classroom, so start the update from the list.
 
 ### Individual vs group
 

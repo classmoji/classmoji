@@ -87,13 +87,13 @@ Map score ranges to letters in **Settings > Grades** (for example, 90–100 = A,
 - **Has a missing submission** and **Late somewhere** include quizzes; **Has something to grade** includes a finished quiz attempt still waiting for its score.
 - Grade from the cell: hover **Grade** to open the picker (emoji, or score badges on a numeric scale). Clicking an existing score jumps to that student's row on the assignment page.
 - **Total** (the weighted score; hover for the before-late-penalty and individual-only figures), **Letter** (from the breakpoints, struck through when overridden) and **Override** stay pinned on the right. A class row at the bottom shows the mean and median.
-- **Override**: pick one of your letters to replace the computed one, or **Computed** to clear it. Once final grades are released, students see the override as their final grade.
+- **Override**: pick one of your letters to replace the computed one, or **Computed** to clear it. Once final grades are released, the override is the student's final grade.
 - **Export CSV** downloads the gradebook as a file: one row per current student with **Name**, **Git Username**, **Email** and **School ID**, a column per assignment, then **Course Grade** and **Letter Grade**. Owners and teachers can export, and each download is recorded in the audit log.
 - The note icon beside a student's name opens their **Private note**, the same note as on their report. Only owners and teachers see it; the icon is filled when a note exists.
 
 ### Releasing final grades
 
-Students don't see a final course grade until the owner releases it. In the gradebook, click **Release final grades** and confirm: every student then sees their **Override**, or else their **Letter**, as their final grade, and the gradebook shows a **Final grades released** tag. **Hide final grades** takes it back. Only the owner has the button; teachers see the tag.
+Students don't see a final course grade until the owner releases it. In the gradebook, click **Release final grades** and confirm: each student's final grade is then their **Override**, or else their **Letter**, and the gradebook shows a **Final grades released** tag. No page of the student web app shows the final grade yet: a student reads it through the [MCP server](/docs/instructors/mcp-server), where `my_grades` returns it as `final_grade`, so tell students their letter yourself if they don't use an AI client. **Hide final grades** takes it back. Only the owner has the button; teachers see the tag.
 
 If you changed the breakpoints in the gradebook without saving them, the button waits: reload first, so the letters you release are the saved ones.
 

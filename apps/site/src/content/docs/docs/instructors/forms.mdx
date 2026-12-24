@@ -5,6 +5,7 @@ description: Build waitlists, surveys and peer reviews, read and export the resp
 
 import Screenshot from '~/components/Screenshot.astro';
 import imgForms from './img-forms.png';
+import imgFormBuilder from './img-form-builder.png';
 
 A form collects answers from students or from anyone with a link: a waitlist, a start-of-term survey, a team peer review, project bidding. Forms carry no grade.
 
@@ -49,6 +50,8 @@ You can switch access with **Switch to Classroom** / **Switch to Public link** i
 ## Build the form
 
 In the builder, add fields under **Add a field**, drag them to reorder, and click a field to set its label, help text, **Required** and its own options. **Live preview** shows the result as you edit. The title and the description under it are edited in place at the top.
+
+<Screenshot src={imgFormBuilder} alt="The form builder with the Edit, Responses and Teams switcher, the collection settings, the field types and the live preview" frame url="pages.classmoji.io/cs-101/forms/week-2-check-in/edit" size="lg" />
 
 | Field | What it collects |
 | --- | --- |
@@ -138,10 +141,10 @@ The solver works from the students on the roster and their submitted responses. 
   | **Same answer** / **Different answers** | Groups people who answered alike, or mixes them |
   | **Balanced average** | Keeps each team's average answer close to the class's |
   | **No one alone** | Avoids leaving anyone as the only person on their team with their answer |
-  | **Show as note** | Shows the answer beside the person in the results; it doesn't affect the teams |
-  | **Shifts priority** | Lets a student's answer move weight between two other rules, for that student only |
+  | **Show as note** | Shows the answer when you select a person in the results; it doesn't affect placement. Not offered on an **Email** question |
+  | **Shifts priority** | Each person's answer makes one rule count more for them and another less. You pick **Rule A** and **Rule B**, set each answer to **A counts more**, **B counts more** or **No change**, and set the **Shift** (50% by default: the rule that counts more is ×1.5 and the other ×0.5) |
 
-  Each rule has a **Strength**: **Off**, **Prefer** (followed where it can be) or **Must** (required), and a **Weight** for how much a preferred rule counts. **Must** isn't offered for identity questions.
+  Each rule has a **Strength**: **Off**, **Prefer** (followed where it can be) or **Must** (required), and a **Weight** for how much a preferred rule counts. A job with no weight, such as **Shifts priority**, is only **Off** or **On**. **Must** isn't offered for identity questions.
 
 - **Team shape**: **Teams are made from** a question (one team or more per option, such as a project) or **Free teams**; **Team size** (**Min** to **Max**); **Number of teams** or **Teams per project**; and **Fairness**, a slider from **Best overall** to **Protect the worst-off**.
 - **Projects** (when teams are made from a question): set each option to **Solver decides**, **Always** or **Closed**, and give it its own **Size** or a **Note**. A project with someone pinned to it runs.

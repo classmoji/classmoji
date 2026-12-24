@@ -72,19 +72,25 @@ Class sites are public course websites at `{subdomain}.{SITE_BASE_DOMAIN}`, serv
 
 ### Gitlab integration
 
-Optional. Sign in with Gitlab, and Gitlab classrooms. The variables below configure the default instance (gitlab.com); a school's self-managed Gitlab is connected in the app at `/gitlab/setup` and needs none of them.
+Optional. Sign in with Gitlab, and Gitlab classrooms. One install serves a default instance, configured by the variables below (gitlab.com unless you change it), plus any number of self-managed Gitlabs. A self-managed Gitlab is connected in the app at `/gitlab/setup` and needs none of these variables: its OAuth application id and secret are stored in the database, the secret encrypted with `BETTER_AUTH_SECRET`.
+
+:::note
+On your own install, **you** approve a self-managed Gitlab, not the Classmoji team. A request made at `<WEBAPP_URL>/gitlab/setup` stays pending, and nobody can sign in through that Gitlab, until a platform admin opens the admin app (`apps/admin`), goes to **Ops > Gitlab** and clicks **Approve** under **Waiting for approval**. **Decline** deletes the request. There is no other way to approve one, so this needs the admin app deployed and your user id in `PLATFORM_ADMIN_USER_IDS`. Each platform admin is emailed when a request arrives (with a link to the page when `ADMIN_URL` is set), and the requester is emailed the decision; both need email sending configured. The setup page and these emails name "the Classmoji team" and hello@classmoji.io: that text is fixed in the code.
+
+If neither gitlab.com sign-in nor an approved Gitlab exists yet, the sign-in page shows no Gitlab button: open `/gitlab/setup` directly. In production every Gitlab must use https and resolve to a public address. Rotating `BETTER_AUTH_SECRET` makes the stored secrets unreadable; enter each Gitlab's **Application ID** and **Secret** again on the same admin page.
+:::
 
 | Name | Required | Default | Description |
 |------|----------|---------|-------------|
-| `GITLAB_CLIENT_ID` | For gitlab.com sign-in | | OAuth application id of the default instance. Unset: no gitlab.com sign-in. The background jobs need it too, to refresh connection tokens. |
+| `GITLAB_CLIENT_ID` | For gitlab.com sign-in | | OAuth application id of the default instance. Create the application with the scopes `read_user`, `api`, `read_repository` and `write_repository` and two redirect URIs: `<WEBAPP_URL>/api/auth/callback/gitlab` and `<WEBAPP_URL>/connect/gitlab/callback`. Unset: no gitlab.com sign-in; self-managed Gitlabs connected at `/gitlab/setup` still work. The background jobs need it too, to refresh connection tokens. |
 | `GITLAB_CLIENT_SECRET` | For gitlab.com sign-in | | That application's secret. |
-| `GITLAB_URL` | No | `https://gitlab.com` | Base URL of the default instance. Set it only when your default is a self-managed Gitlab. |
-| `GITLAB_ISSUER` | No | `https://gitlab.com` | OAuth issuer of the default instance, normally the same origin as `GITLAB_URL`. |
+| `GITLAB_ISSUER` | No | `https://gitlab.com` | Origin of the default instance. Set it only when your default should be a self-managed Gitlab instead of gitlab.com: sign-in uses it as the OAuth issuer, and it is the address the rest of the app calls. That Gitlab then needs no request or approval; `GITLAB_CLIENT_ID` and `GITLAB_CLIENT_SECRET` are its OAuth application. |
+| `GITLAB_URL` | No | `https://gitlab.com` | Read as the default instance's address only when `GITLAB_ISSUER` is unset; sign-in does not read it. Set it to the same origin as `GITLAB_ISSUER`, or leave it unset. |
 | `GITLAB_WEBHOOK_URL` | For Gitlab submissions | | Public URL Gitlab sends project webhooks to. Classmoji adds it to each student project it creates. Unset, projects get no webhook and pushes and issue closes never count as submissions. |
 | `GITLAB_WEBHOOK_SECRET` | For Gitlab submissions | | Secret Gitlab sends back with each webhook. Generate with `openssl rand -hex 32`. |
 | `GITLAB_LEGACY_WEBHOOK_SECRET_UNTIL` | No | | Rollout only: an ISO date until which webhooks carrying the older shared secret are still accepted. |
 | `CLASSMOJI_EGRESS_IPS` | No | | Comma-separated addresses your servers call out from, shown to schools whose Gitlab only accepts known IPs. Unset, no allowlist guidance is shown. |
-| `GITLAB_ALLOW_PRIVATE_HOSTS` | No | `"true"` in `.env.example` | **Development only.** Lets Classmoji call a Gitlab on localhost or a private address over plain http. Never set it in production. |
+| `GITLAB_ALLOW_PRIVATE_HOSTS` | No | `"true"` in `.env.example` | **Development only.** Lets Classmoji call a Gitlab on localhost or a private address over plain http (a Gitlab container). It is ignored when `NODE_ENV` is `production`, and not needed when `NODE_ENV` is `development` or `test`, which allow the same. Without it, every Gitlab must use https and resolve to a public address. |
 | `GITLAB_SMEE_URL` | No | | **Development only.** Relay channel for Gitlab webhooks on a local machine. |
 
 ### MCP server and live editing

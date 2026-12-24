@@ -24,18 +24,31 @@ Students stay out of the group on purpose: a Gitlab group member can open every 
 
 Skip this if you use gitlab.com.
 
-A school's Gitlab has to be connected to Classmoji once, and the Classmoji team approves each one before anyone can sign in through it. Your Gitlab admin is the best person to do it, so the application belongs to the school; any instructor can request it too. You don't need a Classmoji account yet.
+:::caution
+A self-managed Gitlab works with Classmoji only after someone at your school requests it at `/gitlab/setup` and the Classmoji team approves the request. The setup page says this usually takes a day. Until then nobody, you included, can sign in or connect an account through that Gitlab. Send the request well before your class starts. For questions about a request, email hello@classmoji.io.
+:::
 
-1. On the sign-in page click **Continue with self-hosted Gitlab**, type your Gitlab address and click **Continue**. If it isn't connected yet, follow the **set it up** link. It opens `/gitlab/setup`.
-2. On your Gitlab, create an application under *Group > Settings > Applications* in a group you own. Gitlab admins can use *Admin > Applications* and tick *Trusted*, so students skip Gitlab's approval screen.
+The request is made once per Gitlab server. Your Gitlab admin is the best person to do it, so the application belongs to the school rather than one person; any instructor can request it too. You don't need a Classmoji account yet.
+
+1. On the sign-in page click **Continue with self-hosted Gitlab**, type the address under **Your Gitlab address** and click **Continue**. If the server isn't connected yet, the page says so; follow the **set it up** link. It opens `/gitlab/setup`, which you can also open directly.
+2. On your Gitlab, create an application under *Group > Settings > Applications* in a group you own, so it keeps working when people leave. Gitlab admins can use *Admin > Applications* and tick *Trusted*, so students skip Gitlab's approval screen.
 3. Copy the **Name** and both **Redirect URI** lines from the setup page into the application. Keep *Confidential* ticked and tick the scopes `api`, `read_user`, `read_repository` and `write_repository`.
-4. Back on the setup page, fill in **Gitlab address**, **Application ID**, **Secret** and **Your role and course**, then click **Check and send for approval**. Gitlab asks you to approve Classmoji once, which proves the credentials work.
+4. Back on the setup page, fill in **Gitlab address**, **Application ID**, **Secret** and **Your role and course** (all four are required), then click **Check and send for approval**. Gitlab asks you to approve Classmoji once, which proves the credentials work. This does not sign you in to Classmoji.
 
-You then see **Request sent**. The Classmoji team reviews the request, and emails the address on your Gitlab account when it is approved. The email holds a sign-in link for your Gitlab (`/?gitlab=your.gitlab.address`) to share with your students, so they never type the address themselves.
+You then see **Request sent**. The Classmoji team reviews every request by hand, and emails the address on your Gitlab account when it is approved. The email holds a sign-in link for your Gitlab (`/?gitlab=your.gitlab.address`) to share with your students, so they never type the address themselves. Classroom invitation links pick your Gitlab automatically too.
 
-Until it is approved, the sign-in page says the server is waiting for Classmoji's approval and nobody can sign in through it.
+While the request is waiting, the sign-in page answers that the server is waiting for Classmoji's approval, and **Connect Gitlab** in account settings answers the same. If a request is declined, you get an email saying so; reply to it or write to hello@classmoji.io. A declined Gitlab can be requested again.
 
-Your Gitlab must be reachable from the internet. If it is only reachable on campus, the setup page lists the Classmoji addresses your IT team needs to allow, both for incoming requests and for your Gitlab's outgoing webhooks.
+#### If the setup page refuses
+
+- **"has already been requested" or "is already set up"**: Classmoji already holds a request or an approved connection for that address. A Gitlab is requested once, by anyone at the school. If it is waiting, wait for the approval; if it is set up, sign in with it. gitlab.com never needs a request.
+- **"There are already requests waiting for approval"**: an email address, and a network address, can each have two requests waiting at a time, and Classmoji holds at most 25 waiting requests overall. Try again once yours have been reviewed, or email hello@classmoji.io.
+- **"Gitlab rejected that Application ID or Secret"**: check both values, and that both redirect URIs on the application match the setup page exactly.
+- **"is not reachable from the internet" or "couldn't reach a Gitlab"**: see below.
+
+#### Your Gitlab must be reachable from the internet
+
+Classmoji's servers call your Gitlab over https, and your Gitlab calls Classmoji back with webhooks. An address that only resolves inside your campus network, or to a private address, is refused. If your Gitlab accepts only known addresses and the setup page shows a line starting **Only reachable on campus?**, ask your IT team to allow the Classmoji addresses listed there, both for calls to your Gitlab and for its outgoing webhooks.
 
 ### Connect Gitlab and create the classroom
 

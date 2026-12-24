@@ -92,7 +92,7 @@ Details: [apps/collab/README.md](https://github.com/classmoji/classmoji/blob/mai
 
 The Trigger.dev project in `packages/tasks`: creating and syncing repositories, releasing assignments, autograding results, email, pushing edited content to git, the search index, video processing, scheduled cleanups. Without it the app loads, but nothing that creates or changes a repository happens.
 
-It also runs quizzes and Ask Moji as chat agents. Those two live in a private module (`apps/ai-agent`) that may be unavailable to you; a deploy without it refuses to build.
+It also runs quizzes and Ask Moji as chat agents. Those two live in a private git submodule (`apps/ai-agent`) that may be unavailable to you. Local development runs without it; a deploy without it stops at the start of the build until you remove one line from the config, and then ships every task except those two. See [Deploying the background jobs](/docs/self-hosting/docker#deploying-the-background-jobs).
 
 - **Deploy:** `npm run trigger:deploy`, to Trigger.dev cloud or a self-hosted Trigger.dev. See [Deploying the background jobs](/docs/self-hosting/docker#deploying-the-background-jobs).
 - **Talks to:** Postgres, Github and Gitlab, Anthropic, Resend, R2, Cloudflare (thumbnails and embeddings), collab, the MCP server.
@@ -101,7 +101,7 @@ It also runs quizzes and Ask Moji as chat agents. Those two live in a private mo
 
 ### admin (optional)
 
-A separate app for platform administrators: search users across classrooms, view the app as a user, approve self-managed Gitlab instances, triage the feedback board. Only the user ids in `PLATFORM_ADMIN_USER_IDS` can use it; with that unset, nobody can.
+A separate app for platform administrators: search users across classrooms, view the app as a user, approve self-managed Gitlab instances (**Ops > Gitlab**; on your own install nobody else can approve one, see [Gitlab integration](/docs/self-hosting/environment-variables#gitlab-integration)), triage the feedback board. Only the user ids in `PLATFORM_ADMIN_USER_IDS` can use it; with that unset, nobody can.
 
 - **Deploy:** the hosted service runs it as a Cloudflare Worker (database through Hyperdrive; `apps/admin/wrangler.jsonc`). A Dockerfile and `fly.toml` also exist: `npm run fly:admin`.
 - **Key variables:** `PLATFORM_ADMIN_USER_IDS`, `ADMIN_URL`, `DATABASE_URL`, `BETTER_AUTH_SECRET`, `WEBAPP_URL`, `MCP_PUBLIC_URL`.

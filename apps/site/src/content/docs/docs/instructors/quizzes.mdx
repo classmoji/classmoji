@@ -5,6 +5,7 @@ description: Create AI chat quizzes, set attempts and hints, preview them, and r
 
 import Screenshot from '~/components/Screenshot.astro';
 import imgQuizzes from './img-quizzes.png';
+import imgQuizForm from './img-quiz-form.png';
 
 A quiz is a chat. The quiz asks each student a set number of questions about the material you pick, grades every answer against your rubric, and gives a score from 0 to 100. A quiz is always an assignment in a module, so it has dates, a weight and a place in the gradebook like any other graded work.
 
@@ -16,7 +17,7 @@ Quizzes are part of the **Pro** plan (see [Plans](/docs/instructors/plans)).
 
 Go to **Settings > AI** (owner only) and switch on **Enable quizzes** under **AI Quizzes**.
 
-- If the page says **AI features aren't available on this server**, the server has no AI runtime configured and the switch stays off. On a self-hosted install, that is for whoever runs the server to fix.
+- If the page says **AI features aren't available on this server**, the server has no Trigger.dev key (neither `TRIGGER_SECRET_KEY` nor `TRIGGER_ACCESS_TOKEN` is set), which quizzes and Ask Moji both run on, and the **Enable quizzes** switch is disabled. On a self-hosted install, that is for whoever runs the server to fix.
 - Without a classroom key, quizzes run on the platform defaults (**Using system defaults**). Add your own **Anthropic API key** to pick the **Models** (**Standard quizzes**, **Code-aware quizzes**, **Code exploration**) and the **Effort** (**Questions**, **Grading**, **Code exploration**).
 
 With quizzes on, owners, teachers and assistants get **Quizzes** in the sidebar. Students have no quiz list: they open a quiz from its module or from their **Assignments** page.
@@ -35,13 +36,15 @@ With quizzes on, owners, teachers and assistants get **Quizzes** in the sidebar.
 
 Go to **Quizzes** and click **New quiz**, or on a module card choose **Add item > Quiz** (the module is then already chosen). The form has two parts.
 
+<Screenshot src={imgQuizForm} alt="The Edit Quiz form with the quiz settings on the left and the Assignment panel (module, dates, weight, Published) on the right" frame url="app.classmoji.io/admin/cs-101/quizzes/form" size="lg" />
+
 ### The quiz
 
 - **Quiz Name**, **Subject** and **Difficulty Level** (**Beginner**, **Intermediate**, **Advanced**).
 - **Source material**: the pages and slide decks the quiz is about. Questions are generated from them, in the order you pick them. A draft page or deck is used once it is published; if you publish a quiz whose source material is all still draft, Classmoji warns you that students can't start it.
 - **Allow whole-course search**: lets the quiz look beyond the linked material to check whether the course covers something a student mentions. Off by default.
 - **Code sandbox questions**: lets the quiz ask questions the student answers in an editable code sandbox (HTML/CSS/JS, TypeScript or React). Off by default. A change applies to attempts that start afterwards.
-- **Number of Questions**: 1 to 20, 5 by default.
+- **Number of Questions**: 1 to 20, 5 by default. The server enforces the range: a number outside it is saved as 1 or 20.
 - **Grading rubric** (required): how answers are graded. Put what the quiz covers in **Source material**, not here. **Example Templates** fills the rubric and the system prompt from a ready-made example.
 - **System Prompt (Optional)**: question style, tone or special instructions. Leave it empty for the standard behaviour.
 
@@ -61,10 +64,11 @@ You can also publish a draft from the **Quizzes** list with **Publish** on its r
 
 ## Attempts
 
-- **Max Attempts**: 1 by default, up to 10. Set it to 0 for unlimited attempts.
+- **Max Attempts**: 1 by default. Set it to 0 for unlimited attempts. The field's arrows stop at 10, but that is not a limit: a larger number you type is saved as typed.
 - **Grading Strategy**: which attempt counts when a student has several: **Highest Score** (default), **Most Recent** or **First Attempt Only**.
 - **Answers per question**: how many answers a student may give to one question, 1 to 20, 5 by default. After the last one the quiz explains the answer and moves on.
 - A student can send up to 200 messages in one attempt. At 200 the attempt is submitted, and unanswered questions count as skipped.
+- An attempt takes answers for 30 days after it starts. One still open after that is closed the next time the student or a staff member opens it, with the results recorded so far. It counts as finished at the student's last activity, so the 30 days add no late hours.
 
 An attempt keeps the hint cost and answer limit it started with, so changing them affects only attempts that start later.
 

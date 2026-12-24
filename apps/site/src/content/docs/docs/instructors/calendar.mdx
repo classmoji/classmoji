@@ -5,6 +5,7 @@ description: Add lectures, labs and office hours, link course materials to them,
 
 import Screenshot from '~/components/Screenshot.astro';
 import imgCalendar from './img-calendar.png';
+import imgCalendarNewEvent from './img-calendar-new-event.png';
 
 The **Calendar** shows the class's events next to its deadlines. Everyone in the class has it in the sidebar. Staff add and edit events; students read them.
 
@@ -19,7 +20,7 @@ You don't add deadlines by hand. The calendar builds them from the course:
 - **Assignment deadlines**: every assignment with a deadline shows as `Due: <assignment title>`.
 - **Form closing dates**: a form with a closing date shows as `<form title> closes`.
 
-Staff also see the deadlines of work students can't see yet, such as an unpublished assignment. Students see a deadline only once the work is open to them.
+Staff also see the deadlines of work students can't see yet, such as an unpublished assignment or a quiz that hasn't opened. Those carry a **Draft** pill and a dashed border. Students see a deadline only once the work is open to them.
 
 Owners and teachers can drag an assignment deadline to another date; this changes the assignment's deadline itself. Assistants can't move deadlines, and a form's closing date can't be dragged.
 
@@ -35,6 +36,8 @@ Owners and teachers can drag an assignment deadline to another date; this change
    - **Description** (optional)
 3. Under **Linked resources**, attach what the event uses (see below).
 4. Click **Save**.
+
+<Screenshot src={imgCalendarNewEvent} alt="The New event dialog with Title, Type, Date, Start, End, Repeat, Location, Meeting link and Description" frame url="app.classmoji.io/admin/cs-101/calendar" size="lg" />
 
 Who can do what:
 
@@ -75,7 +78,7 @@ An event you can't edit, and any deadline, opens as read-only **Event Details**.
 
 ## Subscribe from a calendar app
 
-Click **Subscribe** at the top of the Calendar and **Copy** the URL. It is an ICS feed that Google Calendar, Apple Calendar and Outlook keep in sync:
+Click **Subscribe** at the top of the Calendar and **Copy** the URL from the **Subscribe to Calendar** window. It is an ICS feed that Google Calendar, Apple Calendar and Outlook keep in sync:
 
 - Google Calendar: Settings → Add calendar → From URL
 - Apple Calendar: File → New Calendar Subscription
@@ -84,6 +87,8 @@ Click **Subscribe** at the top of the Calendar and **Copy** the URL. It is an IC
 The feed holds what students see: the class's events, and the deadlines and form closing dates open to students. It covers the last 30 days and the next 365. Deadlines appear as all-day items on their date in the class's time zone.
 
 The class has one feed URL, shared by staff and students. It needs no sign-in, so anyone who has the link can read the feed.
+
+The **Subscribe** button is missing when the server has no `CALENDAR_SECRET` set, since the feed's address is signed with it. On a self-hosted install, that is for whoever runs the server to set.
 
 ## What students see
 

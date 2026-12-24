@@ -5,6 +5,7 @@ description: Build teams by hand or let students form their own, group them with
 
 import Screenshot from '~/components/Screenshot.astro';
 import imgTeams from './img-teams.png';
+import imgTeamEditor from './img-team-editor.png';
 
 A team is a group of students who share one repository, or who hand in one file upload together. A **tag** groups teams into a set, such as `final-project` or `section-a`. Every team carries at least one tag, and a Group repository or a team file upload names the tag whose teams it is for.
 
@@ -27,13 +28,15 @@ You don't have to come here first: the new team form and the repository form bot
 3. Under **Tags**, choose one or more tags. To make a new one, type it in **New tag name** at the bottom of the list and click **Add**. At least one tag is required.
 4. Click **Create**.
 
-A name that another team in the class already has (ignoring case) is refused.
+A name that another team in the class already has (ignoring case) is refused. So is a name ending in `-students` or `-assistants` (for example `Section A students`): those are reserved for the class's own student and assistant teams.
 
 To build a whole set of teams from students' answers to a form, see [Form teams from responses](/docs/instructors/forms#form-teams-from-responses).
 
 ## The Teams page
 
 Teams are listed under each of their tags, with a **No tags** group for the rest. A team with several tags shows under each. A tag lists its first 10 teams; click **Show all N teams** for the others. The search box filters by team name.
+
+<Screenshot src={imgTeamEditor} alt="The team editor with Rename team, Tags and Add team members" frame url="app.classmoji.io/admin/cs-101/teams/team-alpha/edit" size="lg" />
 
 Click a team to open its editor:
 
@@ -43,9 +46,9 @@ Click a team to open its editor:
 
 ## Delete a team
 
-Use the delete action on the team's row. Deleting a team removes, in Classmoji, its memberships, its repository records (submissions, grades and analytics), and its file upload submissions with their grades and comments.
+Click **Delete** in the **Actions** column of the team's row, then **Delete** again in the **Delete *team name*?** confirmation. Deleting a team removes, in Classmoji, its memberships, its repository records (submissions, grades and analytics), and its file upload submissions with their grades and comments.
 
-The Github team (or Gitlab subgroup) and its repositories stay unless you tick the **Also delete the Github team and its repositories** box in the confirmation (on Gitlab, the box names the subgroup).
+The Github team (or Gitlab subgroup) and its repositories stay unless you tick **Also delete the Github team and its repositories** in the confirmation (on Gitlab, **Also delete the Gitlab subgroup and its repositories**).
 
 ## Team repositories
 
@@ -98,7 +101,9 @@ Owners, teachers and assistants can also click **Show analytics** on a submissio
 
 Github teams belong to the organization, and several classes can share one organization. Classmoji never takes over a team that is already there:
 
-- If another team in the organization already has the name, the Github team is named `<name> <classroom slug>` (slug `<team slug>-<classroom slug>`). The team keeps the name you gave it in Classmoji.
+- If no team in the organization has the name, the Github team takes it as you typed it.
+- If another team in the organization already has the name, the Github team is named `<name> <classroom slug>` (slug `<team slug>-<classroom slug>`). The team keeps the name you gave it in Classmoji. If that longer name is taken too, the name is refused.
+- A name longer than 100 characters is refused.
 - A name or slug one of this class's own teams already has is refused.
 - A name Github refuses for another reason is refused.
 
@@ -106,4 +111,4 @@ On Gitlab, each team is a subgroup under `teams/` in the class's group. See [Git
 
 ## Classes where students need no git account
 
-In a class whose students need no Github or Gitlab account, teams exist in Classmoji only: nothing is created on a provider. You create, rename, tag and delete them the same way, and they are used for team file uploads. There are no team repositories, so there is no self-formation, Project board or contribution analytics.
+In a class whose students need no Github or Gitlab account, teams exist in Classmoji only: nothing is created on a provider. You create, rename, tag and delete them the same way, and they are used for team file uploads. A repository can't be created in such a class, so there are no team repositories, and with them no student self-formation, Project board or contribution analytics.

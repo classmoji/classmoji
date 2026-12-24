@@ -24,6 +24,7 @@ On a module card, choose **Add item > File upload** (under **Assignment**).
 | All file uploads in one classroom | 20 GB |
 
 - A submission is files, notes, or both. For a project with many files, ask for a zip.
+- Any file type is accepted. An empty file is refused.
 - A student can submit again, replacing files or notes, until the submission is graded. After that it is closed to them.
 - Work submitted after the deadline (plus any extension hours the student bought) is accepted and marked late.
 - On a team assignment any member can submit or replace the team's work. A student with no team carrying the tag can't submit; you see them as **No team**.
@@ -46,12 +47,12 @@ Click a row to open it. The submission takes the left side, the grade and feedba
 
 - **Notes from the student** (or **Notes from the team**) come first, then the files as tabs.
 - Each file opens in the page, with a **Download** link:
-  - Code and text files show as text with line numbers and syntax colours. HTML and SVG show as source, never rendered.
-  - A zip shows as a file tree; open an entry to read it.
-  - A Jupyter notebook shows its cells with their saved text and image outputs.
-  - A PDF shows page by page, up to 100 pages.
-  - Images show as images.
-  - Office files, video and other binary formats are download only.
+  - Code and text files show as text with line numbers, up to 1 MB, with syntax colours up to 200 KB. HTML and SVG show as source, never rendered.
+  - A zip shows as a file tree of up to 2,000 files; open an entry to read it the same way. A zip inside a zip is not opened.
+  - A Jupyter notebook (`.ipynb`, up to 10 MB) shows its cells with their saved text and image outputs. HTML outputs are not shown.
+  - A PDF shows page by page, up to 100 pages. The rest are in the download.
+  - PNG, JPEG, GIF, WebP and BMP images show as images, up to 20 MB.
+  - Office files, audio, video, other archives and other binary formats are download only.
 - Move between students with the arrows (**K** previous, **J** next), or jump with **Next to grade** (**U**).
 
 Nothing a student uploads runs in your browser.

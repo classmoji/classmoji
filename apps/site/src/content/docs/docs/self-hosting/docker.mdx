@@ -93,17 +93,19 @@ Two values are hard requirements in production, beyond the obvious ones:
 
 Each `fly.toml` is the hosted service's own configuration. Before your first deploy:
 
-1. Create your apps: `fly apps create my-classmoji-webapp`, and one each for pages, slides, and whichever of the MCP server, collab and admin you run.
+1. Create your apps: `fly apps create my-classmoji-webapp`, and one each for pages, slides, the webhook service (`apps/hook-station`), and whichever of the MCP server, collab, admin and site you run.
 2. Set `app = '…'` in each `apps/<app>/fly.toml` to your app's name, and review the rest of the file: region, machine size and scaling.
 3. Set each app's secrets with `fly secrets set … --app <name>`. The hosted service syncs them from a secrets manager (Infisical); you do not need one.
-4. Deploy. The root scripts cover `fly:webapp`, `fly:slides`, `fly:pages`, `fly:admin` and `fly:site`. The MCP server and collab have no root script:
+4. Deploy. The root scripts cover `fly:webapp`, `fly:slides`, `fly:pages`, `fly:hooks`, `fly:admin` and `fly:site`. The MCP server and collab have no root script. Run these from the repository root; they are the commands the project's own deploy workflows run (`.github/workflows/deploy-fly-prod.yml`), without the `--remote-only` flag CI adds:
 
 ```bash
 fly deploy --config apps/mcp/fly.toml --dockerfile apps/mcp/Dockerfile
 fly deploy --config apps/collab/fly.toml --dockerfile apps/collab/Dockerfile --ha=false
 ```
 
-Collab must run as exactly one machine, hence `--ha=false`.
+Both deploy to the `app` named in that `fly.toml` (`classmoji-mcp` and `classmoji-collab` until you change it in step 2), or to the one you pass with `--app <name>`.
+
+Collab must run as exactly one machine. A new Fly app's first deploy creates two by default, hence `--ha=false`; if you forgot it, run `fly scale count 1 --app <name>` right after.
 
 If you turn on custom domains for class sites, set `FLY_PAGES_APP` to **your** pages app. It has no default, so that a click cannot write a certificate onto someone else's app.
 
@@ -128,7 +130,12 @@ npm run trigger:deploy:staging    # the staging environment
 Deploy the webapp first when a release has a migration: the worker must not run against a database that lacks its columns.
 
 :::caution
-A deploy refuses to build without the private `apps/ai-agent` module, which holds the quiz and Ask Moji agents (the `requirePrivateAgentsOnDeploy` extension in `packages/tasks/trigger.config.js`). If you do not have it, you have to remove that extension from the config in your fork; every other task then builds and runs, and quizzes and Ask Moji stay off.
+The quiz and Ask Moji chat agents (the `quiz-attempt` and `ask-moji` tasks) live in `apps/ai-agent`, a private git submodule you may not have access to. `packages/tasks/trigger.config.js` handles a checkout without it in two ways:
+
+- `npm run trigger:dev` starts without it and runs every other task.
+- Any deploy (`trigger:deploy`, `trigger:deploy:staging`) stops at the start of the build with a `[private-agents] … is missing` error. The `requirePrivateAgentsOnDeploy` build extension does this on purpose, so that the hosted service never ships a worker without those two tasks.
+
+Without access to the submodule, the only way to deploy is to remove the `requirePrivateAgentsOnDeploy()` line from `build.extensions` in your fork. Nothing else needs changing: the config already leaves the agents' directory out when it is missing, so every other task builds and runs. The `quiz-attempt` and `ask-moji` tasks are then not deployed, so quizzes and Ask Moji cannot run on your install.
 :::
 
 One scheduled job runs every 30 minutes, which Trigger.dev's free plan does not allow.
