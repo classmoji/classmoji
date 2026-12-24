@@ -26,6 +26,7 @@ import {
   quizItemEmoji,
   quizPercentageEmoji,
   quizStanding,
+  studentsWithoutGit,
   type GradedItem,
   type LetterGradeMappingEntry,
   type OrganizationSettings,
@@ -272,6 +273,8 @@ export const loader = async ({ request, params }: Route.LoaderArgs) => {
       school_id: enrollment.user.school_id,
       image: enrollment.user.image,
       launchOnly,
+      // Said only where a student needs a git account.
+      missingGitAccount: !enrollment.user.login && !launchOnly && !studentsWithoutGit(classroom),
     },
     // Staff who are also enrolled, on their own report: the note about them
     // and their override (staff-only until release) are not theirs to read or
@@ -575,6 +578,13 @@ const StudentReport = ({ loaderData }: Route.ComponentProps) => {
     tokenBalance,
     teams,
   } = loaderData;
+  const identity = student.login
+    ? `@${student.login}`
+    : student.launchOnly
+      ? 'Joins from an LMS course'
+      : student.missingGitAccount
+        ? 'No git account'
+        : null;
   const repoAssignments = repoAssignmentRows as RepoAssignment[];
   const navigate = useNavigate();
   const { pathname } = useLocation();
@@ -960,12 +970,12 @@ const StudentReport = ({ loaderData }: Route.ComponentProps) => {
             {student.name ?? student.login ?? 'Unnamed student'}
           </h1>
           <div className="flex items-center gap-2 text-sm text-ink-3 flex-wrap">
-            {student.login ? (
-              <span>@{student.login}</span>
-            ) : (
-              <span>{student.launchOnly ? 'Joins from an LMS course' : 'No git account'}</span>
+            {identity && (
+              <>
+                <span>{identity}</span>
+                <span>·</span>
+              </>
             )}
-            <span>·</span>
             <SchoolIdField
               value={student.school_id ?? null}
               editable={isOwner && !student.launchOnly}

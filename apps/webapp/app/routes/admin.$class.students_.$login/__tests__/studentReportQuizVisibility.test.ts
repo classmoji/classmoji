@@ -183,6 +183,32 @@ describe('student report loader — quiz visibility', () => {
     expect(JSON.stringify(own)).not.toContain('about them');
   });
 
+  it('says a student has no git account only where the class needs one', async () => {
+    const missing = async () =>
+      ((await load()) as unknown as { student: { missingGitAccount: boolean } }).student
+        .missingGitAccount;
+    expect(await missing()).toBe(false);
+    mocks.findStudentByLoginInClassroom.mockResolvedValue({
+      id: 'm-1',
+      comment: null,
+      letter_grade: null,
+      user: { id: 'u-1', name: 'Alice', login: null, school_id: null, image: null },
+    });
+    expect(await missing()).toBe(true);
+    mocks.requireClassroomStaff.mockResolvedValue({
+      userId: 'staff-1',
+      classroom: {
+        id: 'c-1',
+        slug: 'cs101',
+        status: 'ACTIVE',
+        git_organization: null,
+        students_use_git: false,
+      },
+      membership: { role: 'TEACHER' },
+    });
+    expect(await missing()).toBe(false);
+  });
+
   it('waits for its VIEW row before answering', async () => {
     await expectAwaitsWrite(mocks.addAuditLog, load);
     expect(mocks.addAuditLog).toHaveBeenCalledWith(
