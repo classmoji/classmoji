@@ -280,6 +280,8 @@ describe('the gate', () => {
         ['withdraw', { install_id: 'i1' }],
         ['setEmbedded', { course_link_id: 'l1', embedded: false }],
         ['setGradebookSync', { course_link_id: 'l1', gradebook_sync: true }],
+        // The action that runs is the first one the address names.
+        ['register&/unbind', { platform_id: 'p1', client_id: 'c', deployment_id: 'd' }],
       ] as const) {
         expect((await post(intent, body)).status).toBe(403);
       }
@@ -288,7 +290,7 @@ describe('the gate', () => {
       expect(mocks.setCourseLinkEmbedded).not.toHaveBeenCalled();
       expect(mocks.setCourseLinkGradebookSync).not.toHaveBeenCalled();
       expect(mocks.recordRefusal.mock.calls.map(c => c[2])).toEqual(
-        Array(4).fill({ tool: 'web:admin.settings.lti', reason: 'feature_off' })
+        Array(5).fill({ tool: 'web:admin.settings.lti', reason: 'feature_off' })
       );
 
       expect((await post('unbind', { course_link_id: 'l1' })).body).toMatchObject({

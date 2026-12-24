@@ -46,7 +46,7 @@ import { ActionTypes } from '~/constants';
 import { useGlobalFetcher } from '~/hooks';
 import { useGitWeb } from '~/hooks/useGitWeb';
 import { auditActor } from '~/utils/auditActor.server';
-import { namedAction } from '~/utils/namedAction.server';
+import { getActionName, namedAction } from '~/utils/namedAction.server';
 import { recordView } from '~/utils/viewAudit.server';
 import { assertClassroomMutationAllowed, requireClassroomAdmin } from '~/utils/routeAuth.server';
 import type { Route } from './+types/route';
@@ -147,7 +147,7 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
   await recordMutationRefusal(request, caller, REFUSAL_TOOL);
   assertClassroomMutationAllowed({ status: classroom.status, role: membership!.role });
   // Unlinking is open in a class that takes no other setup: it lets the LMS course go.
-  if (setup === 'classroom_not_open' && !new URL(request.url).searchParams.has('/unbind')) {
+  if (setup === 'classroom_not_open' && (await getActionName(new URL(request.url))) !== 'unbind') {
     await recordRefusal(request, caller, {
       tool: REFUSAL_TOOL,
       reason: lti.LTI_SETUP_REFUSAL_REASONS.classroom_not_open,
