@@ -40,7 +40,7 @@ const NewRegradeRequest = ({ loaderData }: Route.ComponentProps) => {
   const { fetcher } = useGlobalFetcher();
   const answer = fetcher?.data as { success?: string; error?: string } | null | undefined;
   // While the request sent waits for its answer: the answer before it.
-  const sent = useRef<{ before: unknown; text: string; reopened?: boolean } | null>(null);
+  const sent = useRef<{ before: unknown; reopened?: boolean } | null>(null);
   const navigate = useNavigate();
   const { class: classSlug } = useParams();
   const { state, key } = useLocation();
@@ -68,13 +68,10 @@ const NewRegradeRequest = ({ loaderData }: Route.ComponentProps) => {
   useEffect(() => {
     if (!sent.current || answer === sent.current.before) return;
     if (answer?.success) {
-      const { reopened, text } = sent.current;
+      const { reopened } = sent.current;
       sent.current = null;
-      // What was sent is cleared; anything typed since stays.
-      if (comment === text) {
-        setComment('');
-        form.resetFields(['comment']);
-      }
+      setComment('');
+      form.resetFields(['comment']);
       if (!reopened) navigate(`/student/${classSlug}/regrade-requests`);
     } else if (answer?.error) {
       sent.current = null;
@@ -84,7 +81,7 @@ const NewRegradeRequest = ({ loaderData }: Route.ComponentProps) => {
   }, [answer]);
 
   const handleSubmit = () => {
-    sent.current = { before: answer, text: comment };
+    sent.current = { before: answer };
     fetcher!.submit(
       {
         student_comment: comment,
