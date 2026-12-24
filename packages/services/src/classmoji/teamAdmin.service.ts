@@ -719,17 +719,16 @@ const storedTeamId = (
     : String(id);
 
 /**
- * Resolve a team by slug OR id, ALWAYS scoped to the classroom. Every mutation
- * starts here, which is what keeps a caller from naming a team in a classroom
- * they were not authorized for (or a classroom team with no local row).
+ * Resolve a team by id, or else by slug, ALWAYS scoped to the classroom. Every
+ * mutation starts here, which is what keeps a caller from naming a team in a
+ * classroom they were not authorized for (or a classroom team with no local
+ * row).
  */
 const resolveTeam = async (classroomId: string, slugOrId: string) => {
-  const team = await getPrisma().team.findFirst({
-    where: {
-      classroom_id: classroomId,
-      OR: [{ slug: slugOrId }, { id: slugOrId }],
-    },
-  });
+  const db = getPrisma();
+  const team =
+    (await db.team.findFirst({ where: { classroom_id: classroomId, id: slugOrId } })) ??
+    (await db.team.findFirst({ where: { classroom_id: classroomId, slug: slugOrId } }));
   if (!team) {
     throw new TeamServiceError(
       'team_not_found',
