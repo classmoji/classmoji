@@ -277,6 +277,21 @@ export function courseSyncRefusal(
   return null;
 }
 
+/**
+ * The link as it stands now, with why it does not sync: a run reads it again
+ * before it stores the roster and before each column, so one turned off (or
+ * whose approval was taken back) meanwhile stops there.
+ */
+async function syncStands(
+  db: Db | Tx,
+  linkId: string
+): Promise<{ refusal: SyncSkip | null; columns: boolean }> {
+  const link = await db.ltiCourseLink.findUnique({ where: { id: linkId }, include: LINK_INCLUDE });
+  if (!link) return { refusal: 'not_found', columns: false };
+  const refusal = courseSyncRefusal(link);
+  return { refusal, columns: refusal === null && link.gradebook_sync };
+}
+
 const classOpen = ({ classroom }: LinkRow) =>
   classroom.status === 'ACTIVE' && !classroom.is_archived && !classroom.is_example;
 
@@ -485,9 +500,11 @@ export type CourseSyncError =
   | 'no_tool_key'
   | 'roster_write_failed';
 
+type SyncSkip = 'not_found' | NonNullable<ReturnType<typeof courseSyncRefusal>>;
+
 export interface CourseSyncReport {
-  /** Why the link was not synced at all. */
-  skipped?: 'not_found' | 'not_set_up' | 'not_canvas' | 'class_not_open' | 'off';
+  /** Why the link was not synced at all, or its run stopped before the roster was stored. */
+  skipped?: SyncSkip;
   /** What stopped part of the run (stored on the link for the screen). */
   error: CourseSyncError | null;
   roster: {
@@ -618,10 +635,12 @@ export async function syncCourseLink(
         report.complete = read.complete && learners.some(m => m.active);
         report.roster.read = learners.length;
         try {
-          Object.assign(
-            report.roster,
-            await writeRoster(db, link, learners, report.complete, now())
-          );
+          const written = await writeRoster(db, link, learners, report.complete, now());
+          if ('refusal' in written) {
+            report.complete = false;
+            return { ...report, skipped: written.refusal };
+          }
+          Object.assign(report.roster, written);
           rosterRead = report.complete;
         } catch (error) {
           reportError(error, {
@@ -639,7 +658,7 @@ export async function syncCourseLink(
     // 2. Columns, while gradebook sync is on: the removed ones read again,
     // then the missing ones made (the switch read again before each).
     let restored: string[] = [];
-    if (link.gradebook_sync) {
+    if (link.gradebook_sync && (await syncStands(db, link.id)).columns) {
       if (!link.ags_lineitems_url || !origin) {
         report.error ??= 'no_lineitems_endpoint';
       } else {
@@ -850,7 +869,8 @@ type RosterCounts = Omit<CourseSyncReport['roster'], 'read'>;
  * Writes a pull: each learner's row (added or refreshed), every row's match,
  * and, from a complete read only, drops. Under the per-link lock, in one
  * transaction. Answers its counts once that transaction committed (a
- * rolled-back write counts nothing).
+ * rolled-back write counts nothing), or why the link no longer syncs, with
+ * nothing written.
  */
 async function writeRoster(
   db: Db,
@@ -858,7 +878,7 @@ async function writeRoster(
   learners: RosterEntry[],
   complete: boolean,
   at: Date
-): Promise<RosterCounts> {
+): Promise<RosterCounts | { refusal: SyncSkip }> {
   const keyOf = (lmsUserId: string) =>
     ltiUserKey(link.platform, lmsUserId, link.platform.multi_tenant ? link.tenant : null);
   const pulled = new Map(learners.map(m => [keyOf(m.lmsUserId), m]));
@@ -868,6 +888,8 @@ async function writeRoster(
     async (tx: Tx) => {
       const counts: RosterCounts = { added: 0, updated: 0, dropped: 0, deleted: 0 };
       await lockRoster(tx, link.id);
+      const { refusal } = await syncStands(tx, link.id);
+      if (refusal) return { refusal };
       const existing = await tx.ltiRosterMember.findMany({
         where: { course_link_id: link.id },
       });
@@ -1116,9 +1138,9 @@ async function columnAssignments(
  * Makes the missing columns: one for each assignment `columnAssignments`
  * names with no column on this link (the passback's own visibility check).
  * Adopts the LMS's line item with the assignment's id and
- * `COLUMN_TAG` before making one. Gradebook sync is read again under the
- * roster lock before each, so a run stops making columns once it is turned
- * off; a column the LMS is making as it goes off is stored (it is in the
+ * `COLUMN_TAG` before making one. The link is read again (`syncStands`) under
+ * the roster lock before each, so a run stops making columns once gradebook
+ * sync, the link, its install or its platform is turned off; a column the LMS is making as it goes off is stored (it is in the
  * LMS), and gets no target (`syncColumnTargets` reads the switch again).
  * Counts each into `report` as it is made, so a run stopped part way still
  * records them. An assignment whose column the LMS refuses (or whose only
@@ -1150,11 +1172,7 @@ async function makeColumns(
     if (outOfTime()) return;
     const on = await db.$transaction(async (tx: Tx) => {
       await lockRoster(tx, link.id);
-      const row = await tx.ltiCourseLink.findUnique({
-        where: { id: link.id },
-        select: { gradebook_sync: true },
-      });
-      return row?.gradebook_sync === true;
+      return (await syncStands(tx, link.id)).columns;
     });
     if (!on) return;
     const ids = {

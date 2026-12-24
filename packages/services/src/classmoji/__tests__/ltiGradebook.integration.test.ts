@@ -1060,6 +1060,68 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
       expect(await db.ltiGradeColumn.count({ where: { course_link_id: c.linkId } })).toBe(0);
     });
 
+    it.each(['platform', 'install', 'link', 'approval'] as const)(
+      'the %s turned off or taken back while the roster is read stores no roster and calls nothing more',
+      async what => {
+        const c = await course();
+        await assignment(c);
+        const lms = lmsFor([learner('off-a')]);
+        const off = { disabled_at: new Date() };
+        const link = await db.ltiCourseLink.findUniqueOrThrow({ where: { id: c.linkId } });
+        const seams = fakeLms(c, lms);
+        const report = await gb.syncCourseLink(c.linkId, {
+          agsSeams: {
+            ...seams,
+            send: async (...args: Parameters<typeof seams.send>) => {
+              if (args[0].pathname.endsWith('/names_and_roles')) {
+                if (what === 'platform') {
+                  await db.ltiPlatform.update({ where: { id: link.platform_id }, data: off });
+                } else if (what === 'install') {
+                  await db.ltiInstall.update({ where: { id: link.install_id }, data: off });
+                } else if (what === 'approval') {
+                  await db.ltiInstall.update({
+                    where: { id: link.install_id },
+                    data: { approved_at: null },
+                  });
+                } else await db.ltiCourseLink.update({ where: { id: c.linkId }, data: off });
+              }
+              return seams.send(...args);
+            },
+          } as never,
+        });
+        expect(report).toMatchObject({ skipped: 'not_set_up', columnsMade: 0, pairs: [] });
+        expect(await rosterRows(c)).toEqual([]);
+        expect(lms.posts).toHaveLength(0);
+      }
+    );
+
+    it('the install turned off between two columns makes no second one', async () => {
+      const c = await course();
+      await assignment(c);
+      await assignment(c);
+      const lms = lmsFor();
+      const link = await db.ltiCourseLink.findUniqueOrThrow({ where: { id: c.linkId } });
+      const seams = fakeLms(c, lms);
+      await gb.syncCourseLink(c.linkId, {
+        agsSeams: {
+          ...seams,
+          send: async (...args: Parameters<typeof seams.send>) => {
+            const answer = await seams.send(...args);
+            if (args[2].method === 'POST' && args[0].pathname.endsWith('/line_items')) {
+              await db.ltiInstall.update({
+                where: { id: link.install_id },
+                data: { disabled_at: new Date() },
+              });
+            }
+            return answer;
+          },
+        } as never,
+      });
+      expect(lms.posts).toHaveLength(1);
+      // The one the LMS made is stored.
+      expect(await db.ltiGradeColumn.count({ where: { course_link_id: c.linkId } })).toBe(1);
+    });
+
     it('a column the LMS no longer has gets no new target; its existing ones stay', async () => {
       const c = await course();
       await assignment(c);
