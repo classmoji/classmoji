@@ -218,7 +218,7 @@ const SubmissionComments = ({
           <label htmlFor={`handin-comment-${assignmentId}`} className="sr-only">
             Add a comment
           </label>
-          <div className="flex items-end gap-2 rounded-xl ring-1 ring-line px-3 py-2 focus-within:ring-line-strong">
+          <div className="flex items-end gap-2 rounded-xl ring-1 ring-line px-3 py-2 focus-within:ring-accent">
             <textarea
               id={`handin-comment-${assignmentId}`}
               rows={1}
@@ -242,7 +242,7 @@ const SubmissionComments = ({
                 }
               }}
               placeholder="Write a comment…"
-              className="min-w-0 flex-1 resize-none bg-transparent py-1 text-sm text-ink-1 placeholder:text-ink-4 focus:outline-none disabled:opacity-60"
+              className="min-w-0 flex-1 resize-none bg-transparent py-1 text-sm text-ink-1 placeholder:text-ink-4 outline-none! disabled:opacity-60"
             />
             <button
               type="submit"

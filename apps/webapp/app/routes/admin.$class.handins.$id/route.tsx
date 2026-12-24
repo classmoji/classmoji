@@ -634,7 +634,26 @@ const HandInsPage = ({ loaderData }: Route.ComponentProps) => {
                       seed={row.student.id}
                       size={24}
                     />
-                    <span className="min-w-0 flex-1 truncate">{studentName(row)}</span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate">{studentName(row)}</span>
+                      <span
+                        className={`block truncate text-xs font-normal ${
+                          !s && row.dueAt != null && dayjs().isAfter(dayjs(row.dueAt))
+                            ? 'text-rose-ink'
+                            : s && s.lateHours > 0
+                              ? 'text-amber-ink'
+                              : 'text-ink-3'
+                        }`}
+                      >
+                        {!s
+                          ? row.dueAt != null && dayjs().isAfter(dayjs(row.dueAt))
+                            ? 'Missing'
+                            : 'Not submitted'
+                          : s.lateHours > 0
+                            ? `${s.lateHours}h late · ${fmt(s.submittedAt)}`
+                            : fmt(s.submittedAt)}
+                      </span>
+                    </span>
                     {s?.gradeEmoji ? (
                       <Emoji emoji={s.gradeEmoji} fontSize={15} />
                     ) : needsGrading(row) ? (
