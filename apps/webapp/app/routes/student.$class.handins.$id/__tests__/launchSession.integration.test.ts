@@ -219,7 +219,9 @@ describe.skipIf(!RUN)('hand-ins in a launch session (integration)', () => {
   const status = async (run: () => Promise<unknown>): Promise<number> => {
     try {
       const answer = await run();
-      return answer instanceof Response ? answer.status : 200;
+      if (answer instanceof Response) return answer.status;
+      // `data(body, { status })`: what the submit answers a signed-out person.
+      return (answer as { init?: ResponseInit | null } | null)?.init?.status ?? 200;
     } catch (thrown) {
       if (thrown instanceof Response) return thrown.status;
       throw thrown;
