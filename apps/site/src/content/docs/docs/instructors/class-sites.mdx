@@ -44,17 +44,17 @@ Each page carries the same status it has everywhere else in Classmoji.
 | **Private** | Enrolled students only (requires login) |
 | **Public** | Anyone with the link, no login required |
 
-A visitor who opens a private page gets a sign-in page that names the course, rather than being thrown straight at a Github login screen. Students sign in there and read the page on the site.
+A visitor who opens a private page gets a sign-in page that names the course, rather than being thrown straight at a Github or Gitlab login screen. Students sign in there and read the page on the site.
 
 ### Publish the schedule
 
-The **Public schedule** section publishes your course calendar at `/schedule` on the site. Modules marked **Public** appear there, with their items listed as pages, slides and assignments.
+The **Public schedule** section publishes your course schedule at `/schedule` on the site. It is built from modules and their due dates; events from the class [Calendar](/docs/instructors/calendar) do not appear there. Modules marked **Public** appear there, with their items listed as pages, slides and assignments.
 
 Set the **Time zone** in the same section. Dates then read in the course's zone rather than in whatever zone the visitor's browser happens to be in.
 
 ### Paths the platform owns
 
-A few first path segments belong to Classmoji and cannot be served by one of your pages: `app`, `classmoji`, `sign-in`, `schedule`, `forms` and `robots.txt`. Give a page any other slug and it is reachable at `cs52.classmoji.io/{slug}`.
+A few first path segments belong to Classmoji and cannot be served by one of your pages: `app`, `classmoji`, `sign-in`, `schedule`, `forms`, `health`, `assets` and `robots.txt`. Give a page any other slug and it is reachable at `cs52.classmoji.io/{slug}`.
 
 ### Remove the site
 
@@ -64,4 +64,4 @@ A few first path segments belong to Classmoji and cannot be served by one of you
 
 - [Use your own domain](/docs/instructors/custom-domains)
 - [Build pages](/docs/instructors/pages)
-- [Build modules](/docs/instructors/modules)
+- [Modules & assignments](/docs/instructors/modules-and-assignments)

@@ -28,6 +28,8 @@ Minimal setup covers most contributions. Full setup is only needed if you're wor
 - [Docker](https://www.docker.com/) (if using the Docker database option)
 - A GitHub account
 
+A few features need extra tools; see [Optional local tools](#optional-local-tools). You can skip them to start.
+
 ## 1. Fork and clone the repo
 
 Go to [github.com/classmoji/classmoji](https://github.com/classmoji/classmoji), fork it ([how to fork a repo](https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/working-with-forks/fork-a-repo)), then clone your fork:
@@ -52,6 +54,15 @@ Then turn on local auto-registration in `.env`, so your first sign-in skips the 
 ```bash
 ENABLE_DEV_AUTO_REGISTER="true"
 ```
+
+`.env.example` ships placeholder secrets that start with `change-me`. Replace each one with a real value before you run anything:
+
+```bash
+openssl rand -base64 32   # BETTER_AUTH_SECRET, CALENDAR_SECRET and the Github webhook secret (one run each)
+openssl rand -hex 32      # AUTOGRADE_CALLBACK_SECRET
+```
+
+The comment above each variable in `.env.example` says what it is for and what happens when it is unset. Everything else can stay as it is for the minimal setup. The [environment variables](/docs/self-hosting/environment-variables) page lists them all.
 
 :::note
 Whenever you manually edit `.env`, restart the dev server for changes to take effect: stop it with `Ctrl+C` and run it again.
@@ -83,6 +94,10 @@ Neon is a serverless PostgreSQL platform with a generous free tier. It's a great
 
 3. Copy the connection string and paste it as `DATABASE_URL` in your `.env`
 
+:::caution
+Neon works for the web apps, but not for background jobs. The local Trigger.dev worker refuses to run any task when `DATABASE_URL` is not on `localhost` (a guard in `packages/tasks/trigger.config.js` that keeps a local worker from writing to a remote database). If you plan to do the [full setup](#5-full-setup-optional), use the Docker database. [Devport worktrees](#devport-worktrees) need the Docker database too.
+:::
+
 ### Apply migrations and seed
 
 Regardless of which option you chose:
@@ -113,7 +128,7 @@ After the wizard completes, the GitHub App values are automatically written to y
 Auto-registration runs only on your first sign-in. If you signed in before turning it on and don't see the dev classroom, run `npm run db:reset` (it reseeds the database), then sign in again.
 :::
 
-<Screenshot src={classroomsImg} alt="Dev classroom showing Owner, TA, and Student roles" frame url="localhost:3000/select-organization" />
+<Screenshot src={classroomsImg} alt="The class picker showing the seeded Dev Classroom with an Owner pill" frame url="localhost:3000/select-organization" />
 
 The organization, classroom, and student accounts shown are all seeded fake data — nothing connects to a real GitHub organization or real users.
 
@@ -152,11 +167,29 @@ Trigger.dev is the background job runner Classmoji uses for tasks like repositor
 TRIGGER_SECRET_KEY="tr_dev_your-key-here"
 ```
 5. In the trigger sidebar, click on the **General** tab and copy the **Project ref** value (e.g. `proj_abccrutouxchmrddss`).
-6. Add it to your `/packages/tasks/trigger.config.js` file as the `project` value.
+6. Add it to your `.env` as `TRIGGER_PROJECT_ID`. Do not edit `packages/tasks/trigger.config.js`: it reads the variable, and falls back to Classmoji's own project, which you cannot use.
+
+```env
+TRIGGER_PROJECT_ID="proj_abccrutouxchmrddss"
+```
+
+7. Sign the Trigger.dev CLI in, once per machine:
+
+```bash
+npm run trigger:login -w @classmoji/tasks
+```
+
+The worker only runs against a local database (see the caution under [Method 2: Neon](#method-2-neon)).
+
+:::note
+Quizzes and Ask Moji run as Trigger.dev tasks whose code lives in a private submodule (`apps/ai-agent`) that outside contributors cannot clone. Without it the worker starts and runs every other task, but quizzes and Ask Moji do not work locally.
+:::
+
+For reference, this is the line in `packages/tasks/trigger.config.js` that reads it:
 
 ```js
 export default defineConfig({
-  project: 'proj_abccrutouxchmrddss',
+  project: process.env.TRIGGER_PROJECT_ID || 'proj_ijxcrutouxchmrbjmkkk',
   ...rest,
 });
 ```
@@ -212,3 +245,82 @@ You wired up a GitHub App, tunneled webhooks through the internet, and created a
 
 Now go break something (and fix it).
 :::
+
+---
+
+## 6. Working in the repo
+
+Ready to send a change? The [contributing guide](/docs/open-source/contributing) covers branches, checks, tests, migrations and the pull request.
+
+### Services and ports
+
+`npm run dev` starts the whole stack. You can also start one service at a time with its own script.
+
+| Service | Script | Port | What it is |
+|---|---|---|---|
+| webapp | `npm run web:dev` | 3000 | The main app |
+| slides | `npm run slides:dev` | 6500 | Slide decks and their editor |
+| pages | `npm run pages:dev` | 7100 | Course pages, forms and class sites |
+| admin | `npm run admin:dev` | 7500 | Platform admin (needs your user id in `PLATFORM_ADMIN_USER_IDS`) |
+| collab | `npm run collab:dev` | 7700 | Live co-editing server (WebSocket) |
+| MCP server | `npm run mcp:dev` | 8100 | The MCP server AI clients connect to |
+| Trigger.dev worker | `npm run trigger:dev` | | Background jobs; needs the [Trigger.dev setup](#set-up-triggerdev) |
+| Postgres | `npm run db:start` | 5433 | The Docker database |
+| docs site | `npm run site:dev` | printed at start | This site. Not started by `npm run dev` |
+
+On the `main` or `staging` branch, `npm run dev` stops and asks you to confirm: work happens on a feature branch.
+
+### Logs and the running stack
+
+`npm run dev` prints every service's output with a prefix (`web`, `slides`, `pages`, …) and also writes it to `/tmp/classmoji-dev.log` (`/tmp/classmoji-dev-<name>.log` in a devport worktree). Follow it with `tail -f /tmp/classmoji-dev.log`.
+
+It also writes `.dev-context` in the repo root: the URLs, ports, database and log file of the stack that is running. The Playwright tests read it.
+
+### Devport worktrees
+
+A devport is a second checkout of the repo (a git worktree) with its own branch, its own copy of the database and its own ports, so you can work on two things at once or keep a clean stack running beside an experiment. It needs the Docker database.
+
+```bash
+npm run devport create my-feature   # worktree ../classmoji-my-feature, branch my-feature, database classmoji_my_feature
+npm run devport list
+npm run devport delete my-feature   # removes the worktree and its database
+```
+
+`create` copies your `.env` and the current database into the new worktree and installs dependencies. The new branch starts from whatever your current checkout has checked out, so move it onto `staging` before you start work (see the [contributing guide](/docs/open-source/contributing#1-branch-from-staging)).
+
+Each devport gets an id from 1 to 9, and every port moves up by ten times that id:
+
+| Service | Main checkout | Devport 1 | Devport 2 |
+|---|---|---|---|
+| webapp | 3000 | 3010 | 3020 |
+| slides | 6500 | 6510 | 6520 |
+| pages | 7100 | 7110 | 7120 |
+| admin | 7500 | 7510 | 7520 |
+| collab | 7700 | 7710 | 7720 |
+| MCP server | 8100 | 8110 | 8120 |
+
+All devports share the one Postgres container on port 5433, each with its own database.
+
+:::caution
+Inside a devport worktree, `.env` still names the **main** checkout's database. `npm run dev`, `npm run test`, `npm run db:seed` and `npm run db:reset` switch to the worktree's database by themselves. Anything else that touches the database does not: run it through `./scripts/devport.sh run`, for example `./scripts/devport.sh run npm run db:deploy`.
+:::
+
+### Optional local tools
+
+None of these are needed for most work. Install one when you touch the feature that uses it.
+
+- **Python 3.11 and a virtual environment** for the team builder's solver (the `team-set-solve` task). Without it the worker still starts, and solving teams fails. Set it up as [packages/tasks/python/README.md](https://github.com/classmoji/classmoji/blob/main/packages/tasks/python/README.md) describes:
+
+  ```bash
+  python3.11 -m venv packages/tasks/python/.venv
+  packages/tasks/python/.venv/bin/pip install -r packages/tasks/python/requirements.txt
+  ```
+
+- **ffmpeg** (with `ffprobe`) on your `PATH`, for the video processing task that runs after a video upload.
+- **The Postgres client tools** (`psql`, `pg_dump`, `pg_restore`) on your `PATH`, for the database backup task and the restore script. `psql` is also handy for looking at your database: `psql "postgresql://classmoji:classmoji@localhost:5433/classmoji"`.
+- **Playwright's browser**, for the end-to-end tests: `npx playwright install chromium` in the app you are testing.
+
+### What you cannot run as an outside contributor
+
+- **Quizzes and Ask Moji.** Their agents live in the private `apps/ai-agent` submodule. The rest of the app works without it, and the UI hides quizzes when the background jobs are not configured.
+- **`package-lock.json` changes.** Without the submodule, `npm install` rewrites the lockfile in a way that breaks the build after merge. Do not commit it; see the [contributing guide](/docs/open-source/contributing#2-leave-the-lockfile-alone).

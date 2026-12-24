@@ -1,9 +1,9 @@
 ---
 title: Autograding
-description: Run automated tests on student repositories with GitHub Actions and show pass/fail feedback in Classmoji
+description: Run automated tests on student repositories with Github Actions or Gitlab CI and show pass/fail feedback in Classmoji
 ---
 
-Autograding runs automated tests on each student's repository and shows the results back in Classmoji. You define the tests once on a repository, push the workflow to your students' repos, and every time a student pushes their code the tests run on Github Actions and report pass/fail feedback.
+Autograding runs automated tests on each student's repository and shows the results back in Classmoji. You define the tests once on a repository, push the workflow to your students' repos, and every time a student pushes their code the tests run on Github Actions and report pass/fail feedback. This page describes a Github classroom; [On Gitlab](#on-gitlab) says what differs.
 
 Results are advisory feedback, not grades. They give students a quick signal that their code works, but they never change a student's grade. You still grade assignments yourself with [emoji grades](/docs/instructors/grading/).
 
@@ -16,9 +16,15 @@ Results are advisory feedback, not grades. They give students a quick signal tha
 
 Behind the scenes Classmoji generates a `.github/workflows/classroom.yml` file from your tests and uses the open source [classroom-resources](https://github.com/classroom-resources) graders, the same graders that power Github Classroom. New student repositories get the workflow automatically when they are created, so in most cases you only push manually after editing your tests.
 
+### On Gitlab
+
+In a Gitlab classroom you set up the same tests, with the same methods, and see the same results. Instead of a Github Actions workflow, Classmoji generates a `.gitlab-ci.yml` at the root of each student repository, and the tests run in a Gitlab CI pipeline on every push. The classroom-resources graders are Github Actions, so the generated pipeline runs your commands itself.
+
+Your Gitlab needs a CI runner the classroom can use. The repository form warns you when it finds none; with no runner, Classmoji does not add the tests. See [Use Gitlab](/docs/instructors/gitlab#autograding).
+
 ### Adding tests to a repository
 
-Open the repository form (create a new repository or edit an existing one) and scroll to the **Autograding** section. Click **Add test** to open the test editor. Each test has:
+Open the repository form (create a new repository or edit an existing one) and scroll to the **Autograding tests** section. Click **Add test** to open the test editor. Each test has:
 
 - **Test name** (required). A short label shown to students next to the pass or fail mark, for example "Compiles cleanly" or "Returns the sum".
 - **Method**. How the test runs (see below).
@@ -52,13 +58,13 @@ When you pick the **Input / output** method, you get two extra fields and a comp
 
 ### Pushing the workflow to student repos
 
-After you save your tests, click **Autograde**: it's in the **⋮** menu of the repository's row on the **Repositories** page, and in the **⋮** menu of any assignment page that submits through that repository. This commits the generated `.github/workflows/classroom.yml` into every existing student repository.
+After you save your tests, click **Autograde**: it's in the **⋮** menu of the repository's row on the **Repositories** page, at the top of the repository's own page, and in the **⋮** menu of any assignment page that submits through that repository. This commits the generated `.github/workflows/classroom.yml` into every existing student repository.
 
 You only need to do this when you add or change tests. Student repositories created after the tests exist get the workflow when they are created.
 
 ### How results get back
 
-The workflow runs on every push, uses the Github Classroom grader actions, and posts a check-run on the commit. A final step reports pass/fail to Classmoji through Trigger.dev's public API. The address it calls is `TRIGGER_PUBLIC_API_URL` (default: the Trigger.dev cloud, `https://api.trigger.dev`). If you self-host Trigger.dev, set that variable to your public Trigger URL; never the worker-internal `TRIGGER_API_URL`, which Github's runners can't reach.
+The workflow runs on every push, uses the Github Classroom grader actions, and posts a check-run on the commit. A final step reports pass/fail to Classmoji. If you self-host, see `TRIGGER_PUBLIC_API_URL` in [Environment variables](/docs/self-hosting/environment-variables).
 
 If the report can't be delivered, it's visible: the report step fails in the Actions log while the student's test check stays green. Classmoji simply won't show a result for that push.
 

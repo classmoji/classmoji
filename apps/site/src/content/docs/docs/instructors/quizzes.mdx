@@ -1,0 +1,130 @@
+---
+title: Quizzes
+description: Create AI chat quizzes, set attempts and hints, preview them, and review and adjust the scores.
+---
+
+import Screenshot from '~/components/Screenshot.astro';
+import imgQuizzes from './img-quizzes.png';
+
+A quiz is a chat. The quiz asks each student a set number of questions about the material you pick, grades every answer against your rubric, and gives a score from 0 to 100. A quiz is always an assignment in a module, so it has dates, a weight and a place in the gradebook like any other graded work.
+
+<Screenshot src={imgQuizzes} alt="The Quizzes page listing two published quizzes with their weight, due date, status and attempts" frame url="app.classmoji.io/admin/cs-101/quizzes" size="lg" />
+
+Quizzes are part of the **Pro** plan (see [Plans](/docs/instructors/plans)).
+
+## Turn quizzes on
+
+Go to **Settings > AI** (owner only) and switch on **Enable quizzes** under **AI Quizzes**.
+
+- If the page says **AI features aren't available on this server**, the server has no AI runtime configured and the switch stays off. On a self-hosted install, that is for whoever runs the server to fix.
+- Without a classroom key, quizzes run on the platform defaults (**Using system defaults**). Add your own **Anthropic API key** to pick the **Models** (**Standard quizzes**, **Code-aware quizzes**, **Code exploration**) and the **Effort** (**Questions**, **Grading**, **Code exploration**).
+
+With quizzes on, owners, teachers and assistants get **Quizzes** in the sidebar. Students have no quiz list: they open a quiz from its module or from their **Assignments** page.
+
+## Who can do what
+
+| | Owner, Teacher | Assistant |
+|---|---|---|
+| Create, publish and delete a quiz | Yes | No |
+| Edit the name, rubric, prompts, source material and code settings | Yes | Yes |
+| Edit the **Assignment** panel, number of questions, attempts, grading strategy, hint cost, answers per question | Yes | Read-only |
+| Preview a quiz, read attempts, adjust a score, comment | Yes | Yes |
+| Waive a student's late penalty | Yes | No |
+
+## Create a quiz
+
+Go to **Quizzes** and click **New quiz**, or on a module card choose **Add item > Quiz** (the module is then already chosen). The form has two parts.
+
+### The quiz
+
+- **Quiz Name**, **Subject** and **Difficulty Level** (**Beginner**, **Intermediate**, **Advanced**).
+- **Source material**: the pages and slide decks the quiz is about. Questions are generated from them, in the order you pick them. A draft page or deck is used once it is published; if you publish a quiz whose source material is all still draft, Classmoji warns you that students can't start it.
+- **Allow whole-course search**: lets the quiz look beyond the linked material to check whether the course covers something a student mentions. Off by default.
+- **Code sandbox questions**: lets the quiz ask questions the student answers in an editable code sandbox (HTML/CSS/JS, TypeScript or React). Off by default. A change applies to attempts that start afterwards.
+- **Number of Questions**: 1 to 20, 5 by default.
+- **Grading rubric** (required): how answers are graded. Put what the quiz covers in **Source material**, not here. **Example Templates** fills the rubric and the system prompt from a ready-made example.
+- **System Prompt (Optional)**: question style, tone or special instructions. Leave it empty for the standard behaviour.
+
+### The Assignment panel
+
+- **Module** (required): the module the quiz lives in.
+- **Opens**: when students get it. Empty means as soon as it is published.
+- **Due**: the deadline. Empty means no due date.
+- **Closes**: after this, no new attempt can start. **Close now** sets it to this moment. It can't be before **Opens**, but it can be before **Due**.
+- **Weight**: the quiz's weight in the course grade. A new quiz starts at 0.
+- **Tokens per hour**: the price of an extension hour. Empty uses the classroom rate; 0 sells no extensions. See [Tokens](/docs/instructors/tokens).
+- **Published**: off for a new quiz.
+
+The pill at the top of the panel reads **Draft**, **Scheduled** (with the date), **Published** or **Closed**, and **Students see it in** lists where the quiz shows up once it is published and open.
+
+You can also publish a draft from the **Quizzes** list with **Publish** on its row.
+
+## Attempts
+
+- **Max Attempts**: 1 by default, up to 10. Set it to 0 for unlimited attempts.
+- **Grading Strategy**: which attempt counts when a student has several: **Highest Score** (default), **Most Recent** or **First Attempt Only**.
+- **Answers per question**: how many answers a student may give to one question, 1 to 20, 5 by default. After the last one the quiz explains the answer and moves on.
+- A student can send up to 200 messages in one attempt. At 200 the attempt is submitted, and unanswered questions count as skipped.
+
+An attempt keeps the hint cost and answer limit it started with, so changing them affects only attempts that start later.
+
+## Hints
+
+After an answer that isn't right, the student can click **Try again with hint**. **Hint cost** is the number of points taken off each answer the student gives to that question after the hint: 15 by default, from 0 to 50. Set it to 0 to make hints free. Hints are the only deduction inside an attempt.
+
+## Code-aware quizzes
+
+A code-aware quiz reads each student's own repository and asks about what they wrote.
+
+1. In **Quiz each student on their code from**, pick the repository.
+2. Switch on **Code-Aware Quiz**.
+3. Optionally fill **Paths to exclude**: one pattern per line, like `.gitignore` (for example `tests/**`). The quiz never reads or quotes files that match.
+
+These fields are hidden in a classroom whose students need no git account.
+
+## Preview a quiz
+
+Open a quiz from the list and click **Preview Quiz** to take it as a student would. For a code-aware quiz you first pick a repository to test against, then click **Start Preview**. If you already have a preview under way, you choose between **Resume** and **Start New**.
+
+Preview attempts are yours alone: they are not held to **Max Attempts**, can't be adjusted, and never reach the gradebook. **Clear My Attempts** deletes them.
+
+## How an attempt is scored
+
+The quiz rates every answer and the server turns the rating into credit:
+
+| Answer | Credit |
+|---|---|
+| Correct | 100 |
+| Mostly right | 70 |
+| Partly right | 40 |
+| Minimal | 20 |
+| No attempt | 0 |
+
+Each hint before an answer takes the hint cost off it (never below 0). The best answer to a question counts, and a skipped question scores 0. The attempt's **Score** is the average across its questions. **First Attempt** is the share of questions answered correctly on the first answer with no hint; it is shown for analysis and does not feed the grade.
+
+## Review results
+
+A quiz's page shows **Quiz Statistics** (attempts, completion rate, average, highest and lowest score) and **Student Attempts**: one row per student with their number of attempts, the score of the attempt that counts, late hours, **Best Score** and **Latest Attempt**. Expand a row to list each attempt, and click **View** to open it with the full conversation.
+
+## Adjust a score
+
+In a completed student attempt, the **Instructor** panel shows the grade. Click **Adjust score**, pick a grade from your classroom's grading scale, optionally write a **Comment to student**, and click **Save**. **Add comment** leaves the score as it is.
+
+- The AI's own evaluation is kept. The panel shows **Adjusted** with the original and the new grade, who changed it and when. **Revert** makes the AI's grade count again; the comment stays.
+- The grading strategy still picks which attempt counts, and the late penalty applies after the adjustment.
+- Owners, teachers and assistants can adjust. Nobody can adjust their own attempt.
+- Adjusting sends the student no notification.
+
+A student can also ask for a quiz attempt to be looked at again. See [Regrade requests](/docs/instructors/regrades#quiz-attempts).
+
+## Late attempts
+
+An attempt finished after **Due** (plus any hours the student bought) loses your classroom's late penalty per whole late hour. Owners and teachers can waive it for one student with the shield beside their late hours. The details are in [Grading](/docs/instructors/grading#late-penalties).
+
+## Delete a quiz
+
+**Delete** in the quiz form (owner and teacher) deletes the quiz and every attempt at it, and removes it from its module.
+
+## What students see
+
+See [Quizzes for students](/docs/students/quizzes).

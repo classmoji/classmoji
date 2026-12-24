@@ -5,6 +5,10 @@ description: How to self-host Classmoji with Docker
 
 Classmoji ships a production Dockerfile for every app, so you can build and run it yourself. What it does not ship yet is a single turnkey `docker compose up` that brings up the whole stack. You either run each image with your own orchestration, or use the Fly.io setup the project already includes. This page is honest about both.
 
+:::note
+The lists below are not the whole picture. The MCP server, the live-editing server (collab), the admin app and three Cloudflare Workers are services too. [Architecture](/docs/self-hosting/architecture) lists every one: what it does, whether you need it, and how it is deployed. Read it before you plan a deployment.
+:::
+
 ### What ships in the repo
 
 - **A production Dockerfile per app**: `webapp`, `slides`, `pages`, `hook-station`, and `site`. Each builds on Node 24 Alpine, generates the Prisma client at build time, and builds the app.
@@ -24,6 +28,8 @@ There is no compose or Kubernetes file that wires all the services together for 
 ### Database
 
 Postgres is the only database. For local work, `npm run db:start` brings up the dev Postgres defined in `docker-compose.yml`. For a real deployment, we recommend [Neon](https://neon.com), the managed Postgres the hosted version of Classmoji runs on. Create a Neon project, copy its connection string, and set it as `DATABASE_URL`.
+
+**The `vector` extension.** Two migrations run `CREATE EXTENSION IF NOT EXISTS vector` (pgvector), for the search index over course content. Neon includes it. On any other Postgres, install pgvector on the server and apply migrations as a role that may create extensions, or create the extension once yourself as a superuser before the first `migrate deploy`. The stock `postgres` Docker image does not include it; the dev database uses `pgvector/pgvector:pg16-trixie`.
 
 ### Migrations
 
@@ -60,6 +66,10 @@ Then run it with the environment variables that app needs. Because there's no bu
 
 The project includes a `fly.toml` and a deploy script for each app, and this is the most worn path. With the Fly CLI installed and authenticated:
 
+:::caution
+The `app` name at the top of each `fly.toml` (`classmoji-webapp`, `classmoji-pages`, …) is Classmoji's own Fly app. Change every one to an app you created (`fly apps create <name>`) before you deploy, or pass `--app <name>`: see [Renaming the Fly apps](#renaming-the-fly-apps).
+:::
+
 ```bash
 npm run fly:webapp
 npm run fly:slides
@@ -73,3 +83,52 @@ The webapp's release command runs database migrations on each deploy.
 ### Configuration
 
 Every service reads its config from environment variables. See [Environment variables](/docs/self-hosting/environment-variables) for the full list and which are required for which feature.
+
+Two values are hard requirements in production, beyond the obvious ones:
+
+- `MCP_PUBLIC_URL`: the webapp, admin, slides, pages, collab and the MCP server refuse to start without it, whether or not you run the MCP server.
+- `COLLAB_INTERNAL_SECRET`: collab refuses to start without it, and the apps that call collab need the same value.
+
+### Renaming the Fly apps
+
+Each `fly.toml` is the hosted service's own configuration. Before your first deploy:
+
+1. Create your apps: `fly apps create my-classmoji-webapp`, and one each for pages, slides, and whichever of the MCP server, collab and admin you run.
+2. Set `app = '…'` in each `apps/<app>/fly.toml` to your app's name, and review the rest of the file: region, machine size and scaling.
+3. Set each app's secrets with `fly secrets set … --app <name>`. The hosted service syncs them from a secrets manager (Infisical); you do not need one.
+4. Deploy. The root scripts cover `fly:webapp`, `fly:slides`, `fly:pages`, `fly:admin` and `fly:site`. The MCP server and collab have no root script:
+
+```bash
+fly deploy --config apps/mcp/fly.toml --dockerfile apps/mcp/Dockerfile
+fly deploy --config apps/collab/fly.toml --dockerfile apps/collab/Dockerfile --ha=false
+```
+
+Collab must run as exactly one machine, hence `--ha=false`.
+
+If you turn on custom domains for class sites, set `FLY_PAGES_APP` to **your** pages app. It has no default, so that a click cannot write a certificate onto someone else's app.
+
+The site and admin run as Cloudflare Workers on the hosted service; their Dockerfile and `fly.toml` are kept as the fallback, and are the simpler path for self-hosting.
+
+### Deploying the background jobs
+
+The background jobs (`packages/tasks`) are not a container you run. They deploy to [Trigger.dev](https://trigger.dev), cloud or self-hosted, and without them nothing that creates or changes a repository happens.
+
+1. Create a Trigger.dev project and set its project ref as `TRIGGER_PROJECT_ID` in the environment you deploy from. Unset, the deploy targets Classmoji's own project and fails.
+2. Sign the CLI in: `npm run trigger:login -w @classmoji/tasks`. For a self-hosted Trigger.dev, also set `TRIGGER_API_URL` to its address.
+3. Deploy:
+
+```bash
+npm run trigger:deploy            # the production environment
+npm run trigger:deploy:staging    # the staging environment
+```
+
+4. **Set the worker's environment variables in the Trigger.dev dashboard** (Environment variables, per environment). The deploy can copy them from Infisical, but that step is skipped unless `INFISICAL_CLIENT_ID`, `INFISICAL_CLIENT_SECRET` and `INFISICAL_PROJECT_ID` are set, so without Infisical nothing is synced and the worker starts with no configuration. It needs at least `DATABASE_URL`, the `GITHUB_*` App values, `WEBAPP_URL`, `PAGES_URL`, `SLIDES_URL`, `MCP_PUBLIC_URL` and `AUTOGRADE_CALLBACK_SECRET`, plus the variables of each feature you use. The [environment variables](/docs/self-hosting/environment-variables) page marks which ones the background jobs read. Names starting with `TRIGGER_` are never synced: set those in the dashboard in every case.
+5. Give the web apps the environment's secret key as `TRIGGER_SECRET_KEY` (production keys start with `tr_prod_`), so they can start jobs.
+
+Deploy the webapp first when a release has a migration: the worker must not run against a database that lacks its columns.
+
+:::caution
+A deploy refuses to build without the private `apps/ai-agent` module, which holds the quiz and Ask Moji agents (the `requirePrivateAgentsOnDeploy` extension in `packages/tasks/trigger.config.js`). If you do not have it, you have to remove that extension from the config in your fork; every other task then builds and runs, and quizzes and Ask Moji stay off.
+:::
+
+One scheduled job runs every 30 minutes, which Trigger.dev's free plan does not allow.

@@ -1,0 +1,60 @@
+---
+title: Classrooms without git accounts
+description: Run a class whose students join by email and submit their work in Classmoji, with no Github or Gitlab account
+---
+
+By default every student needs a Github or Gitlab account, because their work lives in repositories. You can instead create a classroom whose students need no git account at all: they join with their email and submit files, quizzes and forms in Classmoji.
+
+The classroom itself still sits on a Github organization or a Gitlab group. Your content repository, pages, slides and the teaching staff work as in every class, and staff still connect their git account.
+
+### Turn it on
+
+You choose this when you [create the classroom](/docs/instructors/create-classroom). On the first step, tick **Students don't need a Github account** (on the Gitlab form, **Students don't need a Gitlab account**). It is off by default.
+
+A classroom created through the [MCP server](/docs/instructors/mcp-server) can't set this option yet; create it on the web.
+
+### What changes
+
+The class has no student repositories, and so no repository assignments.
+
+- **Assignments.** In a module's add menu the **Repository** type is gone. You give **File upload** assignments, **Quiz** assignments and **Form** assignments. Quizzes and forms are part of the Pro plan, as in every class.
+- **Navigation.** **Repositories** and **Grading** leave the sidebar, and **Settings** has no **Repositories** tab. Opening one of those screens by its address takes you to **Assignments** (or to **Settings > General**).
+- **Students page.** Students are listed by name and email; there is no login to search by.
+- **Teams.** Teams exist in Classmoji only. Nothing is created for them on Github or Gitlab.
+- **Gradebook.** There is no **Teams** view.
+- **Quizzes.** The code-aware fields of the quiz form are hidden, and so are the code models under **Settings > AI**.
+- **Regrades.** Students have no **Request regrade/resubmit** button; that form lists repository submissions only.
+- **Import.** When you copy from another classroom, repositories and template copies are not offered.
+- **For students.** The sidebar has no link to the organization on Github or Gitlab.
+
+Removing a student removes them from the classroom only; there is no organization for them to leave.
+
+### How students join
+
+Students sign in with **Continue with email**: an email address and a password, confirmed with a 6-digit code. A student who already signs in with Github or Gitlab can use that account too. There are two ways in:
+
+- **The roster.** Add students on the **Students** page as usual. Someone new to Classmoji gets an email asking them to sign in or sign up with that address. The class then waits on their classes page until they click **Accept**. Nobody is joined on their behalf.
+- **The invite link.** On the **Students** page, click **Invite link** and switch on **Anyone with the link can join**. Share the link; students sign in, or sign up, with their email, click **Join class**, and can open the class straight away. **Reset link** makes the old link stop working. Only owners see the invite link.
+
+There is no Github organization invite to accept and no Gitlab account to connect.
+
+A student can only join while the class is active. An archived class refuses new joins.
+
+### Requiring an account later
+
+You can switch a class to student repositories once, and not back. Only owners can do it.
+
+Go to **Settings > General > Student accounts** and click **Require a Github account** (or **Require a Gitlab account**), then confirm with **Require it**.
+
+- The class can now have repositories and repository assignments.
+- Every student goes back to pending. Each one has to connect Github or Gitlab and accept the class invitation again, and can't open the class until they do. People who also hold a staff role keep their access.
+- Submissions, grades and teams stay. A team made in Classmoji stays a Classmoji-only team; it is not created on Github or Gitlab.
+
+This can't be undone, and a classroom created with git accounts can't be changed into one without them.
+
+### What's next
+
+- [File upload assignments](/docs/instructors/file-upload-assignments)
+- [Quizzes](/docs/instructors/quizzes)
+- [Forms](/docs/instructors/forms)
+- [Add students to your roster](/docs/instructors/roster)

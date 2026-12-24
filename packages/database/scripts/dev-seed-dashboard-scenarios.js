@@ -1,5 +1,5 @@
 // Dev-only: seeds the named stress-test scenarios the dashboard-redesign
-// scenario stress test (docs/plans — see the plan this script implements)
+// scenario stress test (apps/webapp/tests/visual/dashboard-scenarios.spec.ts)
 // needs for every dashboard role (student, assistant, teacher, owner).
 //
 // Requires `npm run db:seed`, `dev-seed-assignment-variety.js` and

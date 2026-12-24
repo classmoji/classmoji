@@ -1,0 +1,177 @@
+---
+title: Forms
+description: Build waitlists, surveys and peer reviews, read and export the responses, and form teams from them.
+---
+
+import Screenshot from '~/components/Screenshot.astro';
+import imgForms from './img-forms.png';
+
+A form collects answers from students or from anyone with a link: a waitlist, a start-of-term survey, a team peer review, project bidding. Forms carry no grade.
+
+<Screenshot src={imgForms} alt="The Forms page listing one classroom form with its access, status, responses and close date" frame url="app.classmoji.io/admin/cs-101/forms" size="lg" />
+
+Forms are part of the **Pro** plan (see [Plans](/docs/instructors/plans)). Owners and teachers manage them; assistants and students have no **Forms** page.
+
+## The Forms page
+
+**Forms** in the sidebar lists the class's forms with their **Access**, **Status**, **Responses** (and the cap, if you set one) and **Closes** time.
+
+- Click a form's title to open its builder.
+- **Preview** opens the form as a respondent sees it, in a new tab.
+- **Copy link** copies the address you send to respondents.
+- The **Status** menu switches a form between **Draft**, **Open** and **Closed**. **Open** is unavailable until the form has been published once.
+- Deleting a form also deletes every response collected against it. This cannot be undone.
+
+In a locked or unpublished class, only the owner can change forms.
+
+## Create a form
+
+Click **New form**, then choose:
+
+- **Title**. The form's web address comes from the title.
+- **Who can fill it in**: **Public link** or **Classroom** (see below).
+- **Start from**: **Blank**, **Waitlist**, **Planning Survey**, **Team Review** or **Project bidding**. A template is only a starting list of fields. **Team Review** and **Project bidding** need a classroom form.
+
+**Create form** opens the builder.
+
+## Public link or Classroom
+
+| | **Public link** | **Classroom** |
+| --- | --- | --- |
+| Who can fill it in | Anyone with the link | Signed-in members of the class |
+| Identity | Their email address, confirmed by a verification link sent to it | Their Classmoji account |
+| Field types | All except **Roster select** and **Team review** | All |
+
+A public response counts only once its email address is confirmed. Until then it shows as **Unverified** on the responses page.
+
+You can switch access with **Switch to Classroom** / **Switch to Public link** in the builder while the form is a draft. Access is fixed once the form is published.
+
+## Build the form
+
+In the builder, add fields under **Add a field**, drag them to reorder, and click a field to set its label, help text, **Required** and its own options. **Live preview** shows the result as you edit. The title and the description under it are edited in place at the top.
+
+| Field | What it collects |
+| --- | --- |
+| **Short text**, **Long text** | One line, or a paragraph |
+| **Email** | A validated address, with an optional domain |
+| **Number** | A number, with optional bounds |
+| **Dropdown**, **Multi-select** | One, or any number, of a list |
+| **Switch** | Yes or no. A required switch must be switched on to submit |
+| **Opinion scale** | A numbered scale with end labels |
+| **Matrix** | Rows × columns, one pick per row |
+| **Ranked choice** | Options put in order, each used once |
+| **Roster select** | A pick from the students on the roster, or from the teaching team (classroom forms only) |
+| **Team review** | A set of questions repeated once per teammate (classroom forms only) |
+| **Heading**, **Paragraph**, **Banner** | Display only; they collect no answer |
+
+**Roster select** lists the class as it stood when you published; publish a new version to pick up roster changes.
+
+For **Team review**, choose **Which teams define the teammates**: **A team set (tag)**, **A team-based assignment**, or **The whole classroom**. Nobody reviews themselves. You can require every teammate to be reviewed, or set the fewest reviews.
+
+**Add a preset** appends a ready-made group of questions: **Gender**, or **Project bidding** (classroom forms only).
+
+### Identity questions
+
+Tick **Identity question** on a question about who the respondent is (gender, for example). Its answers are for course staff only: they are left out of the responses table, the search and the CSV export, and shown for one response at a time when you ask. The option is not offered on **Email**, **Roster select**, **Ranked choice**, **Matrix** or **Team review** fields.
+
+## Collection settings
+
+These sit above the field list and can be changed at any time, including on an open form:
+
+- **Closes**: a date and time, in your local time, after which the form stops accepting responses.
+- **Response cap**: the most responses the form accepts. Empty means no cap.
+- **Per person**:
+  - **One response**: a second submission is refused.
+  - **One response, editable until the form closes**: the person can come back, change their answers and press **Update**.
+  - **Several responses**: each submission is a separate response and each counts toward the cap. Classroom forms only, and not on a form a team set uses. Once a form has any response, including a partial one, it can't be switched to or from **Several responses**.
+- **Save answers as people type**: on by default. Half-filled answers are kept so a closed tab doesn't lose them, and show as **Partial** on the responses page.
+
+## Publish, close and edit
+
+- **Save draft** saves the field list without publishing.
+- **Publish** makes the form live and sets it to **Open**. A form needs at least one field.
+- Once a form is open or closed, its questions are frozen. To change them, edit the fields and click **Publish new version**. Responses already collected keep the version they were filled against, and anyone with the form open is asked to reload before they can submit.
+- To stop collecting, set **Status** to **Closed** on the Forms page, or set a **Closes** time. Set it back to **Open** to reopen.
+
+## Read and export responses
+
+Open a form and switch to **Responses**. The tiles count submitted responses, those with **No status**, and any **Partial** or **Unverified** ones. The table shows name, email, the first few answers, when it was submitted and its status; click a row to read the whole response.
+
+- **Status** and **Note** are yours: a free-text triage label and a note per response. The person who filled the form never sees them.
+- In a response's details, **Show identity answers** reveals that one response's identity answers.
+- Select rows to **Set status**, **Export selection** or **Delete** in bulk.
+- **Export CSV** downloads every response, one row each. A form with a **Team review** field also has **Export reviews**, with one row per review. Identity answers are never exported.
+
+Viewing, exporting, editing a status or note, revealing identity answers and deleting are recorded in the class's audit log.
+
+## Use a form as an assignment
+
+To put a form in a module with a due date, open the module, click **Add item** and choose **Form**, then pick the form in the [assignment form](/docs/instructors/modules-and-assignments). Each form can belong to one assignment. Clicking the assignment row on the module card opens the form's responses.
+
+A form assignment has no grade. In the gradebook its column shows **Responded** or **No response** for each student. Deleting the assignment keeps the form.
+
+Students have no forms list: they reach a classroom form from its module or from the link you send. See [Forms for students](/docs/students/forms).
+
+## Form teams from responses
+
+A **team set** turns the responses to a classroom form into teams. You say what each question should do, Classmoji's solver proposes teams, and you review the proposal before anything is created.
+
+Open the form and switch to **Teams**. The tab is there for classroom forms that take one response per person, and the form must be published. Owners and teachers can set up and run a team set. Only the owner can create the teams.
+
+### What goes in
+
+Click **New team set**, give it a **Name** (up to 40 characters) and click **Start set**. The name becomes the tag on the teams you create.
+
+The solver works from the students on the roster and their submitted responses. Responses from staff, or from students no longer on the roster, are ignored.
+
+### Setup
+
+- **Questions**: give each question a **Job**, or leave it **Not used**.
+
+  | Job | What it does |
+  | --- | --- |
+  | **Their picks** | Puts people on an option they chose or ranked; higher picks count more |
+  | **Backup categories** | An option they didn't rank counts more when it's in a category they chose |
+  | **Pitchers** | Puts someone who pitched a project on it when it runs |
+  | **Work with** | Puts people with those they asked for; mutual requests count double |
+  | **Keep apart** | Keeps people apart from anyone they listed |
+  | **Same answer** / **Different answers** | Groups people who answered alike, or mixes them |
+  | **Balanced average** | Keeps each team's average answer close to the class's |
+  | **No one alone** | Avoids leaving anyone as the only person on their team with their answer |
+  | **Show as note** | Shows the answer beside the person in the results; it doesn't affect the teams |
+  | **Shifts priority** | Lets a student's answer move weight between two other rules, for that student only |
+
+  Each rule has a **Strength**: **Off**, **Prefer** (followed where it can be) or **Must** (required), and a **Weight** for how much a preferred rule counts. **Must** isn't offered for identity questions.
+
+- **Team shape**: **Teams are made from** a question (one team or more per option, such as a project) or **Free teams**; **Team size** (**Min** to **Max**); **Number of teams** or **Teams per project**; and **Fairness**, a slider from **Best overall** to **Protect the worst-off**.
+- **Projects** (when teams are made from a question): set each option to **Solver decides**, **Always** or **Closed**, and give it its own **Size** or a **Note**. A project with someone pinned to it runs.
+- **People who didn't answer** (students on the roster with no response): **Spread them out** (they fill open seats, at most one per team where possible), **Group them together** (in teams of their own), or **Leave them out** (no team from this set).
+- **Pins**: fix one person **On** a project or **Not on** some, or two people **Together** or **Apart**.
+- **Checks** lists errors and warnings in the setup. A run doesn't start while the checks find errors.
+
+Changes save as you make them.
+
+### Run and review
+
+Click **Run**. A run is a proposal: it reads the responses as they stand and never creates a team. Each run is numbered and kept under **Runs**, so you can change the setup, click **Run again**, and use **Compare with** to see what changed and who moved.
+
+A solved run shows the proposed teams with tiles such as how many got their 1st pick, how many requests were kept and how many **Must** rules were broken. Click a person for **Why this placement**. Identity rules are reported only as held on a number of teams, never per person.
+
+If the rules can't all hold, the run is **Not solved** and lists the settings that conflict, each linking to its place in the setup.
+
+If answers or the roster change after a run, the run is marked as changed and can't be used to create teams. Run again.
+
+### Accept the teams
+
+On a solved run, the owner clicks **Create teams…**. The dialog shows the number of students, the **Tag for this set** (new or existing) and the **Team names**. Confirm with **Create N teams**.
+
+Creating makes, for each proposed team:
+
+- a Classmoji team with its members, tagged with the set's name;
+- a Github team, or a Gitlab subgroup, with the same members. In a class where students don't need a git account, only the Classmoji team is made.
+
+A team name that is already taken gets a number appended. If some teams fail, **Retry** makes the rest; teams already made are skipped.
+
+Once teams exist the set is finished: its setup can't change and it can't be run again. Nothing here deletes a team. From the summary, the owner can **Open in Teams**, **Make a group assignment for this tag**, or **Start a new set from this setup**. Manage the teams afterwards on the [Teams](/docs/instructors/teams) page.
+
+Team sets can also be set up, run and created through the [MCP server](/docs/instructors/mcp-server).

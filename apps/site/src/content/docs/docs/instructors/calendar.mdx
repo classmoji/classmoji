@@ -1,0 +1,94 @@
+---
+title: Calendar
+description: Add lectures, labs and office hours, link course materials to them, and let everyone subscribe from their own calendar app.
+---
+
+import Screenshot from '~/components/Screenshot.astro';
+import imgCalendar from './img-calendar.png';
+
+The **Calendar** shows the class's events next to its deadlines. Everyone in the class has it in the sidebar. Staff add and edit events; students read them.
+
+<Screenshot src={imgCalendar} alt="The Calendar in Week view with a lecture, a lab, an assessment and assignment deadlines" frame url="app.classmoji.io/admin/cs-101/calendar" size="lg" />
+
+It opens on the **Week** view; switch to **Month** with the toggle. The row of types under the header (**Office Hours**, **Lecture**, **Lab**, **Assessment**, **Deadline**) is also a filter: click one or more types to show only those.
+
+## What appears automatically
+
+You don't add deadlines by hand. The calendar builds them from the course:
+
+- **Assignment deadlines**: every assignment with a deadline shows as `Due: <assignment title>`.
+- **Form closing dates**: a form with a closing date shows as `<form title> closes`.
+
+Staff also see the deadlines of work students can't see yet, such as an unpublished assignment. Students see a deadline only once the work is open to them.
+
+Owners and teachers can drag an assignment deadline to another date; this changes the assignment's deadline itself. Assistants can't move deadlines, and a form's closing date can't be dragged.
+
+## Add an event
+
+1. Click **Add Event**, or drag across a time range in the **Week** view to start with that time filled in.
+2. Fill in the form:
+   - **Title**
+   - **Type**: **Lecture**, **Lab**, **Office Hours** or **Assessment**
+   - **Date**, **Start** and **End**. The end must be after the start.
+   - **Location** (optional)
+   - **Meeting link** (optional): a web link starting with `https://`. Put other notes in the description.
+   - **Description** (optional)
+3. Under **Linked resources**, attach what the event uses (see below).
+4. Click **Save**.
+
+Who can do what:
+
+| Role | Create | Edit and delete |
+| --- | --- | --- |
+| Owner, Teacher | Any type | Any event |
+| Assistant | **Office Hours** only | Their own events |
+| Student | Nothing | Nothing |
+
+## Repeating events
+
+Tick **Repeat** in the event form, choose the weekdays under **Repeat on**, and set **Ends** to **Never** or **On date**.
+
+When you edit or delete one occurrence of a repeating event, Classmoji asks what to change:
+
+- **Only this event**
+- **This and future events**
+- **All events in series**
+
+An occurrence you changed on its own is marked **Modified**. Dragging one occurrence to a new time moves only that occurrence.
+
+## Link pages, slides and assignments
+
+In the event form, **Linked resources** has three pickers: **Link pages**, **Link slide decks** and **Link assignments**. Anyone who opens the event gets those links.
+
+- Draft pages and decks can be linked and are marked **Draft**. Staff see them; students don't until they are published.
+- Only published assignments are offered.
+- Click the star on one linked resource to show it under the event in the **Month** view. One per date.
+- For a repeating event, links belong to a single date. Create the event first, then open an occurrence, add its links and save with **Only this event**.
+
+See [Pages](/docs/instructors/pages), [Slides](/docs/instructors/slides) and [Modules & assignments](/docs/instructors/modules-and-assignments).
+
+## Edit, move or delete an event
+
+Click an event you can edit to open **Edit event**. Change the fields and click **Save changes**, or click **Delete**. You can also drag an event to another time.
+
+An event you can't edit, and any deadline, opens as read-only **Event Details**.
+
+## Subscribe from a calendar app
+
+Click **Subscribe** at the top of the Calendar and **Copy** the URL. It is an ICS feed that Google Calendar, Apple Calendar and Outlook keep in sync:
+
+- Google Calendar: Settings → Add calendar → From URL
+- Apple Calendar: File → New Calendar Subscription
+- Outlook: Add calendar → Subscribe from web
+
+The feed holds what students see: the class's events, and the deadlines and form closing dates open to students. It covers the last 30 days and the next 365. Deadlines appear as all-day items on their date in the class's time zone.
+
+The class has one feed URL, shared by staff and students. It needs no sign-in, so anyone who has the link can read the feed.
+
+## What students see
+
+Students get the same **Calendar** page, read-only: the class's events, the deadlines of work that is open to them, and the **Subscribe** button. Clicking an event opens **Event Details** with its location, meeting link and linked resources.
+
+## The schedule on your class website
+
+The **Schedule** page of a [class website](/docs/instructors/class-sites) is a separate thing: it lists your modules and their items, with due dates. Calendar events don't appear there.

@@ -1,0 +1,145 @@
+---
+title: Architecture
+description: Every service in a Classmoji deployment, what it does, whether you need it, and how it is deployed.
+---
+
+Classmoji is a set of small services around one Postgres database. This page lists each one so you can decide what to run. [Self-hosting with Docker](/docs/self-hosting/docker) covers building and deploying them, and [Environment variables](/docs/self-hosting/environment-variables) covers their configuration.
+
+### At a glance
+
+| Service | Source | Required? | Runs on (hosted Classmoji) |
+|---|---|---|---|
+| Postgres | | Yes | Neon |
+| webapp | `apps/webapp` | Yes | Fly.io |
+| pages | `apps/pages` | Yes | Fly.io |
+| slides | `apps/slides` | Yes, for slide decks | Fly.io |
+| MCP server | `apps/mcp` | Its URL is required; the service itself for AI clients, quizzes and Ask Moji | Fly.io |
+| collab | `apps/collab` | For live co-editing | Fly.io, one machine |
+| background jobs | `packages/tasks` | Yes, for anything involving repositories | Trigger.dev |
+| admin | `apps/admin` | No | Cloudflare Workers |
+| site | `apps/site` | No | Cloudflare Workers |
+| content worker | `apps/content` | No | Cloudflare Workers + R2 |
+| errors relay | `apps/errors` | No | Cloudflare Workers |
+| backup monitor | `apps/backup-monitor` | No | Cloudflare Workers |
+
+How webhooks from Github, Gitlab, Stripe and Resend are received is described on the [Docker page](/docs/self-hosting/docker).
+
+Outside services Classmoji talks to: Github (and optionally Gitlab) for repositories and sign-in, Trigger.dev for background jobs, Anthropic for AI features, Resend for email, Stripe for billing, Cloudflare R2 for media, and Sentry for error reports. Only the git provider and Trigger.dev are needed for the core of the app.
+
+### How they fit together
+
+- **Browsers** talk to the webapp, pages and slides over HTTPS, and to collab over a WebSocket.
+- **The session cookie is shared.** The webapp signs people in; pages, slides, admin and collab read the same cookie, so they all need the same `BETTER_AUTH_SECRET` and must be served from hosts that cookie reaches (see `COOKIE_DOMAIN` and `SITE_BASE_DOMAIN`).
+- **Every service reads and writes the same Postgres database.** Only the webapp's deploy applies migrations.
+- **Work that takes time or talks to a git provider goes to the background jobs.** The webapp, pages, slides, MCP server and collab start jobs on Trigger.dev; the worker then writes to the database and calls Github or Gitlab.
+- **AI clients** talk to the MCP server with an access token the webapp issued. The quiz and Ask Moji agents, which run inside the background jobs, are MCP clients too.
+
+### Postgres
+
+The only datastore. It needs the `vector` extension (pgvector): two migrations run `CREATE EXTENSION IF NOT EXISTS vector` for the search index over course content and these docs. Neon includes it. On your own Postgres, install pgvector and run migrations as a role allowed to create extensions. The dev database in `docker-compose.yml` uses the `pgvector/pgvector:pg16-trixie` image for this reason.
+
+Keep the database session time zone in UTC. Key variables: `DATABASE_URL`, and `DATABASE_URL_UNPOOLED` when `DATABASE_URL` goes through a connection pooler.
+
+### webapp
+
+The main app: classrooms, assignments, grading, quizzes, settings, sign-in. It is also the OAuth server that issues the MCP server's access tokens.
+
+- **Deploy:** `apps/webapp/Dockerfile`, `apps/webapp/fly.toml`, `npm run fly:webapp`. Its Fly release command runs `prisma migrate deploy` on every deploy; elsewhere, run migrations yourself.
+- **Talks to:** Postgres, Github and Gitlab, Trigger.dev, collab's internal API, Stripe, R2.
+- **Key variables:** `DATABASE_URL`, `BETTER_AUTH_SECRET`, `WEBAPP_URL`, `SLIDES_URL`, `PAGES_URL`, `MCP_PUBLIC_URL`, the `GITHUB_*` App values, `TRIGGER_SECRET_KEY`, `CALENDAR_SECRET`. Behind a TLS proxy, build it with `ACTION_ORIGIN_HOSTS`.
+
+### pages
+
+Course pages (the block editor and the reader), forms, and public class sites at `{subdomain}.{SITE_BASE_DOMAIN}`, including instructors' custom domains.
+
+- **Deploy:** `apps/pages/Dockerfile`, `apps/pages/fly.toml`, `npm run fly:pages`.
+- **Talks to:** Postgres, Github and Gitlab, Trigger.dev, collab.
+- **Key variables:** the webapp's core set, plus `COLLAB_URL`, `COLLAB_WS_URL`, `COLLAB_INTERNAL_SECRET`, and `SITE_BASE_DOMAIN` for class sites.
+
+### slides
+
+Slide decks: the Reveal.js editor, the presenter and the viewer.
+
+- **Deploy:** `apps/slides/Dockerfile`, `apps/slides/fly.toml`, `npm run fly:slides`.
+- **Talks to:** Postgres, Github and Gitlab, Trigger.dev, collab.
+- **Key variables:** the webapp's core set, plus the `COLLAB_*` values. Behind a TLS proxy, build it with `ACTION_ORIGIN_HOSTS`.
+
+### MCP server
+
+Gives AI clients (Claude and others) what a person can do in the app, under the same rules. It is a small HTTP service: `POST /mcp`, protected by OAuth.
+
+`MCP_PUBLIC_URL` is a hard requirement in production even if you never connect an AI client. Every app that signs people in (webapp, admin, slides, pages, collab and the MCP server) refuses to start in production without it, because `<MCP_PUBLIC_URL>/mcp` is the audience of the access tokens the webapp issues. Set it to the origin the MCP server is, or will be, reachable at: public HTTPS, no path.
+
+Quizzes and Ask Moji read the course through the MCP server, so they need it running and reachable from Trigger.dev.
+
+- **Deploy:** `apps/mcp/Dockerfile`, `apps/mcp/fly.toml`. There is no root script: `fly deploy --config apps/mcp/fly.toml --dockerfile apps/mcp/Dockerfile`.
+- **Talks to:** Postgres, Trigger.dev, collab, Github and Gitlab.
+- **Key variables:** `MCP_PUBLIC_URL`, `MCP_PORT`, `DATABASE_URL`, `BETTER_AUTH_SECRET`, `WEBAPP_URL`, `TRIGGER_SECRET_KEY`, `SLIDES_URL` and `PAGES_URL` (for the links its tools return), the `COLLAB_*` values. Never set `ENABLE_TEST_LOGIN` on it.
+
+### collab
+
+The server behind live co-editing of pages and decks. Browsers connect over a WebSocket; the other services call its internal HTTP API; a background job pushes the edited documents to git.
+
+- **Run exactly one instance.** Open documents live in the process's memory, so two instances would overwrite each other. It takes a database lock at startup and a second instance exits. On Fly, deploy with `--ha=false`.
+- **Deploy:** `apps/collab/Dockerfile`, `apps/collab/fly.toml`: `fly deploy --config apps/collab/fly.toml --dockerfile apps/collab/Dockerfile --ha=false`.
+- **Host name:** browsers authenticate with the session cookie, so serve collab from a host under the same cookie domain as the webapp.
+- **Talks to:** Postgres (the direct, non-pooled endpoint for its lock), Github, Trigger.dev.
+- **Key variables:** `COLLAB_INTERNAL_SECRET` (required in production: collab refuses to start without it, or with the development value), `COLLAB_URL` (a public `https://` address, because the Trigger.dev worker calls it from outside your network), `COLLAB_WS_URL`, `TRIGGER_SECRET_KEY`, `DATABASE_URL`, `BETTER_AUTH_SECRET`, `MCP_PUBLIC_URL`, `WEBAPP_URL`. Give the same `COLLAB_INTERNAL_SECRET` to the webapp, pages, slides, the MCP server and the background jobs.
+
+Details: [apps/collab/README.md](https://github.com/classmoji/classmoji/blob/main/apps/collab/README.md).
+
+### Background jobs
+
+The Trigger.dev project in `packages/tasks`: creating and syncing repositories, releasing assignments, autograding results, email, pushing edited content to git, the search index, video processing, scheduled cleanups. Without it the app loads, but nothing that creates or changes a repository happens.
+
+It also runs quizzes and Ask Moji as chat agents. Those two live in a private module (`apps/ai-agent`) that may be unavailable to you; a deploy without it refuses to build.
+
+- **Deploy:** `npm run trigger:deploy`, to Trigger.dev cloud or a self-hosted Trigger.dev. See [Deploying the background jobs](/docs/self-hosting/docker#deploying-the-background-jobs).
+- **Talks to:** Postgres, Github and Gitlab, Anthropic, Resend, R2, Cloudflare (thumbnails and embeddings), collab, the MCP server.
+- **Key variables:** set in the Trigger.dev environment, not on your servers: `DATABASE_URL`, the `GITHUB_*` App values, `WEBAPP_URL`, `PAGES_URL`, `SLIDES_URL`, `MCP_PUBLIC_URL`, `COLLAB_URL`, `COLLAB_INTERNAL_SECRET`, `AUTOGRADE_CALLBACK_SECRET`, and whichever of `RESEND_API_KEY`, `ANTHROPIC_API_KEY` and the `MEDIA_R2_*` values your features need. Do not set `TRIGGER_SECRET_KEY` there: Trigger.dev provides it to each run.
+- **Plan:** some scheduled jobs run more often than hourly, which Trigger.dev's free plan does not allow.
+
+### admin (optional)
+
+A separate app for platform administrators: search users across classrooms, view the app as a user, approve self-managed Gitlab instances, triage the feedback board. Only the user ids in `PLATFORM_ADMIN_USER_IDS` can use it; with that unset, nobody can.
+
+- **Deploy:** the hosted service runs it as a Cloudflare Worker (database through Hyperdrive; `apps/admin/wrangler.jsonc`). A Dockerfile and `fly.toml` also exist: `npm run fly:admin`.
+- **Key variables:** `PLATFORM_ADMIN_USER_IDS`, `ADMIN_URL`, `DATABASE_URL`, `BETTER_AUTH_SECRET`, `WEBAPP_URL`, `MCP_PUBLIC_URL`.
+
+### site (optional)
+
+This marketing and docs site (Astro). The hosted service runs it as a Cloudflare Worker; a Dockerfile and `fly.toml` also exist (`npm run fly:site`). It does not touch the database. Its contact form sends through Resend (`RESEND_API_KEY`).
+
+### Content worker (optional)
+
+A Cloudflare Worker that serves course images, files and slide themes from an R2 cache, fetching from the git provider on a miss, and serves uploaded media. Every URL is signed by the apps. Without it, content is served through the apps as before, and nothing is cached at the edge.
+
+- **Deploy:** `npx wrangler deploy --env <environment>` in `apps/content`. The `wrangler.jsonc` there names Classmoji's own buckets and domains: change them to yours.
+- **Needs:** two R2 buckets (cache and media) and Cloudflare Images.
+- **Key variables:** on the apps, `CONTENT_SIGNING_SECRET`, `CONTENT_WORKER_SHARED_SECRET` and `CONTENT_DELIVERY_ORIGIN`; on the Worker, the same two secrets (the signing secret must match byte for byte) and `CONTENT_TOKEN_ENDPOINT` (your webapp's `/api/content/token`).
+
+Details: [apps/content/README.md](https://github.com/classmoji/classmoji/blob/main/apps/content/README.md).
+
+### Errors relay (optional)
+
+A Cloudflare Worker that forwards browser error reports to Sentry, so ad blockers do not drop them. It forwards only reports for its own `SENTRY_DSN`. Useful only if you use Sentry; point browsers at it with `SENTRY_TUNNEL_URL`. Details: [apps/errors/README.md](https://github.com/classmoji/classmoji/blob/main/apps/errors/README.md).
+
+### Backup monitor (optional)
+
+A Cloudflare Worker on a daily schedule that checks the `db-backup` job's newest dump reached its R2 bucket and emails an alert if it did not. It only makes sense together with the database backup job (the `DB_BACKUP_*` variables). Its `wrangler.jsonc` names Classmoji's Cloudflare account and bucket: change them. Its secrets are `RESEND_API_KEY` and `ALERT_EMAIL`.
+
+### Media storage
+
+Uploaded video, audio, large files and file-upload submissions go to a Cloudflare R2 bucket, written straight from the browser with presigned URLs. Set all four `MEDIA_R2_*` variables or none: without them media upload is hidden and file submissions are refused. The bucket's CORS rules must allow `PUT` with a `content-type` header from the webapp's origin.
+
+### A minimal deployment
+
+For a course that uses repositories, pages and slides, without AI or live co-editing:
+
+1. Postgres with pgvector
+2. webapp, pages and slides
+3. The background jobs on Trigger.dev
+4. A Github App
+5. `MCP_PUBLIC_URL` set on every app (the MCP server itself can come later)
+
+Add collab for live co-editing, the MCP server for AI clients, an Anthropic key for Ask Moji, R2 for media, and Resend for email.

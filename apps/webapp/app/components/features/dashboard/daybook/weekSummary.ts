@@ -6,7 +6,7 @@ import { assessmentClause, chooseClauses, plain, strong, weekMeetingClause } fro
 
 /**
  * The "This week in {class}" generated paragraph above the daybook spine.
- * Spec: docs/plans/2026-11-29-dashboard-weekly-summary-design.md. Deterministic
+ * Deterministic
  * template logic, no LLM — the inputs are already structured and the output
  * space is a small, fixed set of sentence shapes.
  */

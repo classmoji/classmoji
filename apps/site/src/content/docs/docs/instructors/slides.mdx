@@ -1,0 +1,134 @@
+---
+title: Slides
+description: Create slide decks, upload or link existing slides, present them, and control who can see them.
+---
+
+import Screenshot from '~/components/Screenshot.astro';
+import imgSlides from './img-slides.png';
+
+The **Slides** page lists everything you show in class. Each row is one of three kinds, marked by a chip next to its title:
+
+<Screenshot src={imgSlides} alt="The Slides page listing two decks with their status, Team Edit and Notes switches" frame url="app.classmoji.io/admin/cs-101/slides" size="lg" />
+
+- **deck**: a slide deck you write and present in Classmoji.
+- A file (`pdf`, `ppt`, `pptx` or `key`): a document students download.
+- **link**: slides that live on another site. The destination's host is shown under the title.
+
+Owners and teachers manage this page. Assistants see the same list without the controls, with a **Draft** badge on unpublished rows.
+
+## Add slides
+
+Go to **Slides** and click **New slide**. The **New Slide** screen opens in a new tab and asks where the slides come from.
+
+- **Start blank**: enter a **Title** and click **Create deck**. The new deck opens in the editor.
+- **Upload a file**: enter a **Title**, choose a **File**, and click **Upload file**. PDF, PowerPoint and Keynote files are accepted, up to 35 MB. A Pro class with media storage accepts larger files, and the form shows the limit that applies to your class. Students download the file under its original name. There is no in-browser viewer.
+- **Link a URL**: enter a **Title** and a **Link**, then click **Add link**. The link must start with `https://`. Classmoji controls who sees the link, not who can open the destination, so set sharing on the other site as well.
+
+After uploading a file or adding a link you land back on the **Slides** list.
+
+Free classes can have up to 10 slide decks. Uploaded files and links don't count toward that limit. See [Plans](/docs/instructors/plans).
+
+## Status: who can see a deck
+
+New slides start as **Draft**. Change the **Status** column on the **Slides** page:
+
+| Status | Who can open it |
+| --- | --- |
+| **Draft** | Owners, teachers and assistants of the class |
+| **Private** | Everyone in the class, signed in |
+| **Public** | Anyone with the link, no sign-in needed |
+
+Two more switches apply to decks only (they are disabled for files and links):
+
+- **Team Edit**: lets assistants edit the deck.
+- **Notes**: lets students and public viewers see the deck's speaker notes. Owners, teachers and assistants always see them.
+
+The **Viewers** column shows who opened each row recently.
+
+## Edit a deck
+
+Click a deck's title on the **Slides** page. It opens in a new tab. Click **Edit** to start editing.
+
+The toolbar across the top has:
+
+- Text formatting: bold, italic, underline, strikethrough, headings 1 to 3, paragraph, bullet and numbered lists.
+- Slides: **Add slide to left**, **Add slide to right**, add a slide below (a vertical stack), and **Delete Slide**.
+- **Slide Overview**: a grid of every slide. Drag to reorder, or delete a slide from its thumbnail.
+- Blocks: text, image, code, iframe embed, code playground, SVG and HTML.
+
+Slide properties include **Layout** (columns), **Vertical Align**, **Theme**, **Code Theme** and **Hidden Slide**. A hidden slide is skipped during presentation and is not shown to students. People who can edit the deck still see it.
+
+When you're done, click the check button (**Save changes**). The X button (**Cancel editing**) leaves edit mode and asks before discarding unsaved changes.
+
+### Speaker notes
+
+The **Speaker Notes** panel sits under the slide. Click it, switch to **Edit**, and type notes for the current slide. Notes support Markdown (bullets, bold, italic, inline code). **Preview** shows them rendered.
+
+## Edit a file or link
+
+Files and links have no editor. On the **Slides** page:
+
+- A file row has **Download** and **Replace**. **Replace** opens the **Replace file** screen.
+- A link row has **Open** and **Edit link**.
+
+## Present
+
+Click **Present** on a deck's row, or the presentation button (**Present slideshow**) at the top right of the deck. While presenting:
+
+- **S** opens the speaker view in a new window.
+- **Q** shows a QR code titled **Scan to Follow Along**. Press it again to hide it.
+- **ESC** closes the QR code, or leaves the presentation and returns to the deck.
+
+A counter in the top left shows how many people are following.
+
+Owners, teachers and assistants can present a **Private** or **Public** deck. A **Draft** deck can be presented only by someone who can edit it. Students can't present.
+
+### Speaker view
+
+The speaker view shows the **Current** slide, the **Next** slide, and your **Notes**, with buttons to change the notes' font size. It stays in sync with the presentation in both directions: moving in either window moves the other.
+
+It also has an elapsed timer with a reset button, **Set end time** for a countdown, a button that shows the follow QR code on the presentation screen, and a QR code titled **Scan to Control from Phone** so you can open the speaker view on your phone and drive the slides from there.
+
+### Follow mode
+
+People who scan the follow QR code, or open the address printed under it, see the deck move as you move. For a **Private** deck the address carries a share code, so anyone you show the QR code to can follow without signing in. A **Draft** deck can't be followed by anyone outside the teaching team.
+
+Followers see speaker notes only if **Notes** is on for the deck, and never see hidden slides.
+
+## Add slides to a module
+
+Students reach slides through their modules. On a module card, click **Add item**, choose **Slides** under **Content**, pick the deck, file or link, and click **Add**. See [Modules & assignments](/docs/instructors/modules-and-assignments).
+
+A **Draft** row inside a published module stays hidden from students. Staff see it there with a draft tag.
+
+Students don't get a **Slides** entry in their sidebar unless the class has no modules. In that case the entry lists every **Private** and **Public** row.
+
+To remove **Slides** from everyone's sidebar, an owner can turn off **Enable Slides** under **Settings > Content**.
+
+## Edit together, live
+
+An owner can turn on **Enable live editing** under **Settings > Content > Live editing**. It applies to both slides and [pages](/docs/instructors/pages). If the switch is disabled with the note "Not available on this server", the server has no live editing service.
+
+With live editing on, a deck's editor changes:
+
+- The header shows who else is in the deck and a sync status: **Synced**, **Syncing**, **Offline** or **Connecting**.
+- Edits are shared as you make them. There is no save button. Click **Done** to leave edit mode. If your latest changes haven't synced yet, Classmoji asks whether to **Stay** or **Leave anyway**.
+- One person edits a slide at a time. A slide someone else is on is read-only for you and shows "*Name* is editing". If that person goes idle or leaves, **Take over** appears.
+- **Save version** writes the deck to the course repository right away, with an optional note of up to 200 characters. The header shows **Saved to GitHub** or **Not saved to GitHub yet**.
+- **Present** saves the latest edits first. If that takes too long, the presentation opens with a notice to refresh in a moment.
+
+## Delete
+
+Use the delete button on a row. It opens a **Delete Slide** confirmation screen in a new tab.
+
+## Who can do what
+
+| Action | Owner | Teacher | Assistant | Student |
+| --- | --- | --- | --- | --- |
+| Use the **Slides** management page (**New slide**, **Status**, **Team Edit**, **Notes**) | Yes | Yes | No | No |
+| Open a **Draft** | Yes | Yes | Yes | No |
+| Open a **Private** or **Public** row | Yes | Yes | Yes | Yes |
+| Edit, replace or delete | Yes | Yes | Only what they created, or decks with **Team Edit** on | No |
+| Present | Yes | Yes | Yes, except drafts they can't edit | No |
+| See speaker notes | Yes | Yes | Yes | Only with **Notes** on |
+| Turn live editing on or off | Yes | No | No | No |

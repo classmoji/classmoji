@@ -9,13 +9,13 @@ import PageBlockGallery from '~/components/PageBlockGallery.astro';
 
 A page is a piece of course content you write and host for your students. Think lecture notes, project specs, reference guides, or any structured material you want to share alongside assignments.
 
-Pages live in a Github repository that Classmoji creates automatically for your classroom (named `content-{org}-{namespace}`). Each page is stored as a structured JSON file in the editor's block format, and Classmoji reads it back through the Github content API to render it. Students access pages directly from the classroom.
+Pages live in a content repository that Classmoji creates for your classroom on Github or Gitlab. It is named `content-{namespace}` by default, where the namespace comes from the classroom's slug, and you can give it another name when you [create the classroom](/docs/instructors/create-classroom). **Settings > Content > Content Repository** links to it. Each page is stored as a structured JSON file in the editor's block format, and Classmoji reads it back from the repository to render it. Students access pages directly from the classroom.
 
 ### Creating a page
 
-Go to **Pages** and click **New Page**. There are three ways to create a page.
+Go to **Pages** and click **New page**. There are three ways to create a page; **Import** and **Batch Import** show only where the server can convert Markdown.
 
-**Create blank**
+**Create Blank**
 
 Creates an empty page you fill in with the editor. Good for writing content from scratch.
 
@@ -29,7 +29,7 @@ Convert an existing Markdown file into a hosted page.
 - **Markdown file**: upload a `.md` file and it gets converted into an editable page
 - **Images**: optionally upload image files alongside the markdown. Classmoji matches references in the markdown to the uploaded files and rewrites the paths automatically
 
-**Batch import**
+**Batch Import**
 
 Import multiple pages at once from a folder of Markdown files. Useful when migrating existing course notes.
 
@@ -37,7 +37,17 @@ Pages are uploaded sequentially with a progress bar. Failed pages are reported a
 
 ### Editing a page
 
-Click a page title (or the edit button) from the Pages list. This opens the pages editor where you can write and format content visually. Changes are saved back to Github automatically.
+Click a page title (or the edit button) from the Pages list. This opens the pages editor where you can write and format content visually. Changes are saved back to the content repository automatically.
+
+### Live editing
+
+Turn on **Enable live editing** under **Settings > Content > Live editing** to edit pages and slides together with your teaching team and see each other's changes as they happen. If the switch reads **Not available on this server**, the server has no live-editing service.
+
+With live editing on, your changes go to the shared live document first. Classmoji then commits them to the content repository shortly after, in one commit that covers every page and deck that changed, instead of one commit per save.
+
+### Comments, lexicon and media
+
+Page comments, the class lexicon and the media library are covered in [Page comments, lexicon and media](/docs/instructors/pages-extras).
 
 ### Blocks you can use
 

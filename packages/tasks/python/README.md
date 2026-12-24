@@ -3,7 +3,10 @@
 `team_set_solver.py` solves one compiled team-set problem (`TeamSetProblem`, built by
 `packages/services/src/classmoji/teamSetProblem.ts`) with OR-Tools CP-SAT. The Trigger task
 `team-set-solve` runs it through `@trigger.dev/python`. In a deployed image the build extension
-installs `requirements.txt`. Locally, the task uses the venv described below.
+installs the packages listed in `requirements.txt`: `packages/tasks/trigger.config.js` reads the
+file and passes its lines inline as the extension's `requirements` option, not as
+`requirementsFile` (which fails the image build for a nested file). Locally, the task uses the venv
+described below.
 
 ## Local venv
 

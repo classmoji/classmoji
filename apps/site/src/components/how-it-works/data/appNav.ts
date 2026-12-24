@@ -11,15 +11,15 @@ export const navGroups: NavGroup[] = [
     items: [
       { id: 'modules', label: 'Modules' },
       { id: 'repositories', label: 'Repositories' },
-      { id: 'quizzes', label: 'Quizzes' },
     ],
   },
   {
     label: 'Assessment',
     items: [
-      { id: 'grades', label: 'Grades' },
+      { id: 'quizzes', label: 'Quizzes' },
+      { id: 'grades', label: 'Gradebook' },
       { id: 'resubmits', label: 'Regrade/Resubmit' },
-      { id: 'tokens', label: 'Tokens' },
+      { id: 'tokens', label: 'Extension Tokens' },
     ],
   },
   {

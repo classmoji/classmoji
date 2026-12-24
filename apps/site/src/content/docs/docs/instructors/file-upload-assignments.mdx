@@ -1,0 +1,85 @@
+---
+title: File upload assignments
+description: Collect files and notes from students without a repository, read them in the page, and grade them.
+---
+
+A **File upload** assignment collects work straight into Classmoji: files, written notes, or both. It needs no repository, so it works in every classroom, including one whose students have no git account. It is graded with your grading scale, has a weight and a deadline, and counts in the gradebook like a repository assignment.
+
+## Create one
+
+On a module card, choose **Add item > File upload** (under **Assignment**).
+
+1. **Who submits**: **Each student**, or **Each team**. For **Each team**, pick a **Team tag**: each team with that tag submits once, and its members share the grade. This can't be changed after the assignment is created. See [Teams & tags](/docs/instructors/teams).
+2. Fill in **Assignment title**, **Module**, **Weight**, **Tokens per extension hour**, **Release date** and **Student deadline**, as for any [assignment](/docs/instructors/modules-and-assignments).
+3. **Instructions**: plain text shown to students once the assignment opens. You can also attach **Linked pages**.
+
+## What students can hand in
+
+| Limit | Value |
+|---|---|
+| Files per submission | 5 |
+| Size of one file | 50 MB |
+| All files of one submission | 100 MB |
+| Notes | 50,000 characters |
+| All file uploads in one classroom | 20 GB |
+
+- A submission is files, notes, or both. For a project with many files, ask for a zip.
+- A student can submit again, replacing files or notes, until the submission is graded. After that it is closed to them.
+- Work submitted after the deadline (plus any extension hours the student bought) is accepted and marked late.
+- On a team assignment any member can submit or replace the team's work. A student with no team carrying the tag can't submit; you see them as **No team**.
+
+What the student's page looks like is in [File uploads for students](/docs/students/file-uploads).
+
+## The staff view
+
+Click the assignment in its module. The page is open to owners, teachers and assistants.
+
+At the top: the **File upload** pill (and **Draft** while unpublished), the due date, the **Grades released** switch for owners and teachers, and a **Grade N to grade** button that opens the first submission waiting.
+
+Below, four tiles (**Submitted**, **Late**, **Graded**, **To grade**) and a list of every student or team with their **Status**, when they submitted, the number of **Files**, and the **Grade**. Filter with **All**, **To grade**, **Late** and **Not submitted**, or search by name.
+
+A row's status is **Submitted**, **Nh late**, **Not submitted**, **Missing** (the due date has passed with nothing handed in) or **No team**. A row with comments shows their count; click it to open the thread, even when nothing has been submitted yet.
+
+## Read a submission
+
+Click a row to open it. The submission takes the left side, the grade and feedback the right.
+
+- **Notes from the student** (or **Notes from the team**) come first, then the files as tabs.
+- Each file opens in the page, with a **Download** link:
+  - Code and text files show as text with line numbers and syntax colours. HTML and SVG show as source, never rendered.
+  - A zip shows as a file tree; open an entry to read it.
+  - A Jupyter notebook shows its cells with their saved text and image outputs.
+  - A PDF shows page by page, up to 100 pages.
+  - Images show as images.
+  - Office files, video and other binary formats are download only.
+- Move between students with the arrows (**K** previous, **J** next), or jump with **Next to grade** (**U**).
+
+Nothing a student uploads runs in your browser.
+
+## Grade and give feedback
+
+- **Grade**: click a grade from your classroom's scale. Click it again to remove it. Each submission holds one grade; a team's grade goes to every member.
+- **Feedback**: write up to 10,000 characters and click **Save feedback**.
+- **Lateness**: shows how many hours late the work is. Switch on **Waive the late penalty** to forgive it.
+
+Owners, teachers and assistants can grade, write feedback and waive lateness. You can't grade your own submission.
+
+Grades and feedback stay **Hidden from students until grades are released**. Owners and teachers release them with **Release to students** under the feedback, or with the **Grades released** switch at the top (its arrow offers **Release without emailing**). Assistants can't release.
+
+A student who has handed in nothing counts as 0 once the deadline, plus any hours they bought, has passed. Late penalties follow the classroom setting in [Grading](/docs/instructors/grading#late-penalties).
+
+## The comment thread
+
+Every student (or team) has a private **Comments** thread on the assignment, beside their submission. Only that student or team and the teaching team see it.
+
+- A student can write before submitting, to ask a question.
+- Comments are plain text, up to 2,000 characters, and a thread holds at most 200.
+- When someone on the teaching team comments, the student (or each team member) gets a notification in Classmoji, and an email if they have that email turned on. A student's comment notifies no one, so check the comment counts in the list.
+- Comments are visible to both sides straight away, whatever the **Grades released** switch says. Don't put a grade in a comment.
+- You can delete your own comments. Owners and teachers can delete anyone's.
+
+## Good to know
+
+- Students can't file a [regrade request](/docs/instructors/regrades) on a file upload assignment.
+- File upload assignments are not copied when you import content from another class.
+- Deleting a team deletes its submissions and threads.

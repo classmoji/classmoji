@@ -36,12 +36,14 @@ Sign in at [classmoji.io](https://classmoji.io) and create a classroom. See [Cre
 
 ## Self-hosting
 
-- [Docker guide](https://classmoji.io/docs/self-hosting/docker)
+- [Self-hosting guide](https://classmoji.io/docs/self-hosting/docker) - the Dockerfiles and the Fly.io setup; there is no single `docker compose up` for the whole stack yet
 - [Environment variables](https://classmoji.io/docs/self-hosting/environment-variables)
 
 ## Contributing
 
 Contributions are welcome, especially from students. See [CONTRIBUTING.md](./CONTRIBUTING.md), the [local development guide](https://classmoji.io/docs/open-source/local-development) and the [Code of Conduct](./CODE_OF_CONDUCT.md).
+
+[AGENTS.md](./AGENTS.md) holds the detailed project rules (written for AI coding agents, and they apply to people too). By opening a pull request you agree to the [Contributor License Agreement](./CLA.md).
 
 ## Supported by
 
