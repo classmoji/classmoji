@@ -14,8 +14,10 @@
  *     as if the screen did not exist, recording nothing;
  *   - `not_accepted` (an OWNER whose invite is not accepted): refused and
  *     recorded as `role` (owner setup is an accepted owner's);
- *   - `classroom_not_open` (not ACTIVE, archived or an example): refused and
- *     recorded as `feature_off` (LTI is not available in this classroom).
+ *   - `classroom_not_open` (not ACTIVE, archived or an example): the screen
+ *     shows the class's course links and unlinks them, so the class lets go of
+ *     its LMS course; every other action is refused and recorded as
+ *     `feature_off` (LTI is not available in this classroom).
  * Every action is also refused under View as (`impersonating`). Teachers do
  * not get this screen: no /teacher re-export.
  *
@@ -72,7 +74,7 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
   // recorded nowhere.
   if (setup === 'not_available') throw notFound();
   const viewingAs = Boolean(gate.impersonatedBy);
-  if (setup) {
+  if (setup === 'not_accepted') {
     // A HEAD request is answered alike and records nothing.
     if (request.method !== 'HEAD') {
       await recordRefusal(
@@ -87,8 +89,7 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
       );
     }
     // The sentence itself, which the error page shows as it is.
-    if (setup === 'not_accepted') throw data(lti.LTI_NOT_ACCEPTED_TEXT, { status: 403 });
-    return { open: false as const, viewingAs, connections: null };
+    throw data(lti.LTI_NOT_ACCEPTED_TEXT, { status: 403 });
   }
   const connections = await lti.connectionsForOwner({ userId, classroomId: classroom.id });
   // A platform admin viewing as the owner reads another person's setup: recorded.
@@ -97,11 +98,13 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
       resourceType: 'LTI_CONNECTION',
       tool: 'web:settings.lti.view',
       data: {
-        installs: connections.installs.length,
+        installs: setup ? 0 : connections.installs.length,
         course_links: connections.courseLinks.length,
       },
     });
   }
+  // A class that takes no LTI setup: only its course links, to unlink them.
+  if (setup) return { open: false as const, viewingAs, courseLinks: connections.courseLinks };
   return { open: true as const, viewingAs, connections };
 };
 
@@ -143,7 +146,8 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
   }
   await recordMutationRefusal(request, caller, REFUSAL_TOOL);
   assertClassroomMutationAllowed({ status: classroom.status, role: membership!.role });
-  if (setup === 'classroom_not_open') {
+  // Unlinking is open in a class that takes no other setup: it lets the LMS course go.
+  if (setup === 'classroom_not_open' && !new URL(request.url).searchParams.has('/unbind')) {
     await recordRefusal(request, caller, {
       tool: REFUSAL_TOOL,
       reason: lti.LTI_SETUP_REFUSAL_REASONS.classroom_not_open,
@@ -385,8 +389,37 @@ function PluginDownload({ href }: { href: string }) {
   );
 }
 
+type CourseLink = Awaited<ReturnType<typeof lti.connectionsForOwner>>['courseLinks'][number];
+
+/** Which LMS course a link names, and its state. */
+function CourseLinkName({ link }: { link: CourseLink }) {
+  return (
+    <div className="flex min-w-48 flex-1 flex-wrap items-center gap-2">
+      <span className="font-medium text-ink-1">{link.platform.name}</span>
+      {link.course_title && (
+        <span className="min-w-0 text-ink-1 break-words">{link.course_title}</span>
+      )}
+      <span
+        className={`min-w-0 font-mono break-all ${link.course_title ? 'text-xs text-ink-3' : 'text-ink-2'}`}
+      >
+        {link.course_key}
+      </span>
+      <StatePill state={link.state} />
+      <StopPill stop={link.launch_stop} platform={link.platform.name} />
+    </div>
+  );
+}
+
+/** What unlinking a course ends, and what linking it again costs. */
+const unlinkText = (link: CourseLink) =>
+  `${link.platform.name} course ${link.course_title ? `${link.course_title} (${link.course_key})` : link.course_key} stops opening this class. Learners who opened it from the LMS are signed out, and scores stop. Students keep their membership and their work. Linking it again takes a new launch from the course and a new approval${
+    link.platform.kind === 'canvas'
+      ? ', and gradebook sync then adds new columns beside the ones it made before'
+      : ''
+  }.`;
+
 const SettingsLti = ({ loaderData }: Route.ComponentProps) => {
-  const { open, viewingAs, connections } = loaderData;
+  const { viewingAs } = loaderData;
   const { class: classSlug } = useParams();
   const { fetcher } = useGlobalFetcher();
   const { modal } = App.useApp();
@@ -398,19 +431,6 @@ const SettingsLti = ({ loaderData }: Route.ComponentProps) => {
 
   const where = `${terms.platform} ${terms.org}`;
 
-  if (!open || !connections) {
-    return (
-      <div>
-        <h2 className="text-base font-semibold text-ink-0">LTI</h2>
-        <p className="mt-3 rounded-xl bg-amber-bg px-4 py-3 text-sm text-amber-ink ring-1 ring-amber-bord">
-          {NOT_OPEN}
-        </p>
-      </div>
-    );
-  }
-
-  const { platforms, installs, courseLinks, otherClassroomsInOrganization, toolUrls, permissions } =
-    connections;
   const writable = !viewingAs;
 
   const submit = (intent: string, payload: Record<string, unknown>) =>
@@ -419,6 +439,48 @@ const SettingsLti = ({ loaderData }: Route.ComponentProps) => {
       encType: 'application/json',
       action: `/admin/${classSlug}/settings/lti?/${intent}`,
     });
+
+  const confirmUnbind = (link: CourseLink) =>
+    modal.confirm({
+      title: 'Unlink this course?',
+      content: unlinkText(link),
+      okText: 'Unlink',
+      okButtonProps: { danger: true },
+      onOk: () => submit('unbind', { course_link_id: link.id }),
+    });
+
+  if (!loaderData.open) {
+    return (
+      <div className="space-y-8">
+        <div>
+          <h2 className="text-base font-semibold text-ink-0">LTI</h2>
+          <p className="mt-3 rounded-xl bg-amber-bg px-4 py-3 text-sm text-amber-ink ring-1 ring-amber-bord">
+            {NOT_OPEN}
+          </p>
+        </div>
+        {loaderData.courseLinks.length > 0 && (
+          <SettingSection
+            title="Linked courses"
+            description="Unlink a course to link it to another class."
+          >
+            <ul className="divide-y divide-line text-sm">
+              {loaderData.courseLinks.map(link => (
+                <li key={link.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 py-3">
+                  <CourseLinkName link={link} />
+                  <Button variant="danger" disabled={!writable} onClick={() => confirmUnbind(link)}>
+                    Unlink
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          </SettingSection>
+        )}
+      </div>
+    );
+  }
+
+  const { platforms, installs, courseLinks, otherClassroomsInOrganization, toolUrls, permissions } =
+    loaderData.connections;
 
   // A Canvas install names the school's Canvas address; no other kind has one.
   const pickedKind = platforms.find(p => p.id === platformId)?.kind;
@@ -438,15 +500,6 @@ const SettingsLti = ({ loaderData }: Route.ComponentProps) => {
       okText: 'Withdraw',
       okButtonProps: { danger: true },
       onOk: () => submit('withdraw', { install_id: install.id }),
-    });
-
-  const confirmUnbind = (link: (typeof courseLinks)[number]) =>
-    modal.confirm({
-      title: 'Unlink this course?',
-      content: `${link.platform.name} course ${link.course_title ? `${link.course_title} (${link.course_key})` : link.course_key} stops opening this class. Students keep their membership and their work. Linking it again takes a new launch from the course and a new approval.`,
-      okText: 'Unlink',
-      okButtonProps: { danger: true },
-      onOk: () => submit('unbind', { course_link_id: link.id }),
     });
 
   return (
@@ -657,19 +710,7 @@ const SettingsLti = ({ loaderData }: Route.ComponentProps) => {
             {courseLinks.map(link => (
               <li key={link.id} className="space-y-2 py-3">
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-                  <div className="flex min-w-48 flex-1 flex-wrap items-center gap-2">
-                    <span className="font-medium text-ink-1">{link.platform.name}</span>
-                    {link.course_title && (
-                      <span className="min-w-0 text-ink-1 break-words">{link.course_title}</span>
-                    )}
-                    <span
-                      className={`min-w-0 font-mono break-all ${link.course_title ? 'text-xs text-ink-3' : 'text-ink-2'}`}
-                    >
-                      {link.course_key}
-                    </span>
-                    <StatePill state={link.state} />
-                    <StopPill stop={link.launch_stop} platform={link.platform.name} />
-                  </div>
+                  <CourseLinkName link={link} />
                   <div className="flex flex-wrap justify-end gap-2">
                     {link.platform.kind === 'coursera' && writable && (
                       <PluginDownload

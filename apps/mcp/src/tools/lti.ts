@@ -16,7 +16,8 @@
  *   - `not_accepted` (an OWNER whose invite is not accepted): refused and
  *     recorded as `role`;
  *   - `classroom_not_open` (not ACTIVE, archived or an example): refused and
- *     recorded as `feature_off`.
+ *     recorded as `feature_off`, except the course links `lti_connections_list`
+ *     names and `lti_course_unbind`, so the class can let go of its LMS course.
  * `lti_pairing_undo` is not setup: like the web Students page it takes the
  * OWNER gate, the registry's mutation rule and an accepted invite (refused as
  * `role` otherwise), not `not_available` or `classroom_not_open`. It
@@ -66,9 +67,13 @@ const NOT_OPEN =
 /**
  * The LTI rule after the registry's OWNER gate, as the web screen applies it:
  * answered as not found while LTI is not open to the caller, then refused for
- * Ask Moji and under View as, then refused in a classroom that is not open.
+ * Ask Moji and under View as, then refused in a classroom that is not open
+ * (`allowClosed`: let through, `closed` true).
  */
-function ltiClassroom(ctx: ToolContext): ClassroomContext {
+function ltiClassroom(
+  ctx: ToolContext,
+  { allowClosed = false } = {}
+): ClassroomContext & { closed: boolean } {
   const classroom = requireClassroomCtx(ctx);
   const row = classroom.classroom;
   if (!row) throw new ToolError('internal', 'Classroom context missing (tool misregistered?)');
@@ -90,12 +95,12 @@ function ltiClassroom(ctx: ToolContext): ClassroomContext {
       refusal: 'role',
     });
   }
-  if (setup === 'classroom_not_open') {
+  if (setup === 'classroom_not_open' && !allowClosed) {
     throw new ToolError('forbidden', NOT_OPEN, 'LTI_CLASSROOM_NOT_OPEN', undefined, {
       refusal: 'feature_off',
     });
   }
-  return classroom;
+  return { ...classroom, closed: setup !== null };
 }
 
 /**
@@ -135,16 +140,24 @@ export const ltiConnectionsListTool: ToolDefinition<{ classroom: string }> = {
     'custom field, and the Canvas privacy level that shares names and emails, which linking a ' +
     'Classmoji account needs), and the LTI Advantage permissions to grant (permissions: scope URL, name, ' +
     'needed: always, gradebook_sync, or roster: for gradebook sync or Classmoji accounts; use). ' +
+    'A class that is not active, is archived or is an example answers its course_links only. ' +
     'Owner only.',
   scope: 'read',
   roles: OWNER_ONLY,
   inputSchema: { classroom: classroomArg },
   handler: async (args, ctx) => {
-    const classroom = ltiClassroom(ctx);
+    const classroom = ltiClassroom(ctx, { allowClosed: true });
     const view = await connectionsForOwner({
       userId: ctx.viewer.userId,
       classroomId: classroom.classroomId,
     });
+    if (classroom.closed) {
+      return ok({
+        classroom: args.classroom,
+        note: `${NOT_OPEN} Its course links can only be unlinked (lti_course_unbind).`,
+        course_links: view.courseLinks,
+      });
+    }
     return ok({
       classroom: args.classroom,
       platforms: view.platforms,
@@ -282,15 +295,17 @@ export const ltiCourseUnbindTool: ToolDefinition<{ classroom: string; course_lin
   title: 'Unlink an LMS course',
   description:
     'Unlinks an LMS course from a class you own: the course stops opening the class and its ' +
-    "learners' LMS sessions end. Members keep their membership and their work. Linking it " +
-    'again takes a new launch from the course and a new approval. Owner only.',
+    "learners' LMS sessions end, and scores stop. Members keep their membership and their work. " +
+    'Linking it again takes a new launch from the course and a new approval, and gradebook sync ' +
+    'then adds new Canvas columns beside the ones it made before. Works in a class that is ' +
+    'archived or not active too. Owner only.',
   scope: 'write',
   roles: OWNER_ONLY,
   annotations: { destructive: true, idempotent: false, openWorld: false },
   rateLimit: { capacity: 5, refillPerSecond: 0.1 },
   inputSchema: { classroom: classroomArg, course_link_id: linkIdArg },
   handler: async (args, ctx) => {
-    const classroom = ltiClassroom(ctx);
+    const classroom = ltiClassroom(ctx, { allowClosed: true });
     try {
       const { endedSessions, audit } = await unbindCourseLink({
         linkId: args.course_link_id,
@@ -323,8 +338,8 @@ export const ltiCourseLinkUpdateTool: ToolDefinition<LinkUpdateArgs> = {
     "Switches a linked LMS course's settings in a class you own. embedded: a launch naming " +
     "an item shows it alone, without Classmoji's navigation; one naming none opens the " +
     'class with its class navigation. gradebook_sync (Canvas only): ' +
-    "Classmoji makes a column in the course's gradebook for each published repository and " +
-    'quiz assignment learners can see, none where a learner launched the assignment from ' +
+    "Classmoji makes a column in the course's gradebook for each published repository, " +
+    'quiz and file upload assignment learners can see, none where a learner launched the assignment from ' +
     'the course, and sends matched students their scores (lti_roster_list); the LMS keeps ' +
     'those columns and their scores when it is turned off. Give at least one; nothing is ' +
     'changed when either is refused. changed: false when it was already set; sync_started ' +

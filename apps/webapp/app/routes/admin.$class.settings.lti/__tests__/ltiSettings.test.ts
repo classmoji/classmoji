@@ -265,33 +265,49 @@ describe('the gate', () => {
     ['unpublished', { status: 'UNPUBLISHED' }],
     ['archived', { is_archived: true }],
     ['an example', { is_example: true }],
-  ])('refuses a classroom that is %s, and records it', async (_label, classroom) => {
-    mocks.requireClassroomAdmin.mockResolvedValue(gate({}, classroom));
+  ])(
+    'takes only an unlink in a classroom that is %s, and records the rest',
+    async (_label, classroom) => {
+      mocks.requireClassroomAdmin.mockResolvedValue(gate({}, classroom));
 
-    const page = await load();
-    expect(page).toEqual({ open: false, viewingAs: false, connections: null });
-    expect(mocks.connectionsForOwner).not.toHaveBeenCalled();
+      const page = await load();
+      expect(Object.keys(page as object).sort()).toEqual(['courseLinks', 'open', 'viewingAs']);
+      expect(page).toMatchObject({ open: false, viewingAs: false });
+      expect(mocks.recordRefusal).not.toHaveBeenCalled();
 
-    const answer = await post('setEmbedded', { course_link_id: 'l1', embedded: false });
-    expect(answer.status).toBe(403);
-    expect(mocks.setCourseLinkEmbedded).not.toHaveBeenCalled();
+      for (const [intent, body] of [
+        ['register', { platform_id: 'p1', client_id: 'c', deployment_id: 'd' }],
+        ['withdraw', { install_id: 'i1' }],
+        ['setEmbedded', { course_link_id: 'l1', embedded: false }],
+        ['setGradebookSync', { course_link_id: 'l1', gradebook_sync: true }],
+      ] as const) {
+        expect((await post(intent, body)).status).toBe(403);
+      }
+      expect(mocks.registerInstall).not.toHaveBeenCalled();
+      expect(mocks.withdrawInstall).not.toHaveBeenCalled();
+      expect(mocks.setCourseLinkEmbedded).not.toHaveBeenCalled();
+      expect(mocks.setCourseLinkGradebookSync).not.toHaveBeenCalled();
+      expect(mocks.recordRefusal.mock.calls.map(c => c[2])).toEqual(
+        Array(4).fill({ tool: 'web:admin.settings.lti', reason: 'feature_off' })
+      );
 
-    expect(mocks.recordRefusal.mock.calls.map(c => c[2])).toEqual([
-      { tool: 'web:settings.lti.view', reason: 'feature_off' },
-      { tool: 'web:admin.settings.lti', reason: 'feature_off' },
-    ]);
-    expect(mocks.recordRefusal.mock.calls[1][1]).toMatchObject({
-      userId: ADMIN,
-      role: 'OWNER',
-      classroom: { id: 'class-x' },
-    });
-  });
-
-  it('records nothing for a HEAD load of a classroom that is not open', async () => {
-    mocks.requireClassroomAdmin.mockResolvedValue(gate({}, { is_archived: true }));
-    await load('HEAD');
-    expect(mocks.recordRefusal).not.toHaveBeenCalled();
-  });
+      expect((await post('unbind', { course_link_id: 'l1' })).body).toMatchObject({
+        success: 'Course unlinked',
+      });
+      expect(mocks.unbindCourseLink).toHaveBeenCalledWith(
+        expect.objectContaining({
+          linkId: 'l1',
+          classroomId: 'class-x',
+          actor: actor('web:settings.lti.unbind'),
+        })
+      );
+      expect(mocks.recordRefusal.mock.calls[0][1]).toMatchObject({
+        userId: ADMIN,
+        role: 'OWNER',
+        classroom: { id: 'class-x' },
+      });
+    }
+  );
 
   it('refuses every action under View as, and records it', async () => {
     mocks.requireClassroomAdmin.mockResolvedValue(gate({ impersonatedBy: 'admin-9' }));

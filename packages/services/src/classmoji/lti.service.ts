@@ -137,7 +137,9 @@ const MESSAGES: Record<LtiRefusalCode, string> = {
   course_bound: 'That course is already linked to a class.',
   requests_changed:
     'The requests for this course changed after this page loaded. Reload it, then look again.',
-  install_has_links: 'This install has course links. Reject or remove them first.',
+  install_has_links:
+    'This install has course links. Reject the ones waiting for approval; an approved one is ' +
+    'unlinked by its class’s owner.',
   keys_unreadable:
     'Classmoji could not read a signing key from the keys URL. Check that it answers the ' +
     'platform’s key set (JWKS) over https.',
@@ -204,7 +206,8 @@ export const LTI_NOT_ACCEPTED_TEXT = 'Accept your invite to this class to set up
  * OWNER gate: LTI open to the caller (`not_available`: answered as missing),
  * the caller's OWNER row accepted (`not_accepted`: owner setup is an accepted
  * owner's, as the course bind is), and the classroom active, not archived and
- * not an example (`classroom_not_open`).
+ * not an example (`classroom_not_open`: its course links can still be listed
+ * and unlinked, and nothing else).
  */
 export function ltiSetupRefusal(
   userId: string,

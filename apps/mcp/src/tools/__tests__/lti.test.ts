@@ -354,18 +354,35 @@ describe('the gate', () => {
     ['unpublished', { status: 'UNPUBLISHED' }],
     ['archived', { is_archived: true }],
     ['an example', { is_example: true }],
-  ])('refuses every setup tool in a classroom that is %s, recorded', async (_label, over) => {
-    classrooms = [classroomRow('class-x', 'x', over)];
-    for (const [name, args] of SETUP_CALLS()) {
-      const { isError, json } = await call(viewer(ADMIN_OWNER), name, args);
-      expect(isError).toBe(true);
-      expect(json).toMatchObject({ error: 'forbidden', code: 'LTI_CLASSROOM_NOT_OPEN' });
+  ])(
+    'takes only an unlink in a classroom that is %s, the rest refused and recorded',
+    async (_label, over) => {
+      classrooms = [classroomRow('class-x', 'x', over)];
+      const open = ['lti_connections_list', 'lti_course_unbind'];
+      for (const [name, args] of SETUP_CALLS().filter(([name]) => !open.includes(name))) {
+        const { isError, json } = await call(viewer(ADMIN_OWNER), name, args);
+        expect(isError).toBe(true);
+        expect(json).toMatchObject({ error: 'forbidden', code: 'LTI_CLASSROOM_NOT_OPEN' });
+      }
+      expect(serviceCalls()).toBe(0);
+      expect(refusals().map(r => [r.data?.tool, r.data?.reason, r.role])).toEqual(
+        SETUP_NAMES.filter(name => !open.includes(name)).map(name => [name, 'feature_off', 'OWNER'])
+      );
+
+      const listed = await call(viewer(ADMIN_OWNER), 'lti_connections_list', {
+        classroom: 'org/x',
+      });
+      expect(Object.keys(listed.json).sort()).toEqual(['classroom', 'course_links', 'note']);
+      const unlinked = await call(viewer(ADMIN_OWNER), 'lti_course_unbind', {
+        classroom: 'org/x',
+        course_link_id: 'link-x',
+      });
+      expect(unlinked.json).toMatchObject({ unbound: true, course_link_id: 'link-x' });
+      expect(mocks.unbindCourseLink).toHaveBeenCalledWith(
+        expect.objectContaining({ classroomId: 'class-x', actor: actor('lti_course_unbind') })
+      );
     }
-    expect(serviceCalls()).toBe(0);
-    expect(refusals().map(r => [r.data?.tool, r.data?.reason, r.role])).toEqual(
-      SETUP_NAMES.map(name => [name, 'feature_off', 'OWNER'])
-    );
-  });
+  );
 
   it('refuses lti_pairing_undo to an owner whose invite is not accepted, recorded as role', async () => {
     for (const remove of [false, true]) {
