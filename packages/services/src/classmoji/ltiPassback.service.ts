@@ -673,20 +673,19 @@ export async function syncGradePair(
       continue;
     }
     const score = decided.score;
-    // A column target is read and checked again just before its post (its
-    // gate, the column's removal and the match as they are now), so a switch
-    // turned off, a column marked gone or a match changed while the score was
-    // worked out sends nothing. A target moved or deleted meanwhile is stale.
-    if (target.column_id) {
-      const fresh = await db.ltiGradeTarget.findFirst({
-        where: sameTarget(target),
-        include: TARGET_INCLUDE,
-      });
-      const reason = fresh ? closedBy(fresh, await closedColumnTargets(db, [fresh])) : 'stale';
-      if (reason) {
-        skip(reason);
-        continue;
-      }
+    // Every target is read and checked again just before its post (its gate,
+    // and for a column its removal and the match as they are now), so a link
+    // or switch turned off, a column marked gone or a match changed while the
+    // score was worked out sends nothing. A target moved or deleted meanwhile
+    // is stale.
+    const fresh = await db.ltiGradeTarget.findFirst({
+      where: sameTarget(target),
+      include: TARGET_INCLUDE,
+    });
+    const reason = fresh ? closedBy(fresh, await closedColumnTargets(db, [fresh])) : 'stale';
+    if (reason) {
+      skip(reason);
+      continue;
     }
 
     let outcome;

@@ -1095,11 +1095,14 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
       }
     );
 
-    it('the install turned off between two columns makes no second one', async () => {
+    it('the install turned off between two columns makes no second one, and no target', async () => {
       const c = await course();
       await assignment(c);
       await assignment(c);
-      const lms = lmsFor();
+      const a = await user('between-a');
+      await enrol(c.classroomId, a);
+      await pairWith(c, a, 'between-a');
+      const lms = lmsFor([learner('between-a')]);
       const link = await db.ltiCourseLink.findUniqueOrThrow({ where: { id: c.linkId } });
       const seams = fakeLms(c, lms);
       await gb.syncCourseLink(c.linkId, {
@@ -1120,7 +1123,76 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
       expect(lms.posts).toHaveLength(1);
       // The one the LMS made is stored.
       expect(await db.ltiGradeColumn.count({ where: { course_link_id: c.linkId } })).toBe(1);
+      expect(await columnTargets(c)).toEqual([]);
+      // On again, the next run makes the target.
+      await db.ltiInstall.update({ where: { id: link.install_id }, data: { disabled_at: null } });
+      await sync(c, lms);
+      expect((await columnTargets(c)).length).toBeGreaterThan(0);
     });
+
+    it('the link turned off while removed columns are read again reads no more of them', async () => {
+      const c = await course();
+      await assignment(c);
+      await assignment(c);
+      const lms = lmsFor();
+      await sync(c, lms);
+      await db.ltiGradeColumn.updateMany({
+        where: { course_link_id: c.linkId },
+        data: { gone_at: new Date() },
+      });
+      const seams = fakeLms(c, lms);
+      await gb.syncCourseLink(c.linkId, {
+        agsSeams: {
+          ...seams,
+          send: async (...args: Parameters<typeof seams.send>) => {
+            const answer = await seams.send(...args);
+            if (args[0].pathname.includes('/line_items/')) {
+              await db.ltiCourseLink.update({
+                where: { id: c.linkId },
+                data: { disabled_at: new Date() },
+              });
+            }
+            return answer;
+          },
+        } as never,
+      });
+      expect(lms.itemReads).toHaveLength(1);
+    });
+
+    it.each(['after the roster', 'as a column is made', 'before the targets'] as const)(
+      'the link deleted %s ends the run quietly',
+      async when => {
+        const c = await course();
+        await assignment(c);
+        const a = await user('deleted-a');
+        await enrol(c.classroomId, a);
+        await pairWith(c, a, 'deleted-a');
+        const lms = lmsFor([learner('deleted-a')]);
+        const drop = () => db.ltiCourseLink.deleteMany({ where: { id: c.linkId } });
+        const seams = fakeLms(c, lms);
+        const report = await gb.syncCourseLink(c.linkId, {
+          agsSeams: {
+            ...seams,
+            send: async (...args: Parameters<typeof seams.send>) => {
+              const answer = await seams.send(...args);
+              const made = args[2].method === 'POST' && args[0].pathname.endsWith('/line_items');
+              if (when === 'as a column is made' && made) await drop();
+              return answer;
+            },
+          } as never,
+          __testOnly: {
+            ...(when === 'after the roster'
+              ? { afterRoster: async () => void (await drop()) }
+              : {}),
+            ...(when === 'before the targets'
+              ? { afterTargetRead: async () => void (await drop()) }
+              : {}),
+          },
+        });
+        expect(report).toMatchObject({ skipped: 'not_found', pairs: [] });
+        expect(await db.ltiGradeTarget.count({ where: { course_link_id: c.linkId } })).toBe(0);
+      }
+    );
 
     it('a column the LMS no longer has gets no new target; its existing ones stay', async () => {
       const c = await course();
@@ -3445,6 +3517,56 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
           { db: racing as never, post: post as never, now: () => new Date() }
         );
         expect(changed).toBe(true);
+        expect(outcomes).toEqual([{ targetId: t.id, result: 'skipped', reason }]);
+        expect(post).not.toHaveBeenCalled();
+      }
+    });
+
+    it('a launch target whose link is turned off, or deleted, while a score is worked out gets nothing', async () => {
+      for (const [change, reason] of [
+        ['off', 'not_set_up'],
+        ['deleted', 'stale'],
+      ] as const) {
+        const { c, a, asg } = await columnSetup();
+        await db.ltiGradeTarget.deleteMany({ where: { course_link_id: c.linkId } });
+        const t = await db.ltiGradeTarget.create({
+          data: {
+            course_link_id: c.linkId,
+            resource_link_id: `rl-${next()}`,
+            assignment_id: asg,
+            user_key: keyOf(c, 'run-a'),
+            user_id: a,
+            lms_user_id: 'run-a',
+            lineitem_url: `${c.origin}/api/lti/courses/1/line_items/launched`,
+          },
+        });
+        const post = vi.fn(async () => ({ posted: true as const }));
+        const outcomes = await passback.syncGradePair(
+          { assignmentId: asg, userId: a },
+          {
+            post: post as never,
+            // The change lands after the first check, before the post.
+            db: new Proxy(db, {
+              get(target, prop) {
+                if (prop === 'classroomMembership') {
+                  return {
+                    findMany: async (args: never) => {
+                      if (change === 'off') {
+                        await db.ltiCourseLink.update({
+                          where: { id: c.linkId },
+                          data: { disabled_at: new Date() },
+                        });
+                      } else await db.ltiCourseLink.deleteMany({ where: { id: c.linkId } });
+                      return db.classroomMembership.findMany(args);
+                    },
+                  };
+                }
+                const value = Reflect.get(target, prop, target);
+                return typeof value === 'function' ? value.bind(target) : value;
+              },
+            }) as never,
+          }
+        );
         expect(outcomes).toEqual([{ targetId: t.id, result: 'skipped', reason }]);
         expect(post).not.toHaveBeenCalled();
       }

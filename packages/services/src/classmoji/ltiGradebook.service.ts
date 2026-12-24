@@ -564,8 +564,9 @@ function syncErrorOf(error: unknown): CourseSyncError {
  * One course sync of `linkId` (the module comment says what it does). Never
  * throws for an LMS's answer: what stopped it is the report's `error`, also
  * stored on the link (a roster write the database refused too, reported). The
- * caller queues `pairs`. The run's system row is written for what committed,
- * even when a later step throws.
+ * caller queues `pairs`. A link deleted while the run is under way ends it
+ * as `not_found`. The run's system row is written for what committed, even
+ * when a later step throws.
  */
 export async function syncCourseLink(
   linkId: string,
@@ -708,6 +709,13 @@ export async function syncCourseLink(
         ...(rosterRead && report.error === null ? { roster_synced_at: now() } : {}),
       },
     });
+  } catch (error) {
+    // The course link deleted meanwhile (an unlink) took the rows this run was
+    // writing with it: nothing is left to sync.
+    if (await db.ltiCourseLink.findUnique({ where: { id: link.id }, select: { id: true } })) {
+      throw error;
+    }
+    return { ...report, skipped: 'not_found', pairs: [] };
   } finally {
     await recordCourseSync(link, report);
   }
@@ -782,8 +790,9 @@ async function columnPairs(db: Db, where: Prisma.LtiGradeTargetWhereInput): Prom
  * the rechecks for this run; a failed write (that move, a still-gone mark or
  * a restore) ends them too, and the course sync goes on. Each line item is
  * read on its own origin (`lmsCallOrigin`), as passback posts to it; one that
- * answers none is not read, and moves to the back. Answers the ids restored,
- * those before a failed write included.
+ * answers none is not read, and moves to the back. The link is read again
+ * before each (`syncStands`), as before each column made. Answers the ids
+ * restored, those before a failed write included.
  */
 async function recheckGoneColumns(
   db: Db,
@@ -801,7 +810,7 @@ async function recheckGoneColumns(
   });
   const restored: string[] = [];
   for (const column of gone) {
-    if (outOfTime()) break;
+    if (outOfTime() || !(await syncStands(db, linkId)).columns) break;
     const where = { id: column.id, lineitem_url: column.lineitem_url, gone_at: { not: null } };
     const origin = lmsCallOrigin(column.lineitem_url, link.install, link.platform);
     if (!origin) {
@@ -1218,9 +1227,9 @@ async function makeColumns(
  * assignment on this link. A target whose student, LMS user or line item
  * changed is made again (nothing sent), except on a column the LMS no longer
  * has (`gone_at`), which keeps its targets and gets no new one. While
- * gradebook sync is off it makes none and keeps the ones still wanted (every
- * run skips them as `sync_off`),
- * so turning it on again keeps what each was sent and refused. Answers the
+ * gradebook sync is off, or the link, its install or its platform is off or
+ * not approved, it makes none and keeps the ones still wanted (every run
+ * skips them), so turning it on again keeps what each was sent and refused. Answers the
  * pairs of the targets it made. Callers hold the link's roster lock.
  */
 export async function syncColumnTargets(
@@ -1230,7 +1239,7 @@ export async function syncColumnTargets(
 ): Promise<{ made: number; deleted: number; pairs: GradePair[] }> {
   const link = await db.ltiCourseLink.findUnique({
     where: { id: linkId },
-    select: { id: true, classroom_id: true, gradebook_sync: true },
+    include: LINK_INCLUDE,
   });
   if (!link) return { made: 0, deleted: 0, pairs: [] };
   const existing = await db.ltiGradeTarget.findMany({
@@ -1322,7 +1331,9 @@ export async function syncColumnTargets(
       where: { id: { in: stale.map(t => t.id) } },
     });
   }
-  if (!link.gradebook_sync) return { made: 0, deleted: stale.length, pairs: [] };
+  if (!link.gradebook_sync || !linkSetUp(link)) {
+    return { made: 0, deleted: stale.length, pairs: [] };
+  }
   const kept = new Set(
     existing.filter(t => !stale.includes(t)).map(t => `${t.column_id}:${t.user_key}`)
   );
