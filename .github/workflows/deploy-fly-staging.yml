@@ -16,7 +16,6 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       webapp: ${{ steps.filter.outputs.webapp == 'true' || github.event_name == 'workflow_dispatch' }}
-      hook-station: ${{ steps.filter.outputs.hook-station == 'true' || github.event_name == 'workflow_dispatch' }}
       collab: ${{ steps.filter.outputs.collab == 'true' || github.event_name == 'workflow_dispatch' }}
       mcp: ${{ steps.filter.outputs.mcp == 'true' || github.event_name == 'workflow_dispatch' }}
       site: ${{ steps.filter.outputs.site == 'true' || github.event_name == 'workflow_dispatch' }}
@@ -40,15 +39,6 @@ jobs:
               - '.github/workflows/deploy-fly-staging.yml'
               - '.github/workflows/build-fly-staging.yml'
               - 'apps/webapp/**'
-              - 'packages/**'
-            hook-station:
-              - 'package.json'
-              - 'package-lock.json'
-              - '.npmrc'
-              - '.dockerignore'
-              - '.github/workflows/deploy-fly-staging.yml'
-              - '.github/workflows/build-fly-staging.yml'
-              - 'apps/hook-station/**'
               - 'packages/**'
             collab:
               - 'package.json'
@@ -129,8 +119,7 @@ jobs:
               - 'packages/auth/**'
 
   # Build images before the migration barrier; only rollouts wait for webapp.
-  # At most six monorepo builds: collab takes hook-station's slot when it
-  # finishes.
+  # Six monorepo builds at most.
   build-webapp:
     needs: changes
     if: needs.changes.outputs.webapp == 'true'
@@ -142,19 +131,9 @@ jobs:
       PERSONAL_ACCESS_TOKEN: ${{ secrets.PERSONAL_ACCESS_TOKEN }}
       SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
 
-  build-hook-station:
-    needs: changes
-    if: needs.changes.outputs.hook-station == 'true'
-    uses: ./.github/workflows/build-fly-staging.yml
-    with:
-      service: hook-station
-    secrets:
-      FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
-      PERSONAL_ACCESS_TOKEN: ${{ secrets.PERSONAL_ACCESS_TOKEN }}
-
   build-collab:
-    needs: [changes, build-hook-station]
-    if: always() && !cancelled() && needs.changes.outputs.collab == 'true'
+    needs: changes
+    if: needs.changes.outputs.collab == 'true'
     uses: ./.github/workflows/build-fly-staging.yml
     with:
       service: collab
@@ -233,26 +212,6 @@ jobs:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
 
   # Each rollout requires its image and the successful webapp migration barrier.
-  deploy-hook-station:
-    needs: [changes, deploy-webapp, build-hook-station]
-    if: always() && !cancelled() && needs.build-hook-station.result == 'success' && needs.build-hook-station.outputs.image != '' && (needs.deploy-webapp.result == 'success' || (needs.changes.outputs.webapp != 'true' && needs.deploy-webapp.result == 'skipped'))
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-      - uses: ./.github/actions/setup-flyctl
-        timeout-minutes: 15
-      - name: Deploy hook-station
-        run: |
-          # hook-station is the one staging app that must NOT scale to zero: a
-          # cold start takes ~20 s and GitHub gives a webhook delivery 10 s with
-          # no retry, so every push/issue event that arrived while it slept was
-          # lost. Deploy the production config as-is (auto_stop off, one machine
-          # always running; shared-cpu-1x, pennies).
-          flyctl deploy --config apps/hook-station/fly.toml --image "$IMAGE" --app classmoji-hook-station-staging
-        env:
-          IMAGE: ${{ needs.build-hook-station.outputs.image }}
-          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
 
   # Trigger tasks deploy first: collab triggers task payloads (e.g. warm
   # runs) that the previous task version would not understand.
@@ -267,7 +226,7 @@ jobs:
         timeout-minutes: 15
       - name: Deploy collab
         run: |
-          # Like hook-station, collab must NOT scale to zero: open rooms and
+          # Collab must NOT scale to zero: open rooms and
           # their unsaved edits live in the one machine's memory. Deploy the
           # production config as-is (auto_stop off, exactly one machine).
           # `flyctl status` succeeds for an app that exists with zero machines,
@@ -684,7 +643,7 @@ jobs:
             const optional = [
               "GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET",
               "GITLAB_CLIENT_ID", "GITLAB_CLIENT_SECRET", "GITLAB_URL", "GITLAB_ISSUER",
-              "GITLAB_WEBHOOK_URL", "GITLAB_WEBHOOK_SECRET",
+              "GITLAB_WEBHOOK_URL", "GITLAB_CLASSMOJI_WEBHOOK_URL", "GITLAB_WEBHOOK_SECRET",
               "CONTENT_SIGNING_SECRET", "CONTENT_DELIVERY_ORIGIN",
               "CLASSMOJI_EGRESS_IPS",
               // Gitlab approval emails are queued as a Trigger.dev task.

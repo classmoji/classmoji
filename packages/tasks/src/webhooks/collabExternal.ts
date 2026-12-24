@@ -36,14 +36,15 @@
  * on an unchanged file: a live or dirty doc 3-way merges to no change, an idle
  * clean doc is reseeded from git.
  *
- * Everything here is fire-and-forget: errors are logged and reported, never
- * thrown, and the content-asset sync is triggered independently.
+ * Nothing here throws: errors are logged and `notifyCollabOfPush` answers
+ * false, on which the push handler fails its run (after starting the
+ * content-asset sync, which is triggered independently).
  */
 import { reportError } from '@classmoji/utils/error-report';
 
 /**
  * The checkpoint worker's commit trailer. `COLLAB_COMMIT_TRAILER` in
- * `@classmoji/collab`, repeated here so hook-station doesn't load that
+ * `@classmoji/collab`, repeated here so the webhook handler doesn't load that
  * package's root (yjs, the deck converter); a test pins the two together.
  */
 export const COLLAB_TRAILER = 'Classmoji-Collab';
@@ -254,24 +255,29 @@ async function eachLimited<T>(items: T[], limit: number, fn: (item: T) => Promis
 
 type DocKey = `${CollabKind}:${string}`;
 
-/** Notify the collab service of an outside push. Never throws. */
+/**
+ * Notify the collab service of an outside push. Never throws: it answers
+ * whether every live doc the push changed was told. False means a doc was
+ * missed, and the caller fails its run so the push is handled again.
+ */
 export async function notifyCollabOfPush(
   input: CollabPushInput,
   deps: CollabNotifyDeps
-): Promise<void> {
+): Promise<boolean> {
   const log = deps.log ?? console;
   const { classroomId, after } = input;
+  let told = true;
   try {
     const unseen = !input.complete || input.forced;
     const visible = unseen ? null : docDirs(pathsFromCommits(input.commits, input.sender));
     // The common case: a push of assets only, or only our own checkpoint.
-    if (visible && !visible.pageDirs.length && !visible.deckDirs.length) return;
+    if (visible && !visible.pageDirs.length && !visible.deckDirs.length) return true;
 
     const rows = await deps.prisma.collabDoc.findMany({
       where: { classroom_id: classroomId },
       select: { kind: true, doc_id: true, pushed_commit: true },
     });
-    if (!input.collabEnabled && !rows.length) return;
+    if (!input.collabEnabled && !rows.length) return true;
 
     let changed = visible;
     let everyRow = false;
@@ -334,6 +340,7 @@ export async function notifyCollabOfPush(
         await deps.trigger({ classroomId, kind, docId, sha: after, before: input.before });
         log.info(`[collab:external] ${kind}/${docId} @ ${after}: queued`);
       } catch (err) {
+        told = false;
         log.error(`[collab:external] ${kind}/${docId} @ ${after}: trigger failed`, err);
         // The live doc then never merges this push, and its next checkpoint
         // overwrites it.
@@ -346,7 +353,9 @@ export async function notifyCollabOfPush(
   } catch (err) {
     log.error(`[collab:external] ${classroomId}: notify failed`, err);
     reportError(err, { surface: 'collab_external.notify', tags: { classroom_id: classroomId } });
+    return false;
   }
+  return told;
 }
 
 type TasksTrigger = (
@@ -356,16 +365,23 @@ type TasksTrigger = (
 ) => Promise<unknown>;
 
 /**
- * The real trigger, by task id through `@trigger.dev/sdk` (loaded lazily, as
- * apps/collab does; the SDK is already in hook-station's process through
- * `@classmoji/tasks`). `concurrencyKey: classroomId` with the task's
+ * The real trigger, by task id through `@trigger.dev/sdk` (loaded lazily, so
+ * tests can stand in for it). `concurrencyKey: classroomId` with the task's
  * concurrency-1 queue applies one classroom's notifications in order; the
  * idempotency key makes a redelivered webhook a no-op.
  */
 export function createCollabExternalTrigger(
   loadTrigger: () => Promise<TasksTrigger> = async () => {
-    const { tasks } = await import('@trigger.dev/sdk');
-    return (id, payload, options) => tasks.trigger(id, payload, options);
+    const { tasks, idempotencyKeys } = await import('@trigger.dev/sdk');
+    // Global scope: inside a run a plain string key is scoped to that run,
+    // and a replayed or redelivered webhook is a different run.
+    return async (id, payload, options) =>
+      tasks.trigger(id, payload, {
+        ...options,
+        idempotencyKey: options?.idempotencyKey
+          ? await idempotencyKeys.create(options.idempotencyKey, { scope: 'global' })
+          : undefined,
+      });
   }
 ): CollabNotifyDeps['trigger'] {
   let trigger: Promise<TasksTrigger> | null = null;

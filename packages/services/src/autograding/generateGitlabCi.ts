@@ -18,7 +18,11 @@
  * so neither YAML nor the shell interprets them.
  */
 
-import type { GenerateWorkflowOptions, WorkflowTestInput } from './generateClassroomWorkflow.ts';
+import {
+  CURL_RETRY,
+  type GenerateWorkflowOptions,
+  type WorkflowTestInput,
+} from './generateClassroomWorkflow.ts';
 
 /** POSIX single-quoted shell word. */
 function shq(value: string): string {
@@ -116,15 +120,20 @@ export function generateGitlabCi(
   if (options.triggerUrl && tests.length) {
     script.push('# Report per-test results to Classmoji (advisory, like GitHub).');
     script.push(
-      `payload=$(printf '{"payload":{"classroomSlug":%s,"repo":"%s","sha":"%s","run_id":"%s","actor":"%s","token":%s,"results":%s}}' ` +
-        `${shq(JSON.stringify(options.classroomSlug ?? ''))} "$CI_PROJECT_PATH" "$CI_COMMIT_SHA" "$CI_PIPELINE_ID" "\${GITLAB_USER_LOGIN:-}" ` +
+      `payload=$(printf '{"payload":{"classroomSlug":%s,"repo":"%s","sha":"%s","run_id":"%s","run_attempt":"%s","actor":"%s","token":%s,"results":%s}}' ` +
+        `${shq(JSON.stringify(options.classroomSlug ?? ''))} "$CI_PROJECT_PATH" "$CI_COMMIT_SHA" "$CI_PIPELINE_ID" "$CI_JOB_ID" "\${GITLAB_USER_LOGIN:-}" ` +
         `${shq(JSON.stringify(options.hmacToken ?? ''))} "$results")`
+    );
+    // The job's image is the teacher's choice: an old curl does not know
+    // --retry-all-errors, and would refuse the whole command.
+    script.push(
+      `retry=''; if curl ${CURL_RETRY} --version >/dev/null 2>&1; then retry='${CURL_RETRY}'; fi`
     );
     const auth = options.triggerToken
       ? `-H ${shq(`Authorization: Bearer ${options.triggerToken}`)} `
       : '';
     script.push(
-      `curl -sS --fail-with-body -X POST ${shq(options.triggerUrl)} ` +
+      `curl -sS --fail-with-body $retry -X POST ${shq(options.triggerUrl)} ` +
         auth +
         `-H 'Content-Type: application/json' -d "$payload" ` +
         `|| echo "[classmoji] Could not report autograding results to Classmoji"`

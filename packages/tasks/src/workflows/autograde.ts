@@ -13,6 +13,14 @@ import {
   type GitProvider,
   type WorkflowTestInput,
 } from '@classmoji/services';
+import {
+  isAutogradeResults,
+  isCommitSha,
+  runNumber,
+  AUTOGRADE_MAX_NAME_LENGTH,
+  AUTOGRADE_MAX_REPORTS_PER_WINDOW,
+  AUTOGRADE_REPORT_WINDOW_MS,
+} from '@classmoji/services/autograde-report';
 
 const WORKFLOW_PATH = '.github/workflows/classroom.yml';
 /** GitLab runs CI from the project's root `.gitlab-ci.yml`. */
@@ -54,7 +62,7 @@ export function publicTriggerApiBase(env: NodeJS.ProcessEnv = process.env): stri
 }
 
 /**
- * Where student CI posts results: hook-station's /autograde endpoint
+ * Where student CI posts results: the web app's /api/autograde route
  * (AUTOGRADE_CALLBACK_URL), which checks the repo's token before starting the
  * ingest task, so workflows carry no Trigger credentials. Null when unset:
  * workflows then post straight to Trigger with a task-scoped token, as before.
@@ -121,7 +129,7 @@ export async function commitWorkflow(
 /**
  * A Trigger token that can only start the ingest task, reusable for a year.
  * Minted only when AUTOGRADE_CALLBACK_URL is unset: with it set, workflows post
- * to hook-station and carry no Trigger credential, and nothing calls this.
+ * to the web app and carry no Trigger credential, and nothing calls this.
  *
  * Signed here with the environment's secret key, on purpose. Inside a deployed
  * task the SDK otherwise has the server mint public tokens with the run's own
@@ -331,6 +339,8 @@ interface IngestPayload {
   repo: string; // "owner/name"
   sha: string;
   run_id?: string;
+  /** Which attempt of the run reports (workflows provisioned before it send none). */
+  run_attempt?: string;
   actor?: string;
   token?: string;
   results?: Record<string, { name?: string; result?: string }>;
@@ -340,8 +350,9 @@ interface IngestPayload {
 // ({ version, status: 'pass'|'fail'|'error', tests: [...] }). Decode it for the
 // real verdict — the step's `outcome` is always 'success' because the graders
 // catch failures internally and exit 0.
-function graderPassed(resultBase64?: string): boolean {
-  if (!resultBase64) return false;
+function graderPassed(resultBase64?: unknown): boolean {
+  // Buffer.from allocates from an object that has a `length`: strings only.
+  if (typeof resultBase64 !== 'string' || !resultBase64) return false;
   try {
     const parsed = JSON.parse(Buffer.from(resultBase64, 'base64').toString('utf8'));
     const status = parsed?.status ?? parsed?.tests?.[0]?.status;
@@ -390,8 +401,10 @@ async function reprovisionLegacyClassroom(classroomId: string, classroomSlug: st
 /**
  * One-off, for rollouts: re-provision the autograding workflow of every
  * repository that has tests, so each student repo gets its own callback token
- * (and posts to AUTOGRADE_CALLBACK_URL when set). Idempotent; commits are the
- * Classmoji bot's, which never count as submissions.
+ * (and posts to AUTOGRADE_CALLBACK_URL when set). Archived classrooms
+ * included: their repos still run CI. Idempotent; commits are the Classmoji
+ * bot's, which never count as submissions. It only starts one run per
+ * repository: the work is done when those runs have finished.
  */
 export const reprovisionAllAutogradingTask = task({
   id: 'autograde-reprovision-all',
@@ -399,7 +412,7 @@ export const reprovisionAllAutogradingTask = task({
   retry: { maxAttempts: 1 },
   run: async () => {
     const repositories = await getPrisma().repository.findMany({
-      where: { autograding_tests: { some: {} }, classroom: { is_archived: false } },
+      where: { autograding_tests: { some: {} } },
       select: { id: true, classroom: { select: { slug: true } } },
     });
     for (const repository of repositories) {
@@ -420,7 +433,7 @@ export const ingestAutogradeResultTask = task({
   // Github Actions reports each result once; a database blip used to drop it.
   ...retryOnDatabaseBlip,
   run: async (payload: IngestPayload) => {
-    const { classroomSlug, repo, sha, run_id, token, results } = payload;
+    const { classroomSlug, repo, sha, run_id, run_attempt, token, results } = payload;
 
     // The token must be THIS repo's own. Github repos provisioned before
     // per-repo tokens still carry the old per-classroom one (Gitlab never
@@ -453,6 +466,20 @@ export const ingestAutogradeResultTask = task({
     if (!repo || !sha || !results) {
       return { ok: false, reason: 'missing_fields' };
     }
+    // Written by the student's CI (and reachable without the web app's
+    // checks, by a workflow that posts here directly): keep only the shape a
+    // workflow sends. The run id ends up in a link and all three in an index.
+    const runId = runNumber(run_id);
+    const runAttempt = runNumber(run_attempt);
+    if (
+      !isCommitSha(sha) ||
+      runId === undefined ||
+      runAttempt === undefined ||
+      !isAutogradeResults(results)
+    ) {
+      logger.warn('autograde ingest: malformed report', { classroomSlug, repo });
+      return { ok: false, reason: 'malformed_report' };
+    }
 
     const repoName = repo.split('/').pop();
     const gitRepo = await getPrisma().gitRepo.findFirst({
@@ -464,6 +491,30 @@ export const ingestAutogradeResultTask = task({
       return { ok: false, reason: 'repo_not_found' };
     }
 
+    // The workflow retries its post when the answer is lost, so the same
+    // attempt of a run can report twice: the second is a repeat.
+    if (runId && runAttempt) {
+      const repeat = await getPrisma().autogradingResult.findFirst({
+        where: { git_repo_id: gitRepo.id, commit_sha: sha, run_id: runId, run_attempt: runAttempt },
+        select: { id: true },
+      });
+      if (repeat) return { ok: true, repeat: true };
+    }
+
+    // A repo's CI reports a handful of times a push. Past the budget the
+    // report is dropped: the token is in the student's own workflow file, so
+    // nothing else bounds how often it is posted.
+    const recent = await getPrisma().autogradingResult.count({
+      where: {
+        git_repo_id: gitRepo.id,
+        reported_at: { gt: new Date(Date.now() - AUTOGRADE_REPORT_WINDOW_MS) },
+      },
+    });
+    if (recent >= AUTOGRADE_MAX_REPORTS_PER_WINDOW) {
+      logger.warn('autograde ingest: over the report budget', { repo, classroomSlug });
+      return { ok: false, reason: 'rate_limited' };
+    }
+
     // Decode each grader's result into a pass/fail outcome, kept in the same
     // { name, outcome } shape the result card renders.
     const entries = Object.entries(results);
@@ -472,22 +523,36 @@ export const ingestAutogradeResultTask = task({
     for (const [id, entry] of entries) {
       const passed = graderPassed(entry?.result);
       if (passed) passedTests += 1;
-      details[id] = { name: entry?.name, outcome: passed ? 'success' : 'failure' };
+      details[id] = {
+        name:
+          typeof entry?.name === 'string'
+            ? entry.name.slice(0, AUTOGRADE_MAX_NAME_LENGTH)
+            : undefined,
+        outcome: passed ? 'success' : 'failure',
+      };
     }
     const totalTests = entries.length;
     const conclusion = totalTests > 0 && passedTests === totalTests ? 'success' : 'failure';
 
-    await ClassmojiService.autogradingResult.recordResult({
-      gitRepoId: gitRepo.id,
-      commitSha: sha,
-      runId: run_id ?? null,
-      conclusion,
-      totalTests,
-      passedTests,
-      details: details as Parameters<
-        typeof ClassmojiService.autogradingResult.recordResult
-      >[0]['details'],
-    });
+    try {
+      await ClassmojiService.autogradingResult.recordResult({
+        gitRepoId: gitRepo.id,
+        commitSha: sha,
+        runId,
+        runAttempt,
+        conclusion,
+        totalTests,
+        passedTests,
+        details: details as Parameters<
+          typeof ClassmojiService.autogradingResult.recordResult
+        >[0]['details'],
+      });
+    } catch (error: unknown) {
+      // Two deliveries of the same attempt raced past the check above: the
+      // unique index kept the first.
+      if ((error as { code?: string })?.code === 'P2002') return { ok: true, repeat: true };
+      throw error;
+    }
 
     return { ok: true, totalTests, passedTests };
   },

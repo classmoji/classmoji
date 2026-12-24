@@ -1,17 +1,26 @@
-import { timingSafeEqual } from 'node:crypto';
-import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import Tasks from '@classmoji/tasks';
+import Tasks from '../index.ts';
 import getPrisma from '@classmoji/database';
 import { CLASSMOJI_BOT_EMAIL, ClassmojiService } from '@classmoji/services';
 import { scopeGitlabId } from '@classmoji/utils';
 
 /**
- * GitLab webhooks: the counterpart of routes/github.ts for GitLab classrooms.
+ * Gitlab webhooks, as the `webhook-gitlab*` tasks hand them over
+ * (workflows/webhooks.ts): the counterpart of github.ts for Gitlab classrooms.
  *
  * Classmoji registers a project hook on each student project after creating it
- * (group hooks need a paid plan on gitlab.com), with a token derived for its
- * instance from GITLAB_WEBHOOK_SECRET (gitlabInstance.webhookSecret). GitLab
- * sends that token back in `X-Gitlab-Token`.
+ * (group hooks need a paid plan on gitlab.com), with the URL of its Gitlab's
+ * endpoint and a token derived for that Gitlab from GITLAB_WEBHOOK_SECRET
+ * (gitlabInstance.webhookSecret). Gitlab sends the token back in
+ * `X-Gitlab-Token`, and Trigger.dev checks it against the endpoint's secret
+ * before anything here runs.
+ *
+ * An endpoint holds ONE secret, so each Gitlab has its own endpoint
+ * (gitlabInstance.webhookEndpointHost): `gitlab` for the default instance
+ * (gitlab.com) and `gitlab-classmoji` for gitlab.classmoji.io. A school's
+ * Gitlab admin can read the tokens on its projects, so an endpoint accepts
+ * only events about projects of its own Gitlab (`instanceForEndpoint`): one
+ * Gitlab can't speak for another. A Gitlab with no endpoint registers no
+ * hooks; its pushes are picked up by the poll (`gitlab-poll-pushes`).
  *
  * Two events matter, each handled by the same task its Github counterpart uses:
  *  - Push Hook: a push to a student project's default branch is a REPO-mode
@@ -22,14 +31,8 @@ import { scopeGitlabId } from '@classmoji/utils';
  *    reopening un-submits. The issue's global id is the submission row's
  *    provider id. GitLab sends no event when an issue is deleted.
  *
- * The secret is read per request: an unconfigured deployment answers 503 on
- * this path instead of failing to boot and taking the other webhooks down.
- *
- * Every instance's hooks share one URL. Project and issue ids are only unique
- * per instance, so the instance is read from the payload's project URL (the
- * payload is trusted once the secret token matched) and ids are scoped by it
- * before any lookup. `/gitlab/:instanceId` still names the instance for hooks
- * registered with it in the path.
+ * Project and issue ids are only unique per instance, so ids are scoped by the
+ * endpoint's instance before any lookup.
  */
 
 interface GitLabPushPayload {
@@ -59,19 +62,25 @@ interface GitLabIssuePayload {
 }
 
 /**
- * The instance an event came from, by its project's host: null for the default
- * instance, undefined for a GitLab Classmoji doesn't know (ignored).
+ * The instance an endpoint's event is about: null for the default instance,
+ * its id for gitlab.classmoji.io, or undefined when the event must be ignored:
+ * an endpoint that is not one of ours, a project on another Gitlab than the
+ * endpoint's, or an instance Classmoji does not (yet) trust.
  */
-async function instanceFromPayload(webUrl: string | undefined): Promise<string | null | undefined> {
-  if (!webUrl) return null;
+export async function instanceForEndpoint(
+  endpointId: string | null | undefined,
+  webUrl: string | undefined
+): Promise<string | null | undefined> {
   const svc = ClassmojiService.gitlabInstance;
+  const expected = svc.webhookEndpointHost(endpointId);
+  if (!expected || !webUrl) return undefined;
   let host: string | null;
   try {
     host = svc.normalizeHost(new URL(webUrl).origin);
   } catch {
     return undefined;
   }
-  if (!host) return undefined;
+  if (host !== expected) return undefined;
   if (host === svc.defaultHost()) return null;
   const found = await svc.findByHost(host);
   // A pending instance has no classrooms; nothing from it is trusted.
@@ -82,14 +91,11 @@ async function instanceFromPayload(webUrl: string | undefined): Promise<string |
 /** A deleted branch reports an all-zero `after`. */
 const NULL_SHA = /^0+$/;
 
-function tokenMatches(received: unknown, expected: string): boolean {
-  if (typeof received !== 'string') return false;
-  const a = Buffer.from(received);
-  const b = Buffer.from(expected);
-  return a.length === b.length && timingSafeEqual(a, b);
-}
-
-async function handlePush(data: GitLabPushPayload, instanceId: string | null): Promise<void> {
+async function handlePush(
+  data: GitLabPushPayload,
+  instanceId: string | null,
+  receivedAt: Date
+): Promise<void> {
   const projectId = data.project?.id;
   const defaultBranch = data.project?.default_branch;
   if (projectId == null || !defaultBranch) return;
@@ -114,8 +120,9 @@ async function handlePush(data: GitLabPushPayload, instanceId: string | null): P
     if (gitRepo) {
       await Tasks.repositoryPushHandlerTask.trigger(
         // GitLab's payload has no server push time; the task looks the push
-        // up by its commit (GitLab's events API) and falls back to this.
-        { gitRepoId: gitRepo.id, pushedAt: new Date().toISOString(), sha: data.after },
+        // up by its commit (GitLab's events API) and falls back to when the
+        // delivery was received.
+        { gitRepoId: gitRepo.id, pushedAt: receivedAt.toISOString(), sha: data.after },
         // One submission update per student repo at a time, in delivery order.
         { concurrencyKey: gitRepo.id }
       );
@@ -185,50 +192,25 @@ async function handleIssue(data: GitLabIssuePayload, instanceId: string | null):
   }
 }
 
-const INSTANCE_ID = /^[0-9a-f-]{36}$/i;
-
-export default async function gitlabRoutes(fastify: FastifyInstance): Promise<void> {
-  fastify.post<{ Params: { instanceId?: string } }>('/gitlab/:instanceId?', {
-    preHandler: async function handler(request: FastifyRequest, reply: FastifyReply) {
-      if (!process.env.GITLAB_WEBHOOK_SECRET) {
-        request.log.warn('GITLAB_WEBHOOK_SECRET is not set; refusing GitLab webhook');
-        reply.status(503).send('GitLab webhooks are not configured');
-        return;
-      }
-    },
-    handler: async function handler(request, reply) {
-      const fromPath = (request.params as { instanceId?: string }).instanceId;
-      if (fromPath !== undefined && !INSTANCE_ID.test(fromPath)) {
-        return reply.status(404).send('Unknown Gitlab instance');
-      }
-      const body = request.body as { project?: { web_url?: string } };
-      const instanceId = fromPath ?? (await instanceFromPayload(body?.project?.web_url));
-      // A GitLab Classmoji has no instance for: nothing here can be ours.
-      if (instanceId === undefined) return reply.status(200).send({ success: true });
-      // Each instance's hooks carry that instance's own token, so an event
-      // claiming to come from one Gitlab must carry that Gitlab's token: one
-      // instance can't speak for another.
-      const expected = ClassmojiService.gitlabInstance.webhookSecret(instanceId);
-      const received = request.headers['x-gitlab-token'];
-      if (!expected || !tokenMatches(received, expected)) {
-        // Hooks made before per-instance tokens carry the shared secret until
-        // the webhook repair rewrites them. Accepted only while
-        // GITLAB_LEGACY_WEBHOOK_SECRET_UNTIL (an ISO date) is in the future:
-        // set it for the rollout, run the repair, and let it lapse.
-        const until = Date.parse(process.env.GITLAB_LEGACY_WEBHOOK_SECRET_UNTIL ?? '');
-        const legacy = process.env.GITLAB_WEBHOOK_SECRET;
-        if (!(until > Date.now() && legacy && tokenMatches(received, legacy))) {
-          return reply.status(401).send('Unauthorized');
-        }
-        request.log.warn({ instanceId }, 'Gitlab webhook with the legacy shared secret');
-      }
-      const event = request.headers['x-gitlab-event'];
-      if (event === 'Push Hook') {
-        await handlePush(request.body as GitLabPushPayload, instanceId);
-      } else if (event === 'Issue Hook') {
-        await handleIssue(request.body as GitLabIssuePayload, instanceId);
-      }
-      return reply.status(200).send({ success: true });
-    },
-  });
+/**
+ * One verified delivery on `endpointId` (`gitlab` or `gitlab-classmoji`).
+ * `event` is the `X-Gitlab-Event` header; `receivedAt` is when Trigger.dev
+ * took the delivery in. Returns false when the event was ignored because it
+ * is not about a project of the endpoint's own Gitlab.
+ */
+export async function handleGitlabEvent(
+  endpointId: string | null | undefined,
+  event: string | null | undefined,
+  body: unknown,
+  receivedAt: Date = new Date()
+): Promise<boolean> {
+  const webUrl = (body as { project?: { web_url?: string } } | null)?.project?.web_url;
+  const instanceId = await instanceForEndpoint(endpointId, webUrl);
+  if (instanceId === undefined) return false;
+  if (event === 'Push Hook') {
+    await handlePush(body as GitLabPushPayload, instanceId, receivedAt);
+  } else if (event === 'Issue Hook') {
+    await handleIssue(body as GitLabIssuePayload, instanceId);
+  }
+  return true;
 }

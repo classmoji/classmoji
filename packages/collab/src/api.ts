@@ -1,6 +1,6 @@
 /**
- * Contracts between the collab server, the apps, MCP, hook-station and the
- * git worker. Types only (plus a few constants), so every side can import
+ * Contracts between the collab server, the apps, MCP, the webhook handlers
+ * and the git worker. Types only (plus a few constants), so every side can import
  * this without pulling in a runtime.
  */
 import type { AuditResourceType } from '@classmoji/services/audit-resource-types';
@@ -428,5 +428,5 @@ export interface ContentCheckpointPayload {
   warm?: true;
 }
 
-/** Commit trailer marking a push as ours (hook-station skips these). */
+/** Commit trailer marking a push as ours (the Github push handler skips these). */
 export const COLLAB_COMMIT_TRAILER = 'Classmoji-Collab';

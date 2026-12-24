@@ -513,7 +513,7 @@ export type {
 // what enforces it: that module must never statically import `./content/extract`
 // (which pulls in cheerio) or `./helpers/workersAi`. This barrel is on the
 // startup path of every app in the monorepo — webapp, slides, admin, mcp,
-// hook-station, tasks — so anything it reaches transitively is paid for on
+// tasks — so anything it reaches transitively is paid for on
 // every cold boot, by processes that will never run a search. The module needs
 // neither today: it takes an already-embedded `queryVector` from its caller and
 // reads `text` straight back out of the index, so both stay on the WRITE side.
@@ -644,6 +644,7 @@ export { isPlatformDomain, PLATFORM_DOMAINS } from '@classmoji/utils';
 // Autograding: workflow (classroom.yml) generator (pure, client-safe)
 export { generateClassroomWorkflow } from './autograding/generateClassroomWorkflow.ts';
 export { generateGitlabCi } from './autograding/generateGitlabCi.ts';
+export * from './autograding/report.ts';
 export type {
   WorkflowTestInput,
   GenerateWorkflowOptions,

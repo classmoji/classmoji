@@ -8,15 +8,15 @@ import {
   notifyCollabOfPush,
   type CollabExternalPayload,
   type CollabPrisma,
-} from '../src/collabExternal.ts';
+} from '../collabExternal.ts';
 
-/** Unit tests for the pieces the route tests can't pin down directly. */
+/** Unit tests for the pieces the push tests (github-push-collab) can't pin down directly. */
 
 const HEAD = 'c'.repeat(40);
 const quiet = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
 
 describe('the trailer', () => {
-  it('matches @classmoji/collab (repeated in hook-station to keep yjs out)', () => {
+  it('matches @classmoji/collab (repeated in the webhook handler to keep yjs out)', () => {
     expect(COLLAB_TRAILER).toBe(COLLAB_COMMIT_TRAILER);
   });
 

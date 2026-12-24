@@ -548,7 +548,7 @@ export const createRepositoryTask = task({
       // those never count as a submission. Best-effort: a missing hook only
       // means pushes aren't tracked, which recordExistingPush later backfills.
       if (classroom.git_organization.provider === 'GITLAB') {
-        const url = ClassmojiService.gitlabInstance.webhookUrl(
+        const url = await ClassmojiService.gitlabInstance.webhookUrl(
           classroom.git_organization.gitlab_instance_id
         );
         const secret = ClassmojiService.gitlabInstance.webhookSecret(

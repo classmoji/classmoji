@@ -1462,6 +1462,7 @@ model AutogradingResult {
   git_repo_id  String
   commit_sha   String
   run_id       String? // GitHub Actions run id, for the "view run" link
+  run_attempt  String? // which attempt of that run reported; a second report of the same attempt is a repeat
   conclusion   String // success | failure | <job.status>
   total_tests  Int?
   passed_tests Int?
@@ -1470,6 +1471,7 @@ model AutogradingResult {
 
   git_repo GitRepo @relation(fields: [git_repo_id], references: [id], onDelete: Cascade)
 
+  @@unique([git_repo_id, commit_sha, run_id, run_attempt])
   @@index([git_repo_id])
   @@map("autograding_results")
 }

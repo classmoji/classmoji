@@ -103,15 +103,6 @@ class StripeService {
     return stripe().prices.retrieve(priceId);
   }
 
-  static constructWebhookEvent(body: string | Buffer, signature: string): Stripe.Event {
-    const event = stripe().webhooks.constructEvent(
-      body,
-      signature,
-      process.env.STRIPE_WEBHOOK_SECRET as string
-    );
-    return event;
-  }
-
   static async createCustomer({
     name,
     email,

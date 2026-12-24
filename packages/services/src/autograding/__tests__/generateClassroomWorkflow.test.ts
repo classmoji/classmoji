@@ -5,7 +5,8 @@
  * green for the student.
  */
 import { describe, expect, it } from 'vitest';
-import { generateClassroomWorkflow } from '../generateClassroomWorkflow';
+import { parse } from 'yaml';
+import { CURL_RETRY, generateClassroomWorkflow } from '../generateClassroomWorkflow';
 
 const tests = [{ name: 'Builds', method: 'COMMAND' as const, run_command: 'npm test' }];
 const options = {
@@ -37,19 +38,54 @@ describe('generateClassroomWorkflow report step', () => {
   });
 });
 
+/** The `run:` script of the report step, as Github Actions reads it from the YAML. */
+function reportScript(yaml: string): string {
+  const doc = parse(yaml) as {
+    jobs: Record<string, { steps: Array<{ name?: string; run?: string }> }>;
+  };
+  const step = doc.jobs['run-autograding-tests'].steps.find(
+    s => s.name === 'Report results to Classmoji'
+  );
+  if (!step?.run) throw new Error('no report step');
+  return step.run;
+}
+
+describe('generateClassroomWorkflow: a report that is posted once per run', () => {
+  it('retries the post when the answer is lost', () => {
+    expect(CURL_RETRY).toBe('--retry 3 --retry-all-errors --retry-max-time 60');
+    const run = reportScript(generateClassroomWorkflow(tests, options));
+    expect(run).toContain(
+      `curl -sS --fail-with-body --retry 3 --retry-all-errors --retry-max-time 60 -X POST "${options.triggerUrl}" `
+    );
+    // One curl, and it still fails the step when every try failed.
+    expect(run.match(/\bcurl\b/g)).toHaveLength(1);
+    expect(run).toMatch(/if ! curl [\s\S]*; then\n\s*echo "::error::[^\n]*\n\s*exit 1\n\s*fi/);
+  });
+
+  it('says which attempt of the run reports, so a retried post is told from a re-run', () => {
+    const run = reportScript(generateClassroomWorkflow(tests, options));
+    expect(run).toContain('--arg run_id "${{ github.run_id }}" \\\n');
+    expect(run).toContain('--arg run_attempt "${{ github.run_attempt }}" \\\n');
+    // jq builds the body: the attempt is in the payload beside the run.
+    expect(run).toContain(
+      "'{payload: {classroomSlug:$slug, repo:$repo, sha:$sha, run_id:$run_id, run_attempt:$run_attempt, actor:$actor, token:$token, results:$results}}'"
+    );
+  });
+});
+
 describe('generateClassroomWorkflow without a Trigger token', () => {
   it('reports to the given URL with no Authorization header', () => {
     const yaml = generateClassroomWorkflow(
       [{ name: 'passes', method: 'COMMAND', run_command: 'true' }],
       {
-        triggerUrl: 'https://hooks.example.test/webhooks/callback/autograde',
+        triggerUrl: 'https://app.example.test/api/autograde',
         triggerToken: null,
         classroomSlug: 'c1',
         hmacToken: 'abc',
       }
     );
     expect(yaml).toContain('Report results to Classmoji');
-    expect(yaml).toContain('https://hooks.example.test/webhooks/callback/autograde');
+    expect(yaml).toContain('https://app.example.test/api/autograde');
     expect(yaml).not.toContain('Authorization');
   });
 });

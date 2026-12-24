@@ -104,6 +104,8 @@ const ACTIONS: Record<string, Entry> = {
   'api.survey.answer#*': 'exempt:own survey answers',
   'api.unsplash#*': 'exempt:read-only image search',
   'api.content.token#*': 'exempt:read-only content token',
+  'api.autograde#*':
+    "exempt:a student repository's CI reporting its own autograding results; no person acts",
   'api.classrooms.$id.pin#*': OWN_PINS,
   'api.classrooms.reorder-pins#*': OWN_PINS,
   'api.classrooms.$id.archive#*': 'service:classroomLifecycle.setLifecycle',

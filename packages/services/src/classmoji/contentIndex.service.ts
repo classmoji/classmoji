@@ -37,7 +37,7 @@
  *
  * ── cheerio, and why the extractor is a dynamic import ──────────────────────
  * `@classmoji/services/content/extract` parses HTML with cheerio, and cheerio
- * must not load through the root barrel — the webapp, mcp, hook-station and
+ * must not load through the root barrel — the webapp, mcp and
  * tasks all import that barrel at startup. This module IS in the barrel (the
  * save paths reach it through `ClassmojiService.contentIndex`), so the
  * extractor is loaded with a dynamic `import()` inside the indexing path and

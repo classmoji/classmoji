@@ -1,27 +1,31 @@
-import { Webhooks, type EmitterWebhookEvent } from '@octokit/webhooks';
-import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import Tasks from '@classmoji/tasks';
+import Tasks from '../index.ts';
 import getPrisma from '@classmoji/database';
 import {
   createCollabExternalTrigger,
   createGithubCompare,
   notifyCollabOfPush,
   type CollabPrisma,
-} from '../collabExternal.ts';
+} from './collabExternal.ts';
+
+/**
+ * Github App webhooks, as the `webhook-github` task hands them over
+ * (workflows/webhooks.ts). Trigger.dev has already checked the delivery's
+ * signature against the endpoint's secret; this decides what the event is to
+ * Classmoji and starts the task that acts on it.
+ */
 
 const triggerCollabExternal = createCollabExternalTrigger();
 
-const githubWebhookSecret = process.env.GITHUB_WEBHOOK_SECRET;
-if (!githubWebhookSecret) {
-  throw new Error('GITHUB_WEBHOOK_SECRET is required');
-}
-
-const webhooks = new Webhooks({
-  secret: githubWebhookSecret,
-});
-
-/** Any Github webhook payload (the union of every event's payload type). */
-type WebhookEvent = EmitterWebhookEvent['payload'];
+/**
+ * Any Github webhook payload. Each handler checks for the object it needs:
+ * the payload is outside input, whatever its declared type.
+ */
+type WebhookEvent = Record<string, unknown> & {
+  action?: string;
+  issue?: { id?: number | string } | null;
+  organization?: { id?: number | string } | null;
+  installation?: unknown;
+};
 
 /**
  * Handlers keyed `${X-GitHub-Event}.${action}`.
@@ -37,19 +41,18 @@ type WebhookEvent = EmitterWebhookEvent['payload'];
  * delivery carry the object the task needs" — and are not a substitute for the
  * event name.
  *
- * Every Trigger.dev run is billed, and the App is installed on organizations
- * that never made a classroom, or made one and moved on. GitHub keeps sending
- * their events regardless: every issue closed in any of their repos, every
- * member they add. So each handler that can decide from the database whether
- * the payload is ours does so HERE, with one indexed read, and triggers
- * nothing when it is not. The tasks repeat the same lookup as a second line
- * of defense; the point of doing it here first is that a miss costs a query
- * instead of a run.
+ * The App is installed on organizations that never made a classroom, or made
+ * one and moved on. GitHub keeps sending their events regardless: every issue
+ * closed in any of their repos, every member they add. So each handler that
+ * can decide from the database whether the payload is ours does so HERE, with
+ * one indexed read, and triggers nothing when it is not: a miss ends this
+ * (small, short) run and starts no other. The tasks repeat the same lookup as
+ * a second line of defense.
  */
 
 /** The GitRepoAssignment row an ISSUE-mode issue submits through, if any. */
 async function isTrackedIssue(data: WebhookEvent): Promise<boolean> {
-  if (!('issue' in data) || !data.issue) return false;
+  if (data.issue?.id == null) return false;
   const row = await getPrisma().gitRepoAssignment.findUnique({
     where: { provider_provider_id: { provider: 'GITHUB', provider_id: String(data.issue.id) } },
     select: { id: true },
@@ -67,7 +70,7 @@ async function isTrackedIssue(data: WebhookEvent): Promise<boolean> {
  * read, is what turns those installs' joiners into a query instead of a run.
  */
 async function isTrackedOrganization(data: WebhookEvent): Promise<boolean> {
-  if (!('organization' in data) || !data.organization) return false;
+  if (data.organization?.id == null) return false;
   const row = await getPrisma().classroom.findFirst({
     where: {
       git_organization: { provider: 'GITHUB', provider_id: String(data.organization.id) },
@@ -82,20 +85,30 @@ const githubWebhookHandlers: Record<string, (data: WebhookEvent) => Promise<void
   // id. Any other issue in the org (a REPO-mode student repo, a content repo,
   // a repo that has nothing to do with Classmoji) is not ours.
   'issues.closed': async (data: WebhookEvent) => {
-    if ('issue' in data && data.issue && (await isTrackedIssue(data))) {
-      await Tasks.repositoryAssignmentClosedHandlerTask.trigger(data);
+    if (await isTrackedIssue(data)) {
+      await Tasks.repositoryAssignmentClosedHandlerTask.trigger(
+        data as unknown as Parameters<typeof Tasks.repositoryAssignmentClosedHandlerTask.trigger>[0]
+      );
     }
   },
 
   'issues.reopened': async (data: WebhookEvent) => {
-    if ('issue' in data && data.issue && (await isTrackedIssue(data))) {
-      await Tasks.repositoryAssignmentReopenedHandlerTask.trigger(data);
+    if (await isTrackedIssue(data)) {
+      await Tasks.repositoryAssignmentReopenedHandlerTask.trigger(
+        data as unknown as Parameters<
+          typeof Tasks.repositoryAssignmentReopenedHandlerTask.trigger
+        >[0]
+      );
     }
   },
 
   'issues.deleted': async (data: WebhookEvent) => {
-    if ('issue' in data && data.issue && (await isTrackedIssue(data))) {
-      await Tasks.repositoryAssignmentDeletedHandlerTask.trigger(data);
+    if (await isTrackedIssue(data)) {
+      await Tasks.repositoryAssignmentDeletedHandlerTask.trigger(
+        data as unknown as Parameters<
+          typeof Tasks.repositoryAssignmentDeletedHandlerTask.trigger
+        >[0]
+      );
     }
   },
 
@@ -111,7 +124,7 @@ const githubWebhookHandlers: Record<string, (data: WebhookEvent) => Promise<void
   },
 
   'installation.created': async (data: WebhookEvent) => {
-    if ('installation' in data && data.installation) {
+    if (data.installation) {
       await Tasks.newInstallationHandlerTask.trigger(
         data as unknown as Parameters<typeof Tasks.newInstallationHandlerTask.trigger>[0]
       );
@@ -119,7 +132,7 @@ const githubWebhookHandlers: Record<string, (data: WebhookEvent) => Promise<void
   },
 
   'installation.deleted': async (data: WebhookEvent) => {
-    if ('installation' in data && data.installation) {
+    if (data.installation) {
       await Tasks.appUninstalledHandlerTask.trigger(
         data as unknown as Parameters<typeof Tasks.appUninstalledHandlerTask.trigger>[0]
       );
@@ -131,7 +144,7 @@ const githubWebhookHandlers: Record<string, (data: WebhookEvent) => Promise<void
   // or a suspend/unsuspend round trip silently leaves the org disconnected
   // forever with nothing in the log to say why.
   'installation.suspend': async (data: WebhookEvent) => {
-    if ('installation' in data && data.installation) {
+    if (data.installation) {
       await Tasks.appSuspendedHandlerTask.trigger(
         data as unknown as Parameters<typeof Tasks.appSuspendedHandlerTask.trigger>[0]
       );
@@ -139,7 +152,7 @@ const githubWebhookHandlers: Record<string, (data: WebhookEvent) => Promise<void
   },
 
   'installation.unsuspend': async (data: WebhookEvent) => {
-    if ('installation' in data && data.installation) {
+    if (data.installation) {
       await Tasks.appUnsuspendedHandlerTask.trigger(
         data as unknown as Parameters<typeof Tasks.appUnsuspendedHandlerTask.trigger>[0]
       );
@@ -186,14 +199,14 @@ interface PushEventPayload {
 /**
  * When the push reached GitHub: the payload's server-set `pushed_at`, which
  * holds even for a delayed or redelivered webhook. Never the commit date (the
- * author's clock). Falls back to now when absent or implausible.
+ * author's clock). Falls back to when the delivery was received (`receivedAt`)
+ * when absent or implausible.
  */
-function serverPushTime(pushedAt: number | string | undefined): string {
-  const now = Date.now();
+function serverPushTime(pushedAt: number | string | undefined, receivedAt: Date): string {
   const ms = typeof pushedAt === 'number' ? pushedAt * 1000 : pushedAt ? Date.parse(pushedAt) : NaN;
-  return Number.isFinite(ms) && ms <= now + 60_000
+  return Number.isFinite(ms) && ms <= Date.now() + 60_000
     ? new Date(ms).toISOString()
-    : new Date(now).toISOString();
+    : receivedAt.toISOString();
 }
 
 /**
@@ -216,7 +229,7 @@ function serverPushTime(pushedAt: number | string | undefined): string {
  * Only the repo's DEFAULT branch counts for either: pages render from it, and
  * a feature branch is not a submission until it lands.
  */
-async function handlePush(data: PushEventPayload): Promise<void> {
+async function handlePush(data: PushEventPayload, receivedAt: Date): Promise<void> {
   const repo = data.repository?.name;
   const owner = data.repository?.owner?.login;
   const defaultBranch = data.repository?.default_branch;
@@ -237,7 +250,7 @@ async function handlePush(data: PushEventPayload): Promise<void> {
       await Tasks.repositoryPushHandlerTask.trigger(
         {
           gitRepoId: gitRepo.id,
-          pushedAt: serverPushTime(data.repository?.pushed_at),
+          pushedAt: serverPushTime(data.repository?.pushed_at, receivedAt),
           // Who pushed, on Github's side: the submission's system row names them.
           sender: typeof data.sender?.login === 'string' ? data.sender.login : null,
         },
@@ -271,10 +284,13 @@ async function handlePush(data: PushEventPayload): Promise<void> {
 
   // Live editing: tell the collab service about an outside push so the live
   // doc merges it in (see collabExternal.ts). Runs for a flagged classroom and
-  // for one with leftover collab_docs rows (notify checks). Fire-and-forget
-  // and started first, so neither side can hold up or break the other.
+  // for one with leftover collab_docs rows (notify checks). Started first and
+  // awaited at the end: it never throws, so it can't break the sync, and the
+  // run must not finish while it is still working.
+  let collabNotice: Promise<boolean> = Promise.resolve(true);
+  let told = true;
   if (!data.deleted && data.after) {
-    void notifyCollabOfPush(
+    collabNotice = notifyCollabOfPush(
       {
         classroomId: classroom.id,
         collabEnabled: classroom.collab_enabled,
@@ -293,64 +309,47 @@ async function handlePush(data: PushEventPayload): Promise<void> {
     );
   }
 
-  await Tasks.contentAssetsSyncTask.trigger(
-    {
-      classroomId: classroom.id,
-      reason: 'push' as const,
-      // For the run's log only: the sync reads the branch head and diffs the
-      // whole tree, so it needs no list of changed paths.
-      before: data.before,
-      after: data.after,
-    },
-    // One sync per classroom at a time, so a burst of pushes reads the head
-    // one run at a time and the later runs skip as already level.
-    { concurrencyKey: classroom.id }
-  );
+  try {
+    await Tasks.contentAssetsSyncTask.trigger(
+      {
+        classroomId: classroom.id,
+        reason: 'push' as const,
+        // For the run's log only: the sync reads the branch head and diffs the
+        // whole tree, so it needs no list of changed paths.
+        before: data.before,
+        after: data.after,
+      },
+      // One sync per classroom at a time, so a burst of pushes reads the head
+      // one run at a time and the later runs skip as already level.
+      { concurrencyKey: classroom.id }
+    );
+  } finally {
+    told = await collabNotice;
+  }
+  // A live doc that was not told never merges this push, and its next
+  // checkpoint overwrites it. Fail the run: the retry handles the push again
+  // (everything above is safe to repeat).
+  if (!told) throw new Error('A live document could not be told about this push');
 }
 
-export default async function githubRoutes(fastify: FastifyInstance): Promise<void> {
-  fastify.post('/github', {
-    config: { rawBody: true },
-    preHandler: async function handler(request: FastifyRequest, reply: FastifyReply) {
-      const signature = request.headers['x-hub-signature-256'];
-      if (typeof signature !== 'string') {
-        reply.status(401).send('Unauthorized');
-        return;
-      }
+/**
+ * One verified delivery. `event` is the `X-GitHub-Event` header; `receivedAt`
+ * is when Trigger.dev took the delivery in (the run's creation time), the
+ * fallback for a push that carries no server time.
+ */
+export async function handleGithubEvent(
+  event: string | null | undefined,
+  data: WebhookEvent,
+  receivedAt: Date = new Date()
+): Promise<void> {
+  // `push` has no `action` field, so the handler map above can never see
+  // it: the event name lives in the header instead.
+  if (event === 'push') {
+    await handlePush(data as PushEventPayload, receivedAt);
+    return;
+  }
 
-      const rawBody = (request as FastifyRequest & { rawBody?: string }).rawBody;
-      if (typeof rawBody !== 'string') {
-        reply.status(401).send('Unauthorized');
-        return;
-      }
-
-      if (!(await webhooks.verify(rawBody, signature))) {
-        reply.status(401).send('Unauthorized');
-        return;
-      }
-    },
-    handler: async function handler(request: FastifyRequest, reply: FastifyReply) {
-      const data = request.body as WebhookEvent;
-      const event = request.headers['x-github-event'];
-
-      // `push` has no `action` field, so the handler map below can never see
-      // it — the event name lives in the header instead.
-      if (event === 'push') {
-        await handlePush(data as PushEventPayload);
-        return reply.status(200).send({ success: true });
-      }
-
-      const action = 'action' in data ? data.action : undefined;
-      const handler =
-        typeof event === 'string' && action
-          ? githubWebhookHandlers[`${event}.${action}`]
-          : undefined;
-
-      if (handler) {
-        await handler(data);
-      }
-
-      return reply.status(200).send({ success: true });
-    },
-  });
+  const action = typeof data?.action === 'string' ? data.action : undefined;
+  const handler = event && action ? githubWebhookHandlers[`${event}.${action}`] : undefined;
+  if (handler) await handler(data);
 }

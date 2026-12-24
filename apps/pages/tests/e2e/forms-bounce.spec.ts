@@ -10,8 +10,9 @@ import { presetByKey } from '../../app/components/forms/presets.ts';
  * to staff long after they have gone.
  *
  * ── What is simulated, and what is real ────────────────────────────────────
- * The webhook's own behaviour — signature, replay, unknown ids, idempotency —
- * is covered against real HMACs in `apps/hook-station/tests/resend.test.ts`.
+ * The webhook handler's own behaviour — unknown ids, idempotency — is covered
+ * in `packages/tasks/src/webhooks/__tests__/resend.test.ts`; Trigger.dev checks
+ * the signature before the handler runs.
  * This file starts one step later: the delivery state is written straight onto
  * the token row, exactly as the verified webhook writes it, and everything
  * downstream of that is the real stack — the real cookie, the real polling

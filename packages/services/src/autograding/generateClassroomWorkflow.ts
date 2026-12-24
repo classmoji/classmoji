@@ -29,7 +29,7 @@ export interface GenerateWorkflowOptions {
    * and routes the run to the local dev worker (or deployed workers), which write
    * to the DB — so this works in local dev with no public webapp URL / tunnel.
    */
-  triggerUrl?: string | null; // where results are POSTed (hook-station, or Trigger's task endpoint)
+  triggerUrl?: string | null; // where results are POSTed (the web app's /api/autograde, or Trigger's task endpoint)
   triggerToken?: string | null; // Trigger token, only when posting straight to Trigger
   classroomSlug?: string | null; // included in the payload + resolves the repo
   hmacToken?: string | null; // this repo's callback token (signAutogradeRepoToken)
@@ -52,6 +52,13 @@ function stepId(name: string, index: number): string {
 // NOTE: the io-grader validates against ['exact', 'contains', 'regex'] — its
 // own action.yml docs say "included" but the code rejects it, so "Included"
 // must be emitted as `contains`.
+/**
+ * The report is posted once per CI run, so a lost answer or a restart on the
+ * other side would drop it: curl tries again, and the ingest task skips a
+ * second report of the same run attempt.
+ */
+export const CURL_RETRY = '--retry 3 --retry-all-errors --retry-max-time 60';
+
 const COMPARISON_MAP: Record<string, string> = {
   INCLUDED: 'contains',
   EXACT: 'exact',
@@ -161,15 +168,16 @@ export function generateClassroomWorkflow(
     lines.push('            --arg repo "${{ github.repository }}" \\');
     lines.push('            --arg sha "${{ github.sha }}" \\');
     lines.push('            --arg run_id "${{ github.run_id }}" \\');
+    lines.push('            --arg run_attempt "${{ github.run_attempt }}" \\');
     lines.push('            --arg actor "${{ github.actor }}" \\');
     lines.push(`            --arg slug ${yamlStr(options.classroomSlug ?? '')} \\`);
     lines.push(`            --arg token ${yamlStr(options.hmacToken ?? '')} \\`);
     lines.push('            --argjson results "$AUTOGRADE_RESULTS" \\');
     lines.push(
-      "            '{payload: {classroomSlug:$slug, repo:$repo, sha:$sha, run_id:$run_id, actor:$actor, token:$token, results:$results}}')"
+      "            '{payload: {classroomSlug:$slug, repo:$repo, sha:$sha, run_id:$run_id, run_attempt:$run_attempt, actor:$actor, token:$token, results:$results}}')"
     );
     lines.push(
-      `          if ! curl -sS --fail-with-body -X POST ${yamlStr(options.triggerUrl)} \\`
+      `          if ! curl -sS --fail-with-body ${CURL_RETRY} -X POST ${yamlStr(options.triggerUrl)} \\`
     );
     if (options.triggerToken) {
       lines.push(`            -H ${yamlStr(`Authorization: Bearer ${options.triggerToken}`)} \\`);

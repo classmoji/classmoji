@@ -154,7 +154,7 @@ export const RESERVED_SUBDOMAINS: ReadonlySet<string> = new Set([
   'site',
   'sites',
   'test',
-  // The GitHub/Stripe webhook listener (apps/hook-station).
+  // The former webhook listener's host (hook-station, retired); kept reserved.
   'hooks',
   // The live-collaboration socket server (apps/collab).
   'collab',

@@ -822,18 +822,43 @@ export function updateCredentials(
 // ─── Webhooks ────────────────────────────────────────────────────────────────
 
 /**
- * Where project hooks deliver: GITLAB_WEBHOOK_URL, the same for every
- * instance. hook-station tells instances apart by the host in each payload's
- * project URL, so a relay (smee) that can't carry an extra path still works.
- * Null when webhooks aren't configured.
+ * Project hooks deliver to Trigger.dev hosted webhook endpoints
+ * (packages/tasks/src/workflows/webhooks.ts). An endpoint checks ONE secret,
+ * so each Gitlab that sends hooks has its own endpoint, and its own token:
+ *
+ *  - `gitlab`: the default instance (gitlab.com), at GITLAB_WEBHOOK_URL;
+ *  - `gitlab-classmoji`: gitlab.classmoji.io, at GITLAB_CLASSMOJI_WEBHOOK_URL.
+ *
+ * Any other Gitlab has no endpoint: its projects get no hook, and its pushes
+ * are recorded by the poll (`gitlab-poll-pushes`). Giving a Gitlab hooks means
+ * declaring an endpoint for it there and naming it here.
  */
+export const GITLAB_WEBHOOK_ENDPOINT = 'gitlab';
+export const GITLAB_CLASSMOJI_WEBHOOK_ENDPOINT = 'gitlab-classmoji';
+/** Classmoji's own Gitlab, the one self-managed instance with an endpoint. */
+export const CLASSMOJI_GITLAB_HOST = 'https://gitlab.classmoji.io';
+
+/**
+ * The Gitlab whose events an endpoint accepts, as a normalized host; null for
+ * an endpoint that is not a Gitlab one. Where the default instance is itself
+ * gitlab.classmoji.io, the default endpoint serves it and the other is unused.
+ */
+export function webhookEndpointHost(endpointId: string | null | undefined): string | null {
+  if (endpointId === GITLAB_WEBHOOK_ENDPOINT) return defaultHost();
+  if (endpointId === GITLAB_CLASSMOJI_WEBHOOK_ENDPOINT) {
+    return defaultHost() === CLASSMOJI_GITLAB_HOST ? null : CLASSMOJI_GITLAB_HOST;
+  }
+  return null;
+}
+
 /**
  * The token project hooks carry for an instance: derived from
  * GITLAB_WEBHOOK_SECRET and the instance id, so each Gitlab only ever holds
  * its own. A school's Gitlab admin can read the tokens on its projects; with a
  * shared secret they could forge events for classes on every other Gitlab.
- * hook-station works out the instance first, then checks the token for it.
- * Null when webhooks aren't configured.
+ * The instance's endpoint is given this same token as its signing secret
+ * (packages/tasks/src/scripts/setWebhookSecrets.ts), and accepts only events
+ * about that instance's projects. Null when webhooks aren't configured.
  */
 export function webhookSecret(instanceId: string | null | undefined): string | null {
   const secret = process.env.GITLAB_WEBHOOK_SECRET;
@@ -843,8 +868,23 @@ export function webhookSecret(instanceId: string | null | undefined): string | n
     .digest('hex');
 }
 
-export function webhookUrl(_instanceId?: string | null): string | null {
-  return process.env.GITLAB_WEBHOOK_URL?.replace(/\/+$/, '') || null;
+const envUrl = (name: string): string | null => process.env[name]?.replace(/\/+$/, '') || null;
+
+/**
+ * Where an instance's project hooks deliver: its endpoint's URL. Null when
+ * that URL isn't configured, or the instance has no endpoint (see above).
+ */
+export async function webhookUrl(instanceId: string | null | undefined): Promise<string | null> {
+  if (!instanceId) return envUrl('GITLAB_WEBHOOK_URL');
+  let host: string | null;
+  try {
+    host = normalizeHost(await hostFor(instanceId));
+  } catch {
+    return null;
+  }
+  return host !== null && host === webhookEndpointHost(GITLAB_CLASSMOJI_WEBHOOK_ENDPOINT)
+    ? envUrl('GITLAB_CLASSMOJI_WEBHOOK_URL')
+    : null;
 }
 
 // ─── Health ──────────────────────────────────────────────────────────────────
@@ -889,8 +929,16 @@ export async function checkHealth(instanceId: string): Promise<InstanceHealth> {
     return health;
   }
 
-  const url = webhookUrl();
-  if (!url) return { ...health, error: 'GITLAB_WEBHOOK_URL is not set' };
+  // A Gitlab with no webhook endpoint has no hooks to check: its pushes are
+  // polled (see "Webhooks" above).
+  const url = await webhookUrl(instanceId);
+  if (!url) {
+    // ...unless it has an endpoint whose URL this environment does not know.
+    if (normalizeHost(row.host) === webhookEndpointHost(GITLAB_CLASSMOJI_WEBHOOK_ENDPOINT)) {
+      health.error = 'GITLAB_CLASSMOJI_WEBHOOK_URL is not set';
+    }
+    return health;
+  }
 
   const { getGitProvider } = await import('../git/index.ts');
   const classrooms = await getPrisma().classroom.findMany({

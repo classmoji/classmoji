@@ -100,15 +100,7 @@ import { sentryEnvironment } from './sentry.ts';
 // `@classmoji/utils/sentry-scrub`); re-exported so server code has one import.
 export * from './sentryScrub.ts';
 
-export type ServerApp =
-  | 'webapp'
-  | 'pages'
-  | 'slides'
-  | 'admin'
-  | 'mcp'
-  | 'collab'
-  | 'hook-station'
-  | 'content';
+export type ServerApp = 'webapp' | 'pages' | 'slides' | 'admin' | 'mcp' | 'collab' | 'content';
 
 /**
  * `server` = a Node process on Fly; `worker` = a Cloudflare Worker. Sent as
