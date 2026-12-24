@@ -847,7 +847,7 @@ export const remove = async (
     });
   })();
 
-  for (const teamId of leftTeamIds) await queueTeamSync(teamId);
+  await queueTeamSync(leftTeamIds);
 
   // Recorded after the delete has committed, and only when it deleted a row.
   const audit =

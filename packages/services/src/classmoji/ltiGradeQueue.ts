@@ -7,8 +7,10 @@
  *
  * A pair is an assignment or a page with one student. Only pairs that have an
  * LMS grade target (a learner launched that item from an LMS whose launch
- * named a line item) are queued; a classroom with no LMS link costs one
- * indexed read and nothing else.
+ * named a line item) are queued. A classroom with no grade target costs one
+ * indexed read a call and loads nothing: a function that must first look up
+ * whom a change touches (submissions, teams, attempts, hand-ins) asks for the
+ * target in its first read, so without one it finds no row and stops.
  *
  * Nothing here throws to its caller: a failed queue costs one stale LMS score
  * until the pair's next change, never the grade write that called it.
@@ -99,6 +101,15 @@ export function scopeWhere(scope: GradeSyncScope): Prisma.LtiGradeTargetWhereInp
     ...users,
   };
 }
+
+/** The assignments with a grade target: the condition a lookup carries (see the header). */
+const TARGETED_ASSIGNMENT = {
+  lti_grade_targets: { some: {} },
+} satisfies Prisma.AssignmentWhereInput;
+/** The classrooms with an assignment target. */
+const TARGETED_CLASSROOM = {
+  lti_course_links: { some: { grade_targets: { some: { assignment_id: { not: null } } } } },
+} satisfies Prisma.ClassroomWhereInput;
 
 type TargetRow = { assignment_id: string | null; page_id: string | null; user_id: string };
 
@@ -228,19 +239,16 @@ function hash(value: string): string {
   return (h >>> 0).toString(36);
 }
 
-/**
- * The scopes of submissions (`GitRepoAssignment` ids): each one's assignment
- * with the students it counts for (the repo's student, or its team's current
- * members). Read before a delete; queue the scopes after it.
- */
-export async function submissionScopes(
-  gitRepoAssignmentIds: string[],
-  db: Pick<ReturnType<typeof getPrisma>, 'gitRepoAssignment'> = getPrisma()
+/** The scopes of the submissions `where` names, on assignments with a grade target. */
+async function scopesOf(
+  where: Prisma.GitRepoAssignmentWhereInput,
+  db: Pick<ReturnType<typeof getPrisma>, 'gitRepoAssignment'>
 ): Promise<GradeSyncScope[]> {
-  const ids = [...new Set(gitRepoAssignmentIds.filter(Boolean))];
-  if (ids.length === 0) return [];
+  const targeted = { ...where, assignment: TARGETED_ASSIGNMENT };
+  // On its own first: a `findMany` reads its relations even when it finds no row.
+  if (!(await db.gitRepoAssignment.findFirst({ where: targeted, select: { id: true } }))) return [];
   const rows = await db.gitRepoAssignment.findMany({
-    where: { id: { in: ids } },
+    where: targeted,
     select: {
       assignment_id: true,
       git_repo: {
@@ -262,7 +270,21 @@ export async function submissionScopes(
 }
 
 /**
- * The scopes of every submission on these git repos (`submissionScopes`),
+ * The scopes of submissions (`GitRepoAssignment` ids): each one's assignment
+ * with the students it counts for (the repo's student, or its team's current
+ * members); an assignment with no grade target has none. Read before a
+ * delete; queue the scopes after it.
+ */
+export async function submissionScopes(
+  gitRepoAssignmentIds: string[],
+  db: Pick<ReturnType<typeof getPrisma>, 'gitRepoAssignment'> = getPrisma()
+): Promise<GradeSyncScope[]> {
+  const ids = [...new Set(gitRepoAssignmentIds.filter(Boolean))];
+  return ids.length === 0 ? [] : scopesOf({ id: { in: ids } }, db);
+}
+
+/**
+ * The scopes of every submission on these git repos (as `submissionScopes`),
  * read before the repos are deleted: queue them after the delete, so a grade
  * that went with a repo is cleared in the LMS. Empty when triggering is not
  * configured or the read fails; never throws.
@@ -273,14 +295,7 @@ export async function repoScopes(
 ): Promise<GradeSyncScope[]> {
   try {
     if (!isTriggerConfigured() || gitRepoIds.length === 0) return [];
-    const rows = await db.gitRepoAssignment.findMany({
-      where: { git_repo_id: { in: [...new Set(gitRepoIds)] } },
-      select: { id: true },
-    });
-    return await submissionScopes(
-      rows.map(row => row.id),
-      db
-    );
+    return await scopesOf({ git_repo_id: { in: [...new Set(gitRepoIds)] } }, db);
   } catch (error) {
     reportError(error, { surface: 'lti.grade_queue' });
     return [];
@@ -301,8 +316,21 @@ export async function scopesBeforeDelete(
   }
 }
 
-/** Queue a list of scopes. Never throws. */
+/** Queue a list of scopes: several are first asked for any target at all, in one read. Never throws. */
 export async function queueScopes(scopes: GradeSyncScope[], deps: QueueDeps = {}): Promise<void> {
+  try {
+    if (scopes.length > 1) {
+      if (!(deps.configured ?? isTriggerConfigured)()) return;
+      const target = await (deps.db ?? getPrisma()).ltiGradeTarget.findFirst({
+        where: { OR: scopes.map(scopeWhere) },
+        select: { id: true },
+      });
+      if (!target) return;
+    }
+  } catch (error) {
+    reportError(error, { surface: 'lti.grade_queue' });
+    return;
+  }
   await Promise.all(scopes.map(scope => queueGradeSync(scope, deps)));
 }
 
@@ -311,7 +339,7 @@ export async function queueAttemptSync(attemptId: string, deps: QueueDeps = {}):
   try {
     if (!(deps.configured ?? isTriggerConfigured)()) return;
     const attempt = await getPrisma().quizAttempt.findUnique({
-      where: { id: attemptId },
+      where: { id: attemptId, quiz: { assignment: TARGETED_ASSIGNMENT } },
       select: { quiz_id: true, user_id: true },
     });
     if (attempt)
@@ -322,35 +350,46 @@ export async function queueAttemptSync(attemptId: string, deps: QueueDeps = {}):
 }
 
 /**
- * The scope of a team's current members, and of `alsoUserIds`, over the whole
- * classroom: what changes when someone joins or leaves the team, a tag goes on
- * or off it, or it is deleted. Its repositories' and hand-ins' grades are its
- * members', and a team hand-in counts the most hours any member bought, so one
- * member's move can change every teammate's score. Read before a delete.
- * Empty when triggering is not configured or the read fails; never throws.
+ * The scopes of the teams `where` names: each one's current members, and
+ * `alsoUserIds`, over the whole classroom, which is what changes when someone
+ * joins or leaves the team, a tag goes on or off it, or it is deleted. Its
+ * repositories' and hand-ins' grades are its members', and a team hand-in
+ * counts the most hours any member bought, so one member's move can change
+ * every teammate's score. Read before a delete. Empty when triggering is not
+ * configured, the classroom has no grade target or the read fails; never throws.
  */
 export async function teamScopes(
-  team: Prisma.TeamWhereUniqueInput,
+  where: Prisma.TeamWhereInput,
   alsoUserIds: string[] = []
 ): Promise<GradeSyncScope[]> {
   try {
     if (!isTriggerConfigured()) return [];
-    const row = await getPrisma().team.findUnique({
-      where: team,
+    const targeted = { ...where, classroom: TARGETED_CLASSROOM };
+    // On its own first, as in `scopesOf`.
+    if (!(await getPrisma().team.findFirst({ where: targeted, select: { id: true } }))) return [];
+    const teams = await getPrisma().team.findMany({
+      where: targeted,
       select: { classroom_id: true, memberships: { select: { user_id: true } } },
     });
-    if (!row) return [];
-    const userIds = [...new Set([...row.memberships.map(m => m.user_id), ...alsoUserIds])];
-    return userIds.length > 0 ? [{ classroomId: row.classroom_id, userIds }] : [];
+    return teams
+      .map(team => ({
+        classroomId: team.classroom_id,
+        userIds: [...new Set([...team.memberships.map(m => m.user_id), ...alsoUserIds])],
+      }))
+      .filter(scope => scope.userIds.length > 0);
   } catch (error) {
     reportError(error, { surface: 'lti.grade_queue' });
     return [];
   }
 }
 
-/** Queue everything a changed team touches (`teamScopes`). Never throws. */
-export async function queueTeamSync(teamId: string, alsoUserIds: string[] = []): Promise<void> {
-  await queueScopes(await teamScopes({ id: teamId }, alsoUserIds));
+/** Queue everything changed teams touch (`teamScopes`). Never throws. */
+export async function queueTeamSync(
+  teamId: string | string[],
+  alsoUserIds: string[] = []
+): Promise<void> {
+  const ids = Array.isArray(teamId) ? teamId : [teamId];
+  if (ids.length > 0) await queueScopes(await teamScopes({ id: { in: ids } }, alsoUserIds));
 }
 
 /**
@@ -366,7 +405,7 @@ export async function queueHandInSync(
     const userIds = handIn.team_id
       ? (
           await getPrisma().teamMembership.findMany({
-            where: { team_id: handIn.team_id },
+            where: { team_id: handIn.team_id, team: { classroom: TARGETED_CLASSROOM } },
             select: { user_id: true },
           })
         ).map(m => m.user_id)
@@ -390,10 +429,11 @@ export async function queueAssignmentHoursSync(
   try {
     if (!(deps.configured ?? isTriggerConfigured)()) return;
     const assignment = await getPrisma().assignment.findUnique({
-      where: { id: assignmentId },
+      where: { id: assignmentId, ...TARGETED_ASSIGNMENT },
       select: { team_tag_id: true },
     });
-    const teammates = assignment?.team_tag_id
+    if (!assignment) return;
+    const teammates = assignment.team_tag_id
       ? await getPrisma().teamMembership.findMany({
           where: {
             team: {

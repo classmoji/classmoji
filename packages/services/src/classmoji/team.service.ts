@@ -69,7 +69,7 @@ export const deleteBySlug = async (classroomId: string, slug: string) => {
   // the hand-ins' stored files, deleted best effort as an assignment delete does.
   const { handInObjectKeysForTeam, deleteHandInObjects } =
     await import('./assignmentSubmission.service.ts');
-  const scopes = await teamScopes(where);
+  const scopes = await teamScopes({ slug, classroom_id: classroomId });
   const keys = await handInObjectKeysForTeam(classroomId, slug);
   const deleted = await getPrisma().team.delete({ where });
   await deleteHandInObjects(keys);

@@ -266,6 +266,7 @@ describe('submissionScopes', () => {
   it('expands a team repo to every team member, and an individual repo to its student', async () => {
     const db = {
       gitRepoAssignment: {
+        findFirst: vi.fn(async () => ({ id: 'g1' })),
         findMany: vi.fn(async () => [
           {
             assignment_id: 'team-lab',
@@ -281,7 +282,12 @@ describe('submissionScopes', () => {
     };
     const scopes = await submissionScopes(['g1', 'g2', 'g3', 'g1', ''], db as never);
     expect(db.gitRepoAssignment.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { id: { in: ['g1', 'g2', 'g3'] } } })
+      expect.objectContaining({
+        where: {
+          id: { in: ['g1', 'g2', 'g3'] },
+          assignment: { lti_grade_targets: { some: {} } },
+        },
+      })
     );
     expect(scopes).toEqual([
       { assignmentId: 'team-lab', userIds: ['t1', 't2', 't3'] },
@@ -290,8 +296,9 @@ describe('submissionScopes', () => {
   });
 
   it('no ids reads nothing', async () => {
-    const db = { gitRepoAssignment: { findMany: vi.fn() } };
+    const db = { gitRepoAssignment: { findFirst: vi.fn(), findMany: vi.fn() } };
     expect(await submissionScopes([], db as never)).toEqual([]);
+    expect(db.gitRepoAssignment.findFirst).not.toHaveBeenCalled();
     expect(db.gitRepoAssignment.findMany).not.toHaveBeenCalled();
   });
 });
