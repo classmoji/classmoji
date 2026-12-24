@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useFormContext, Controller } from 'react-hook-form';
-import { Input, Select, Avatar, Button, Divider, Spin } from 'antd';
+import { Input, Select, Avatar, Button, Checkbox, Divider, Spin } from 'antd';
 import { PlusOutlined, LoadingOutlined, EditOutlined } from '@ant-design/icons';
 import { useGitHubAppInstallPopup } from '~/hooks';
 import { sanitizeRepoName } from '@classmoji/utils';
@@ -95,7 +95,7 @@ const StepBasicInfo = ({
             control={control}
             rules={{ required: 'Please select a Github organization' }}
             render={({ field }) => (
-              <span data-onboarding="create-class">
+              <span>
                 <Select
                   {...field}
                   placeholder="Select Github Organization"
@@ -302,6 +302,24 @@ const StepBasicInfo = ({
             </div>
           </div>
         )}
+
+        <div>
+          <Controller
+            name="students_without_git"
+            control={control}
+            render={({ field }) => (
+              <Checkbox
+                checked={field.value === true}
+                onChange={e => field.onChange(e.target.checked)}
+              >
+                Students don&rsquo;t need a Github account
+              </Checkbox>
+            )}
+          />
+          <div className="mt-1 text-xs text-ink-3">
+            Students join by email and submit work in Classmoji. You can require an account later.
+          </div>
+        </div>
       </div>
     </Spin>
   );

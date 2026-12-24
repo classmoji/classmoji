@@ -17,6 +17,7 @@ import {
   IconFolder,
   IconForms,
   IconHelpCircle,
+  IconUpload,
   type Icon,
 } from '@tabler/icons-react';
 
@@ -29,6 +30,8 @@ export interface AssignmentRowData {
   submission_mode?: 'ISSUE' | 'REPO' | string;
   /** REPO assignments: where feedback goes (`FeedbackPlace`). */
   feedback_place?: string;
+  /** File upload assignments: the team tag whose teams submit together. */
+  team_tag_id?: string | null;
   weight: number;
   is_extra_credit: boolean;
   is_published: boolean;
@@ -72,6 +75,7 @@ export const ASSIGNMENT_TYPE_META: Record<string, { label: string; icon: Icon; h
   REPO: { label: 'Repo', icon: IconFolder, hue: 'amber' },
   QUIZ: { label: 'Quiz', icon: IconHelpCircle, hue: 'mint' },
   FORM: { label: 'Form', icon: IconForms, hue: 'orchid' },
+  SUBMISSION: { label: 'File upload', icon: IconUpload, hue: 'teal' },
 };
 
 /** The type's display name. */
@@ -212,7 +216,7 @@ const AssignmentsTable = ({
       render: (_: unknown, a: AssignmentRowData) => (
         <div className="flex items-center gap-2 min-w-0">
           <IconFileText size={16} className="text-ink-3 shrink-0" />
-          {a.type === 'REPO' ? (
+          {a.type === 'REPO' || a.type === 'SUBMISSION' ? (
             <RowTitleLink
               to={withNavFrom(`/admin/${classSlug}/assignments/${a.id}`, 'modules')}
               important
@@ -349,7 +353,7 @@ const AssignmentsTable = ({
           onDelete={a.type !== 'QUIZ' ? () => onDelete(a) : undefined}
           deleteConfirmTitle="Delete assignment"
           deleteConfirmDescription={
-            a.type === 'REPO'
+            a.type === 'REPO' || a.type === 'SUBMISSION'
               ? 'This deletes the assignment and every student submission and grade under it.'
               : 'This deletes the assignment. The form itself is kept.'
           }

@@ -1055,7 +1055,7 @@ async function writeRoster(
 
 /**
  * The assignments a column is made for on `link`, oldest first: the
- * classroom's REPO and QUIZ assignments students may see (open or scheduled,
+ * classroom's REPO, QUIZ and SUBMISSION assignments students may see (open or scheduled,
  * `openToStudents` / `scheduledForStudents`: a REPO's repository published
  * too, a QUIZ only where the class shows quizzes) and not placed in the
  * course as an LMS item: no launch target on this link, or one whose line
@@ -1072,7 +1072,7 @@ async function columnAssignments(
     where: {
       module: { classroom_id: link.classroom_id },
       is_published: true,
-      type: { in: ['REPO', 'QUIZ'] },
+      type: { in: ['REPO', 'QUIZ', 'SUBMISSION'] },
       ...(assignmentIds ? { id: { in: assignmentIds } } : {}),
       ...(withoutColumn ? { lti_grade_columns: { none: { course_link_id: link.id } } } : {}),
       OR: [

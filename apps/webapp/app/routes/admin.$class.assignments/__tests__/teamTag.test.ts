@@ -274,3 +274,85 @@ describe('create: the team tag of a new repository', () => {
     expect(createdWith()).not.toHaveProperty('tag_id');
   });
 });
+
+// What the form posts to create a file upload assignment its teams submit together.
+const TEAM_UPLOAD = {
+  title: 'Team report',
+  weight: 10,
+  is_extra_credit: false,
+  release_at: null,
+  student_deadline: null,
+  grader_deadline: null,
+  tokens_per_hour: null,
+  description: '',
+  page_ids: [],
+  slide_ids: [],
+  module_id: 'mod-1',
+  type: 'SUBMISSION',
+  submission_mode: 'ISSUE',
+  repository_id: null,
+  quiz_id: null,
+  form_id: null,
+};
+
+describe('create: the team tag of a file upload assignment', () => {
+  it("refuses another classroom's tag, and a value that is not a tag id, before anything is made", async () => {
+    for (const team_tag_id of [OTHER_CLASSROOM_TAG, 42, { id: OWN_TAG }]) {
+      expect(await post({ ...TEAM_UPLOAD, team_tag_id })).toEqual({ error: NOT_OURS });
+    }
+    nothingMade();
+  });
+
+  it('refuses a team tag on an assignment that is not a file upload', async () => {
+    expect(
+      await post({ ...TEAM_UPLOAD, type: 'FORM', form_id: 'form-1', team_tag_id: OWN_TAG })
+    ).toEqual({
+      error: NOT_OURS,
+    });
+    nothingMade();
+  });
+
+  it("hands the classroom's own tag to the service and records it", async () => {
+    mocks.createInClassroom.mockImplementation(
+      async (_id: string, input: Record<string, unknown>) => ({
+        id: 'a-new',
+        title: input.title,
+        type: input.type,
+        is_published: false,
+        repository_id: null,
+        team_tag_id: input.team_tag_id ?? null,
+        feedback_place: 'IN_APP',
+      })
+    );
+    const result = await post({ ...TEAM_UPLOAD, team_tag_id: OWN_TAG });
+
+    expect(result).toEqual({ success: 'Assignment "Team report" created' });
+    expect(mocks.createInClassroom.mock.calls[0]![1]).toMatchObject({
+      type: 'SUBMISSION',
+      team_tag_id: OWN_TAG,
+    });
+    expect(mocks.addClassroomAuditLog.mock.calls[0]![0].metadata).toMatchObject({
+      team_tag_id: OWN_TAG,
+    });
+    expect(mocks.repositoryCreate).not.toHaveBeenCalled();
+  });
+
+  it('makes an individual file upload when no tag is named', async () => {
+    expect(await post({ ...TEAM_UPLOAD, team_tag_id: null })).toEqual({
+      success: 'Assignment "Team report" created',
+    });
+    expect(mocks.isClassroomTag).not.toHaveBeenCalled();
+    expect(mocks.addClassroomAuditLog.mock.calls[0]![0].metadata).not.toHaveProperty('team_tag_id');
+  });
+
+  it('never takes a team tag on update', async () => {
+    const source = await import('node:fs').then(fs =>
+      fs.readFileSync(new URL('../route.tsx', import.meta.url), 'utf8')
+    );
+    const formFields = source.slice(
+      source.indexOf('const FORM_FIELDS'),
+      source.indexOf('const CREATE_FIELDS')
+    );
+    expect(formFields).not.toContain('team_tag_id');
+  });
+});

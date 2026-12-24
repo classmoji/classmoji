@@ -127,6 +127,7 @@ export const SETTINGS_AUDIT_FIELDS: Readonly<
     status: value(/^(ACTIVE|LOCKED|UNPUBLISHED)$/),
     is_archived: value(),
     is_example: value(),
+    students_use_git: value(),
     created_by: value(UUID),
     plan_owner_id: value(UUID),
     content_key_version: value(),

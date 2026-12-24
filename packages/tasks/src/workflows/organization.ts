@@ -1,7 +1,7 @@
 import { logger, metadata, task } from '@trigger.dev/sdk';
 import { githubRateLimit, retryOnGitBlip } from '../helpers/gitRetry.ts';
 import getPrisma from '@classmoji/database';
-import { GITLAB_PROJECTS_SUBGROUP, gitUsername } from '@classmoji/utils';
+import { GITLAB_PROJECTS_SUBGROUP, gitUsername, studentsWithoutGit } from '@classmoji/utils';
 import {
   ClassmojiService,
   getGitProvider,
@@ -126,8 +126,12 @@ async function activateMembership(
 
   // Find all user's memberships in classrooms linked to this git organization
   const userMemberships = await ClassmojiService.classroomMembership.findByUserId(user.id);
+  // Never a student of a class whose students need no git account: joining
+  // the organization for another class or role is not accepting that one.
   const relevantMemberships = userMemberships.filter(
-    m => m.classroom.git_org_id === gitOrganizationId
+    m =>
+      m.classroom.git_org_id === gitOrganizationId &&
+      !(m.role === 'STUDENT' && studentsWithoutGit(m.classroom))
   );
 
   if (relevantMemberships.length === 0) {
@@ -531,6 +535,26 @@ export const removeUserFromOrganizationTask = task({
 
     invariant(classroomData, '[remove_user] Missing classroom data in payload');
     invariant(gitOrgData, '[remove_user] Missing git organization data in payload');
+
+    // A student of a classroom whose students have no git account was never
+    // invited to the organization: only the membership goes, as at the end of
+    // every other path. Staff there take the usual path.
+    const withoutGit =
+      (role || 'STUDENT') === 'STUDENT' &&
+      studentsWithoutGit(
+        await getPrisma().classroom.findUnique({
+          where: { id: classroomData.id },
+          select: { students_use_git: true },
+        })
+      );
+    if (withoutGit) {
+      return ClassmojiService.classroomMembership.remove(
+        classroomData.id,
+        user.id,
+        role || 'STUDENT',
+        actor
+      );
+    }
 
     // GitLab: staff access is membership of the class subgroup (no teams, no
     // org invite), set to the highest staff role the person still holds here.

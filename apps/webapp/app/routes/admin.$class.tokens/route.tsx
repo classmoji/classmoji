@@ -49,7 +49,7 @@ const AdminTokensLog = ({ loaderData }: Route.ComponentProps) => {
       <div className="flex items-center justify-between gap-3 mt-2 mb-4">
         <PageTitle>Extension Tokens</PageTitle>
 
-        <span data-tour="tokens-assign">
+        <span>
           <ButtonNew action={() => navigate('../tokens/new', { relative: 'path' })}>
             Assign Extension Tokens
           </ButtonNew>

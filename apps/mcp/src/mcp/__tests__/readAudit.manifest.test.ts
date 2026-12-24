@@ -47,6 +47,10 @@ const READS: Record<string, Kind> = {
   repo_contributions_commits: 'audited', // every student commit in every team's repository
   list_submissions: 'audited', // every student's submissions and grades
   get_submission: 'audited', // one student's submission, grades, analytics
+  my_handin: 'handler', // the caller's own file upload submission; VIEW row only under View as
+  handins_list: 'audited', // every student's or team's file upload submission
+  handin_get: 'audited', // one student's or team's file upload submission
+  handin_comments_list: 'handler', // VIEW row for a staff read of a student's thread (or under View as), none for a person's own
   get_leaderboard: 'audited', // every student's computed grade
   list_regrade_requests: 'audited', // students' regrade requests and comments
   my_regrade_requests: 'none', // the caller's own requests

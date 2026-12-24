@@ -396,6 +396,22 @@ describe('activate_membership — join after publish', () => {
     ]);
   });
 
+  it('never accepts a student of a class whose students need no git account', async () => {
+    mocks.findMembershipsByUserId.mockResolvedValue([
+      {
+        id: 'm-nogit',
+        classroom_id: 'class-nogit',
+        role: 'STUDENT',
+        classroom: { git_org_id: GIT_ORG_ID, slug: 'nogit', students_use_git: false },
+      },
+    ]);
+
+    await run();
+
+    expect(mocks.updateMembershipById).not.toHaveBeenCalled();
+    expect(mocks.createRepositoriesTrigger).not.toHaveBeenCalled();
+  });
+
   it('ignores memberships in classrooms belonging to a different git organization', async () => {
     mocks.findMembershipsByUserId.mockResolvedValue([
       {

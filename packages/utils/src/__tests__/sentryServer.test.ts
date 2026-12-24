@@ -231,7 +231,6 @@ describe('scrubUrl', () => {
       'content theme signature',
       'content files grant and signature',
       'student login',
-      'student user id',
       'staff login',
       'team slug',
       'repository name',

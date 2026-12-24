@@ -2184,19 +2184,21 @@ export async function resolveItem(
     form: { select: { status: true } },
   } as const;
   if (assignment) {
-    // The slug is nullable and not unique: only exactly one published match counts.
+    // The slug is nullable and not unique, so a picked item may name the id:
+    // only exactly one published match counts.
     const rows = await db.assignment.findMany({
-      where: { slug: assignment, is_published: true, module: { classroom_id: classroomId } },
+      where: {
+        OR: [{ slug: assignment }, { id: assignment }],
+        is_published: true,
+        module: { classroom_id: classroomId },
+      },
       include,
       take: 2,
     });
     const row = rows.length === 1 ? rows[0]! : null;
     if (row && openToStudents(row, now, context)) {
       return {
-        path:
-          row.type === 'QUIZ' && row.quiz_id
-            ? `${base}/quizzes/${row.quiz_id}`
-            : `${base}/assignments/${row.id}`,
+        path: `${base}/${assignmentSubpath(row)}`,
         item: { assignmentId: row.id },
       };
     }
@@ -2265,6 +2267,12 @@ export async function resolveEmbedItem(
   return path;
 }
 
+/** Where an assignment opens, under any role's prefix: a quiz's or hand-in's own page, else the assignment's. */
+const assignmentSubpath = (row: { id: string; type: string; quiz_id: string | null }): string => {
+  if (row.type === 'QUIZ' && row.quiz_id) return `quizzes/${row.quiz_id}`;
+  return `${row.type === 'SUBMISSION' ? 'handins' : 'assignments'}/${row.id}`;
+};
+
 /** The section of the app each staff role works in. */
 const STAFF_SECTIONS = { OWNER: 'admin', TEACHER: 'teacher', ASSISTANT: 'assistant' } as const;
 
@@ -2296,17 +2304,18 @@ async function staffItemSubpath(
     if (row) return { deck: deckLandingUrl(row.id) };
   }
   if (assignment) {
-    // The slug is nullable and not unique: only exactly one match counts.
+    // As `resolveItem` names one: by slug or by id, only exactly one match.
     const rows = await db.assignment.findMany({
-      where: { slug: assignment, module: { classroom_id: classroomId } },
+      where: {
+        OR: [{ slug: assignment }, { id: assignment }],
+        module: { classroom_id: classroomId },
+      },
       select: { id: true, type: true, quiz_id: true },
       take: 2,
     });
     const row = rows.length === 1 ? rows[0]! : null;
     if (row) {
-      return row.type === 'QUIZ' && row.quiz_id
-        ? `quizzes/${row.quiz_id}`
-        : `assignments/${row.id}`;
+      return assignmentSubpath(row);
     }
   }
   if (quizId) {

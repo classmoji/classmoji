@@ -1,3 +1,4 @@
+import { redirectWithoutRepos } from '~/utils/noRepos.server';
 import { NavLink, useLocation, Outlet } from 'react-router';
 import { useState } from 'react';
 import { IconFolder, IconFileText } from '@tabler/icons-react';
@@ -10,13 +11,14 @@ import { useGitWeb } from '~/hooks/useGitWeb';
 import { loadQuizzesVisible } from '~/utils/classroomProFlag.server';
 import type { Route } from './+types/route';
 
-export const loader = async ({ params, request }: Route.LoaderArgs) => {
+export const loader = async ({ params, request, url }: Route.LoaderArgs) => {
   const { class: classSlug } = params;
 
   const { classroom } = await requireClassroomAdmin(request, classSlug!, {
     resourceType: 'REPOSITORIES',
     action: 'view_modules',
   });
+  redirectWithoutRepos(classroom, url);
 
   // The assignment editor opens in place from a nested row, so the page loads
   // the same context the Assignments page gives it: every assignment (the full
@@ -86,7 +88,7 @@ const AdminAssignments = ({ loaderData }: Route.ComponentProps) => {
           />
 
           <RequireRole roles={['OWNER']}>
-            <NavLink to={`${pathname}/form`} data-tour="repos-new">
+            <NavLink to={`${pathname}/form`}>
               <ButtonNew>New {terms.repo}</ButtonNew>
             </NavLink>
           </RequireRole>

@@ -3,7 +3,7 @@ import { useState } from 'react';
 
 import { ClassmojiService } from '@classmoji/services';
 import getPrisma, { GIT_IDENTITY } from '@classmoji/database';
-import { gitUsername } from '@classmoji/utils';
+import { gitUsername, studentsWithoutGit } from '@classmoji/utils';
 import { Button, IconGithub } from '@classmoji/ui-components';
 import { GitlabLogo } from '~/components/ui/display/GitlabLogo';
 import InlineNotice from '~/components/ui/feedback/InlineNotice';
@@ -47,6 +47,8 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     organization: classroom.git_organization.login,
     provider,
     gitlabHost: provider === 'GITLAB' ? (classroom.git_organization.base_url ?? null) : null,
+    // Students of this class join with their Classmoji account alone.
+    noGit: studentsWithoutGit(classroom),
   };
 
   const authData = await accountSession(request);
@@ -78,7 +80,7 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
       state: 'ready' as const,
       classroom: shown,
       pending: memberships.length > 0,
-      needsConnect: !gitUsername(identity, provider),
+      needsConnect: !shown.noGit && !gitUsername(identity, provider),
       impersonating: isImpersonating(authData),
     },
     { headers: NO_STORE }
@@ -248,7 +250,7 @@ const JoinPage = ({ loaderData, actionData }: Route.ComponentProps) => {
             >
               {submitting
                 ? 'Joining...'
-                : loaderData.pending
+                : loaderData.pending && !classroom.noGit
                   ? `Continue to ${platform}`
                   : 'Join class'}
             </Button>
@@ -263,9 +265,11 @@ const JoinPage = ({ loaderData, actionData }: Route.ComponentProps) => {
       )}
 
       <p className="mt-6 text-xs text-ink-3">
-        {classroom.provider === 'GITLAB'
-          ? 'Your Gitlab repositories are created as soon as you join.'
-          : 'After joining, Github asks you to accept the class organization. Accept it there and come back.'}
+        {classroom.noGit
+          ? 'You can open the class as soon as you join.'
+          : classroom.provider === 'GITLAB'
+            ? 'Your Gitlab repositories are created as soon as you join.'
+            : 'After joining, Github asks you to accept the class organization. Accept it there and come back.'}
       </p>
     </Shell>
   );

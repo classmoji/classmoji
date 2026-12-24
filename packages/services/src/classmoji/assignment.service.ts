@@ -9,6 +9,10 @@
  */
 import getPrisma, { GIT_IDENTITY } from '@classmoji/database';
 import {
+  deleteHandInObjects,
+  handInObjectKeysForAssignments,
+} from './assignmentSubmission.service.ts';
+import {
   feedbackPlaceRefusal,
   openToStudents,
   resolveFeedbackPlaceUpdate,
@@ -408,13 +412,15 @@ export const publishReleased = async (repositoryId: string) => {
  * @param {Date} [data.release_at] - Auto-release date
  * @returns {Promise<Object>}
  */
-export type AssignmentTargetType = 'REPO' | 'QUIZ' | 'FORM';
+export type AssignmentTargetType = 'REPO' | 'QUIZ' | 'FORM' | 'SUBMISSION';
 
 /**
  * Exactly one target, matching the kind. Mirrors the assignments_type_target
  * CHECK so a caller gets a readable error instead of a constraint violation.
  * A repository is storage a REPO assignment points at, not a module member,
- * so assignments in different modules may share one repository.
+ * so assignments in different modules may share one repository. A
+ * SUBMISSION (hand-in) assignment has no target: its work is handed in to
+ * Classmoji itself (`AssignmentSubmission`).
  */
 const validateTarget = async (data: Prisma.AssignmentUncheckedCreateInput, db: Db) => {
   const type = (data.type ?? 'REPO') as AssignmentTargetType;
@@ -423,8 +429,13 @@ const validateTarget = async (data: Prisma.AssignmentUncheckedCreateInput, db: D
     quiz_id: data.quiz_id ?? null,
     form_id: data.form_id ?? null,
   };
-  const expected = { REPO: 'repository_id', QUIZ: 'quiz_id', FORM: 'form_id' }[type];
-  if (!expected) throw new Error(`Unknown assignment type: ${String(type)}`);
+  const expected = {
+    REPO: 'repository_id',
+    QUIZ: 'quiz_id',
+    FORM: 'form_id',
+    SUBMISSION: null,
+  }[type];
+  if (expected === undefined) throw new Error(`Unknown assignment type: ${String(type)}`);
   for (const [column, value] of Object.entries(targets)) {
     if (column === expected && !value) {
       throw new Error(`A ${type} assignment needs a ${column}`);
@@ -840,6 +851,12 @@ export interface AssignmentWriteInput {
   repository_id?: string | null;
   quiz_id?: string | null;
   form_id?: string | null;
+  /**
+   * SUBMISSION only, on create only: the team set (one of the classroom's
+   * tags) whose teams hand in together. Left out or null: each student hands
+   * in their own. Refused with `TeamAssignmentError`.
+   */
+  team_tag_id?: string | null;
   title: string;
   weight?: number;
   is_extra_credit?: boolean;
@@ -977,6 +994,24 @@ const toDate = (value: Date | string | null | undefined): Date | null | undefine
  * are proven to live in that classroom before anything is written; the
  * type/target shape is then validated by `create`.
  */
+/**
+ * A create that names a team set the assignment cannot have: `not_file_upload`
+ * (only a SUBMISSION assignment hands in by team) or `not_classroom_tag` (not
+ * one of this classroom's tags). Nothing has been written.
+ */
+export class TeamAssignmentError extends Error {
+  readonly reason: 'not_file_upload' | 'not_classroom_tag';
+  constructor(reason: 'not_file_upload' | 'not_classroom_tag') {
+    super(
+      reason === 'not_file_upload'
+        ? 'Only a file upload assignment can be submitted by teams'
+        : 'Team set not found in classroom'
+    );
+    this.name = 'TeamAssignmentError';
+    this.reason = reason;
+  }
+}
+
 export const createInClassroom = async (classroomId: string, input: AssignmentWriteInput) => {
   const prisma = getPrisma();
   // A quiz's assignment is created with the quiz, by the quiz service, so the
@@ -1016,6 +1051,19 @@ export const createInClassroom = async (classroomId: string, input: AssignmentWr
     });
     if (!form) throw new Error('Form not found in classroom');
   }
+  // A team assignment: file upload only, and a team set of this classroom.
+  const teamTagId = input.team_tag_id ?? null;
+  if (teamTagId !== null) {
+    if (input.type !== 'SUBMISSION') throw new TeamAssignmentError('not_file_upload');
+    const tag =
+      typeof teamTagId === 'string' && teamTagId !== ''
+        ? await prisma.tag.findFirst({
+            where: { id: teamTagId, classroom_id: classroomId },
+            select: { id: true },
+          })
+        : null;
+    if (!tag) throw new TeamAssignmentError('not_classroom_tag');
+  }
 
   const created = await create({
     module_id: input.module_id,
@@ -1026,6 +1074,7 @@ export const createInClassroom = async (classroomId: string, input: AssignmentWr
     repository_id: input.repository_id ?? null,
     quiz_id: input.quiz_id ?? null,
     form_id: input.form_id ?? null,
+    team_tag_id: teamTagId,
     title: input.title,
     weight: input.weight,
     is_extra_credit: input.is_extra_credit ?? false,
@@ -1091,7 +1140,9 @@ export const updateInClassroom = async (
     throw new Error(
       previous.type === 'REPO'
         ? 'Repository assignments have no close date'
-        : 'A form assignment closes with its form'
+        : previous.type === 'SUBMISSION'
+          ? 'A file upload assignment has no close date: work submitted after its due date is marked late'
+          : 'A form assignment closes with its form'
     );
   }
   if (input.grades_released !== undefined && previous.type === 'QUIZ') {
@@ -1507,21 +1558,40 @@ const refuseQuizAssignmentDelete = async (where: Prisma.AssignmentWhereInput) =>
   }
 };
 
+/**
+ * Delete assignments through `remove`, then the bucket objects of the files
+ * handed in on them (their rows cascade with them; read first, deleted after,
+ * best effort).
+ */
+const withHandInObjects = async <T>(
+  ids: readonly string[],
+  remove: () => Promise<T>
+): Promise<T> => {
+  const keys = await handInObjectKeysForAssignments(ids);
+  const result = await remove();
+  await deleteHandInObjects(keys);
+  return result;
+};
+
 export const deleteInClassroom = async (id: string, classroomId: string) => {
   if (!isScopedId(id) || !isScopedId(classroomId)) {
     throw new Error('Assignment not found in classroom');
   }
   await refuseQuizAssignmentDelete({ id, module: { classroom_id: classroomId } });
-  const { count } = await getPrisma().assignment.deleteMany({
-    where: { id, module: { classroom_id: classroomId }, type: { not: 'QUIZ' } },
+  // Another classroom's id deletes nothing and throws, so no object goes.
+  return withHandInObjects([id], async () => {
+    const { count } = await getPrisma().assignment.deleteMany({
+      where: { id, module: { classroom_id: classroomId }, type: { not: 'QUIZ' } },
+    });
+    if (count !== 1) throw new Error('Assignment not found in classroom');
+    return { id };
   });
-  if (count !== 1) throw new Error('Assignment not found in classroom');
-  return { id };
 };
 
 /**
  * Recipients of a grade-release notification: students/team members whose
- * GitRepoAssignment under this assignment has at least one grade row.
+ * GitRepoAssignment under this assignment has at least one grade row, and
+ * students whose hand-in on it is graded.
  */
 const getGradedRecipientsForAssignment = async (assignmentId: string): Promise<string[]> => {
   const repos = await getPrisma().gitRepoAssignment.findMany({
@@ -1537,7 +1607,17 @@ const getGradedRecipientsForAssignment = async (assignmentId: string): Promise<s
   });
 
   const userIds = new Set<string>();
+  // A hand-in assignment's graded students (SUBMISSION).
+  const handIns = await getPrisma().assignmentSubmission.findMany({
+    where: { assignment_id: assignmentId, grade_emoji: { not: null } },
+    select: { student_id: true, team_id: true },
+  });
   const teamIds = new Set<string>();
+  // A team's hand-in notifies its members (below), a student's own that student.
+  for (const h of handIns) {
+    if (h.team_id) teamIds.add(h.team_id);
+    else userIds.add(h.student_id);
+  }
   for (const r of repos) {
     if (r.git_repo.student_id) userIds.add(r.git_repo.student_id);
     if (r.git_repo.team_id) teamIds.add(r.git_repo.team_id);
@@ -1561,9 +1641,11 @@ const getGradedRecipientsForAssignment = async (assignmentId: string): Promise<s
  */
 export const deleteById = async (id: string) => {
   await refuseQuizAssignmentDelete({ id });
-  return getPrisma().assignment.delete({
-    where: { id },
-  });
+  return withHandInObjects([id], () =>
+    getPrisma().assignment.delete({
+      where: { id },
+    })
+  );
 };
 
 /**
@@ -1574,9 +1656,11 @@ export const deleteById = async (id: string) => {
 export const deleteMany = async (ids: string[]) => {
   // A quiz's assignment goes with its quiz (see refuseQuizAssignmentDelete).
   await refuseQuizAssignmentDelete({ id: { in: ids }, type: 'QUIZ' });
-  return getPrisma().assignment.deleteMany({
-    where: { id: { in: ids }, type: { not: 'QUIZ' } },
-  });
+  return withHandInObjects(ids, () =>
+    getPrisma().assignment.deleteMany({
+      where: { id: { in: ids }, type: { not: 'QUIZ' } },
+    })
+  );
 };
 
 /**

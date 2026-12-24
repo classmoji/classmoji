@@ -193,6 +193,16 @@ export type DaybookAssignmentCard =
       /** As on the 'due' card. */
       needsGitAccount?: boolean;
     }
+  | {
+      /**
+       * A student's open assignment with no due date that they have not done
+       * yet: it has no day of its own, so it sits on today's row until done.
+       */
+      kind: 'open';
+      assignmentId: string;
+      title: string;
+      href: string | null;
+    }
   | { kind: 'repository'; id: string; title: string; href: string | null }
   | {
       /**
@@ -389,6 +399,22 @@ export const buildDaybook = (
         ...(row.opensAt ? { opensAt: row.opensAt } : {}),
         ...(row.teamHref ? { teamHref: row.teamHref } : {}),
         ...(row.needsGitAccount ? { needsGitAccount: true } : {}),
+      });
+    }
+    // No due date: nothing would ever place it on a day, so a student's open,
+    // not yet done assignment shows today. A staff view has no `done` and
+    // gets none.
+    if (
+      !row.deadline &&
+      row.done === false &&
+      row.status !== 'SCHEDULED' &&
+      row.status !== 'PREPARING'
+    ) {
+      rowFor(today).assignments.push({
+        kind: 'open',
+        assignmentId: row.assignmentId,
+        title: row.title,
+        href: row.href,
       });
     }
     if (

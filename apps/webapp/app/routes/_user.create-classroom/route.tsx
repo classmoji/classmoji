@@ -3,7 +3,7 @@ import { GithubOutlined } from '@ant-design/icons';
 import { GitlabLogo } from '~/components/ui/display/GitlabLogo';
 import SegmentedControl from '~/components/ui/SegmentedControl';
 import { fallbackMode } from '~/utils/sessionMode.server';
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { useForm, FormProvider } from 'react-hook-form';
 import { App, Button, Card, Alert, Steps, Spin } from 'antd';
 import { Button as AppButton } from '@classmoji/ui-components';
@@ -24,7 +24,7 @@ import { slugify, STEPS } from './utils';
 import { browserTimeZone } from '~/utils/browserTimeZone';
 import ActiveClassLimitModal from '~/components/features/plan/ActiveClassLimitModal';
 import type { ActiveClassLimitData } from '~/components/features/plan/ActiveClassLimitModal';
-import type { GitOrganizationOption, ImportSelections } from './types';
+import type { GitOrganizationOption, ImportSelections, ModuleConfig } from './types';
 import { loadGitLabOptions } from './gitlabOptions.server';
 import { loadImportableClassrooms } from './importSources.server';
 import {
@@ -404,6 +404,7 @@ const CreateClassroomForm = ({
       name: '',
       slug: '',
       content_repo: '',
+      students_without_git: false,
     },
   });
 
@@ -437,6 +438,18 @@ const CreateClassroomForm = ({
     lexicon: true,
     duplicateTemplates: true,
   });
+
+  // A class whose students need no git account has no repositories: nothing
+  // picked for one is copied, shown or sent, and no template is duplicated.
+  const noRepositories = formValues.students_without_git === true;
+  const copiedModules = useMemo(
+    () => (noRepositories ? new Map<string, ModuleConfig>() : selectedModules),
+    [noRepositories, selectedModules]
+  );
+  const copiedSelections = useMemo(
+    () => (noRepositories ? { ...importSelections, duplicateTemplates: false } : importSelections),
+    [noRepositories, importSelections]
+  );
 
   // Navigate to new classroom on success
   useEffect(() => {
@@ -536,13 +549,13 @@ const CreateClassroomForm = ({
 
     // Build import config if applicable
     let importConfig = null;
-    const anySelection = selectedModules.size > 0 || Object.values(importSelections).some(Boolean);
+    const anySelection = copiedModules.size > 0 || Object.values(copiedSelections).some(Boolean);
     if (importEnabled && sourceClassroomId && anySelection) {
       const { pages, slides, modules, forms, lexicon, duplicateTemplates, ...config } =
-        importSelections;
+        copiedSelections;
       importConfig = {
         sourceClassroomId,
-        repositories: Array.from(selectedModules.entries()).map(([id, cfg]) => ({
+        repositories: Array.from(copiedModules.entries()).map(([id, cfg]) => ({
           id,
           includeQuizzes: cfg.includeQuizzes || false,
         })),
@@ -637,12 +650,13 @@ const CreateClassroomForm = ({
                 setImportEnabled={setImportEnabled}
                 sourceClassroomId={sourceClassroomId}
                 setSourceClassroomId={setSourceClassroomId}
-                selectedModules={selectedModules}
+                selectedModules={copiedModules}
                 setSelectedModules={setSelectedModules}
-                importSelections={importSelections}
+                importSelections={copiedSelections}
                 setImportSelections={setImportSelections}
                 quizzesOffered={quizzesOffered}
                 onPro={onPro}
+                noRepositories={noRepositories}
               />
             )}
 
@@ -654,11 +668,12 @@ const CreateClassroomForm = ({
                 contentRepoName={selectedOrgLogin ? effectiveContentRepo : null}
                 importEnabled={importEnabled}
                 sourceClassroom={sourceClassroom}
-                selectedModules={selectedModules}
-                importSelections={importSelections}
+                selectedModules={copiedModules}
+                importSelections={copiedSelections}
                 quizzesOffered={quizzesOffered}
                 backgroundAvailable={backgroundAvailable}
                 onPro={onPro}
+                noRepositories={noRepositories}
               />
             )}
 

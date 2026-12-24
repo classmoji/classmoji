@@ -1,3 +1,5 @@
+import { studentsWithoutGit } from '@classmoji/utils';
+import useStore from '~/store';
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { TestStudentTag } from '~/components/features/classroom/TestStudentTag';
 import { ConfigProvider, Popover, Segmented, Select, Table, Tooltip } from 'antd';
@@ -19,6 +21,7 @@ import {
   calculateStudentFinalGrade,
   finalStudentGrade,
   gradedItemValue,
+  memberPathKey,
   quizItemEmoji,
   quizPercentageEmoji,
 } from '@classmoji/utils';
@@ -33,7 +36,6 @@ import { useDarkMode } from '~/hooks';
 import EmojiGrader from '~/components/features/grading/EmojiGrader';
 import QuizGradeEmoji from '~/components/features/quiz/QuizGradeEmoji';
 import Emoji from '~/components/ui/display/Emoji';
-import { studentReportPath } from '~/utils/studentReport';
 import {
   firstInColumn,
   freezeWalk,
@@ -135,6 +137,8 @@ export interface GradebookActivity {
     >
   >;
   form: Record<string, Record<string, { submitted: boolean }>>;
+  /** Hand-ins (SUBMISSION): who handed in, and whether it is graded (absent on older payloads). */
+  handin?: Record<string, Record<string, { submitted: boolean; graded: boolean }>>;
 }
 
 /** The classroom's modules, in course order: one column group each. */
@@ -242,6 +246,11 @@ const quizPending = (activity: GradebookActivity, student: Student, assignmentId
   const q = activity.quiz[assignmentId]?.[student.id];
   return Boolean(q?.completed && q.emoji === null);
 };
+/** A hand-in handed in and not graded yet: something to grade. */
+const handInPending = (activity: GradebookActivity, student: Student, assignmentId: string) => {
+  const h = activity.handin?.[assignmentId]?.[student.id];
+  return Boolean(h?.submitted && !h.graded);
+};
 /**
  * Whether a student's row passes the gradebook filter, over the visible
  * columns. "Has something to grade" includes a quiz whose score is still to
@@ -256,12 +265,16 @@ export const matchesRowFilter = (
 ): boolean => {
   if (rowFilter === 'all') return true;
   const subs = columnsSpec.filter(a => a.type === 'REPO').map(a => findSubmission(student, a.id));
-  const quizColumns = columnsSpec.filter(a => a.type === 'QUIZ');
+  const quizColumns = columnsSpec.filter(a => a.type === 'QUIZ' || a.type === 'SUBMISSION');
   const quizItems = quizColumns.flatMap(a => quizItemOf(student, a.id) ?? []);
   if (rowFilter === 'ungraded')
     return (
       subs.some(s => s && needsGrading(s, openRegradeSubmissions)) ||
-      quizColumns.some(a => quizPending(activity, student, a.id))
+      quizColumns.some(a =>
+        a.type === 'SUBMISSION'
+          ? handInPending(activity, student, a.id)
+          : quizPending(activity, student, a.id)
+      )
     );
   if (rowFilter === 'missing')
     return subs.some(s => s?.should_be_zero) || quizItems.some(i => i.counts_as_zero);
@@ -415,7 +428,13 @@ const GradesTable = (props: GradesTableProps) => {
     'emoji',
     ['emoji', 'numbers']
   );
-  const teamRows = useMemo(() => buildTeamRows(teams, students), [teams, students]);
+  // The Teams view is group repository work, which a class whose students
+  // need no git account never has.
+  const noRepos = useStore(state => studentsWithoutGit(state.classroom));
+  const teamRows = useMemo(
+    () => (noRepos ? [] : buildTeamRows(teams, students)),
+    [noRepos, teams, students]
+  );
   // A remembered Teams view falls back to Students in a classroom without teams.
   const view: GradebookView = storedView === 'teams' && teamRows.length > 0 ? 'teams' : 'students';
   const isTeams = view === 'teams';
@@ -670,6 +689,55 @@ const GradesTable = (props: GradesTableProps) => {
     return { body, tint: '' };
   };
 
+  /**
+   * A hand-in cell: the grade the totals count as the classroom's emoji (the
+   * one staff picked while no late penalty lowers it; amber and a late chip
+   * when late), Missing for a counted 0, "To grade" for one handed in and not
+   * graded, else when it opens or a dash.
+   */
+  const renderHandInCell = (
+    student: Student,
+    assignment: GradebookAssignment
+  ): { body: React.ReactNode; tint: string } => {
+    const item = quizItemOf(student, assignment.id);
+    if (item?.counts_as_zero) return { body: <Pill hue="rose">Missing</Pill>, tint: MISSING_TINT };
+    const value = item ? gradedItemValue(item) : null;
+    if (item && value !== null) {
+      const body = (
+        <QuizGradeEmoji
+          emoji={quizItemEmoji({ ...item, counting_adjusted: true }, value, emojiMappings)}
+          lateHours={item.late_hours}
+        />
+      );
+      return {
+        body: item.late_waived ? (
+          <span className="inline-flex items-center gap-1.5">
+            {body}
+            <Pill hue="orchid">Waived</Pill>
+          </span>
+        ) : (
+          body
+        ),
+        tint: item.late_hours > 0 ? LATE_TINT : '',
+      };
+    }
+    if (opensLater(assignment)) {
+      return {
+        body: <Pill hue="indigo">Opens {dayjs(assignment.release_at).format('MMM D')}</Pill>,
+        tint: '',
+      };
+    }
+    const h = activity.handin?.[assignment.id]?.[student.id];
+    return {
+      body: h?.submitted ? (
+        <Pill hue="indigo">To grade</Pill>
+      ) : (
+        <span className="text-ink-4">–</span>
+      ),
+      tint: '',
+    };
+  };
+
   const renderCell = (student: Student, assignment: GradebookAssignment) => {
     if (assignment.type === 'QUIZ') {
       const href = assignment.quiz_id ? `${base}/quizzes/${assignment.quiz_id}` : null;
@@ -684,6 +752,17 @@ const GradesTable = (props: GradesTableProps) => {
         </Link>
       ) : (
         <div className={cls}>{body}</div>
+      );
+    }
+    if (assignment.type === 'SUBMISSION') {
+      const { body, tint } = renderHandInCell(student, assignment);
+      return (
+        <Link
+          to={`${base}/handins/${assignment.id}`}
+          className={`flex items-center gap-2 min-h-9 -m-2 p-2 rounded-md text-ink-1 hover:ring-1 hover:ring-line ${tint}`}
+        >
+          {body}
+        </Link>
       );
     }
     if (assignment.type === 'FORM') {
@@ -842,7 +921,7 @@ const GradesTable = (props: GradesTableProps) => {
         width: 170,
         sortOrder: sortOrderOf(`a-${assignment.id}`),
         sorter: (a: Student, b: Student) => {
-          if (assignment.type === 'QUIZ') {
+          if (assignment.type === 'QUIZ' || assignment.type === 'SUBMISSION') {
             // The value the totals count, so the order matches the cells.
             return (quizValueOf(a, assignment.id) ?? -1) - (quizValueOf(b, assignment.id) ?? -1);
           }
@@ -897,7 +976,7 @@ const GradesTable = (props: GradesTableProps) => {
             return (
               <div className="flex items-center gap-1">
                 <Link
-                  to={studentReportPath(base, String(student.id))}
+                  to={`${base}/students/${memberPathKey(student)}`}
                   className="block min-w-0 flex-1 hover:underline underline-offset-2"
                 >
                   <UserThumbnailView user={student} truncate />
@@ -1150,7 +1229,7 @@ const GradesTable = (props: GradesTableProps) => {
         const assignmentCells = collapsedModules.has(group.id)
           ? []
           : group.items.map(a => {
-              if (a.type === 'QUIZ') {
+              if (a.type === 'QUIZ' || a.type === 'SUBMISSION') {
                 // Quiz cells are emoji only (E1): the class mean as the nearest
                 // emoji on the classroom's scale, the quiz cells' own helper.
                 const grades = pageData
@@ -1336,7 +1415,6 @@ const GradesTable = (props: GradesTableProps) => {
             }}
             placeholder={isTeams ? 'Search teams' : 'Search students'}
             className="w-52"
-            data-tour="grades-search"
           />
           <Select<RowFilter>
             value={rowFilter}
@@ -1346,7 +1424,6 @@ const GradesTable = (props: GradesTableProps) => {
               setRowFilter(next);
             }}
             className="w-52"
-            data-tour="grades-filter"
             options={[
               { value: 'all', label: 'Everyone' },
               { value: 'ungraded', label: 'Has something to grade' },
@@ -1383,12 +1460,7 @@ const GradesTable = (props: GradesTableProps) => {
               </button>
             </Popover>
             {/* A plain link, so the browser downloads the file the route returns. */}
-            <a
-              href={`${base}/grades/export`}
-              download
-              data-tour="grades-export"
-              className="btn btn-sm"
-            >
+            <a href={`${base}/grades/export`} download className="btn btn-sm">
               <IconDownload size={16} />
               Export CSV
             </a>

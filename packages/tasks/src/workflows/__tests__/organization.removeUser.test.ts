@@ -34,6 +34,7 @@ const mocks = vi.hoisted(() => ({
   currentGithubLogin: vi.fn(),
   githubAccountId: vi.fn(),
   enrolledByLaunchAlone: vi.fn(),
+  classroomFindUnique: vi.fn(),
 }));
 
 const runMetadata = vi.hoisted(() => new Map<string, unknown>());
@@ -76,7 +77,10 @@ vi.mock('@classmoji/services', () => ({
     `${classroom.slug}-${role === 'STUDENT' ? 'students' : 'assistants'}`,
 }));
 
-vi.mock('@classmoji/database', () => ({ default: vi.fn() }));
+// The task's one read of its own: whether the class's students need git.
+vi.mock('@classmoji/database', () => ({
+  default: () => ({ classroom: { findUnique: mocks.classroomFindUnique } }),
+}));
 
 // organization.ts imports the repo-provisioning pipeline at module scope; this
 // path never reaches it, so it is stubbed wholesale (same as the sibling test).
@@ -137,6 +141,7 @@ beforeEach(() => {
   mocks.enrolledByLaunchAlone.mockResolvedValue(false);
   mocks.orgMembership.mockResolvedValue(ACTIVE);
   mocks.withdrawOrganizationInvitation.mockResolvedValue(undefined);
+  mocks.classroomFindUnique.mockResolvedValue({ students_use_git: true });
 });
 
 describe('remove_user_from_organization — the shared staff team', () => {
@@ -210,6 +215,31 @@ describe('remove_user_from_organization — the shared staff team', () => {
 
     expect(mocks.hasRole).not.toHaveBeenCalled();
     expect(mocks.removeTeamMember).toHaveBeenCalledWith('dev-org', 'cs52-26f-students', 'ada');
+  });
+
+  it('removes only the membership of a student who needs no git account', async () => {
+    mocks.classroomFindUnique.mockResolvedValue({ students_use_git: false });
+
+    await run({ role: 'STUDENT' });
+
+    expect(mocks.orgMembership).not.toHaveBeenCalled();
+    expect(mocks.removeTeamMember).not.toHaveBeenCalled();
+    expect(mocks.removeFromOrganization).not.toHaveBeenCalled();
+    expect(mocks.removeMembership).toHaveBeenCalledWith(
+      'class-1',
+      'user-1',
+      'STUDENT',
+      expect.anything()
+    );
+  });
+
+  it('staff of such a class leave Github as in every class', async () => {
+    mocks.classroomFindUnique.mockResolvedValue({ students_use_git: false });
+
+    await run({ role: 'ASSISTANT' });
+
+    expect(mocks.classroomFindUnique).not.toHaveBeenCalled();
+    expect(mocks.removeTeamMember).toHaveBeenCalledWith('dev-org', STAFF_TEAM, 'ada');
   });
 
   it('keeps the staff team but still removes them from the org when told to', async () => {

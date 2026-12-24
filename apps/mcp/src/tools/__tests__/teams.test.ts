@@ -759,6 +759,34 @@ describe('team_members_add', () => {
     expect(mocks.auditCreate).not.toHaveBeenCalled();
   });
 
+  it('takes a member’s user id only where students need no git account', async () => {
+    mocks.addTeamMembers.mockResolvedValue({ audit: WRITTEN, succeeded: [], failed: [] });
+    const memberships = await mocks.findMembershipsByClassroomId('class-1');
+    const userId = String(memberships[0].user.id);
+
+    // A classroom whose students have git accounts: a user id names no one.
+    await expect(
+      teamMembersAddTool.handler({ ...ARGS, logins: [userId] }, CTX)
+    ).rejects.toMatchObject({ kind: 'invalid_params', data: { logins: [userId] } });
+    expect(mocks.addTeamMembers).not.toHaveBeenCalled();
+
+    const NO_GIT_CTX = {
+      ...CTX,
+      classroom: {
+        ...(CTX.classroom as object),
+        classroom: { settings: {}, students_use_git: false },
+      },
+    } as unknown as ToolContext;
+    await teamMembersAddTool.handler({ ...ARGS, logins: [userId] }, NO_GIT_CTX);
+    expect(mocks.addTeamMembers).toHaveBeenCalledWith(
+      expect.objectContaining({ classroomId: 'class-1', logins: [], userIds: [userId] })
+    );
+    // Someone who is no member of the classroom is still refused there.
+    await expect(
+      teamMembersAddTool.handler({ ...ARGS, logins: ['not-a-member-id'] }, NO_GIT_CTX)
+    ).rejects.toMatchObject({ kind: 'invalid_params' });
+  });
+
   it('matches classroom membership case-insensitively and dedupes repeats', async () => {
     mocks.addTeamMembers.mockResolvedValue({
       audit: WRITTEN,

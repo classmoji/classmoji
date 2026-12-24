@@ -181,6 +181,20 @@ describe('buildDaybook — assignments column', () => {
     ]);
   });
 
+  it('shows an open assignment with no due date today, until it is done', () => {
+    const cards = (overrides: Parameters<typeof row>[0]) =>
+      findRow(
+        buildDaybook([row({ title: 'Essay', href: '/e', ...overrides })], [], [], false, NOW).rows,
+        NOW.format('YYYY-MM-DD')
+      ).assignments;
+    expect(cards({})).toEqual([{ kind: 'open', assignmentId: 'a1', title: 'Essay', href: '/e' }]);
+    expect(cards({ done: true })).toEqual([]);
+    expect(cards({ status: 'SCHEDULED' })).toEqual([]);
+    expect(cards({ status: 'PREPARING' })).toEqual([]);
+    // A staff view's rows carry no `done`: no card.
+    expect(cards({ done: undefined })).toEqual([]);
+  });
+
   it('marks a due card done when the row is', () => {
     const result = buildDaybook(
       [row({ deadline: '2026-12-01T23:59:00', done: true })],

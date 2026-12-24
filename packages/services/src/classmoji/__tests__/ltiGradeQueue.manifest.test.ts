@@ -10,7 +10,8 @@
  * function it is in (a top-level declaration, or a class method). The models
  * are the ones a score is computed from: grades, submissions and their
  * extension hours, the emoji scale, the late penalty and quiz switch, quiz
- * attempts and waivers, team membership (a team's grades are its members'),
+ * attempts and waivers, hand-ins, team membership and team tags (a team's
+ * grades are its members', and a tag names a team hand-in's teams),
  * the assignment and quiz columns a score depends on, deleted repositories
  * (their submissions go with them) and page checks.
  *
@@ -97,7 +98,6 @@ const SITES: Record<string, Entry> = {
   [`${S}/classroomCreate.service.ts#createGithub`]: { exempt: NEW_CLASSROOM },
   [`${S}/classroomCreate.service.ts#createGitlab`]: { exempt: NEW_CLASSROOM },
   [`${S}/classroomConfigImport.service.ts#importClassroomConfig`]: { exempt: NEW_CLASSROOM },
-  [`${S}/githubClassroomImport.service.ts#importClassroomAttempt`]: { exempt: NEW_CLASSROOM },
   [`${S}/importLinks.service.ts#placeStartPage`]: {
     exempt: 'the start page: no score',
   },
@@ -105,9 +105,6 @@ const SITES: Record<string, Entry> = {
     exempt: "an assignment's place in its module: no score",
   },
   [`${S}/repositoryImport.service.ts#cloneQuizAssignment`]: { exempt: NEW_CLASSROOM },
-  [`${S}/exampleClassroom.service.ts#buildExampleSandbox`]: {
-    exempt: "builds a user's example classroom, which is never linked to an LMS",
-  },
 
   // ── Assignments and quizzes ──
   [`${S}/assignment.service.ts#updateWithPrevious`]: 'queues',
@@ -219,7 +216,7 @@ const SKIP = /(__tests__|\.test\.|\.spec\.|\/tests?\/|node_modules|\/build\/|\/d
 const RECEIVER = String.raw`(?:\btx|\bprisma|\bdb|\bclient|getPrisma\(\)|\((?:tx|db) \?\? getPrisma\(\)\))`;
 const WRITE = new RegExp(
   RECEIVER +
-    String.raw`\s*\.\s*(assignmentGrade|quizLateWaiver|quizAttempt|gitRepoAssignment|tokenTransaction|emojiMapping|pageSectionCheck|classroomSettings|teamMembership|assignment|quiz|gitRepo|team)\s*\.\s*(create|createMany|createManyAndReturn|update|updateMany|updateManyAndReturn|upsert|delete|deleteMany)\s*\(`,
+    String.raw`\s*\.\s*(assignmentGrade|quizLateWaiver|quizAttempt|gitRepoAssignment|assignmentSubmission|tokenTransaction|emojiMapping|pageSectionCheck|classroomSettings|teamMembership|teamTag|assignment|quiz|gitRepo|team)\s*\.\s*(create|createMany|createManyAndReturn|update|updateMany|updateManyAndReturn|upsert|delete|deleteMany)\s*\(`,
   'g'
 );
 /** A top-level declaration (`const x =`, `function x`) or a class method (`static async x(`). */

@@ -13,6 +13,7 @@
 // teacher prepping next term has nothing but drafts, and filtering them out
 // left this page empty for the people meant to be building it. Drafts are
 // marked as such in the view rather than hidden.
+import { redirectWithoutRepos } from '~/utils/noRepos.server';
 import { ClassmojiService } from '@classmoji/services';
 import { requireClassroomTeachingTeam } from '~/utils/routeAuth.server';
 import { loadQuizzesVisible } from '~/utils/classroomProFlag.server';
@@ -20,7 +21,7 @@ import type { Route } from './+types/route';
 
 export { default } from '../admin.$class.repos/route';
 
-export const loader = async ({ params, request }: Route.LoaderArgs) => {
+export const loader = async ({ params, request, url }: Route.LoaderArgs) => {
   const { class: classSlug } = params;
 
   // Named so a denial is identifiable rather than the shared default
@@ -30,6 +31,7 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     resourceType: 'REPOSITORIES',
     action: 'view_repos',
   });
+  redirectWithoutRepos(classroom, url);
 
   const [repositories, assignments, modules, candidates, quizzesVisible] = await Promise.all([
     ClassmojiService.repository.findByClassroomSlug(classSlug!),

@@ -10,6 +10,8 @@ const progressItem = (overrides: Partial<GradingProgressItem> = {}): GradingProg
   assignmentId: 'a1',
   title: 'Problem Set 4',
   progress: 50,
+  type: 'REPO',
+  href: '/admin/cs31/grading',
   ...overrides,
 });
 
@@ -31,12 +33,7 @@ const render = (props: Partial<React.ComponentProps<typeof GradingOverviewCard>>
   act(() => {
     root.render(
       <MemoryRouter>
-        <GradingOverviewCard
-          gradingProgress={[]}
-          regradeRequests={[]}
-          gradingHref="/admin/cs31/grading"
-          {...props}
-        />
+        <GradingOverviewCard gradingProgress={[]} regradeRequests={[]} {...props} />
       </MemoryRouter>
     );
   });
@@ -61,6 +58,22 @@ describe('GradingOverviewCard', () => {
     expect(titles[0]).toContain('Barely started');
     const link = [...container.querySelectorAll('a')].find(a => a.textContent === 'Grade');
     expect(link?.getAttribute('href')).toBe('/admin/cs31/grading');
+  });
+
+  it('sends a file upload assignment to its own grading page', () => {
+    render({
+      gradingProgress: [
+        progressItem({
+          assignmentId: 'h1',
+          title: 'Essay',
+          progress: 0,
+          type: 'SUBMISSION',
+          href: '/admin/cs31/handins/h1',
+        }),
+      ],
+    });
+    const link = [...container.querySelectorAll('a')].find(a => a.textContent === 'Grade');
+    expect(link?.getAttribute('href')).toBe('/admin/cs31/handins/h1');
   });
 
   it('excludes fully-graded assignments from the list', () => {

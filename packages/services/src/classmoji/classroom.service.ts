@@ -26,6 +26,7 @@ import {
 import { purgeClassroomMedia } from '../media/index.ts';
 import { endLaunchSessions } from './sessionEpoch.ts';
 import { parseLearnerNameMode, type LearnerNameMode } from './learnerName.ts';
+import { purgeStoredFiles } from '../media/purgeStoredFiles.ts';
 import type { Prisma, Role } from '@classmoji/database/client';
 import { queueGradeSync } from './ltiGradeQueue.ts';
 
@@ -307,7 +308,8 @@ export interface ClassroomDeleteActor {
 /**
  * Delete a Classroom by ID.
  *
- * The classroom's media objects in R2 go FIRST. Its `media_objects` rows
+ * The classroom's media objects in R2 go FIRST (and its hand-in files,
+ * `purgeStoredFiles`). Its `media_objects` rows
  * cascade away with the classroom, and after that nothing names the objects —
  * they would sit in the bucket unreachable and unbilled. A purge that fails
  * throws and the classroom is NOT deleted, so the caller can say so and the
@@ -336,6 +338,8 @@ export interface ClassroomDeleteActor {
  */
 export const deleteById = async (id: string, by: ClassroomDeleteActor) => {
   await purgeClassroomMedia(id);
+  // Its hand-in files, by the same rule.
+  await purgeStoredFiles(id);
   const prisma = getPrisma();
   const [facts, assignments] = await Promise.all([
     prisma.classroom.findUnique({
@@ -1327,6 +1331,46 @@ export const updateClassroomSettings = async (
     }
   }
   return { settings, classroom, audit };
+};
+
+/**
+ * Students of the classroom now need a git account (`students_use_git` false
+ * to true), so the class can have repositories. One way: nothing turns it off
+ * again. Students who joined with no git step go back to pending, and join
+ * the organization as in every class; a person who also holds a staff role
+ * there keeps their student row. Recorded for `actor` only when it changed.
+ */
+export const requireGitForStudents = async (classroomId: string, actor: AuditActor | null) => {
+  const result = await getPrisma().$transaction(async tx => {
+    const flipped = await tx.classroom.updateMany({
+      where: { id: classroomId, students_use_git: false },
+      data: { students_use_git: true },
+    });
+    if (flipped.count === 0) return null;
+    const staff = await tx.classroomMembership.findMany({
+      where: { classroom_id: classroomId, role: { not: 'STUDENT' } },
+      select: { user_id: true },
+    });
+    const reset = await tx.classroomMembership.updateMany({
+      where: {
+        classroom_id: classroomId,
+        role: 'STUDENT',
+        has_accepted_invite: true,
+        user_id: { notIn: staff.map(m => m.user_id) },
+      },
+      data: { has_accepted_invite: false },
+    });
+    return { studentsReset: reset.count };
+  });
+  if (!result) return { changed: false, studentsReset: 0, audit: null };
+  const audit = await recordForActor(actor, {
+    classroomId,
+    resourceType: 'SETTINGS',
+    resourceId: classroomId,
+    action: 'UPDATE',
+    data: { students_use_git: true, students_reset: result.studentsReset },
+  });
+  return { changed: true, studentsReset: result.studentsReset, audit };
 };
 
 /**

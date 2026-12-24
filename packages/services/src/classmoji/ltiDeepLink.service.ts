@@ -67,6 +67,7 @@ export interface DeepLinkPicks extends Record<string, unknown> {
   pageIds: string[];
   deckIds: string[];
   quizIds: string[];
+  handInIds: string[];
   /** Who picked them: the response's audit row is theirs. */
   userId: string;
   role: 'OWNER' | 'TEACHER';
@@ -159,12 +160,14 @@ export interface DeepLinkItems {
   pages: DeepLinkItem[];
   decks: DeepLinkItem[];
   quizzes: DeepLinkItem[];
+  /** File upload assignments. */
+  handIns: DeepLinkItem[];
 }
 
 /** The picker's lists as it shows them. */
 export interface DeepLinkList extends DeepLinkItems {
   /** The lists the class has more items for than `DEEP_LINK_LIST_MAX`. */
-  capped: ('pages' | 'decks' | 'quizzes')[];
+  capped: (keyof DeepLinkItems)[];
 }
 
 /** The picked ids, by kind. */
@@ -172,12 +175,13 @@ export interface DeepLinkPickIds {
   pageIds: readonly string[];
   deckIds: readonly string[];
   quizIds: readonly string[];
+  handInIds: readonly string[];
 }
 
 /**
- * What the picker lists for a class: its pages, its slides and, where quizzes
- * show, its quiz assignments (by quiz id), drafts and unpublished ones marked
- * `draft` (a learner's launch of one opens the class home until it is
+ * What the picker lists for a class: its pages, its slides, its file upload
+ * assignments and, where quizzes show, its quiz assignments (by quiz id),
+ * drafts and unpublished ones marked `draft` (a learner's launch of one opens the class home until it is
  * published). Each list holds the first `DEEP_LINK_LIST_MAX` by title, and
  * `capped` names a list the class has more for.
  */
@@ -185,7 +189,7 @@ export async function deepLinkItems(
   classroomId: string,
   db: Db = getPrisma()
 ): Promise<DeepLinkList> {
-  const [allPages, allDecks, showQuizzes] = await Promise.all([
+  const [allPages, allDecks, allHandIns, showQuizzes] = await Promise.all([
     db.page.findMany({
       where: { classroom_id: classroomId },
       select: { id: true, title: true, slug: true, is_draft: true },
@@ -195,6 +199,12 @@ export async function deepLinkItems(
     db.slide.findMany({
       where: { classroom_id: classroomId },
       select: { id: true, title: true, slug: true, is_draft: true },
+      orderBy: { title: 'asc' },
+      take: DEEP_LINK_LIST_MAX + 1,
+    }),
+    db.assignment.findMany({
+      where: { type: 'SUBMISSION', module: { classroom_id: classroomId } },
+      select: { id: true, title: true, slug: true, is_published: true },
       orderBy: { title: 'asc' },
       take: DEEP_LINK_LIST_MAX + 1,
     }),
@@ -217,18 +227,20 @@ export async function deepLinkItems(
       ['pages', allPages],
       ['decks', allDecks],
       ['quizzes', allQuizzes],
+      ['handIns', allHandIns],
     ] as const
   ).flatMap(([key, rows]) => (rows.length > DEEP_LINK_LIST_MAX ? [key] : []));
   const pages = allPages.slice(0, DEEP_LINK_LIST_MAX);
   const decks = allDecks.slice(0, DEEP_LINK_LIST_MAX);
   const quizzes = allQuizzes.slice(0, DEEP_LINK_LIST_MAX);
-  // A quiz assignment's slug names it only when no other assignment of the
-  // class has it (`resolveItem` takes exactly one match).
-  const quizSlugs = quizzes.flatMap(q => (q.slug ? [q.slug] : []));
-  const sharing = quizSlugs.length
+  const handIns = allHandIns.slice(0, DEEP_LINK_LIST_MAX);
+  // An assignment's slug names it only when no other assignment of the class
+  // has it (`resolveItem` takes exactly one match).
+  const slugs = [...quizzes, ...handIns].flatMap(a => (a.slug ? [a.slug] : []));
+  const sharing = slugs.length
     ? await db.assignment.findMany({
         where: {
-          slug: { in: quizSlugs },
+          slug: { in: slugs },
           module: { classroom_id: classroomId },
         },
         select: { slug: true },
@@ -257,6 +269,12 @@ export async function deepLinkItems(
         ? { assignment: q.slug }
         : { quiz_id: q.quiz_id! }) as Record<string, string>,
     })),
+    handIns: handIns.map(a => ({
+      id: a.id,
+      title: a.title,
+      draft: !a.is_published,
+      custom: { assignment: a.slug && uses.get(a.slug) === 1 ? a.slug : a.id },
+    })),
     capped,
   };
 }
@@ -273,7 +291,8 @@ export async function resolvePicks(
   const pageIds = [...new Set(picks.pageIds)];
   const deckIds = [...new Set(picks.deckIds)];
   const quizIds = [...new Set(picks.quizIds)];
-  const count = pageIds.length + deckIds.length + quizIds.length;
+  const handInIds = [...new Set(picks.handInIds)];
+  const count = pageIds.length + deckIds.length + quizIds.length + handInIds.length;
   if (count === 0) return { refused: 'none_picked' };
   if (count > (acceptMultiple ? DEEP_LINK_MAX_ITEMS : 1)) return { refused: 'too_many' };
   const listed = await deepLinkItems(classroomId, db);
@@ -282,17 +301,20 @@ export async function resolvePicks(
   const pages = pick(pageIds, listed.pages);
   const decks = pick(deckIds, listed.decks);
   const quizzes = pick(quizIds, listed.quizzes);
-  if ([...pages, ...decks, ...quizzes].includes(null)) return { refused: 'unknown_item' };
+  const handIns = pick(handInIds, listed.handIns);
+  if ([...pages, ...decks, ...quizzes, ...handIns].includes(null))
+    return { refused: 'unknown_item' };
   return {
     pages: pages as DeepLinkItem[],
     decks: decks as DeepLinkItem[],
     quizzes: quizzes as DeepLinkItem[],
+    handIns: handIns as DeepLinkItem[],
   };
 }
 
 /** The content items for resolved picks: resource links to the tool's launch URL. */
 export function contentItems(picked: DeepLinkItems, targetLinkUrl: string) {
-  return [...picked.pages, ...picked.decks, ...picked.quizzes].map(item => ({
+  return [...picked.pages, ...picked.decks, ...picked.quizzes, ...picked.handIns].map(item => ({
     type: 'ltiResourceLink',
     title: item.title.slice(0, 200),
     url: targetLinkUrl,

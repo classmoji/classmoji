@@ -24,7 +24,8 @@ type EmailPrefKey =
   | 'email_ta_grading_assigned'
   | 'email_ta_regrade_assigned'
   | 'email_feedback_status_changed'
-  | 'email_feedback_reply';
+  | 'email_feedback_reply'
+  | 'email_submission_comment';
 
 /** The email preference of each type that can send an email (a bell-only type has none). */
 const PREF_FIELD_BY_TYPE: Record<Exclude<NotificationType, BellOnlyType>, EmailPrefKey> = {
@@ -39,6 +40,7 @@ const PREF_FIELD_BY_TYPE: Record<Exclude<NotificationType, BellOnlyType>, EmailP
   TA_REGRADE_ASSIGNED: 'email_ta_regrade_assigned',
   FEEDBACK_STATUS_CHANGED: 'email_feedback_status_changed',
   FEEDBACK_REPLY: 'email_feedback_reply',
+  SUBMISSION_COMMENT: 'email_submission_comment',
 };
 
 /** Types that only ever reach the bell: their senders pass `email: false`. */
@@ -58,6 +60,7 @@ const DEFAULT_PREFS: Record<EmailPrefKey, boolean> = {
   email_ta_regrade_assigned: true,
   email_feedback_status_changed: true,
   email_feedback_reply: true,
+  email_submission_comment: true,
 };
 
 export interface CreateNotificationsInput {

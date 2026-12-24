@@ -328,10 +328,12 @@ describe('FormStaff — the role selector', () => {
 describe('FormStaff — what the instructor has to type', () => {
   it('demands the email and nothing else, and never a username', () => {
     // antd marks a required field's label with this class, so the count is the
-    // evidence that exactly one field is mandatory.
+    // evidence that exactly one field is mandatory. The lookahead leaves out
+    // the longer `-mark-hidden` class the same label carries (the form hides
+    // the asterisk, as the other modal forms do).
     const html = renderForm();
 
-    expect(html.match(/ant-form-item-required/g) ?? []).toHaveLength(1);
+    expect(html.match(/ant-form-item-required(?![\w-])/g) ?? []).toHaveLength(1);
     expect(html).toMatch(/ant-form-item-required[^>]*>Email/);
     expect(html).toContain('Name (optional)');
     expect(html).not.toMatch(/username/i);

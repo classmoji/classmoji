@@ -124,8 +124,7 @@ export function isClassroomSlugConflict(error: unknown): boolean {
  * belongs INSIDE this callback, never the other way around. A P2002 raised
  * inside an interactive transaction aborts the whole transaction (Postgres
  * 25P02), so a retry attempted from within it fails every remaining candidate
- * with "current transaction is aborted"; the same reasoning is spelled out at
- * `githubClassroomImport.service.ts` (`resolveImportedUser`). Because the
+ * with "current transaction is aborted". Because the
  * transaction rolls back completely, replaying the callback is safe — but any
  * accumulator the callback mutates (counters, warning lists) must be created
  * INSIDE it so a retry starts from zero.

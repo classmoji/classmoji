@@ -370,7 +370,6 @@ describe('root loader, confined launch session', () => {
     '/settings/notifications',
     '/registration',
     '/create-classroom',
-    '/import-classroom',
     '/feedback',
     '/join/abc123',
     '/oauth/consent',

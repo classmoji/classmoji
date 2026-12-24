@@ -12,6 +12,10 @@
  *   as the gradebook shows that cell empty and the course grade leaves it out;
  * - a QUIZ assignment, as soon as an attempt counts (a quiz shows its score at
  *   completion; there is no release), while quizzes are visible in the class;
+ * - a SUBMISSION assignment (hand-ins), once its grades are released: the
+ *   student's hand-in, or their team's. Nothing handed in by the deadline (the
+ *   team's, with the most hours any member bought) is the gradebook's
+ *   "Missing" 0, a student on no team included;
  * - a FORM assignment: nothing (forms carry no grade);
  * - a page: 100 once complete (every checkable heading and student check list
  *   item ticked; a page whose body has none is complete once opened from the
@@ -72,6 +76,7 @@ import {
 import { lmsCallOrigin } from './ltiLaunch.service.ts';
 import { platformStamp } from './lti.service.ts';
 import { loadPageContent, type PageWithContentRepo } from './pageContent.service.ts';
+import { loadHandInGradeItems } from './assignmentSubmission.service.ts';
 import { loadQuizGradeItems } from './quizGradeItems.service.ts';
 
 export const LTI_GRADE_AUDIT_SOURCE = LTI_GRADE_SYNC_TASK_ID;
@@ -81,6 +86,9 @@ export const PAGE_COMPLETE_SCORE = 100;
 type Db = ReturnType<typeof getPrisma>;
 
 const round1 = (value: number) => Math.round(value * 10) / 10;
+
+/** The assignment types a grade is posted for (a form carries none). */
+const GRADED_TYPES: readonly string[] = ['REPO', 'QUIZ', 'SUBMISSION'];
 
 /** Why a pair or a target posted nothing. */
 export type SkipReason =
@@ -188,13 +196,13 @@ export async function itemScores(
     },
   });
   if (!assignment) return all({ skip: 'item_gone' });
-  if (assignment.type !== 'REPO' && assignment.type !== 'QUIZ') return all({ skip: 'no_grade' });
+  if (!GRADED_TYPES.includes(assignment.type)) return all({ skip: 'no_grade' });
   if (assignment.type === 'QUIZ' && !(await quizzesVisible(classroomId))) {
     return all({ skip: 'quizzes_hidden' });
   }
   // Only what students can see (the coursework rule every student surface
   // reads): the assignment published, a REPO's repository published, a QUIZ
-  // released.
+  // or a SUBMISSION released.
   const now = deps.now?.() ?? new Date();
   if (!openToStudents(assignment, now, { quizzesVisible: true })) {
     return all({ skip: 'unpublished' });
@@ -213,6 +221,26 @@ export async function itemScores(
     );
   }
   if (!assignment.grades_released) return all({ skip: 'unreleased' });
+  if (assignment.type === 'SUBMISSION') {
+    const items = await loadHandInGradeItems({
+      classroomId,
+      userIds: users,
+      releasedOnly: true,
+      now,
+    });
+    return new Map(
+      users.map(id => {
+        const item = (items.get(id) ?? []).find(i => i.assignment_id === assignment.id);
+        const score = cell({
+          type: 'SUBMISSION',
+          item,
+          emojiMappings: {},
+          settings: {} as never,
+        });
+        return [id, { score }];
+      })
+    );
+  }
 
   // Each student's submission: their own repo's, or a team's they are in, in
   // this classroom, the oldest. The includes are the ones the gradebook reads,
@@ -857,10 +885,11 @@ async function markDeadlines(
 
 /**
  * The hourly deadline run (`lti-grade-deadline-sync`): a score that changes
- * with no write reaches the LMS. Once a REPO or QUIZ assignment's deadline,
- * plus the hours that student bought, has passed, a student with missing work
- * (a REPO submission still open, a quiz with no completed attempt) gets their
- * pair's sync queued, and the sync posts what the gradebook shows: its 0, under the same gates as every score (a REPO once its grades are
+ * with no write reaches the LMS. Once a REPO, QUIZ or SUBMISSION assignment's
+ * deadline, plus the hours that student (for a team hand-in, any member)
+ * bought, has passed, a student with missing work (a REPO submission still
+ * open, a quiz with no completed attempt, nothing handed in) gets their
+ * pair's sync queued, and the sync posts what the gradebook shows: its 0, under the same gates as every score (a REPO or a SUBMISSION once its grades are
  * released, a quiz while quizzes are visible). A later submission, grade or
  * extension queues the pair itself and replaces it.
  *
@@ -868,8 +897,8 @@ async function markDeadlines(
  * by a conditional update, so two runs never queue the same deadline and a
  * re-run queues nothing new; a moved deadline or newly bought hours make a
  * new one. Every target whose deadline passed is marked, queued or not: a
- * submitted student needs nothing, and an unreleased REPO assignment's pairs
- * are queued by its release. A target behind a closed gate (its course link,
+ * submitted student needs nothing, and an unreleased REPO or SUBMISSION
+ * assignment's pairs are queued by its release. A target behind a closed gate (its course link,
  * install or platform not approved or switched off, the student not an
  * accepted STUDENT of the class, a quiz while quizzes are hidden there) is
  * left unmarked, so the first run after the gate opens again queues its 0.
@@ -910,7 +939,8 @@ export async function queueDeadlineSyncs({
   // passed, through open gates, with no mark for that deadline yet. The
   // submission is the one `pairScore` reads (the student's own repo, or a
   // team's they are in, in this classroom; the oldest, then the lowest id); its bought hours are
-  // on it. A quiz's bought hours are the student's on that assignment.
+  // on it. A quiz's bought hours are the student's on that assignment, a team
+  // hand-in's the most any member bought on it.
   const unhandled = Prisma.sql`
     WITH candidates AS (
       SELECT t.id, t.user_id, t.assignment_id, a.type, m.classroom_id,
@@ -922,6 +952,13 @@ export async function queueDeadlineSyncs({
                  SELECT 1 FROM quiz_attempts qa
                   WHERE qa.quiz_id = a.quiz_id AND qa.user_id = t.user_id
                     AND qa.completed_at IS NOT NULL)
+               -- A hand-in: the student's own, or their team's; on no team of
+               -- a team hand-in, there is none.
+               WHEN a.type = 'SUBMISSION' THEN a.grades_released AND NOT EXISTS (
+                 SELECT 1 FROM assignment_submissions s
+                  WHERE s.assignment_id = a.id
+                    AND ((a.team_tag_id IS NULL AND s.team_id IS NULL AND s.student_id = t.user_id)
+                      OR (a.team_tag_id IS NOT NULL AND s.team_id = ht.team_id)))
                ELSE a.grades_released AND g.status = 'OPEN'
              END AS missing
         FROM lti_grade_targets t
@@ -976,22 +1013,46 @@ export async function queueDeadlineSyncs({
            ORDER BY gra.created_at ASC, gra.id ASC
            LIMIT 1
         ) g ON true
+        -- The team a team hand-in counts for (loadHandInTeams): of the
+        -- student's teams under the assignment's tag, the one joined first.
         LEFT JOIN LATERAL (
-          SELECT SUM(x.hours_purchased) AS hours
-            FROM token_transactions x
-           WHERE (a.type = 'REPO' AND x.git_repo_assignment_id = g.id)
-              OR (a.type = 'QUIZ' AND x.assignment_id = a.id AND x.student_id = t.user_id
-                  AND x.classroom_id = m.classroom_id)
+          SELECT tm.team_id
+            FROM team_memberships tm
+            JOIN teams tt ON tt.id = tm.team_id AND tt.classroom_id = m.classroom_id
+            JOIN team_tags tg ON tg.team_id = tt.id AND tg.tag_id = a.team_tag_id
+           WHERE a.type = 'SUBMISSION' AND tm.user_id = t.user_id
+           ORDER BY tm.created_at ASC, tt.name ASC, tt.id ASC
+           LIMIT 1
+        ) ht ON true
+        LEFT JOIN LATERAL (
+          SELECT CASE WHEN a.type = 'SUBMISSION' THEN (
+            -- A hand-in: the student's hours, or the most any member of the
+            -- team bought (ownerExtensionHours).
+            SELECT MAX(b.hours) FROM (
+              SELECT SUM(x.hours_purchased) AS hours
+                FROM token_transactions x
+               WHERE x.assignment_id = a.id AND x.classroom_id = m.classroom_id
+                 AND ((ht.team_id IS NULL AND x.student_id = t.user_id)
+                   OR x.student_id IN (
+                        SELECT tm.user_id FROM team_memberships tm WHERE tm.team_id = ht.team_id))
+               GROUP BY x.student_id) b
+          ) ELSE (
+            SELECT SUM(x.hours_purchased)
+              FROM token_transactions x
+             WHERE (a.type = 'REPO' AND x.git_repo_assignment_id = g.id)
+                OR (a.type = 'QUIZ' AND x.assignment_id = a.id AND x.student_id = t.user_id
+                    AND x.classroom_id = m.classroom_id)
+          ) END AS hours
         ) h ON true
-       WHERE a.type IN ('REPO', 'QUIZ')
+       WHERE a.type IN ('REPO', 'QUIZ', 'SUBMISSION')
          -- A REPO student with no submission row has no score to post.
-         AND (a.type = 'QUIZ' OR g.id IS NOT NULL)
+         AND (a.type <> 'REPO' OR g.id IS NOT NULL)
          AND a.is_published
          -- What students can see (openToStudents): a REPO's repository
-         -- published, a QUIZ released.
+         -- published, a QUIZ or a SUBMISSION released.
          AND (a.type <> 'REPO' OR EXISTS (
                SELECT 1 FROM repositories rp WHERE rp.id = a.repository_id AND rp.is_published))
-         AND (a.type <> 'QUIZ' OR a.release_at IS NULL OR a.release_at <= ${at})
+         AND (a.type = 'REPO' OR a.release_at IS NULL OR a.release_at <= ${at})
          AND a.student_deadline IS NOT NULL
          AND a.student_deadline <= ${at}
          AND EXISTS (

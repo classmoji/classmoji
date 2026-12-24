@@ -757,17 +757,20 @@ export async function abortQuietly(
  * broken file forever, where a tombstoned row whose bytes survive is an orphan
  * in the bucket — invisible, uncharged, and findable later. So a failed delete
  * is logged and the next key is tried, rather than throwing and leaving the
- * remaining two untouched.
+ * remaining two untouched. `onFailure`, when given, also hears of each failed
+ * key (the stored-files layer reports them); the media callers pass none.
  */
 export async function deleteObjectsQuietly(
   client: S3Client,
   bucket: string,
-  keys: string[]
+  keys: string[],
+  onFailure?: (key: string, error: unknown) => void
 ): Promise<void> {
   for (const key of keys) {
     try {
       await client.send(new DeleteObjectCommand({ Bucket: bucket, Key: key }));
     } catch (error) {
+      onFailure?.(key, error);
       console.warn(
         `[media] Could not delete ${key}:`,
         error instanceof Error ? error.message : error
@@ -1412,6 +1415,47 @@ export async function deletePrefixQuietly(
 }
 
 /**
+ * Delete every object under `prefix`, for a purge ahead of deleting what the
+ * prefix belongs to. A LISTING that fails throws (nothing is known about what
+ * is there); a delete that fails is logged and counted in `failed`, and the
+ * rest are still tried, so the caller decides whether to stop. One
+ * `DeleteObject` per key, as `deletePrefixQuietly` explains.
+ */
+export async function purgePrefix(
+  client: S3Client,
+  bucket: string,
+  prefix: string
+): Promise<{ deleted: number; failed: string[] }> {
+  let deleted = 0;
+  const failed: string[] = [];
+  let continuationToken: string | undefined;
+  do {
+    const page = await client.send(
+      new ListObjectsV2Command({
+        Bucket: bucket,
+        Prefix: prefix,
+        ContinuationToken: continuationToken,
+      })
+    );
+    for (const object of page.Contents ?? []) {
+      if (!object.Key || !object.Key.startsWith(prefix)) continue;
+      try {
+        await client.send(new DeleteObjectCommand({ Bucket: bucket, Key: object.Key }));
+        deleted += 1;
+      } catch (error) {
+        failed.push(object.Key);
+        console.warn(
+          `[media] Could not delete ${object.Key}:`,
+          error instanceof Error ? error.message : error
+        );
+      }
+    }
+    continuationToken = page.IsTruncated ? page.NextContinuationToken : undefined;
+  } while (continuationToken);
+  return { deleted, failed };
+}
+
+/**
  * Delete every object a classroom has in the media bucket, ahead of the
  * classroom itself being deleted.
  *
@@ -1476,30 +1520,9 @@ export async function purgeClassroomMedia(classroomId: string): Promise<{ delete
   // placed. The staged ones would expire under the bucket's lifecycle rule on
   // their own, but a deleted classroom should not leave bytes behind for a day.
   for (const listPrefix of [prefix, stagePrefix(classroomId)]) {
-    let continuationToken: string | undefined;
-    do {
-      const page = await client.send(
-        new ListObjectsV2Command({
-          Bucket: bucket,
-          Prefix: listPrefix,
-          ContinuationToken: continuationToken,
-        })
-      );
-      for (const object of page.Contents ?? []) {
-        if (!object.Key) continue;
-        try {
-          await client.send(new DeleteObjectCommand({ Bucket: bucket, Key: object.Key }));
-          deleted += 1;
-        } catch (error) {
-          failed.push(object.Key);
-          console.warn(
-            `[media] Could not delete ${object.Key}:`,
-            error instanceof Error ? error.message : error
-          );
-        }
-      }
-      continuationToken = page.IsTruncated ? page.NextContinuationToken : undefined;
-    } while (continuationToken);
+    const result = await purgePrefix(client, bucket, listPrefix);
+    deleted += result.deleted;
+    failed.push(...result.failed);
   }
 
   if (failed.length > 0) {

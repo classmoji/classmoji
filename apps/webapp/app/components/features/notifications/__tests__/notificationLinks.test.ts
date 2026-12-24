@@ -34,6 +34,14 @@ const notification = (
     metadata: null,
   }) as unknown as Parameters<typeof notificationLink>[0];
 
+describe('notificationLink — a comment on a file upload submission', () => {
+  it("opens the student's submission page, also for staff who are students too", () => {
+    const n = notification('handin', { type: 'SUBMISSION_COMMENT', resourceId: 'asg-1' });
+    expect(notificationLink(n, ['STUDENT'])).toBe(`/student/${SLUG}/handins/asg-1`);
+    expect(notificationLink(n, ['OWNER', 'STUDENT'])).toBe(`/student/${SLUG}/handins/asg-1`);
+  });
+});
+
 describe('notificationLink — the teacher prefix', () => {
   it('sends a teacher to the teacher tree', () => {
     expect(notificationLink(notification('repository'), ['TEACHER'])).toBe(

@@ -9,7 +9,6 @@ interface ProfilePillTriggerProps extends ButtonHTMLAttributes<HTMLButtonElement
   /** Shown instead of the avatar image when there isn't one. */
   initials: string;
   ariaLabel?: string;
-  dataOnboarding?: string;
   /** Override the default hover fill, for a caller whose surrounding chrome
    * uses a different hover token (the landing AppBar's nav-hover, not the
    * signed-in header's panel-hover). */
@@ -28,7 +27,6 @@ const ProfilePillTrigger = forwardRef<HTMLButtonElement, ProfilePillTriggerProps
       avatarAlt,
       initials,
       ariaLabel,
-      dataOnboarding,
       hoverClassName = 'hover:bg-panel-hover',
       className,
       ...rest
@@ -40,7 +38,6 @@ const ProfilePillTrigger = forwardRef<HTMLButtonElement, ProfilePillTriggerProps
         ref={ref}
         type="button"
         aria-label={ariaLabel}
-        data-onboarding={dataOnboarding}
         {...rest}
         className={`flex items-center gap-2 py-0.5 pl-0.5 pr-2.5 rounded-full border border-line bg-panel ${hoverClassName} cursor-pointer ml-1 transition-colors text-sm ${className ?? ''}`}
       >

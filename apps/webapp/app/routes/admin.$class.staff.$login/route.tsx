@@ -1,3 +1,4 @@
+import { redirectWithoutRepos } from '~/utils/noRepos.server';
 import { useState } from 'react';
 import { useNavigate, useParams } from 'react-router';
 import { ConfigProvider, Drawer, Button, Card, Progress, Collapse, theme, Empty } from 'antd';
@@ -37,7 +38,7 @@ interface ModuleAssignmentsGroup {
  */
 const GRADING_ROLES = ['TEACHER', 'ASSISTANT'] as const;
 
-export const loader = async ({ params, request }: Route.LoaderArgs) => {
+export const loader = async ({ params, request, url }: Route.LoaderArgs) => {
   const { class: classSlug, login } = params;
 
   // OWNER-only, deliberately narrower than the list page's loader: this is the
@@ -46,6 +47,8 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     resourceType: 'STAFF',
     action: 'view_staff_member',
   });
+  // A grading-progress view of repository submissions.
+  redirectWithoutRepos(classroom, url, 'staff');
 
   const staffUser = await ClassmojiService.user.findByGitUsername(
     login!,

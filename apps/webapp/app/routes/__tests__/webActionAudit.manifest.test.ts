@@ -79,7 +79,6 @@ const ACTIONS: Record<string, Entry> = {
   // swap its own, under the tools the route names (SERVICE_TOOLS below).
   '_user.create-classroom#create-gitlab': 'service:classroomCreate.createGitlab',
   '_user.create-classroom#*': 'service:classroomCreate.createGithub',
-  '_user.import-classroom#*': 'route:web:github_classroom.import',
   '_user.select-organization#*': 'route:select-organization',
   '_user.settings.billing#createCheckoutSession':
     'exempt:billing checkout session (the billing service keeps its own events)',
@@ -109,14 +108,11 @@ const ACTIONS: Record<string, Entry> = {
   'reset-fetcher#*': 'exempt:clears a form helper, stores nothing',
   'api.auth.$#*': 'exempt:the sign-in service (sessions, sign-out)',
   'api.auth.clear-cache#*': 'exempt:development-only token cache reset',
-  'api.classroom-tour.complete#*': 'exempt:own tour flag',
-  'api.onboarding.complete#*': 'exempt:own onboarding flag',
   'api.notifications.dismiss#*': 'exempt:own notification state',
   'api.notifications.read#*': 'exempt:own notification read state',
   'api.survey.answer#*': 'exempt:own survey answers',
   'api.unsplash#*': 'exempt:read-only image search',
   'api.content.token#*': 'exempt:read-only content token',
-  'api.example-classroom#*': 'service:provisionExampleClassroom',
   'api.classrooms.$id.pin#*': OWN_PINS,
   'api.classrooms.reorder-pins#*': OWN_PINS,
   'api.classrooms.$id.archive#*': 'service:classroomLifecycle.setLifecycle',
@@ -298,12 +294,28 @@ const ACTIONS: Record<string, Entry> = {
   'api.$operation#cancelTokenTransaction': 'service:token.cancelPurchase',
   'student.$class.assignments#purchaseExtensionHours': 'service:token.purchaseExtensionHours',
 
+  // ── hand-ins (SUBMISSION assignments) ──
+  // The hand-in service records each change for the actor the route passes.
+  'student.$class.handins.$id#*': 'service:assignmentSubmission.submitOwn',
+  'api.handin-upload.$class.$assignmentId#*':
+    'exempt:reserves an upload that is not yet a file; the submission that names it is recorded',
+  // The comment thread of a hand-in (student ↔ teaching team).
+  'api.handin-comments.$class.$assignmentId#add': 'service:assignmentSubmissionComment.addComment',
+  'api.handin-comments.$class.$assignmentId#delete':
+    'service:assignmentSubmissionComment.deleteComment',
+  'api.handin-comments.$class.$assignmentId#*': REFUSES,
+  'admin.$class.handins.$id#grade': 'service:assignmentSubmission.setGrade',
+  'admin.$class.handins.$id#feedback': 'service:assignmentSubmission.setFeedback',
+  'admin.$class.handins.$id#lateOverride': 'service:assignmentSubmission.setLateOverride',
+  'admin.$class.handins.$id#release': 'service:assignment.setGradesReleased',
+
   // ── settings ──
   'admin.$class.settings.general#saveProfile': 'service:classroom.updateClassroomSettings',
   'admin.$class.settings.general#saveRecentViewers': 'service:classroom.updateSettings',
   'admin.$class.settings.general#saveRecentlyViewed': 'service:classroom.updateSettings',
   'admin.$class.settings.general#saveTimeZone': 'service:classroom.updateSettings',
   'admin.$class.settings.general#saveLearnerNames': 'service:classroom.updateSettings',
+  'admin.$class.settings.general#requireStudentGit': 'service:classroom.requireGitForStudents',
   'admin.$class.settings.general#saveDefaultPage': 'service:classroom.updateSettings',
   'admin.$class.settings.ai#saveQuizSettings': 'service:classroom.updateSettings',
   'admin.$class.settings.ai#saveAskMojiSettings': 'service:classroom.updateSettings',

@@ -158,11 +158,6 @@ export default defineConfig({
           label: '👨‍🏫 For Instructors',
           items: [
             { label: 'Create a classroom', slug: 'docs/instructors/create-classroom' },
-            {
-              label: 'Github Classroom',
-              slug: 'docs/instructors/import-github-classroom',
-              badge: { text: 'New', variant: 'tip' },
-            },
             { label: 'Manage your roster', slug: 'docs/instructors/roster' },
             { label: 'Repositories', slug: 'docs/instructors/repositories' },
             { label: 'Modules & assignments', slug: 'docs/instructors/modules-and-assignments' },

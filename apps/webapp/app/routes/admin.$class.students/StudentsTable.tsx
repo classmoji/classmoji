@@ -11,6 +11,7 @@ import IconMore from '~/components/ui/buttons/IconMore';
 import { spendMenuKey } from '@classmoji/ui-components/menu-key';
 import MenuDropdown from '~/components/ui/buttons/MenuDropdown';
 import { CANCEL_FOCUSED, DESTRUCTIVE_CONFIRM } from '~/components/ui/feedback/destructiveConfirm';
+import { memberPathKey, studentsWithoutGit } from '@classmoji/utils';
 
 interface Student {
   id: string;
@@ -130,7 +131,9 @@ const StudentsTable = ({
   const activeStudentsColumnKeys: StudentsColumnKey[] = [
     'name',
     ...(isOwner ? (['school_id', 'email'] as const) : []),
-    ...(isGitLab ? [] : (['has_accepted_invite'] as const)),
+    // Where students need no git account they accept in Classmoji, on either
+    // provider, so the status says who has joined.
+    ...(isGitLab && !studentsWithoutGit(classroom) ? [] : (['has_accepted_invite'] as const)),
     ...(canManage ? (['actions'] as const) : []),
   ];
   const { columnWidths, containerProps, overlayProps } = useProportionalTable({
@@ -283,14 +286,13 @@ const StudentsTable = ({
       width: columnWidths.name,
       render: (_: unknown, student: Student) => {
         // The report the name opens is staff-only (canManage, not isOwner —
-        // see the Actions column) and doesn't exist for a pending invite. It
-        // opens by user id: a learner an LMS launch enrolled has no login.
+        // see the Actions column) and doesn't exist for a pending invite.
         return (
           <UserThumbnailView
             user={student}
             onClick={
               canManage && !student._isInvite
-                ? () => navigate(`${pathname}/id/${encodeURIComponent(student.id)}`)
+                ? () => navigate(`${pathname}/${memberPathKey(student)}`)
                 : undefined
             }
           />
@@ -331,6 +333,7 @@ const StudentsTable = ({
 
         return (
           <TableActionButtons
+            onView={() => navigate(`${pathname}/${memberPathKey(student)}`)}
             onDelete={() => removeStudent(student)}
             deleteLabel="Remove"
             deleteConfirmTitle="Remove Student"

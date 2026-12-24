@@ -59,19 +59,16 @@ export function TabbedCardShell<K extends string>({
   tabs,
   activeKey,
   onChange,
-  dataTour,
   children,
 }: {
   tabs: FolderTabDef<K>[];
   activeKey: K;
   onChange: (key: K) => void;
-  /** The tab row's own `data-tour` attribute; see `FolderTabBar`'s. */
-  dataTour?: string;
   children: React.ReactNode;
 }) {
   return (
     <div className="h-full flex flex-col">
-      <FolderTabBar tabs={tabs} activeKey={activeKey} onChange={onChange} dataTour={dataTour} />
+      <FolderTabBar tabs={tabs} activeKey={activeKey} onChange={onChange} />
       <section className="flex-1 rounded-2xl rounded-tl-none bg-panel border border-line min-h-[400px] flex flex-col">
         <div className="flex-1 p-5 sm:p-6">{children}</div>
       </section>

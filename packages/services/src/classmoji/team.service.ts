@@ -8,7 +8,7 @@ import type { GitProvider, Prisma } from '@classmoji/database/client';
 import { recordForActor, type AuditActor } from './audit.service.ts';
 import { SET_UP_REPO_WHERE } from './gitRepo.service.ts';
 import { findClassroomGitScope } from './classroomGitProvider.ts';
-import { queueScopes, repoScopes } from './ltiGradeQueue.ts';
+import { queueScopes, queueTeamSync, teamScopes } from './ltiGradeQueue.ts';
 
 interface TeamCreatePayload {
   providerId?: string | number | null;
@@ -64,14 +64,15 @@ export const create = async (payload: TeamCreatePayload) => {
 
 export const deleteBySlug = async (classroomId: string, slug: string) => {
   const where = { classroom_id_slug: { slug, classroom_id: classroomId } };
-  // The team's repos, submissions and grades go with it (cascades): read the
-  // members' scores before, so the LMS gets the cleared value after.
-  const repos = await getPrisma().gitRepo.findMany({
-    where: { team: where.classroom_id_slug },
-    select: { id: true },
-  });
-  const scopes = await repoScopes(repos.map(repo => repo.id));
+  // The team's repos and hand-ins, with their grades, go with it (cascades).
+  // Read before: the members' scores, so the LMS gets what they are after, and
+  // the hand-ins' stored files, deleted best effort as an assignment delete does.
+  const { handInObjectKeysForTeam, deleteHandInObjects } =
+    await import('./assignmentSubmission.service.ts');
+  const scopes = await teamScopes(where);
+  const keys = await handInObjectKeysForTeam(classroomId, slug);
   const deleted = await getPrisma().team.delete({ where });
+  await deleteHandInObjects(keys);
   await queueScopes(scopes);
   return deleted;
 };
@@ -394,6 +395,7 @@ export const createWithMembershipAndTag = async (
       },
     },
   });
+  await queueTeamSync(team.id);
   const audit = await recordForActor(actor, {
     classroomId,
     resourceType: 'TEAMS',

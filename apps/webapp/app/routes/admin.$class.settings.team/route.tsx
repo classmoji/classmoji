@@ -67,11 +67,17 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
       // Only a tag of this classroom is deleted; any other id deletes nothing.
       // The service records the delete (a failed audit write is reported as
       // `audit_miss`, not as a failed delete).
-      const { tag: deleted } = await ClassmojiService.organizationTag.deleteInClassroom(
+      const { tag: deleted, inUse } = await ClassmojiService.organizationTag.deleteInClassroom(
         classroom.id,
         data.tagId,
         await auditActor(request, gate, 'web:settings.team.delete_tag')
       );
+      if (inUse) {
+        return {
+          error:
+            'A file upload assignment uses this tag for its teams. Delete that assignment first.',
+        };
+      }
       if (!deleted) return { error: 'That tag was not found in this class.' };
       return { deleted: deleted.id };
     },

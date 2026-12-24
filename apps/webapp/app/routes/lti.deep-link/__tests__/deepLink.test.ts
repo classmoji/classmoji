@@ -123,7 +123,7 @@ const PAGE = {
   draft: false,
   custom: { page: 'week-1' },
 };
-const PICKED = { pages: [PAGE], decks: [], quizzes: [] };
+const PICKED = { pages: [PAGE], decks: [], quizzes: [], handIns: [] };
 
 const settle = async <T>(run: () => Promise<T>) => {
   try {
@@ -157,7 +157,7 @@ beforeEach(() => {
     is_archived: false,
     is_example: false,
   });
-  m.deepLinkItems.mockResolvedValue({ pages: [PAGE], decks: [], quizzes: [], capped: [] });
+  m.deepLinkItems.mockResolvedValue({ ...PICKED, capped: [] });
   m.deepLinkTarget.mockResolvedValue({
     linkId: 'link-1',
     classroomId: 'class-1',
@@ -208,6 +208,7 @@ describe('the picker', () => {
       pages: [PAGE],
       decks: [{ ...PAGE, id: 'deck-1', title: 'Deck 1' }],
       quizzes: [],
+      handIns: [{ ...PAGE, id: 'hand-in-1', title: 'Essay one' }],
       capped: ['pages'],
     });
     const loaded = await load();
@@ -216,6 +217,7 @@ describe('the picker', () => {
     expect(capped.match(/data-list-capped/g)).toHaveLength(1);
     expect(capped).toContain('Showing the first 500 pages, by title.');
     expect(capped).not.toContain('first 500 slides');
+    expect(capped).toContain('name="handin" value="hand-in-1"');
   });
 
   it('refuses and records an ASSISTANT, a STUDENT and a non-member, and lists nothing', async () => {
@@ -385,7 +387,7 @@ describe('the picks', () => {
     const res = await send({ state: 's1', page: ['page-1'] });
     expect(m.resolvePicks).toHaveBeenCalledWith(
       'class-1',
-      { pageIds: ['page-1'], deckIds: [], quizIds: [] },
+      { pageIds: ['page-1'], deckIds: [], quizIds: [], handInIds: [] },
       true
     );
     expect(m.readState).toHaveBeenLastCalledWith('deep-link', 's1', 'binding-1', { consume: true });
@@ -460,6 +462,7 @@ describe('the picks', () => {
         pageIds: ['page-1'],
         deckIds: [],
         quizIds: [],
+        handInIds: [],
         userId: 'teacher-1',
         role: 'TEACHER',
       },
@@ -477,6 +480,7 @@ describe('the frame’s Finish', () => {
     pageIds: ['page-1'],
     deckIds: [],
     quizIds: [],
+    handInIds: [],
     userId: 'teacher-1',
     role: 'TEACHER',
   };

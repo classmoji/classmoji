@@ -36,6 +36,8 @@ interface StepImportModulesProps {
   quizzesOffered: boolean;
   /** The creator is on Pro (so is the new class). Off: the Free-plan notice shows. */
   onPro: boolean;
+  /** The new class's students need no git account: it has no repositories to copy. */
+  noRepositories?: boolean;
 }
 
 /** One "Also copy" toggle row: key, label, sublabel, and an item count that
@@ -60,6 +62,7 @@ const StepImportModules = ({
   isGitLab = false,
   quizzesOffered,
   onPro,
+  noRepositories = false,
 }: StepImportModulesProps) => {
   const [drawerOpen, setDrawerOpen] = useState(false);
 
@@ -150,7 +153,9 @@ const StepImportModules = ({
         <div>
           <div className="font-medium">Import from existing classroom</div>
           <div className="text-sm text-ink-3">
-            Copy repositories and assignments from another classroom you own or teach
+            {noRepositories
+              ? 'Copy pages, slides, modules and settings from another classroom you own or teach'
+              : 'Copy repositories and assignments from another classroom you own or teach'}
           </div>
         </div>
         <Switch checked={importEnabled} onChange={setImportEnabled} />
@@ -186,9 +191,11 @@ const StepImportModules = ({
                           />
                         )}
                         <span>{classroom.name}</span>
-                        <span className="text-ink-3 ml-auto">
-                          {classroom.repositories?.length || 0} repositories
-                        </span>
+                        {!noRepositories && (
+                          <span className="text-ink-3 ml-auto">
+                            {classroom.repositories?.length || 0} repositories
+                          </span>
+                        )}
                       </div>
                     </Select.Option>
                   ))}
@@ -199,7 +206,15 @@ const StepImportModules = ({
                 <FreePlanCopyNotice quizzesOffered={quizzesOffered} />
               )}
 
-              {sourceClassroomId && (
+              {sourceClassroomId && noRepositories && (
+                <div className="text-sm text-ink-3">
+                  Repositories and their assignments are not copied: students of this class
+                  don&rsquo;t need a {isGitLab ? 'Gitlab' : 'Github'} account, so it has no student
+                  repositories.
+                </div>
+              )}
+
+              {sourceClassroomId && !noRepositories && (
                 <div className="p-4 border border-line rounded-lg">
                   <div className="flex items-center justify-between mb-3">
                     <span className="font-medium">Repositories to Import</span>
@@ -337,14 +352,19 @@ const StepImportModules = ({
                           count: sourceClassroom?._count?.lexicon_terms ?? 0,
                           sublabel: 'terms and definitions; copied pages keep their term marks',
                         },
-                        {
-                          key: 'duplicateTemplates',
-                          label: 'Duplicate template repos',
-                          count: distinctTemplates,
-                          sublabel: isGitLab
-                            ? "private copies in the group's templates subgroup, so terms stay independent"
-                            : 'private copies in this org — keeps terms independent',
-                        },
+                        // Templates are for student repositories.
+                        ...(noRepositories
+                          ? []
+                          : [
+                              {
+                                key: 'duplicateTemplates' as const,
+                                label: 'Duplicate template repos',
+                                count: distinctTemplates,
+                                sublabel: isGitLab
+                                  ? "private copies in the group's templates subgroup, so terms stay independent"
+                                  : 'private copies in this org — keeps terms independent',
+                              },
+                            ]),
                         {
                           key: 'calendar',
                           label: 'Calendar events',

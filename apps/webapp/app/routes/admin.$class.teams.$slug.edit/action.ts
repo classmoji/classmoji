@@ -7,6 +7,7 @@ import {
   teamServiceErrorText,
   type TeamFailureReason,
 } from '@classmoji/services';
+import { studentsWithoutGit } from '@classmoji/utils';
 import { ActionTypes } from '~/constants';
 import { requireClassroomAdmin, assertClassroomMutationAllowed } from '~/utils/routeAuth.server';
 import { auditActor } from '~/utils/auditActor.server';

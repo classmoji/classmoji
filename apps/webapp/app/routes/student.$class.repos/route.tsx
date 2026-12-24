@@ -1,3 +1,4 @@
+import { redirectWithoutRepos } from '~/utils/noRepos.server';
 import dayjs from 'dayjs';
 import { Link } from 'react-router';
 import { IconExternalLink } from '@tabler/icons-react';
@@ -19,11 +20,12 @@ import { GitlabLogo } from '~/components/ui/display/GitlabLogo';
  * so it is listed with a link to its team page ("Repository published" links
  * here).
  */
-export const loader = async ({ request, params }: Route.LoaderArgs) => {
+export const loader = async ({ request, params, url }: Route.LoaderArgs) => {
   const { userId, classroom } = await requireStudentAccess(request, params.class!, {
     resourceType: 'REPOSITORIES',
     action: 'view_student_repositories',
   });
+  redirectWithoutRepos(classroom, url);
 
   const web = gitWeb(gitContextFor(classroom));
   // A learner with no git account (one an LMS launch made) gets no repository

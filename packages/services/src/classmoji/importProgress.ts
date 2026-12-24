@@ -689,6 +689,14 @@ export const LEXICON_LEFT_NOTE =
   'The lexicon was not copied: words the copied pages marked as lexicon terms are plain text in ' +
   'this class.';
 
+/**
+ * The note an import adds when its source has file upload assignments: an
+ * import copies none of them (nor a team set to hand in with), so the person
+ * makes them again. In the plan and in the job's notes alike.
+ */
+export const FILE_UPLOADS_LEFT_NOTE =
+  'File upload assignments were not copied: create them again in this class.';
+
 /** How every note of the quizzes an import leaves behind starts (`isImportNote` tells it by that). */
 export const QUIZZES_LEFT_NOTE_PREFIX = 'Quizzes not copied: ';
 
@@ -785,6 +793,7 @@ export const IMPORT_NOTES: readonly string[] = [
   FORM_SCOPE_WIDENED_NOTE,
   SOURCE_SETTINGS_MISSING_NOTE,
   LEXICON_LEFT_NOTE,
+  FILE_UPLOADS_LEFT_NOTE,
 ];
 
 /**

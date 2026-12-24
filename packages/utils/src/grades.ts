@@ -149,8 +149,8 @@ export const calculateAssignmentGrade = (
 /**
  * The number one gradebook cell computes with, for one student and one
  * published assignment: a REPO submission through `calculateAssignmentGrade`
- * (the classroom's scale, the late penalty on), a QUIZ through its grade item
- * (`gradedItemValue`), and nothing for a FORM (forms carry no grade). Null when
+ * (the classroom's scale, the late penalty on), a QUIZ or a SUBMISSION (hand-in)
+ * through its grade item (`gradedItemValue`), and nothing for a FORM (forms carry no grade). Null when
  * there is nothing graded yet. The gradebook export and the LMS grade
  * passback read it, so the two never disagree.
  */
@@ -167,7 +167,7 @@ export const gradebookCellValue = ({
   emojiMappings: Record<string, number>;
   settings: OrganizationSettings;
 }): number | null => {
-  if (type === 'QUIZ') return item ? gradedItemValue(item) : null;
+  if (type === 'QUIZ' || type === 'SUBMISSION') return item ? gradedItemValue(item) : null;
   if (type !== 'REPO') return null;
   return submission ? calculateAssignmentGrade(submission, emojiMappings, settings) : null;
 };

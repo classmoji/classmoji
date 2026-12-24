@@ -20,9 +20,10 @@ const PICK_NAMES = {
   page: 'pageIds',
   deck: 'deckIds',
   quiz: 'quizIds',
+  handin: 'handInIds',
 } as const;
 
-/** The picked ids of the picker's form (`page`, `deck`, `quiz`, or one `pick` of `kind:id`). */
+/** The picked ids of the picker's form (`page`, `deck`, `quiz`, `handin`, or one `pick` of `kind:id`). */
 export function readPicks(form: FormData): ltiDeepLink.DeepLinkPickIds {
   const ids = (name: string) =>
     form
@@ -33,6 +34,7 @@ export function readPicks(form: FormData): ltiDeepLink.DeepLinkPickIds {
     pageIds: ids('page'),
     deckIds: ids('deck'),
     quizIds: ids('quiz'),
+    handInIds: ids('handin'),
   };
   const one = form.get('pick');
   if (typeof one === 'string') {
@@ -46,10 +48,11 @@ export function readPicks(form: FormData): ltiDeepLink.DeepLinkPickIds {
 /** The ids of resolved picks, as the frame's stored picks keep them. */
 export const pickIds = (
   picked: ltiDeepLink.DeepLinkItems
-): { pageIds: string[]; deckIds: string[]; quizIds: string[] } => ({
+): { pageIds: string[]; deckIds: string[]; quizIds: string[]; handInIds: string[] } => ({
   pageIds: picked.pages.map(item => item.id),
   deckIds: picked.decks.map(item => item.id),
   quizIds: picked.quizzes.map(item => item.id),
+  handInIds: picked.handIns.map(item => item.id),
 });
 
 /**
@@ -99,10 +102,11 @@ export async function respond(
     resourceId: state.linkId,
     metadata: {
       tool: DEEP_LINK_TOOL,
-      items: ids.pageIds.length + ids.deckIds.length + ids.quizIds.length,
+      items: ids.pageIds.length + ids.deckIds.length + ids.quizIds.length + ids.handInIds.length,
       page_ids: ids.pageIds,
       deck_ids: ids.deckIds,
       quiz_ids: ids.quizIds,
+      assignment_ids: ids.handInIds,
     },
   });
   return deepLinkResponsePage({

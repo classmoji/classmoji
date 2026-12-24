@@ -63,6 +63,7 @@ describe.skipIf(!RUN)('LTI deep linking (real database)', async () => {
   const pages: Record<string, string> = {};
   const decks: Record<string, string> = {};
   const quizzes: Record<string, string> = {};
+  const handIns: Record<string, string> = {};
 
   afterAll(() => h.cleanup());
   beforeAll(async () => {
@@ -146,6 +147,28 @@ describe.skipIf(!RUN)('LTI deep linking (real database)', async () => {
         },
       });
       quizzes[key] = quiz.id;
+    }
+    // File upload assignments: a slug of its own, one a quiz shares, a draft,
+    // and another class's.
+    for (const [key, classroom_id, slug, is_published] of [
+      ['own', classroomId, 'essay-one', true],
+      ['shared', classroomId, 'quiz-twin', true],
+      ['draft', classroomId, 'essay-draft', false],
+      ['elsewhere', otherClassroomId, 'essay-elsewhere', true],
+    ] as const) {
+      const module = await db.module.create({
+        data: { classroom_id, title: `Hand-in module ${key}` },
+      });
+      const row = await db.assignment.create({
+        data: {
+          module_id: module.id,
+          type: 'SUBMISSION',
+          title: `Hand-in ${key}`,
+          slug,
+          is_published,
+        },
+      });
+      handIns[key] = row.id;
     }
     if (!(await signingKey())) await toolKeys.createToolKey();
   });
@@ -432,7 +455,7 @@ describe.skipIf(!RUN)('LTI deep linking (real database)', async () => {
     expect(await late(framed, null)).toBeNull();
   });
 
-  const none = { pageIds: [], deckIds: [], quizIds: [] };
+  const none = { pageIds: [], deckIds: [], quizIds: [], handInIds: [] };
 
   it("lists the class's pages, decks and quizzes, drafts marked, and resolves picks in that class only", async () => {
     const items = await deepLink.deepLinkItems(classroomId);
@@ -516,6 +539,7 @@ describe.skipIf(!RUN)('LTI deep linking (real database)', async () => {
         pageIds: [pages.slugged!, pages.published!],
         deckIds: [decks.published!],
         quizIds: [quizzes.unique!, quizzes['shared-a']!],
+        handInIds: [handIns.own!, handIns.shared!],
       },
       true
     );
@@ -527,7 +551,21 @@ describe.skipIf(!RUN)('LTI deep linking (real database)', async () => {
       { assignment: 'quiz-one' },
       // A slug two of the class's assignments share names neither.
       { quiz_id: quizzes['shared-a'] },
+      { assignment: 'essay-one' },
+      { assignment: handIns.shared },
     ]);
+  });
+
+  it('lists file upload assignments, drafts marked, and refuses another class’s', async () => {
+    const items = await deepLink.deepLinkItems(classroomId);
+    expect(items.handIns.map(a => [a.id, a.draft])).toEqual([
+      [handIns.draft, true],
+      [handIns.own, false],
+      [handIns.shared, false],
+    ]);
+    expect(
+      await deepLink.resolvePicks(classroomId, { ...none, handInIds: [handIns.elsewhere!] }, true)
+    ).toEqual({ refused: 'unknown_item' });
   });
 
   it('signs the response with the tool key for the request’s platform and deployment', async () => {
@@ -550,6 +588,7 @@ describe.skipIf(!RUN)('LTI deep linking (real database)', async () => {
         ],
         decks: [],
         quizzes: [],
+        handIns: [],
       },
       `${WEBAPP}/lti/launch`
     );

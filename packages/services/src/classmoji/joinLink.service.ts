@@ -99,6 +99,7 @@ const JOINABLE_CLASSROOM = {
   slug: true,
   status: true,
   is_archived: true,
+  students_use_git: true,
   is_example: true,
   join_link_enabled: true,
   git_organization: { select: { provider: true, login: true, base_url: true } },

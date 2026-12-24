@@ -5,7 +5,7 @@
  * - `findStudentsWithGitLogin` leaves them out in the query itself (one read,
  *   whatever their number), keeps a Github student, and with `acceptedOnly`
  *   drops a pending one: what repo creation, the release job and Sync read.
- * - `findStudentByIdInClassroom` finds a student of THIS classroom only, by
+ * - `findStudentByLoginInClassroom` finds a student of THIS classroom only, by
  *   id: never classroom Y's student, never a staff member.
  * - `findRepositoriesPerStudent` lists them, in the staff view of a user.
  * - `teamAdmin.addTeamMembers` / `removeTeamMember` by user id put such a
@@ -105,22 +105,29 @@ describe.skipIf(!RUN_DB_SUITES)('students with no git login (integration)', () =
     }
   });
 
-  it('findStudentByIdInClassroom: this classroom, STUDENT only', async () => {
-    const learner = await classroomMembership.findStudentByIdInClassroom(fx.X.id, learnerIds[0]);
+  it('findStudentByLoginInClassroom: this classroom, STUDENT only', async () => {
+    const learner = await classroomMembership.findStudentByLoginInClassroom(fx.X.id, learnerIds[0]);
     expect(learner?.user).toMatchObject({ id: learnerIds[0], login: null, launch_only: true });
     expect(learner?.user).not.toHaveProperty('accounts');
 
-    const student = await classroomMembership.findStudentByIdInClassroom(fx.X.id, fx.X.studentId);
+    const student = await classroomMembership.findStudentByLoginInClassroom(
+      fx.X.id,
+      fx.X.studentId
+    );
     expect(student?.user).toMatchObject({ login: fx.X.studentLogin, launch_only: false });
 
     // Classroom Y's student, X's learner asked for in Y, and X's owner and
     // assistant (staff, not students): none is found.
-    expect(await classroomMembership.findStudentByIdInClassroom(fx.X.id, fx.Y.studentId)).toBe(
+    expect(await classroomMembership.findStudentByLoginInClassroom(fx.X.id, fx.Y.studentId)).toBe(
       null
     );
-    expect(await classroomMembership.findStudentByIdInClassroom(fx.Y.id, learnerIds[0])).toBe(null);
-    expect(await classroomMembership.findStudentByIdInClassroom(fx.X.id, fx.X.ownerId)).toBe(null);
-    expect(await classroomMembership.findStudentByIdInClassroom(fx.X.id, fx.X.assistantId)).toBe(
+    expect(await classroomMembership.findStudentByLoginInClassroom(fx.Y.id, learnerIds[0])).toBe(
+      null
+    );
+    expect(await classroomMembership.findStudentByLoginInClassroom(fx.X.id, fx.X.ownerId)).toBe(
+      null
+    );
+    expect(await classroomMembership.findStudentByLoginInClassroom(fx.X.id, fx.X.assistantId)).toBe(
       null
     );
   });

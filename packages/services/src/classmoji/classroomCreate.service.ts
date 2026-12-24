@@ -375,6 +375,10 @@ const slugifyName = (str: string) =>
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '');
 
+/** Asked to copy repositories into a class that has none (`students_use_git` false). */
+const NO_REPOSITORIES_TO_IMPORT =
+  "A class whose students don't need a git account has no repositories. Import without them.";
+
 const refuse = (reason: CreateRefusalReason, message: string): CreateRefusal => ({
   ok: false,
   reason,
@@ -481,6 +485,11 @@ interface CreateCommon {
   importConfig?: unknown;
   /** "Archive X and continue": one of the user's own active classes. */
   archiveClassroomId?: unknown;
+  /**
+   * False (exactly) for a classroom whose students need no git account
+   * (`Classroom.students_use_git`); anything else keeps git for students.
+   */
+  studentsUseGit?: unknown;
   actor: AuditActor;
   tools: CreateTools;
   /**
@@ -585,6 +594,7 @@ const recordCreate = (
     provider: 'GITHUB' | 'GITLAB';
     gitOrganizationId: string;
     status: 'ACTIVE' | 'LOCKED';
+    studentsUseGit: boolean;
     state: classroomImportService.ImportRequestState;
   }
 ) =>
@@ -597,6 +607,7 @@ const recordCreate = (
       provider: data.provider,
       git_organization_id: data.gitOrganizationId,
       status: data.status,
+      ...(data.studentsUseGit ? {} : { students_use_git: false }),
       // The creator's memberships (`creatorMembershipRows`).
       creator_roles: CREATOR_ROLES_AUDIT,
       ...(data.state.importRequested && data.state.sourceClassroomId
@@ -663,6 +674,7 @@ export async function createGithub({
   timezone: browserTimeZone,
   importConfig,
   archiveClassroomId,
+  studentsUseGit,
   actor,
   tools,
   dryRun = false,
@@ -863,6 +875,11 @@ export async function createGithub({
   // a same-slug retry. Source-ownership for imports is part of that gate.
   const prepared = await classroomImportService.prepare(user.id, importConfig);
   if ('error' in prepared) return refuse('import_refused', prepared.error);
+  if (studentsUseGit === false && prepared.state.requestedRepos.length > 0) {
+    return refuse('import_refused', NO_REPOSITORIES_TO_IMPORT);
+  }
+  // Templates are for student repositories, which such a class has none of.
+  if (studentsUseGit === false) prepared.state.contentSelections.duplicateTemplates = false;
 
   // The Free plan's one-active-class rule (classroomCreateGate.ts).
   const gate = await gateClassroomCreate(user.id, archiveClassroomId);
@@ -923,6 +940,7 @@ export async function createGithub({
               created_by: user.id,
               plan_owner_id: user.id,
               status: gate.status,
+              students_use_git: studentsUseGit !== false,
             },
           });
 
@@ -965,6 +983,7 @@ export async function createGithub({
     provider: 'GITHUB',
     gitOrganizationId: org.id,
     status: gate.status,
+    studentsUseGit: studentsUseGit !== false,
     state: prepared.state,
   });
 
@@ -1056,6 +1075,7 @@ export async function createGitlab({
   timezone,
   importConfig,
   archiveClassroomId,
+  studentsUseGit,
   actor,
   tools,
   dryRun = false,
@@ -1076,6 +1096,11 @@ export async function createGitlab({
   // Import checks that can refuse the create run before anything is made.
   const prepared = await classroomImportService.prepare(userId, importConfig ?? null);
   if ('error' in prepared) return refuse('import_refused', prepared.error);
+  if (studentsUseGit === false && prepared.state.requestedRepos.length > 0) {
+    return refuse('import_refused', NO_REPOSITORIES_TO_IMPORT);
+  }
+  // Templates are for student repositories, which such a class has none of.
+  if (studentsUseGit === false) prepared.state.contentSelections.duplicateTemplates = false;
 
   // The Free plan's one-active-class rule (classroomCreateGate.ts).
   const gate = await gateClassroomCreate(userId, archiveClassroomId);
@@ -1198,6 +1223,7 @@ export async function createGitlab({
               created_by: userId,
               plan_owner_id: userId,
               status: gate.status,
+              students_use_git: studentsUseGit !== false,
             },
           });
           await tx.classroomSettings.create({
@@ -1269,6 +1295,7 @@ export async function createGitlab({
     provider: 'GITLAB',
     gitOrganizationId: gitOrg.id,
     status: gate.status,
+    studentsUseGit: studentsUseGit !== false,
     state: prepared.state,
   });
 

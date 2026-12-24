@@ -88,6 +88,12 @@ const LOADERS: Record<string, Entry> = {
   'admin.$class.assignments_.$id.assign-graders#loader': MODAL,
   'admin.$class.submissions.$id#loader': 'view:web:submission.view',
   'api.repos.$id.analytics#loader': 'view:web:submission.analytics',
+  // A hand-in assignment's grading screen: every student's hand-in (and one opened, `web:handins.submission`).
+  'admin.$class.handins.$id#loader': 'view:web:handins.view',
+  // A hand-in's file: a staff download of another student's file is recorded; a student's own is not.
+  'api.handin-file.$class.$fileId#loader': 'view:web:handins.file',
+  // A hand-in's comment thread: a staff read of a student's thread is recorded; a person's own is not.
+  'api.handin-comments.$class.$assignmentId#loader': 'view:web:handins.comments',
   'api.submission-panel.$class.$submissionId#loader': 'view:web:grading.submission_detail',
   'admin.$class.regrade-requests#loader': 'view:web:regrade_requests.view',
   'assistant.$class_.regrade-requests#loader': 'view:web:regrade_requests.view',

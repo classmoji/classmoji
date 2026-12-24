@@ -1230,6 +1230,9 @@ describe('coded service refusals are reported, not swallowed (S5)', () => {
     'USE_MEDIA',
     'PAGE_CONTENT_UNREADABLE',
     'UNKNOWN_TERM',
+    // `StudentsWithoutGitError`: student repositories asked for in a classroom
+    // whose students need no git account.
+    'students_without_git',
   ])('maps a refused content upload (%s) to invalid_params', async code => {
     const client = await connectClient(makeViewer(['read']));
 

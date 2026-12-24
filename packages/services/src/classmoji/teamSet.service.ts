@@ -100,7 +100,7 @@ import { tasks } from '@trigger.dev/sdk';
 import { reportError } from '@classmoji/utils/error-report';
 import getPrisma, { GIT_IDENTITY } from '@classmoji/database';
 import { realStudentMembership } from './classroomStudents.ts';
-import { gitUsername, titleToIdentifier } from '@classmoji/utils';
+import { gitUsername, studentsWithoutGit, titleToIdentifier } from '@classmoji/utils';
 import { Prisma } from '@classmoji/database/client';
 import type {
   TeamSet as TeamSetDbRow,
@@ -4708,7 +4708,8 @@ const indexesOf = (positions: Set<number>): Set<number> => new Set([...positions
  * The classroom's git organization. A create makes one team per team on the
  * provider: a GitHub team, or a GitLab subgroup under the class's `teams`
  * subgroup (teamAdmin.createTeam handles both). Other providers are refused
- * `provider_unsupported` before anything else.
+ * `provider_unsupported` before anything else. Where students have no git
+ * account (`localTeams`) it makes a Classmoji team only.
  */
 async function loadCreateOrg(classroomId: string) {
   const classroom = await getPrisma().classroom.findUnique({
@@ -4728,6 +4729,16 @@ async function loadCreateOrg(classroomId: string) {
     );
   }
   return org;
+}
+
+/** Whether this classroom's teams are Classmoji rows only (`studentsWithoutGit`). */
+async function localTeams(classroomId: string): Promise<boolean> {
+  return studentsWithoutGit(
+    await getPrisma().classroom.findUnique({
+      where: { id: classroomId },
+      select: { students_use_git: true },
+    })
+  );
 }
 
 /**
@@ -5068,6 +5079,9 @@ async function githubPreflight({
   // GitLab: no up-front name probe. Each team's own create refuses a taken
   // name (teamAdmin.createTeam checks the subgroup first), failing only it.
   if (org?.provider === 'GITLAB') return { names, warnings: [] };
+  // Classmoji-only teams: no provider holds a name; the classroom's own slugs
+  // were checked when the names were made, and createTeam checks each again.
+  if (await localTeams(classroomId)) return { names, warnings: [] };
   if (!org?.login || !org.github_installation_id) throw githubUnavailable();
   const orgLogin = org.login;
 
@@ -5175,7 +5189,11 @@ export async function previewCreate({
     select: { id: true, name: true, ...GIT_IDENTITY },
   });
   const byId = new Map(users.map(u => [u.id, { ...u, login: gitUsername(u) }]));
-  const noLogin = toMake.flatMap(t => t.member_user_ids).filter(id => !byId.get(id)?.login).length;
+  // Classmoji-only teams add people by user id: nobody needs a login.
+  const localOnly = await localTeams(classroomId);
+  const noLogin = localOnly
+    ? 0
+    : toMake.flatMap(t => t.member_user_ids).filter(id => !byId.get(id)?.login).length;
   if (noLogin > 0) warnings.unshift(noLoginWarning(noLogin));
   if (plan.staleReasons.length > 0) {
     warnings.push(changedSinceRunWarning(plan.run.number, plan.staleReasons));
@@ -5735,6 +5753,25 @@ function memberFailureReason(failure: {
   }
   if (failure.error === 'invalid') return 'not_in_classroom';
   return failure.error === 'db_error' ? 'db_error' : 'provider_error';
+}
+
+/**
+ * classifyMemberFailures for Classmoji-only teams, whose members are added by
+ * user id: `not_found` there means the person is no longer in the classroom.
+ */
+function localMemberFailures(
+  failures: { login: string; error: string }[]
+): Map<string, CreateMemberFailureReason> {
+  return new Map(
+    failures.map(f => [
+      f.login.toLowerCase(),
+      f.error === 'not_found'
+        ? 'no_local_user'
+        : f.error === 'db_error'
+          ? 'db_error'
+          : 'provider_error',
+    ])
+  );
 }
 
 /** A failed team, in the closed vocabulary: a rule refusal keeps its code. */

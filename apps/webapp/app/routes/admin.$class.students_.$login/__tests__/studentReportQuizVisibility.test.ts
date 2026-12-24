@@ -9,7 +9,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
   requireClassroomStaff: vi.fn(),
   findStudentByLoginInClassroom: vi.fn(),
-  findStudentByIdInClassroom: vi.fn(),
   listForClassroom: vi.fn(),
   findAllAssignmentsForStudent: vi.fn(),
   findForUserByQuizIds: vi.fn(),
@@ -44,7 +43,6 @@ vi.mock('@classmoji/services', () => ({
   ClassmojiService: {
     classroomMembership: {
       findStudentByLoginInClassroom: (...a: unknown[]) => mocks.findStudentByLoginInClassroom(...a),
-      findStudentByIdInClassroom: (...a: unknown[]) => mocks.findStudentByIdInClassroom(...a),
     },
     assignment: { listForClassroom: (...a: unknown[]) => mocks.listForClassroom(...a) },
     helper: {
@@ -75,6 +73,12 @@ vi.mock('@classmoji/services', () => ({
     },
     entitlement: {
       quizzesVisibleOrThrow: (...a: unknown[]) => mocks.quizzesVisibleOrThrow(...a),
+    },
+    // Quiz and hand-in items load together (`loadGradeItems`); the mock stands for both.
+    assignmentSubmission: {
+      loadGradeItems: (...a: unknown[]) => mocks.loadQuizGradeItems(...a),
+      submittedForGradebook: async () => ({}),
+      ownStatesForStudent: async () => new Map(),
     },
     quizGradeItems: {
       loadQuizGradeItems: (...a: unknown[]) => mocks.loadQuizGradeItems(...a),
@@ -190,8 +194,8 @@ describe('student report loader — quiz visibility', () => {
     const loadById = async (routeModule: string, userId: string) => {
       const { loader: idLoader } = (await import(routeModule)) as typeof import('../route');
       return idLoader({
-        request: new Request(`http://x/admin/cs101/students/id/${userId}`),
-        params: { class: 'cs101', userId },
+        request: new Request(`http://x/admin/cs101/students/${userId}`),
+        params: { class: 'cs101', login: userId },
         context: {},
       } as never);
     };
@@ -210,15 +214,14 @@ describe('student report loader — quiz visibility', () => {
     };
 
     it.each([
-      ['../../admin.$class.students_.id.$userId/route'],
-      ['../../teacher.$class_.students_.id.$userId/route'],
+      ['../../admin.$class.students_.$login/route'],
+      ['../../teacher.$class_.students_.$login/route'],
     ])('%s loads the student of the gated classroom, with its VIEW row', async routeModule => {
-      mocks.findStudentByIdInClassroom.mockResolvedValue(learner);
+      mocks.findStudentByLoginInClassroom.mockResolvedValue(learner);
       const data = (await loadById(routeModule, 'u-2')) as unknown as {
         student: Record<string, unknown>;
       };
-      expect(mocks.findStudentByIdInClassroom).toHaveBeenCalledWith('c-1', 'u-2');
-      expect(mocks.findStudentByLoginInClassroom).not.toHaveBeenCalled();
+      expect(mocks.findStudentByLoginInClassroom).toHaveBeenCalledWith('c-1', 'u-2');
       expect(data.student).toMatchObject({ id: 'u-2', login: null, launchOnly: true });
       expect(mocks.addAuditLog).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -230,9 +233,9 @@ describe('student report loader — quiz visibility', () => {
     });
 
     it('404s for an id that is not a student of this classroom, and records no view', async () => {
-      mocks.findStudentByIdInClassroom.mockResolvedValue(null);
+      mocks.findStudentByLoginInClassroom.mockResolvedValue(null);
       await expect(
-        loadById('../../admin.$class.students_.id.$userId/route', 'u-elsewhere')
+        loadById('../../admin.$class.students_.$login/route', 'u-elsewhere')
       ).rejects.toMatchObject({ status: 404 });
       expect(mocks.addAuditLog).not.toHaveBeenCalled();
       expect(mocks.findAllAssignmentsForStudent).not.toHaveBeenCalled();
@@ -394,6 +397,8 @@ describe('student report loader — quiz grade items', () => {
       classroomId: 'c-1',
       quizzesVisible: true,
       userIds: ['u-1'],
+      releasedHandInsOnly: false,
+      viewerId: 'staff-1',
     });
     // A counted zero reaches the page as an item, so the total and the row show it.
     expect(data.quizItems).toEqual([ITEM]);

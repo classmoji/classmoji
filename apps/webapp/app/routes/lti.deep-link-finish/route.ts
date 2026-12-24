@@ -86,7 +86,12 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   if (target.linkId !== state.linkId) return say({ reason: 'deep_link_refused' });
   const picked = await ltiDeepLink.resolvePicks(
     state.classroomId,
-    { pageIds: picks.pageIds, deckIds: picks.deckIds, quizIds: picks.quizIds },
+    {
+      pageIds: picks.pageIds,
+      deckIds: picks.deckIds,
+      quizIds: picks.quizIds,
+      handInIds: picks.handInIds,
+    },
     state.claims.acceptMultiple
   );
   if ('refused' in picked)

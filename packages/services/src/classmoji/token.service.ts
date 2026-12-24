@@ -12,7 +12,7 @@ import type { TokenTransactionType } from '@classmoji/database/client';
 import { recordForActor, type AuditActor, type ServiceAudit } from './audit.service.ts';
 import { quizzesVisibleOrThrow } from './entitlement.service.ts';
 import { recordPushAfterExtension } from './gitRepoAssignment.service.ts';
-import { queueGradeSync, queueSubmissionSync } from './ltiGradeQueue.ts';
+import { queueAssignmentHoursSync, queueSubmissionSync } from './ltiGradeQueue.ts';
 
 /**
  * One extension row. A row names at most one thing it was bought for: a
@@ -177,7 +177,7 @@ export const updateExtension = async (data: UpdateExtensionInput) => {
 
 /**
  * Extension hours move a deadline, so the late penalty (and a missing
- * submission's zero) of the submission or quiz they were bought on: queue its
+ * submission's zero) of the submission, quiz or hand-in they were bought on: queue its
  * LMS grade sync. A ledger row without hours changes no grade.
  */
 const queueHoursSync = async (row: {
@@ -189,7 +189,7 @@ const queueHoursSync = async (row: {
   if (!row.hours_purchased) return;
   if (row.git_repo_assignment_id) await queueSubmissionSync(row.git_repo_assignment_id);
   else if (row.assignment_id) {
-    await queueGradeSync({ assignmentId: row.assignment_id, userIds: [row.student_id] });
+    await queueAssignmentHoursSync(row.assignment_id, row.student_id);
   }
 };
 

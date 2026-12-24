@@ -211,6 +211,35 @@ const AssignmentCardView = ({ card }: { card: DaybookAssignmentCard }) => {
     );
   }
 
+  if (card.kind === 'open') {
+    return (
+      <Panel
+        elevated
+        padding="0.75rem 0.9rem 0.75rem 1.1rem"
+        className="flex flex-col gap-1.5 min-w-0"
+      >
+        <span className={cardLabelClass('indigo')}>
+          <IconAlarm size={14} strokeWidth={2.5} />
+          To do
+        </span>
+        {card.href ? (
+          <Link
+            to={card.href}
+            className="text-sm font-semibold !text-ink-0 hover:underline truncate"
+          >
+            {card.title}
+          </Link>
+        ) : (
+          <h3 className="text-sm font-semibold text-ink-0 truncate">{card.title}</h3>
+        )}
+        <p className="flex items-center gap-1.5 text-xs text-ink-3">
+          No due date
+          <CourseworkStatusPill status="NOT_SUBMITTED" />
+        </p>
+      </Panel>
+    );
+  }
+
   if (card.kind === 'out') {
     return (
       <Panel

@@ -3,7 +3,7 @@
 // with a single voice. Pair these with framer-motion's `useReducedMotion()` so
 // nothing moves for users who've opted out of motion.
 
-/** easeOutQuint — the house easing, also used by the onboarding tour. */
+/** easeOutQuint — the house easing. */
 export const EASE_OUT_QUINT = [0.22, 1, 0.36, 1] as const;
 
 /** A snappy spring with a touch of overshoot, for "pop" entrances and taps. */

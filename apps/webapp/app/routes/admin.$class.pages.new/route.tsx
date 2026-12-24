@@ -565,7 +565,7 @@ function NewPageForm({ loaderData }: Route.ComponentProps) {
             )}
 
             <Form form={form} layout="vertical" onFinish={handleSubmit} initialValues={{}}>
-              <span data-tour="pages-new-mode" className="block">
+              <span className="block">
                 <Tabs activeKey={activeTab} onChange={setActiveTab} items={tabItems} />
               </span>
 
@@ -574,7 +574,6 @@ function NewPageForm({ loaderData }: Route.ComponentProps) {
                   Cancel
                 </Button>
                 <Button
-                  data-tour="pages-new-submit"
                   type="primary"
                   htmlType={activeTab === 'batch' ? 'button' : 'submit'}
                   onClick={activeTab === 'batch' ? () => handleSubmit({}) : undefined}

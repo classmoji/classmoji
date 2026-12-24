@@ -3,7 +3,7 @@
  * has no git login), run through the REAL `@classmoji/auth/server` gates with
  * the session and the services faked:
  *
- * - the one-student report by id (`students/id/:userId`, /admin and its
+ * - the one-student report by id (`students/:userId`, /admin and its
  *   /teacher re-export, requireClassroomStaff): an OWNER and a TEACHER reach
  *   the read, always in the gate's classroom with the id from the path; an
  *   ASSISTANT and a STUDENT are refused before any read, each refusal
@@ -25,8 +25,7 @@ const mocks = vi.hoisted(() => ({
   findBySlug: vi.fn(),
   findByClassroomAndUser: vi.fn(),
   rows: [] as Array<Record<string, unknown>>,
-  findStudentByIdInClassroom: vi.fn(),
-  findStudentByLogin: vi.fn(),
+  findStudentByLoginInClassroom: vi.fn(),
   addTeamMembers: vi.fn(),
   removeTeamMember: vi.fn(),
 }));
@@ -76,8 +75,8 @@ vi.mock('@classmoji/services', async () => {
       },
       classroomMembership: {
         findByClassroomAndUser: (...a: unknown[]) => mocks.findByClassroomAndUser(...a),
-        findStudentByIdInClassroom: (...a: unknown[]) => mocks.findStudentByIdInClassroom(...a),
-        findStudentByLoginInClassroom: (...a: unknown[]) => mocks.findStudentByLogin(...a),
+        findStudentByLoginInClassroom: (...a: unknown[]) =>
+          mocks.findStudentByLoginInClassroom(...a),
       },
       audit: {
         ...actualAudit,
@@ -140,8 +139,8 @@ let teacherReport: typeof adminReport;
 let teamAction: (args: unknown) => Promise<unknown>;
 
 beforeAll(async () => {
-  adminReport = (await import('../admin.$class.students_.id.$userId/route.tsx')) as never;
-  teacherReport = (await import('../teacher.$class_.students_.id.$userId/route.tsx')) as never;
+  adminReport = (await import('../admin.$class.students_.$login/route.tsx')) as never;
+  teacherReport = (await import('../teacher.$class_.students_.$login/route.tsx')) as never;
   teamAction = (await import('../admin.$class.teams.$slug.edit/action')).action as never;
 }, 60_000);
 
@@ -151,21 +150,21 @@ beforeEach(() => {
   mocks.findBySlug.mockResolvedValue(X);
   // The read the gate let through: nobody by that id here (a 404), which is
   // all these tests need from it.
-  mocks.findStudentByIdInClassroom.mockResolvedValue(null);
+  mocks.findStudentByLoginInClassroom.mockResolvedValue(null);
   mocks.addTeamMembers.mockResolvedValue({ succeeded: [], failed: [], noGitAccountUserIds: [] });
   mocks.removeTeamMember.mockResolvedValue({ login: null, userId: LEARNER, providerSkipped: null });
 });
 
 const reportArgs = (prefix: string, userId: string, init?: RequestInit) => ({
-  params: { class: X.slug, userId },
-  request: new Request(`http://localhost/${prefix}/${X.slug}/students/id/${userId}`, init),
+  params: { class: X.slug, login: userId },
+  request: new Request(`http://localhost/${prefix}/${X.slug}/students/${userId}`, init),
 });
 
 describe('the one-student report by id', () => {
   it('is one module at /admin and /teacher, and has no /assistant route', () => {
     expect(teacherReport.loader).toBe(adminReport.loader);
     expect(teacherReport.action).toBe(adminReport.action);
-    expect(existsSync(resolve(ROUTES, 'assistant.$class_.students_.id.$userId'))).toBe(false);
+    expect(existsSync(resolve(ROUTES, 'assistant.$class_.students_.$login'))).toBe(false);
   });
 
   it.each(['OWNER', 'TEACHER'] as const)(
@@ -176,7 +175,7 @@ describe('the one-student report by id', () => {
         adminReport.loader(reportArgs('admin', LEARNER) as never)
       );
       expect(response?.status).toBe(404);
-      expect(mocks.findStudentByIdInClassroom).toHaveBeenCalledWith(X.id, LEARNER);
+      expect(mocks.findStudentByLoginInClassroom).toHaveBeenCalledWith(X.id, LEARNER);
       expect(refusals()).toEqual([]);
     }
   );
@@ -184,7 +183,7 @@ describe('the one-student report by id', () => {
   it("never reads another classroom's student: the id is looked up in X only", async () => {
     signedIn(['OWNER']);
     await thrown(() => adminReport.loader(reportArgs('admin', Y_STUDENT) as never));
-    expect(mocks.findStudentByIdInClassroom.mock.calls).toEqual([[X.id, Y_STUDENT]]);
+    expect(mocks.findStudentByLoginInClassroom.mock.calls).toEqual([[X.id, Y_STUDENT]]);
   });
 
   it.each(['ASSISTANT', 'STUDENT'] as const)(
@@ -205,7 +204,7 @@ describe('the one-student report by id', () => {
         const response = await thrown(run);
         expect(response?.status).toBe(403);
       }
-      expect(mocks.findStudentByIdInClassroom).not.toHaveBeenCalled();
+      expect(mocks.findStudentByLoginInClassroom).not.toHaveBeenCalled();
       expect(refusals()).toHaveLength(2);
       expect(refusals()[0]).toMatchObject({ classroom_id: X.id, role });
     }
@@ -232,7 +231,7 @@ describe('the one-student report by id', () => {
       )
     );
     expect(response?.status).toBe(403);
-    expect(mocks.findStudentByIdInClassroom).not.toHaveBeenCalled();
+    expect(mocks.findStudentByLoginInClassroom).not.toHaveBeenCalled();
     expect(refusals()).toHaveLength(1);
     expect(refusals()[0]).toMatchObject({ role: 'TEACHER' });
   });

@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => ({
   repositoryFindById: vi.fn(),
   assignmentFindById: vi.fn(),
   assignmentCreate: vi.fn(),
+  assignmentCreateInClassroom: vi.fn(),
   assignmentDeleteById: vi.fn(),
   assignmentUpdate: vi.fn(),
   assignmentPrevious: vi.fn(),
@@ -33,6 +34,12 @@ const mocks = vi.hoisted(() => ({
   openInRepos: vi.fn(),
 }));
 
+// Only assignment_delete's count of a file upload assignment's submissions
+// reads the database here.
+vi.mock('@classmoji/database', async () =>
+  (await import('../../__tests__/prismaSchemaStub.ts')).databaseModuleMock()
+);
+
 vi.mock('@classmoji/services', () => ({
   ClassmojiService: {
     module: { findById: (...a: unknown[]) => mocks.moduleFindById(...a) },
@@ -40,6 +47,8 @@ vi.mock('@classmoji/services', () => ({
     assignment: {
       findById: (...a: unknown[]) => mocks.assignmentFindById(...a),
       create: (...a: unknown[]) => mocks.assignmentCreate(...a),
+      createInClassroom: (...a: unknown[]) => mocks.assignmentCreateInClassroom(...a),
+      TeamAssignmentError: class TeamAssignmentError extends Error {},
       deleteById: (...a: unknown[]) => mocks.assignmentDeleteById(...a),
       update: (...a: unknown[]) => mocks.assignmentUpdate(...a),
       // `previous`: the values the write replaced (assignmentPrevious; by
@@ -81,6 +90,9 @@ vi.mock('@classmoji/tasks/assignment-release', () => ({
 
 const { assignmentCreateTool, assignmentDeleteTool, assignmentUpdateTool } =
   await import('../assignments.ts');
+const { ClassmojiService } = await import('@classmoji/services');
+const { prismaCallsFor, resetPrismaStub, setPrismaRows } =
+  await import('../../__tests__/prismaSchemaStub.ts');
 
 const CTX: ToolContext = {
   viewer: { userId: 'owner-1', clientId: 'c', scopes: new Set(['read', 'write']) },
@@ -235,8 +247,132 @@ describe('assignment_create', () => {
   });
 });
 
+describe('assignment_create: a file upload assignment (type SUBMISSION)', () => {
+  const ARGS = {
+    classroom: 'org/winter-2025',
+    module_id: 'mod-1',
+    type: 'SUBMISSION' as const,
+    title: 'Essay 1',
+    team_tag_id: 'tag-1',
+  };
+  const CREATED = {
+    id: 'asg-up',
+    title: 'Essay 1',
+    module_id: 'mod-1',
+    type: 'SUBMISSION',
+    team_tag_id: 'tag-1',
+    weight: 100,
+    is_extra_credit: false,
+    is_published: false,
+    student_deadline: null,
+  };
+
+  it('creates through the classroom-scoped service, with no repository, and audits it', async () => {
+    mocks.assignmentCreateInClassroom.mockResolvedValue(CREATED);
+
+    const payload = parse(await assignmentCreateTool.handler(ARGS, CTX));
+    expect(payload.assignment).toMatchObject({
+      id: 'asg-up',
+      type: 'SUBMISSION',
+      team_tag_id: 'tag-1',
+      url: 'http://localhost:3000/admin/cs52/handins/asg-up',
+    });
+    // The classroom is the context's; the service checks the tag against it.
+    expect(mocks.assignmentCreateInClassroom).toHaveBeenCalledWith('class-1', {
+      module_id: 'mod-1',
+      type: 'SUBMISSION',
+      team_tag_id: 'tag-1',
+      title: 'Essay 1',
+    });
+    expect(mocks.assignmentCreate).not.toHaveBeenCalled();
+    expect(mocks.repositoryFindById).not.toHaveBeenCalled();
+    expect(mocks.auditCreate.mock.calls[0][0]).toMatchObject({
+      action: 'CREATE',
+      resource_id: 'asg-up',
+      data: { tool: 'assignment_create', type: 'SUBMISSION', team_tag_id: 'tag-1' },
+    });
+  });
+
+  it('refuses a module of another classroom before anything is created (S1)', async () => {
+    mocks.moduleFindById.mockResolvedValue({ id: 'mod-1', classroom_id: 'OTHER-class' });
+    await expect(assignmentCreateTool.handler(ARGS, CTX)).rejects.toMatchObject({
+      kind: 'not_found',
+    });
+    expect(mocks.assignmentCreateInClassroom).not.toHaveBeenCalled();
+  });
+
+  it('answers a team set that is not the classroom’s as invalid, and writes no row', async () => {
+    mocks.assignmentCreateInClassroom.mockRejectedValue(
+      new ClassmojiService.assignment.TeamAssignmentError('not_classroom_tag' as never)
+    );
+    await expect(assignmentCreateTool.handler(ARGS, CTX)).rejects.toMatchObject({
+      kind: 'invalid_params',
+    });
+    expect(mocks.auditCreate).not.toHaveBeenCalled();
+  });
+
+  it('refuses the repository fields on it, and team_tag_id on a REPO assignment', async () => {
+    for (const extra of [
+      { repository_id: 'repo-1' },
+      { submission_mode: 'ISSUE' as const },
+      { feedback_place: 'IN_APP' as const },
+    ]) {
+      await expect(assignmentCreateTool.handler({ ...ARGS, ...extra }, CTX)).rejects.toMatchObject({
+        kind: 'invalid_params',
+      });
+    }
+    await expect(
+      assignmentCreateTool.handler({ ...ARGS, type: 'REPO', repository_id: 'repo-1' }, CTX)
+    ).rejects.toMatchObject({ kind: 'invalid_params' });
+    // A REPO assignment still needs its repository.
+    await expect(
+      assignmentCreateTool.handler(
+        { classroom: 'org/winter-2025', module_id: 'mod-1', title: 'Lab' },
+        CTX
+      )
+    ).rejects.toMatchObject({ kind: 'invalid_params' });
+    expect(mocks.assignmentCreateInClassroom).not.toHaveBeenCalled();
+    expect(mocks.assignmentCreate).not.toHaveBeenCalled();
+  });
+});
+
 describe('assignment_delete', () => {
   const ARGS = { classroom: 'org/winter-2025', assignment_id: 'asg-1' };
+
+  it('deletes a file upload assignment (no repository) and counts its submissions', async () => {
+    resetPrismaStub();
+    setPrismaRows({ assignmentSubmission: { count: 2 } });
+    mocks.assignmentFindById.mockResolvedValue({
+      id: 'asg-1',
+      title: 'Essay 1',
+      type: 'SUBMISSION',
+      module: { classroom_id: 'class-1' },
+      repository: null,
+    });
+
+    const payload = parse(await assignmentDeleteTool.handler(ARGS, CTX));
+    expect(payload.success).toBe(true);
+    expect(payload.submissions_deleted).toBe(2);
+    expect(mocks.assignmentDeleteById).toHaveBeenCalledWith('asg-1');
+    // Counted inside the classroom.
+    expect(prismaCallsFor('assignmentSubmission', 'count')[0]).toMatchObject({
+      args: { where: { assignment_id: 'asg-1', classroom_id: 'class-1' } },
+    });
+  });
+
+  it('answers a file upload assignment of another classroom as missing', async () => {
+    mocks.assignmentFindById.mockResolvedValue({
+      id: 'asg-1',
+      title: 'Essay 1',
+      type: 'SUBMISSION',
+      module: { classroom_id: 'OTHER-class' },
+      repository: null,
+    });
+    await expect(assignmentDeleteTool.handler(ARGS, CTX)).rejects.toMatchObject({
+      kind: 'not_found',
+    });
+    expect(mocks.assignmentDeleteById).not.toHaveBeenCalled();
+  });
 
   it('deletes an in-classroom assignment and audits DELETE with a blast count', async () => {
     mocks.assignmentFindById.mockResolvedValue({
@@ -2241,10 +2377,7 @@ describe('instructions_page_id (which linked page is the instructions page stude
     mocks.assignmentFindById.mockResolvedValue(REPO_ROW);
 
     const payload = parse(
-      await assignmentUpdateTool.handler(
-        { ...UPDATE_ARGS, instructions_page_id: 'page-b' },
-        CTX
-      )
+      await assignmentUpdateTool.handler({ ...UPDATE_ARGS, instructions_page_id: 'page-b' }, CTX)
     );
 
     expect(payload.success).toBe(true);
@@ -2282,10 +2415,7 @@ describe('instructions_page_id (which linked page is the instructions page stude
     mocks.assignmentFindById.mockResolvedValue(REPO_ROW);
 
     await expect(
-      assignmentUpdateTool.handler(
-        { ...UPDATE_ARGS, instructions_page_id: 'page-b' },
-        TEACHER_CTX
-      )
+      assignmentUpdateTool.handler({ ...UPDATE_ARGS, instructions_page_id: 'page-b' }, TEACHER_CTX)
     ).rejects.toMatchObject({
       kind: 'forbidden',
       message: expect.stringMatching(/Only the classroom owner can update: instructions_page_id/),

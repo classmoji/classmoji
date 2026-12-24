@@ -70,7 +70,7 @@ const StatusSection = ({ classroomId, status, isArchived }: StatusSectionProps) 
         title="Class status"
         description="Applies to teaching assistants and students only — owners always retain full access."
       >
-        <div className="space-y-3" data-tour="settings-status">
+        <div className="space-y-3">
           {STATUS_OPTIONS.map(opt => (
             <label key={opt.value} className="flex items-start gap-3 cursor-pointer">
               <Radio checked={status === opt.value} onChange={() => setStatus(opt.value)} />
@@ -87,7 +87,7 @@ const StatusSection = ({ classroomId, status, isArchived }: StatusSectionProps) 
         title="Archive"
         description="Move this class out of the way on your landing page and take its public class site offline. Archiving does not change access, and it does not free your Free plan's active class: only the Locked or Unpublished status does."
       >
-        <Button onClick={() => setArchived(!isArchived)} data-tour="settings-archive">
+        <Button onClick={() => setArchived(!isArchived)}>
           {isArchived ? 'Unarchive class' : 'Archive class'}
         </Button>
       </SettingSection>

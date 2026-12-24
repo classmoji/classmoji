@@ -2,7 +2,7 @@ import { Form, Switch } from 'antd';
 import { namedAction } from '~/utils/namedAction.server';
 
 import { ClassmojiService, ClassroomSettingsValidationError } from '@classmoji/services';
-import { listTimeZones } from '@classmoji/utils';
+import { listTimeZones, studentsWithoutGit } from '@classmoji/utils';
 import { SettingSection } from '~/components';
 import { ActionTypes } from '~/constants';
 import { useGlobalFetcher } from '~/hooks';
@@ -12,6 +12,7 @@ import DefaultPageSection from './DefaultPageSection';
 import TimeZoneSection from './TimeZoneSection';
 import LearnerNamesSection from './LearnerNamesSection';
 import { learnerNameMode } from '@classmoji/services/learner-name';
+import StudentGitSection from './StudentGitSection';
 import { assertClassroomAccess, assertClassroomMutationAllowed } from '~/utils/helpers';
 import { pickSettings } from '~/utils/pickSettings';
 import { classroomForClient } from '~/utils/classroomForClient';
@@ -91,6 +92,11 @@ const SettingsGeneral = ({ loaderData }: Route.ComponentProps) => {
       />
       <TimeZoneSection current={timeZone} zones={timeZones} />
       <LearnerNamesSection current={learnerNames} />
+      {studentsWithoutGit(classroom) && (
+        <StudentGitSection
+          platform={classroom.git_organization?.provider === 'GITLAB' ? 'Gitlab' : 'Github'}
+        />
+      )}
       <SettingSection
         title="Features"
         description="Enable or disable optional features for this classroom."
@@ -100,7 +106,7 @@ const SettingsGeneral = ({ loaderData }: Route.ComponentProps) => {
             label="Recent Viewers"
             extra="Show who has recently viewed each page in the navbar"
           >
-            <span data-tour="settings-recent-viewers">
+            <span>
               <Switch
                 checked={classroom.settings?.recent_viewers_enabled ?? true}
                 onChange={handleRecentViewersToggle}
@@ -111,7 +117,7 @@ const SettingsGeneral = ({ loaderData }: Route.ComponentProps) => {
             label="Recently Viewed"
             extra="Show each member their own 'Recently Viewed' list on the dashboard"
           >
-            <span data-tour="settings-recently-viewed">
+            <span>
               <Switch
                 checked={classroom.settings?.recently_viewed_enabled ?? true}
                 onChange={handleRecentlyViewedToggle}
@@ -251,6 +257,20 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
       return {
         success: 'Learner names updated',
         action: ActionTypes.SAVE_LEARNER_NAMES,
+      };
+    },
+
+    async requireStudentGit() {
+      // One way, and only for a class whose students need no git account; the
+      // service records it, and how many students go back to pending.
+      const result = await ClassmojiService.classroom.requireGitForStudents(
+        classroom.id,
+        await auditActor(request, gate, 'web:settings.general.student_git')
+      );
+      if (!result.changed) return { error: 'Students of this class already need a git account.' };
+      return {
+        success: 'Students now need a git account',
+        action: ActionTypes.REQUIRE_STUDENT_GIT,
       };
     },
 

@@ -22,13 +22,16 @@ export function mediaEnv(): {
   accessKeyId: string;
   secretAccessKey: string;
   bucket: string;
+  /** Dev and tests only: an S3-compatible endpoint (MinIO) in place of R2's. */
+  endpoint: string | null;
 } | null {
   const accountId = process.env.MEDIA_R2_ACCOUNT_ID;
   const accessKeyId = process.env.MEDIA_R2_ACCESS_KEY_ID;
   const secretAccessKey = process.env.MEDIA_R2_SECRET_ACCESS_KEY;
   const bucket = process.env.MEDIA_R2_BUCKET;
   if (!accountId || !accessKeyId || !secretAccessKey || !bucket) return null;
-  return { accountId, accessKeyId, secretAccessKey, bucket };
+  const endpoint = process.env.MEDIA_R2_ENDPOINT?.trim() || null;
+  return { accountId, accessKeyId, secretAccessKey, bucket, endpoint };
 }
 
 export function isMediaConfigured(): boolean {

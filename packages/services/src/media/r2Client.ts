@@ -34,12 +34,15 @@ export function r2Client(): S3Client | null {
     return null;
   }
 
-  const key = `${settings.accountId}|${settings.accessKeyId}|${settings.bucket}`;
+  const key = `${settings.accountId}|${settings.accessKeyId}|${settings.bucket}|${settings.endpoint ?? ''}`;
   if (cached?.key === key) return cached.client;
 
   const client = new S3Client({
     region: 'auto',
-    endpoint: `https://${settings.accountId}.r2.cloudflarestorage.com`,
+    // `MEDIA_R2_ENDPOINT` (dev and tests only) points at an S3-compatible
+    // store such as MinIO, which names the bucket in the path, not the host.
+    endpoint: settings.endpoint ?? `https://${settings.accountId}.r2.cloudflarestorage.com`,
+    ...(settings.endpoint ? { forcePathStyle: true } : {}),
     credentials: {
       accessKeyId: settings.accessKeyId,
       secretAccessKey: settings.secretAccessKey,

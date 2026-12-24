@@ -109,14 +109,16 @@ const toPair = (row: TargetRow): GradePair =>
 
 /**
  * The assignment columns a student's score depends on: whether it counts at
- * all (published, released to students, grades released) and its deadline
- * (the late penalty, a missing submission's zero).
+ * all (published, released to students, grades released), its deadline (the
+ * late penalty, a missing submission's zero) and, for a team hand-in, which
+ * teams hand in together.
  */
 export const ASSIGNMENT_SCORE_FIELDS = [
   'grades_released',
   'is_published',
   'release_at',
   'student_deadline',
+  'team_tag_id',
 ] as const;
 
 /** Whether an assignment write names a column its scores depend on. */
@@ -314,6 +316,96 @@ export async function queueAttemptSync(attemptId: string, deps: QueueDeps = {}):
     });
     if (attempt)
       await queueGradeSync({ quizId: attempt.quiz_id, userIds: [attempt.user_id] }, deps);
+  } catch (error) {
+    reportError(error, { surface: 'lti.grade_queue' });
+  }
+}
+
+/**
+ * The scope of a team's current members, and of `alsoUserIds`, over the whole
+ * classroom: what changes when someone joins or leaves the team, a tag goes on
+ * or off it, or it is deleted. Its repositories' and hand-ins' grades are its
+ * members', and a team hand-in counts the most hours any member bought, so one
+ * member's move can change every teammate's score. Read before a delete.
+ * Empty when triggering is not configured or the read fails; never throws.
+ */
+export async function teamScopes(
+  team: Prisma.TeamWhereUniqueInput,
+  alsoUserIds: string[] = []
+): Promise<GradeSyncScope[]> {
+  try {
+    if (!isTriggerConfigured()) return [];
+    const row = await getPrisma().team.findUnique({
+      where: team,
+      select: { classroom_id: true, memberships: { select: { user_id: true } } },
+    });
+    if (!row) return [];
+    const userIds = [...new Set([...row.memberships.map(m => m.user_id), ...alsoUserIds])];
+    return userIds.length > 0 ? [{ classroomId: row.classroom_id, userIds }] : [];
+  } catch (error) {
+    reportError(error, { surface: 'lti.grade_queue' });
+    return [];
+  }
+}
+
+/** Queue everything a changed team touches (`teamScopes`). Never throws. */
+export async function queueTeamSync(teamId: string, alsoUserIds: string[] = []): Promise<void> {
+  await queueScopes(await teamScopes({ id: teamId }, alsoUserIds));
+}
+
+/**
+ * Queue the pairs of one hand-in (`AssignmentSubmission`) that changed: its
+ * student, or every current member of its team. Never throws.
+ */
+export async function queueHandInSync(
+  handIn: { assignment_id: string; student_id: string; team_id: string | null },
+  deps: QueueDeps = {}
+): Promise<void> {
+  try {
+    if (!(deps.configured ?? isTriggerConfigured)()) return;
+    const userIds = handIn.team_id
+      ? (
+          await getPrisma().teamMembership.findMany({
+            where: { team_id: handIn.team_id },
+            select: { user_id: true },
+          })
+        ).map(m => m.user_id)
+      : [handIn.student_id];
+    await queueGradeSync({ assignmentId: handIn.assignment_id, userIds }, deps);
+  } catch (error) {
+    reportError(error, { surface: 'lti.grade_queue' });
+  }
+}
+
+/**
+ * Queue the pairs that hours bought on an assignment (a quiz or a hand-in)
+ * move: the buyer's, and for a team hand-in their teammates' (the team has the
+ * most hours any member bought). Never throws.
+ */
+export async function queueAssignmentHoursSync(
+  assignmentId: string,
+  studentId: string,
+  deps: QueueDeps = {}
+): Promise<void> {
+  try {
+    if (!(deps.configured ?? isTriggerConfigured)()) return;
+    const assignment = await getPrisma().assignment.findUnique({
+      where: { id: assignmentId },
+      select: { team_tag_id: true },
+    });
+    const teammates = assignment?.team_tag_id
+      ? await getPrisma().teamMembership.findMany({
+          where: {
+            team: {
+              tags: { some: { tag_id: assignment.team_tag_id } },
+              memberships: { some: { user_id: studentId } },
+            },
+          },
+          select: { user_id: true },
+        })
+      : [];
+    const userIds = [...new Set([studentId, ...teammates.map(m => m.user_id)])];
+    await queueGradeSync({ assignmentId, userIds }, deps);
   } catch (error) {
     reportError(error, { surface: 'lti.grade_queue' });
   }

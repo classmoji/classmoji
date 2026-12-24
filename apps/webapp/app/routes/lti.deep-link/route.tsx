@@ -17,8 +17,8 @@ import { SignOutThenSignIn } from './SignOutThenSignIn';
 
 /**
  * GET /lti/deep-link?state= — an instructor adding Classmoji items to their
- * LMS course (LTI Deep Linking): pick pages, slide decks and quizzes of the
- * class the course is linked to. The picks post to /lti/deep-link-response,
+ * LMS course (LTI Deep Linking): pick pages, slide decks, quizzes and file upload
+ * assignments of the class the course is linked to. The picks post to /lti/deep-link-response,
  * which checks everything again and answers the LMS (or, for a request made
  * inside the LMS page's frame, hands the picks back to the frame's "Finish").
  *
@@ -106,6 +106,7 @@ const SECTIONS = [
   ['Pages', 'page', 'pages'],
   ['Slides', 'deck', 'decks'],
   ['Quizzes', 'quiz', 'quizzes'],
+  ['File uploads', 'handin', 'handIns'],
 ] as const;
 
 const Item = ({
@@ -172,7 +173,9 @@ const DeepLink = () => {
         ) : SECTIONS.every(([, , key]) => data.items[key].length === 0) ? (
           <div className="py-12 text-center">
             <p className="font-medium text-ink-1">Nothing to add yet</p>
-            <p className="text-sm text-ink-2">This class has no pages, slides or quizzes.</p>
+            <p className="text-sm text-ink-2">
+              This class has no pages, slides, quizzes or file uploads.
+            </p>
           </div>
         ) : (
           // A document post: the answer is a form the LMS reads, not a page here.

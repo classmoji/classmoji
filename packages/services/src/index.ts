@@ -21,6 +21,7 @@ export {
   MAX_FILE_SIZE,
   ALLOWED_EXTENSIONS,
   FileRefusedError,
+  StorageNotConfiguredError,
   uploadRefusalStatus,
 } from './content/utils/validateFile.ts';
 export type { FileTypePolicy, FileRefusalReason } from './content/utils/validateFile.ts';
@@ -655,9 +656,8 @@ export {
   verifyAutogradeCallbackToken,
 } from './autograding/callbackToken.ts';
 
-// Example-classroom provisioning (server-only; touches Prisma)
+// Example-classroom cleanup (server-only; touches Prisma)
 export {
-  provisionExampleClassroom,
   deleteAbandonedExampleClassrooms,
   ABANDONED_EXAMPLE_AGE_DAYS,
   type ExampleCleanupReport,

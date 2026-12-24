@@ -3,9 +3,8 @@ import { deleteAbandonedExampleClassrooms } from '@classmoji/services';
 
 /**
  * Delete "Example Course" sandboxes three days after they were made, used or
- * not (`deleteAbandonedExampleClassrooms`). They are created on demand when
- * someone starts the tour, and re-provisioning is idempotent, so a deleted
- * sandbox simply comes back the next time its owner clicks "Take a tour".
+ * not (`deleteAbandonedExampleClassrooms`). Nothing makes one any more, so
+ * this task can go once none is left.
  * The sweep keeps to its own budget (`SANDBOX_SWEEP_BUDGET_MS`, 14 minutes),
  * inside this task's `maxDuration` (900 s, `trigger.config.js`); what it does
  * not reach waits for the next run.

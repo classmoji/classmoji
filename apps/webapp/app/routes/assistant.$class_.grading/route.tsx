@@ -1,3 +1,4 @@
+import { redirectWithoutRepos } from '~/utils/noRepos.server';
 import type { Route } from './+types/route';
 import { ClassmojiService } from '@classmoji/services';
 import { requireClassroomTeachingTeam } from '~/utils/routeAuth.server';
@@ -7,7 +8,7 @@ import { canMutate } from '~/utils/mutationRefusal.server';
 import RepositoryAssignmentsTable from './RepositoryAssignmentsTable';
 import { GRADING_STATS } from './gradingStats';
 
-export const loader = async ({ request, params }: Route.LoaderArgs) => {
+export const loader = async ({ request, params, url }: Route.LoaderArgs) => {
   const { class: classSlug } = params;
   // Named so a denial is identifiable rather than the shared default
   // 'TEACHING_RESOURCE'/'access'. Served under /assistant and /teacher alike,
@@ -17,6 +18,7 @@ export const loader = async ({ request, params }: Route.LoaderArgs) => {
     action: 'view_grading_queue',
   });
   const { userId, classroom, membership, impersonatedBy } = gate;
+  redirectWithoutRepos(classroom, url);
   const assignedGraderItems = await ClassmojiService.gitRepoAssignmentGrader.findAssignedByGrader(
     userId,
     classroom.id
@@ -83,7 +85,9 @@ export const loader = async ({ request, params }: Route.LoaderArgs) => {
             ClassmojiService.dashboard.assignmentHealth(classroom.id),
             ClassmojiService.dashboard.taOps(classroom.id),
             ClassmojiService.gitRepoAssignmentGrader.findGradersProgress(classroom.id),
-            ClassmojiService.dashboard.classGradeSummary(classroom),
+            ClassmojiService.dashboard.classGradeSummary(classroom, {
+              viewerId: userId,
+            }),
             // The dashboard's own Late tile, same source and formula.
             ClassmojiService.gitRepoAssignment.getLateCount(classSlug!),
           ]);

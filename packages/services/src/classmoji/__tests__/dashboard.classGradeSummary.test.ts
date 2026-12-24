@@ -30,6 +30,10 @@ vi.mock('../entitlement.service.ts', () => ({
   quizzesVisibleOrThrow: mocks.quizzesVisibleOrThrow,
 }));
 vi.mock('../quizGradeItems.service.ts', () => ({ loadQuizGradeItems: mocks.loadQuizGradeItems }));
+// Quiz and hand-in grade items come through one loader; it answers the quiz items here.
+vi.mock('../assignmentSubmission.service.ts', () => ({
+  loadGradeItems: mocks.loadQuizGradeItems,
+}));
 
 const { classGradeSummary } = await import('../dashboard.service.ts');
 

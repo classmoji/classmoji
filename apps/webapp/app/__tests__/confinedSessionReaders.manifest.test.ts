@@ -70,8 +70,6 @@ const CONFINED: Record<string, string> = {
 const REFUSED: Record<string, string> = {
   'routes/_user.create-classroom/action.ts': 'create a classroom',
   'routes/_user.create-classroom/route.tsx': 'create a classroom',
-  'routes/_user.import-classroom/action.ts': 'import a classroom',
-  'routes/_user.import-classroom/route.tsx': 'import a classroom',
   'routes/_user.select-organization/route.tsx': 'the class picker’s actions',
   'routes/_user.settings.appearance/route.tsx': 'user settings',
   'routes/_user.settings.billing/route.tsx': 'user settings: billing',
@@ -82,7 +80,6 @@ const REFUSED: Record<string, string> = {
   'routes/api.classrooms.$id.pin/route.ts': 'pins',
   'routes/api.classrooms.availability/route.ts': 'create a classroom',
   'routes/api.classrooms.reorder-pins/route.ts': 'pins',
-  'routes/api.example-classroom/route.ts': 'the example classroom',
   'routes/api.feedback/route.ts': 'feedback board writes',
   'routes/api.notifications.dismiss/route.ts': 'notifications',
   'routes/api.notifications.read/route.ts': 'notifications',

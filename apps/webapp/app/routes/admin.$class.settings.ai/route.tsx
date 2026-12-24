@@ -1,3 +1,5 @@
+import useStore from '~/store';
+import { studentsWithoutGit } from '@classmoji/utils';
 import { useEffect, useState } from 'react';
 import { useParams } from 'react-router';
 import { App, Form, Switch, Input, Select, Alert, Divider, Button as AntButton } from 'antd';
@@ -339,6 +341,8 @@ const SettingsAI = ({ loaderData }: Route.ComponentProps) => {
   const quizzesOn = !quizzesProRequired && (settings.quizzes_enabled ?? true);
   const askMojiOn = !askMojiProRequired && (settings.syllabus_bot_enabled ?? false);
 
+  // No student repositories (students need no git account).
+  const noRepos = useStore(state => studentsWithoutGit(state.classroom));
   const subheading = (text: string) => (
     <h3 className="mb-3 mt-2 text-sm font-semibold text-ink-1">{text}</h3>
   );
@@ -417,10 +421,10 @@ const SettingsAI = ({ loaderData }: Route.ComponentProps) => {
             <Form.Item label="Standard quizzes" name="llm_model">
               {modelSelect('llm_model')}
             </Form.Item>
-            <Form.Item label="Code-aware quizzes" name="code_aware_model">
+            <Form.Item label="Code-aware quizzes" name="code_aware_model" hidden={noRepos}>
               {modelSelect('code_aware_model')}
             </Form.Item>
-            <Form.Item label="Code exploration" name="exploration_model">
+            <Form.Item label="Code exploration" name="exploration_model" hidden={noRepos}>
               {modelSelect('exploration_model')}
             </Form.Item>
           </div>
@@ -433,7 +437,7 @@ const SettingsAI = ({ loaderData }: Route.ComponentProps) => {
             <Form.Item label="Grading" name="grading_effort">
               {effortSelect('grading_effort')}
             </Form.Item>
-            <Form.Item label="Code exploration" name="exploration_effort">
+            <Form.Item label="Code exploration" name="exploration_effort" hidden={noRepos}>
               {effortSelect('exploration_effort', EXPLORATION_EFFORT_OPTIONS)}
             </Form.Item>
           </div>

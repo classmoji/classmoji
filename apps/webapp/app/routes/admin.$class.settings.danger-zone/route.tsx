@@ -1,3 +1,5 @@
+import useStore from '~/store';
+import { studentsWithoutGit } from '@classmoji/utils';
 import { useEffect, useRef, useState } from 'react';
 import { Checkbox, Modal } from 'antd';
 import { Button } from '@classmoji/ui-components';
@@ -48,6 +50,8 @@ export const shouldRevalidate = ({ actionResult }: ShouldRevalidateFunctionArgs)
 const DangerZone = ({ loaderData }: Route.ComponentProps) => {
   const { artifacts, withheld, impersonating } = loaderData;
   const { isGitLab } = useGitWeb();
+  // No student repositories (students need no git account).
+  const noRepos = useStore(state => studentsWithoutGit(state.classroom));
   const repos = artifacts.filter(a => a.kind === 'repo');
   const teams = artifacts.filter(a => a.kind === 'team');
   // Content repo first, then assignment repos, then the template duplicates this
@@ -161,15 +165,17 @@ const DangerZone = ({ loaderData }: Route.ComponentProps) => {
             <div className="text-xs text-ink-3">
               {isGitLab ? (
                 <>
-                  The class subgroup and everything in it (the content project, all student and team
-                  projects, and the team subgroups), plus any template projects this
-                  classroom&rsquo;s import created. Leave unchecked to keep everything on Gitlab.
+                  The class subgroup and everything in it (the content project
+                  {noRepos ? '' : ', all student and team projects, and the team subgroups'}), plus
+                  any template projects this classroom&rsquo;s import created. Leave unchecked to
+                  keep everything on Gitlab.
                 </>
               ) : (
                 <>
-                  The content repository, the classroom teams, all student assignment repositories,
-                  and any template repositories this classroom&rsquo;s import created. Leave
-                  unchecked to keep everything on Github.
+                  The content repository, the classroom teams
+                  {noRepos ? '' : ', all student assignment repositories'}, and any template
+                  repositories this classroom&rsquo;s import created. Leave unchecked to keep
+                  everything on Github.
                 </>
               )}
             </div>

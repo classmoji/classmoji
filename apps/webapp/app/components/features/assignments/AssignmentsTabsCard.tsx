@@ -292,7 +292,6 @@ const AssignmentsTabsCard = ({
         onChange={setActive}
         ariaLabel="Filter assignments"
         className="mb-3 w-fit"
-        dataTour="assignments-tabs"
       />
 
       <Panel as="section" className="flex-1 min-h-[calc(100vh-22rem)] flex flex-col">
