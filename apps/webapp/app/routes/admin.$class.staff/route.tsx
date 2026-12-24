@@ -612,7 +612,7 @@ const AdminStaff = ({ loaderData }: Route.ComponentProps) => {
             className="min-w-0 flex-1 sm:flex-initial sm:w-80"
           />
           {canManage && (
-            <span data-tour="staff-new" className="shrink-0">
+            <span className="shrink-0">
               <ButtonNew action={show}>Invite staff</ButtonNew>
             </span>
           )}
@@ -626,7 +626,6 @@ const AdminStaff = ({ loaderData }: Route.ComponentProps) => {
           onOk={close}
           onCancel={close}
           footer={null}
-          className="rounded-lg"
           // The next invitation starts from an empty form.
           destroyOnHidden
         >
