@@ -19,6 +19,7 @@ const STUDENT_PREFS: PrefRow[] = [
   { key: 'email_quiz_published', label: 'Quiz published' },
   { key: 'email_assignment_due_date_changed', label: 'Assignment due date changed' },
   { key: 'email_assignment_graded', label: 'Assignment graded' },
+  { key: 'email_submission_comment', label: 'New comment on your submission' },
   { key: 'email_repository_published', label: 'Repository published' },
   { key: 'email_repository_unpublished', label: 'Repository unpublished' },
   { key: 'email_page_published', label: 'Page published' },

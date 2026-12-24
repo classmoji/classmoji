@@ -63,6 +63,7 @@ enum NotificationType {
   TA_REGRADE_ASSIGNED
   FEEDBACK_STATUS_CHANGED
   FEEDBACK_REPLY
+  SUBMISSION_COMMENT
 }
 
 // How a Repository is provisioned: one git repo per student, or one per team.
@@ -2825,6 +2826,7 @@ model NotificationPreference {
   email_ta_regrade_assigned         Boolean  @default(true)
   email_feedback_status_changed     Boolean  @default(true)
   email_feedback_reply              Boolean  @default(true)
+  email_submission_comment          Boolean  @default(true)
   created_at                        DateTime @default(now())
   updated_at                        DateTime @default(now()) @updatedAt
 

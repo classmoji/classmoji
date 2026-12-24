@@ -47,6 +47,7 @@ import {
   type ServiceAudit,
 } from './audit.service.ts';
 import { loadHandInTeams } from './assignmentSubmission.service.ts';
+import * as notificationService from './notification.service.ts';
 
 const isId = (value: unknown): value is string => typeof value === 'string' && value !== '';
 
@@ -353,6 +354,38 @@ export const addComment = async ({
       body_length: text.length,
     },
   });
+  // A comment from the teaching team tells the thread's student, or the
+  // team's members: a bell row and an email (their choice), naming the
+  // assignment and never the text. A student's own comment notifies no one.
+  if (access.asStaff) {
+    await notificationService.runSafely('handin comment notice', async () => {
+      const [assignment, students] = await Promise.all([
+        getPrisma().assignment.findFirst({
+          where: { id: assignmentId, module: { classroom_id: classroomId } },
+          select: { title: true },
+        }),
+        getPrisma().classroomMembership.findMany({
+          where: {
+            classroom_id: classroomId,
+            user_id: { in: access.ownerIds.filter(id => id !== authorId) },
+            role: 'STUDENT',
+            has_accepted_invite: true,
+          },
+          select: { user_id: true },
+        }),
+      ]);
+      if (!assignment || students.length === 0) return;
+      await notificationService.createNotifications({
+        type: 'SUBMISSION_COMMENT',
+        classroomId,
+        recipientUserIds: students.map(s => s.user_id),
+        resourceType: 'handin',
+        resourceId: assignmentId,
+        title: `New comment: ${assignment.title}`,
+        metadata: { assignment_title: assignment.title },
+      });
+    });
+  }
   return { ok: true, comment: toComment(row, authorId, access), audit };
 };
 

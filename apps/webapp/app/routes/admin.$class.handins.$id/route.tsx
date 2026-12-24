@@ -989,6 +989,30 @@ const HandInsPage = ({ loaderData }: Route.ComponentProps) => {
                         Save feedback
                       </button>
                     </div>
+                    {!assignment.gradesReleased && (selected.feedback || selected.gradeEmoji) && (
+                      <div className="mt-3 flex items-center justify-between gap-2 border-t border-line pt-3 text-xs text-ink-2">
+                        <span>
+                          Hidden from students until grades are released
+                          {canRelease ? '.' : ' by an owner or teacher.'}
+                        </span>
+                        {canRelease && (
+                          <button
+                            type="button"
+                            className="btn shrink-0"
+                            disabled={busy || feedbackDirty}
+                            onClick={() =>
+                              post(
+                                'release',
+                                { grades_released: true, email_students: true },
+                                releaseFetcher
+                              )
+                            }
+                          >
+                            Release to students
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </Panel>
 
                   {assignment.studentDeadline && (

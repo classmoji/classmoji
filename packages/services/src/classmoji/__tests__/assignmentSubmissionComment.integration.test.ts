@@ -192,6 +192,7 @@ describe.skipIf(!RUN)('hand-in comments, against the database', () => {
 
   afterAll(async () => {
     if (!userIds.length) return;
+    await prisma.notification.deleteMany({ where: { classroom_id: { in: [ids.x, ids.y] } } });
     await prisma.auditLog.deleteMany({
       where: { OR: [{ user_id: { in: userIds } }, { classroom_id: { in: [ids.x, ids.y] } }] },
     });
@@ -225,6 +226,27 @@ describe.skipIf(!RUN)('hand-in comments, against the database', () => {
       false,
       true,
     ]);
+  });
+
+  it("tells the student of the teaching team's comment, by the assignment's title only", async () => {
+    // Runs after the exchange above: one staff answer on A's thread so far.
+    const notices = () =>
+      prisma.notification.findMany({
+        where: { classroom_id: ids.x, type: 'SUBMISSION_COMMENT' },
+        select: {
+          user_id: true,
+          resource_type: true,
+          resource_id: true,
+          title: true,
+          metadata: true,
+        },
+      });
+    const rows = await notices();
+    // The assistant's answer told A; A's own question told no one.
+    expect(rows.map(r => r.user_id)).toEqual([ids.a]);
+    expect(rows[0]).toMatchObject({ resource_type: 'handin', resource_id: ids.handin });
+    expect(JSON.stringify(rows)).not.toContain(SECRET);
+    expect(JSON.stringify(rows)).not.toContain('See the rubric.');
   });
 
   it('records ids and the length, never the text', async () => {
