@@ -234,8 +234,9 @@ const AssignmentCardView = ({ card }: { card: DaybookAssignmentCard }) => {
         )}
         <p className="flex items-center gap-1.5 text-xs text-ink-3">
           No due date
-          <CourseworkStatusPill status="NOT_SUBMITTED" />
+          {!card.needsGitAccount && <CourseworkStatusPill status="NOT_SUBMITTED" />}
         </p>
+        {card.needsGitAccount && <NeedsGitAccount />}
       </Panel>
     );
   }

@@ -178,6 +178,15 @@ describe('DaybookSpine — a learner with no git account', () => {
     expect(html).not.toContain('Not submitted');
   });
 
+  it('says so on work with no due date too', () => {
+    const html = render({
+      coursework: [{ ...row({ title: 'Problem Set 5' }), needsGitAccount: true }],
+    });
+    expect(html).toContain('No due date');
+    expect(html).toContain(NEEDS_GIT_ACCOUNT_MESSAGE);
+    expect(html).not.toContain('Not submitted');
+  });
+
   it('says nothing of the kind to anyone else', () => {
     const html = render({
       coursework: [

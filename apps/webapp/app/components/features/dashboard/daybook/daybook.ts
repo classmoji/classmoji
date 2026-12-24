@@ -202,6 +202,8 @@ export type DaybookAssignmentCard =
       assignmentId: string;
       title: string;
       href: string | null;
+      /** As on the 'due' card. */
+      needsGitAccount?: boolean;
     }
   | { kind: 'repository'; id: string; title: string; href: string | null }
   | {
@@ -403,18 +405,20 @@ export const buildDaybook = (
     }
     // No due date: nothing would ever place it on a day, so a student's open,
     // not yet done assignment shows today. A staff view has no `done` and
-    // gets none.
+    // gets none. Work still being set up waits, except for a learner no
+    // repository is made for: their card says what it needs.
     if (
       !row.deadline &&
       row.done === false &&
       row.status !== 'SCHEDULED' &&
-      row.status !== 'PREPARING'
+      (row.status !== 'PREPARING' || row.needsGitAccount)
     ) {
       rowFor(today).assignments.push({
         kind: 'open',
         assignmentId: row.assignmentId,
         title: row.title,
         href: row.href,
+        ...(row.needsGitAccount ? { needsGitAccount: true } : {}),
       });
     }
     if (

@@ -569,6 +569,20 @@ describe('buildWeekAndDaybookEvents', () => {
 });
 
 describe('buildDaybook — a learner with no git account', () => {
+  it('carries the mark onto the card of work with no due date', () => {
+    // No repository is ever made for them, so the row stays PREPARING.
+    const { rows } = buildDaybook(
+      [{ ...row({ status: 'PREPARING' }), needsGitAccount: true }],
+      [],
+      [],
+      false,
+      NOW
+    );
+    expect(findRow(rows, NOW.format('YYYY-MM-DD')).assignments).toEqual([
+      expect.objectContaining({ kind: 'open', needsGitAccount: true }),
+    ]);
+  });
+
   it('carries the mark onto the due and out cards, and onto no other row', () => {
     const { rows } = buildDaybook(
       [
