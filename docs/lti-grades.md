@@ -27,6 +27,8 @@ What is sent:
 
 The LMS gets what Classmoji counts. An open REPO submission past its deadline is the gradebook's "Missing" 0 (`should_be_zero`). A student with no submission row (no repo made for them, a team repository's student on no team) gets nothing, as the gradebook shows "–" and the course grade leaves it out.
 
+Coursera keeps one of two scores for a graded item, set by its author under "Grade to save": "Highest score" or "Latest score". Under "Highest score" a score sent later that is lower changes nothing on Coursera, so a grade lowered in Classmoji shows only under "Latest score". Settings → LTI says to pick it. What Coursera does with a cleared score under "Highest score" is not tested.
+
 ## Queueing a sync
 
 Every service that changes a score, its release or its scale queues the (assignment or page, student) pairs it touched after its commit, through `@classmoji/services/lti-grade-queue`: `queueGradeSync`, `queueSubmissionSync`, `queueHandInSync`, `queueAttemptSync`, `queueTeamSync`, `queueAssignmentHoursSync`, `queueScopes`.

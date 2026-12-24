@@ -784,11 +784,18 @@ const SettingsLti = ({ loaderData }: Route.ComponentProps) => {
           assignment is already an item in the course. See Gradebook &rarr; LMS.
         </p>
         {courseLinks.some(link => link.platform.kind === 'coursera') && (
-          <p className="mt-2 text-xs text-ink-3">
-            The Coursera plugin shows a page or slide deck inside a Coursera item. Upload it once in
-            the course&rsquo;s Plugin Manager; each item can then be a plugin item or an LTI item.
-            Only LTI items send grades to Coursera.
-          </p>
+          <>
+            <p className="mt-2 text-xs text-ink-3">
+              The Coursera plugin shows a page or slide deck inside a Coursera item. Upload it once
+              in the course&rsquo;s Plugin Manager; each item can then be a plugin item or an LTI
+              item. Only LTI items send grades to Coursera.
+            </p>
+            <p className="mt-2 text-xs text-ink-3">
+              In Coursera, set each graded item&rsquo;s &ldquo;Grade to save&rdquo; to &ldquo;Latest
+              score&rdquo;. With &ldquo;Highest score&rdquo;, Coursera keeps the old grade when you
+              lower one.
+            </p>
+          </>
         )}
       </SettingSection>
     </div>
