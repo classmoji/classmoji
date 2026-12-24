@@ -120,7 +120,7 @@ const AdminTeams = ({ loaderData }: Route.ComponentProps) => {
             className="min-w-0 flex-1 sm:flex-initial sm:w-64"
           />
 
-          <span data-tour="teams-new" className="inline-flex shrink-0">
+          <span className="inline-flex shrink-0">
             <ButtonNew action={() => navigate('../teams/new', { relative: 'path' })}>
               New team
             </ButtonNew>
@@ -136,16 +136,16 @@ const AdminTeams = ({ loaderData }: Route.ComponentProps) => {
           onDelete={onDeleteTeam}
           emptyText={
             deferredQuery ? (
-              <div className="text-center py-8">
-                <div className="font-medium text-ink-3">
+              <div className="text-center py-12 text-ink-3">
+                <div className="font-medium">
                   No teams found matching &quot;{deferredQuery}&quot;
                 </div>
-                <div className="text-sm text-ink-4">Try adjusting your search terms.</div>
+                <div className="text-sm">Try adjusting your search terms.</div>
               </div>
             ) : (
-              <div className="text-center py-8">
-                <div className="font-medium text-ink-3">No teams created yet</div>
-                <div className="text-sm text-ink-4">Create your first team to get started.</div>
+              <div className="text-center py-12 text-ink-3">
+                <div className="font-medium">No teams created yet</div>
+                <div className="text-sm">Create your first team to get started.</div>
               </div>
             )
           }
