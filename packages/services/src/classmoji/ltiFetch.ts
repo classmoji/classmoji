@@ -277,7 +277,7 @@ export async function ltiFetch(raw: string, opts: LtiFetchOptions): Promise<LtiF
   }
   const url = parseUrl(raw);
   const headers: Record<string, string> = {
-    'user-agent': 'Classmoji-LTI/1.0',
+    'user-agent': 'Classmoji-LTI/1.0 (+https://classmoji.io)',
     accept: 'application/json',
     'accept-encoding': 'identity',
   };

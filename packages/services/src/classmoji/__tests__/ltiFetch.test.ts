@@ -44,6 +44,24 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it('names Classmoji and its address on every request, on Node and on Workers', async () => {
+  const agent = 'Classmoji-LTI/1.0 (+https://classmoji.io)';
+  const s = seams(answer(200, '{}'));
+  await ltiFetch('https://lms.example.edu/keys', { ...KEYS, ...s.opts });
+  const [, , sent] = s.send.mock.calls[0] as unknown as [
+    URL,
+    unknown,
+    { headers: Record<string, string> },
+  ];
+  expect(sent.headers['user-agent']).toBe(agent);
+
+  vi.stubGlobal('navigator', { userAgent: 'Cloudflare-Workers' });
+  const fetched = vi.fn(async (_url: unknown, _init?: RequestInit) => new Response('{}'));
+  vi.stubGlobal('fetch', fetched);
+  await ltiFetch('https://lms.example.edu/keys', KEYS);
+  expect(new Headers(fetched.mock.calls[0][1]?.headers).get('user-agent')).toBe(agent);
+});
+
 describe('on Node', () => {
   it('answers the body of a 2xx over the address it checked', async () => {
     const s = seams(answer(200, '{"keys":[]}'));
