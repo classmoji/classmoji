@@ -103,8 +103,6 @@ const SIGNED_OUT: Record<string, string> = {
   'routes/_user/route.tsx': 'the account layout: an empty bell when signed out',
   'routes/admin.$class.settings.danger-zone/route.tsx': 'owner settings',
   'routes/admin.$class.settings.repos/route.tsx': 'owner settings',
-  'routes/api.classroom-tour.complete/route.ts': 'the classroom tour (not shown to it)',
-  'routes/api.onboarding.complete/route.ts': 'the onboarding tour (not shown to it)',
   'routes/api.quiz/route.ts':
     'the View as and staff preview token read; its classroom gate admits the launch session itself',
   'routes/api.quiz-chat.session/route.ts':

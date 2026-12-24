@@ -257,6 +257,8 @@ const NO_SESSION: Record<string, Entry> = {
 const SIGNED_OUT_FOR_CONFINED: Record<string, Entry> = {
   'apps/webapp/app/routes/_user/route.tsx':
     'the account layout reads the session without allowConfined',
+  'apps/webapp/app/routes/_user.settings.notifications/route.tsx':
+    'account settings: `requireAccountSession` refuses a confined session before the read',
   'apps/webapp/app/routes/_user.select-organization/route.tsx':
     'the picker: its loader reads the session without allowConfined, its action is behind checkAuth',
   'apps/webapp/app/routes/_user.select-organization/autoGithubInvites.server.ts': {
