@@ -183,6 +183,8 @@ describe('select-organization payload', () => {
         'openInvite',
         'inviteClosed',
         'githubAppName',
+        // Connect Github answered that the account is on another Classmoji account.
+        'githubElsewhere',
         'inviteEmailMismatch',
         'linkError',
         'membershipRoles',
@@ -304,7 +306,12 @@ describe('select-organization before a Github or Gitlab account is connected', (
 
     const data = await runLoader();
 
-    expect(data).toEqual({ needsGithub: true, linkError: null, inviteClosed: null });
+    expect(data).toEqual({
+      needsGithub: true,
+      linkError: null,
+      githubElsewhere: false,
+      inviteClosed: null,
+    });
   });
 });
 
@@ -597,6 +604,19 @@ describe('select-organization with a staff invitation', () => {
     expect(await run()).toMatchObject({ openInvite: { role: 'OWNER' }, inviteClosed: null });
   });
 
+  it('offers the merge only for a Github account that is on another Classmoji account', async () => {
+    findById.mockResolvedValue({ ...SERVICE_USER, memberships: [] });
+    const code = 'account_already_linked_to_different_user';
+    expect(await run(`?connect=github&error=${code}`)).toMatchObject({ githubElsewhere: true });
+    // Gitlab's connect answers with the same code: the plain message, no offer.
+    const gitlab = await run(`?error=${code}`);
+    expect(gitlab).toMatchObject({ githubElsewhere: false });
+    expect(gitlab.linkError).toContain('already belongs to another Classmoji account');
+    expect(await run('?connect=github&error=unable_to_link_account')).toMatchObject({
+      githubElsewhere: false,
+    });
+  });
+
   it('shows none while viewing as someone: a card carries the link that accepts it', async () => {
     const { getAuthSession } = await import('@classmoji/auth/server');
     vi.mocked(getAuthSession).mockResolvedValueOnce({
@@ -617,7 +637,12 @@ describe('select-organization with a staff invitation', () => {
     findByLink.mockResolvedValue(INVITE);
     expect(await run()).toMatchObject({ openInvite: { gitAccount: 'missing' } });
     findByLink.mockResolvedValue(null);
-    expect(await run()).toEqual({ needsGithub: true, linkError: null, inviteClosed: 'closed' });
+    expect(await run()).toEqual({
+      needsGithub: true,
+      linkError: null,
+      githubElsewhere: false,
+      inviteClosed: 'closed',
+    });
   });
 
   it('sends someone who has not registered to registration with the link, and back', async () => {

@@ -559,19 +559,59 @@ export async function isSessionOpen(
   request: Request,
   userId: string,
 ): Promise<boolean> {
+  const open = await readOpenSession(request);
+  if (!open) return false;
+  // test-login's session (development) is taken as it is.
+  return open.userId === userId && (open.dev || (!open.viewAs && !open.confined));
+}
+
+/**
+ * The request's session as its row has it, never the cookie cache: whose it
+ * is, its id, and whether it is a "View as" session or one an LMS opened. Null when the row is
+ * gone. For isSessionOpen, and for a change that must name the session.
+ */
+export async function readOpenSession(request: Request): Promise<{
+  userId: string;
+  sessionId: string | null;
+  viewAs: boolean;
+  /** A confined launch session or a link session (an LMS opened it). */
+  confined: boolean;
+  dev: boolean;
+} | null> {
   const stored = await auth.api.getSession({
     headers: request.headers,
     query: { disableRefresh: true, disableCookieCache: true },
   });
-  if (!stored && process.env.NODE_ENV === "development") {
-    // test-login's cookie is unsigned, so better-auth finds no session for it.
-    return (await getAuthSession(request))?.userId === userId;
+  if (stored) {
+    return {
+      userId: String(stored.user.id),
+      sessionId: String(stored.session.id),
+      viewAs: Boolean(
+        (stored.session as { impersonatedBy?: unknown }).impersonatedBy,
+      ),
+      confined: Boolean(confinedMarkerOf(stored)),
+      dev: false,
+    };
   }
-  return (
-    stored?.user.id === userId &&
-    !(stored.session as { impersonatedBy?: unknown }).impersonatedBy &&
-    !confinedMarkerOf(stored)
-  );
+  if (process.env.NODE_ENV === "development") {
+    // test-login's cookie is unsigned, so better-auth finds no session for it.
+    const dev = await getAuthSession(request);
+    const row = (
+      dev?.session as
+        | { session?: { id?: unknown; impersonatedBy?: unknown } }
+        | undefined
+    )?.session;
+    if (dev?.userId) {
+      return {
+        userId: dev.userId,
+        sessionId: typeof row?.id === "string" ? row.id : null,
+        viewAs: Boolean(row?.impersonatedBy),
+        confined: false,
+        dev: true,
+      };
+    }
+  }
+  return null;
 }
 
 /**
@@ -711,7 +751,7 @@ const isDuplicateKeyError = (error: unknown): boolean =>
  * create hook), so no View as runs unrecorded. An end's failure is caught and
  * logged by the session delete hook, which never stops a session ending.
  */
-async function recordViewAs(
+export async function recordViewAs(
   action: "impersonate.start" | "impersonate.end",
   session: ViewAsSessionRow,
   path: string | undefined,
@@ -1030,6 +1070,7 @@ function setCache(
 export function clearTokenCache(userId: string | null = null): void {
   if (userId) {
     tokenCache.delete(`token:${userId}`);
+    tokenCache.delete(`username:${userId}`);
     // Also clear any session-based cache entries for this user
     for (const [key, value] of tokenCache.entries()) {
       if (

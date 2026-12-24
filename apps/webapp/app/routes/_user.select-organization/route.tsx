@@ -16,11 +16,14 @@ import {
   verifyInviteToken,
   verifyStaffInviteToken,
 } from '@classmoji/auth/invite-token';
-import { authClient } from '@classmoji/auth/client';
 import GitHubIcon from '../_index/github.svg';
 import { addClassroomAuditLog, checkAuth } from '~/utils/helpers';
 import { hashHue } from '~/utils/hue';
-import { connectGithub, connectGitlabAt } from '~/utils/connectGitAccount';
+import { connectGithub, connectGitlabAt, isGithubConnectError } from '~/utils/connectGitAccount';
+import {
+  GITHUB_ON_ANOTHER_ACCOUNT,
+  GithubAccountMerge,
+} from '~/components/features/account/GithubAccountMerge';
 
 import { ClassmojiService, notificationService, pendingSurveyQuestions } from '@classmoji/services';
 import { ActionTypes, roleSettings } from '~/constants';
@@ -108,6 +111,9 @@ const toLandingMembership = (m: SelectOrganizationMembership): LandingMembership
 const LINK_ERRORS: Record<string, string> = {
   account_already_linked_to_different_user:
     'That account already belongs to another Classmoji account. Sign out and sign in with it to use it.',
+  // A Github account, which an empty old account can hand over (GithubAccountMerge).
+  github_on_another_account:
+    'That Github account is connected to another Classmoji account. If that account is yours and empty, you can move Github to this one: the class list and Settings, Connections, show how.',
   gitlab_already_connected: 'Your Classmoji account already has another Gitlab connected.',
 };
 
@@ -144,7 +150,10 @@ export const loader = async ({ request }: Route.LoaderArgs) => {
   // still listed (joining one asks for the account it needs); with none, the
   // page only asks them to connect.
   const needsGitAccount = gitAccounts.length === 0;
-  const linkErrorCode = new URL(request.url).searchParams.get('error');
+  const linkParams = new URL(request.url).searchParams;
+  // Gitlab's refusal carries the same code: only a Github connect is marked.
+  const githubElsewhere = isGithubConnectError(linkParams, GITHUB_ON_ANOTHER_ACCOUNT);
+  const linkErrorCode = githubElsewhere ? 'github_on_another_account' : linkParams.get('error');
   const linkError = linkErrorCode
     ? (LINK_ERRORS[linkErrorCode] ?? 'Connecting your account failed. Please try again.')
     : null;
@@ -441,7 +450,7 @@ export const loader = async ({ request }: Route.LoaderArgs) => {
       staffInvites.length === 0 &&
       !openInvite
     ) {
-      return { needsGithub: true as const, linkError, inviteClosed };
+      return { needsGithub: true as const, linkError, githubElsewhere, inviteClosed };
     }
 
     // The viewer's own Free-plan allowance, for the over-limit notice. Their
@@ -466,6 +475,7 @@ export const loader = async ({ request }: Route.LoaderArgs) => {
       openInvite,
       inviteClosed,
       linkError,
+      githubElsewhere,
       acceptUrls,
     };
   } else {
@@ -592,9 +602,12 @@ function buildLandingClasses(allMemberships: LandingMembership[]): LandingClass[
 /** Shown instead of the classrooms until the account has a Github or Gitlab account connected. */
 const ConnectGithubPrompt = ({
   error,
+  githubElsewhere,
   inviteClosed,
 }: {
   error: string | null;
+  /** The Github account is on another Classmoji account: the merge is offered. */
+  githubElsewhere: boolean;
   inviteClosed: keyof typeof INVITE_CLOSED | null;
 }) => {
   const [busy, setBusy] = useState(false);
@@ -605,11 +618,7 @@ const ConnectGithubPrompt = ({
 
   const connect = async () => {
     setBusy(true);
-    await authClient.linkSocial({
-      provider: 'github',
-      callbackURL: '/select-organization',
-      errorCallbackURL: '/select-organization',
-    });
+    await connectGithub('/select-organization');
   };
 
   return (
@@ -625,11 +634,16 @@ const ConnectGithubPrompt = ({
             {INVITE_CLOSED[inviteClosed]}
           </InlineNotice>
         )}
-        {error && (
+        {error && !githubElsewhere && (
           <InlineNotice tone="error" className="w-full mb-4">
             {error}
           </InlineNotice>
         )}
+        <GithubAccountMerge
+          from="picker"
+          offer={githubElsewhere}
+          className="w-full mb-4 text-left"
+        />
         <p className="text-sm text-ink-3 mb-3">
           Teaching a class, or your class uses Github? Connect your account.
         </p>
@@ -649,6 +663,7 @@ const SelectOrganizationPage = (props: Route.ComponentProps) =>
   'needsGithub' in props.loaderData ? (
     <ConnectGithubPrompt
       error={props.loaderData.linkError ?? null}
+      githubElsewhere={props.loaderData.githubElsewhere}
       inviteClosed={props.loaderData.inviteClosed}
     />
   ) : (
@@ -671,6 +686,7 @@ const SelectOrganization = ({
     openInvite,
     inviteClosed,
     linkError,
+    githubElsewhere,
     acceptUrls,
   } = loaderData;
   const { user } = useUser();
@@ -693,6 +709,13 @@ const SelectOrganization = ({
   const [pendingMembership, setPendingMembership] = useState<LandingMembership | null>(null);
   const [connecting, setConnecting] = useState(false);
   const [connectError, setConnectError] = useState<string | null>(null);
+  // The merge offer stays once shown: the effects below clear what brought it
+  // (`?error=`), and it has its own answer to give when the merge is done.
+  const wantsMerge = githubElsewhere || searchParams.has('merge');
+  const [mergeShown, setMergeShown] = useState(wantsMerge);
+  useEffect(() => {
+    if (wantsMerge) setMergeShown(true);
+  }, [wantsMerge]);
 
   useEffect(() => {
     setClassroom(null);
@@ -757,9 +780,13 @@ const SelectOrganization = ({
   useEffect(() => {
     if (!linkError) return;
     if (openInvite) setConnectError(linkError);
-    else callout.show({ variant: 'error', title: linkError, autoDismissMs: 8000 });
+    // A Github account on another account gets the merge offer above the classes.
+    else if (!githubElsewhere) {
+      callout.show({ variant: 'error', title: linkError, autoDismissMs: 8000 });
+    }
     const next = new URLSearchParams(searchParams);
     next.delete('error');
+    next.delete('connect');
     setSearchParams(next, { replace: true });
     // `callout` is stable per CalloutProvider; see the removed-toast effect above.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -977,8 +1004,9 @@ const SelectOrganization = ({
     ) : null;
 
   const notice =
-    joinFailureBanner || acceptNotice || connectNotice || limitNotice ? (
+    mergeShown || joinFailureBanner || acceptNotice || connectNotice || limitNotice ? (
       <div className="flex flex-col gap-2">
+        {mergeShown && <GithubAccountMerge from="picker" offer={githubElsewhere} />}
         {joinFailureBanner}
         {acceptNotice}
         {limitNotice}

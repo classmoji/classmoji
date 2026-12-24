@@ -75,6 +75,7 @@ const REFUSED: Record<string, string> = {
   'routes/_user.settings.appearance/route.tsx': 'user settings',
   'routes/_user.settings.billing/route.tsx': 'user settings: billing',
   'routes/_user.settings.connections/route.tsx': 'user settings: connected accounts',
+  'routes/api.account-merge/route.ts': 'moving a Github account off an old, empty account',
   'routes/_user.settings.general/route.tsx': 'user settings: address, password, school id',
   'routes/_user.settings.notifications/route.tsx': 'user settings: notifications',
   'routes/api.$operation/route.ts': 'staff operations',
