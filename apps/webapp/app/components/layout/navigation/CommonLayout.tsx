@@ -2,7 +2,11 @@ import { Avatar, Tooltip } from 'antd';
 import { gitContextFor, gitWeb } from '~/utils/gitWeb';
 import { Link, useParams, useLocation, useRouteLoaderData } from 'react-router';
 import { createContext, useCallback, useEffect, useRef, useState } from 'react';
-import { IconMenu2 } from '@tabler/icons-react';
+import {
+  IconLayoutSidebarLeftCollapse,
+  IconLayoutSidebarLeftExpand,
+  IconMenu2,
+} from '@tabler/icons-react';
 import { IconApple } from '~/components/ui/display/tablerIcons';
 import useLocalStorageState from 'use-local-storage-state';
 import { Logo, Pill } from '@classmoji/ui-components';
@@ -607,20 +611,12 @@ const CommonLayout = ({
                 aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
                 className="hidden lg:inline-flex p-1.5 rounded-md text-ink-3 hover:text-ink-0 hover:bg-sidebar-hover transition-colors"
               >
-                <svg
-                  width="18"
-                  height="18"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.75"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                >
-                  <rect x="3" y="3" width="18" height="18" rx="3" />
-                  <path d="M9 3L9 21" />
-                  {collapsed ? <path d="M15 9L18 12L15 15" /> : <path d="M16 9L13 12L16 15" />}
-                </svg>
+                {/* A Tabler icon at the weight of the nav icons below it. */}
+                {collapsed ? (
+                  <IconLayoutSidebarLeftExpand size={20} strokeWidth={1.75} />
+                ) : (
+                  <IconLayoutSidebarLeftCollapse size={20} strokeWidth={1.75} />
+                )}
               </button>
             </Tooltip>
           </div>
