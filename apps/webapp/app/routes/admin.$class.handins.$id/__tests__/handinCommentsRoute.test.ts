@@ -96,6 +96,7 @@ const comment = (id: string, canDelete: boolean) => ({
 const thread = (studentId: string, isOwn: boolean) => ({
   assignmentId: 'a-1',
   studentId,
+  teamId: null as string | null,
   isOwn,
   canWrite: true,
   comments: [comment('c-1', true)],
@@ -117,12 +118,17 @@ describe('reading a thread', () => {
     expect(mocks.listThread).toHaveBeenCalledWith({
       classroomId: 'class-x',
       assignmentId: 'a-1',
-      studentId: 'stu-1',
+      ownerId: 'stu-1',
       viewerId: 'stu-1',
     });
     expect(await res.json()).toMatchObject({
       ok: true,
-      thread: { studentId: 'stu-1', canWrite: true, comments: [{ id: 'c-1', canDelete: true }] },
+      thread: {
+        studentId: 'stu-1',
+        teamId: null,
+        canWrite: true,
+        comments: [{ id: 'c-1', canDelete: true }],
+      },
     });
     expect(mocks.recordView).not.toHaveBeenCalled();
   });
@@ -135,7 +141,7 @@ describe('reading a thread', () => {
 
     expect(res.status).toBe(200);
     expect(mocks.listThread).toHaveBeenCalledWith(
-      expect.objectContaining({ classroomId: 'class-x', studentId: 'stu-2', viewerId: 'ta-1' })
+      expect.objectContaining({ classroomId: 'class-x', ownerId: 'stu-2', viewerId: 'ta-1' })
     );
     expect(mocks.recordView).toHaveBeenCalledTimes(1);
     expect(mocks.recordView.mock.calls[0]![2]).toEqual({
@@ -143,6 +149,40 @@ describe('reading a thread', () => {
       tool: 'web:handins.comments',
       data: { assignment_id: 'a-1', student_id: 'stu-2', count: 1 },
     });
+  });
+
+  it("records a staff read of a team's thread by the team, and a member's own read not at all", async () => {
+    as('TEACHER', 'teacher-1');
+    mocks.listThread.mockResolvedValue({
+      ...thread('ignored', false),
+      studentId: null,
+      teamId: 'team-1',
+    });
+    const res = await get('?student=team-1');
+    expect(mocks.listThread).toHaveBeenCalledWith(
+      expect.objectContaining({ ownerId: 'team-1', viewerId: 'teacher-1' })
+    );
+    expect(await res.json()).toMatchObject({ thread: { studentId: null, teamId: 'team-1' } });
+    expect(mocks.recordView.mock.calls[0]![2]).toEqual({
+      resourceType: 'ASSIGNMENT_SUBMISSION',
+      tool: 'web:handins.comments',
+      data: { assignment_id: 'a-1', team_id: 'team-1', count: 1 },
+    });
+
+    vi.clearAllMocks();
+    mocks.canMutate.mockReturnValue(true);
+    as('STUDENT', 'stu-1');
+    mocks.listThread.mockResolvedValue({
+      ...thread('ignored', true),
+      studentId: null,
+      teamId: 'team-1',
+    });
+    // A student names no thread: theirs is found from the session.
+    await get('?student=team-2');
+    expect(mocks.listThread).toHaveBeenCalledWith(
+      expect.objectContaining({ ownerId: 'stu-1', viewerId: 'stu-1' })
+    );
+    expect(mocks.recordView).not.toHaveBeenCalled();
   });
 
   it('answers a thread the service does not give as missing, with no VIEW row', async () => {
@@ -195,7 +235,7 @@ describe('writing to a thread', () => {
     expect(mocks.addComment).toHaveBeenCalledWith({
       classroomId: 'class-x',
       assignmentId: 'a-1',
-      studentId: 'stu-1',
+      ownerId: 'stu-1',
       authorId: 'stu-1',
       body: 'a question',
       actor: { tool: 'web:handins.comment' },
@@ -209,7 +249,7 @@ describe('writing to a thread', () => {
     await post({ intent: 'add', body: 'an answer', studentId: 'stu-2' });
 
     expect(mocks.addComment).toHaveBeenCalledWith(
-      expect.objectContaining({ studentId: 'stu-2', authorId: 'teacher-1' })
+      expect.objectContaining({ ownerId: 'stu-2', authorId: 'teacher-1' })
     );
   });
 

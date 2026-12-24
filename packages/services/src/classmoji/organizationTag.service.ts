@@ -22,6 +22,9 @@ export const create = async (classroomId: string, name: string) => {
  * deleted) for a tag id of another classroom, an unknown id, or a value that
  * is not a non-empty string.
  *
+ * A tag a file upload assignment names as its team set is not deleted
+ * (`inUse: true`): its teams' hand-ins hang on it.
+ *
  * A delete is recorded for `actor` after it commits: TAGS / DELETE on the
  * tag, with its `name`. Nothing deleted, or `actor: null`: no row.
  */
@@ -29,7 +32,12 @@ export const deleteInClassroom = async (
   classroomId: string,
   tagId: unknown,
   actor: AuditActor | null
-): Promise<{ tag: { id: string; name: string } | null; audit: ServiceAudit }> => {
+): Promise<{
+  tag: { id: string; name: string } | null;
+  audit: ServiceAudit;
+  /** Not deleted: a file upload assignment's teams are this tag's. */
+  inUse?: boolean;
+}> => {
   if (typeof tagId !== 'string' || tagId === '' || !classroomId) {
     return { tag: null, audit: NO_SERVICE_AUDIT };
   }
@@ -39,9 +47,12 @@ export const deleteInClassroom = async (
       select: { id: true, name: true },
     });
     if (!tag) return null;
+    if ((await tx.assignment.count({ where: { team_tag_id: tag.id } })) > 0)
+      return 'in_use' as const;
     const { count } = await tx.tag.deleteMany({ where: { id: tag.id, classroom_id: classroomId } });
     return count > 0 ? tag : null;
   });
+  if (tag === 'in_use') return { tag: null, audit: NO_SERVICE_AUDIT, inUse: true };
   if (!tag) return { tag: null, audit: NO_SERVICE_AUDIT };
   const audit = await recordForActor(actor, {
     classroomId,

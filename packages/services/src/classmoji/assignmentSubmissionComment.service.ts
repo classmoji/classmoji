@@ -4,6 +4,10 @@
  * assignment (`assignment_submission_comments`). A thread is the (assignment,
  * student) pair, not the hand-in row, so a student can ask before handing in.
  *
+ * On a team assignment (`Assignment.team_tag_id`) the thread is the team's:
+ * one thread per assignment and team, read and written by the team's current
+ * members and the teaching team. A student no team of the set has gets none.
+ *
  * The one rule source for every surface (the web today):
  *
  *   - Who reads and writes a thread: its student (their own thread only, on
@@ -42,6 +46,7 @@ import {
   type AuditActor,
   type ServiceAudit,
 } from './audit.service.ts';
+import { loadHandInTeams } from './assignmentSubmission.service.ts';
 
 const isId = (value: unknown): value is string => typeof value === 'string' && value !== '';
 
@@ -56,66 +61,106 @@ interface ThreadAccess {
   canWrite: boolean;
   /** An accepted OWNER or TEACHER: may delete anyone's comment. */
   canModerate: boolean;
+  /** The thread: a student's own, or a team's (exactly one is set). */
+  studentId: string | null;
+  teamId: string | null;
+  /** The thread's side: its student, or the team's current members. */
+  ownerIds: string[];
 }
 
+/** The rows of one thread. */
+const threadWhere = (
+  classroomId: string,
+  assignmentId: string,
+  access: Pick<ThreadAccess, 'studentId' | 'teamId'>
+): Prisma.AssignmentSubmissionCommentWhereInput => ({
+  classroom_id: classroomId,
+  assignment_id: assignmentId,
+  ...(access.teamId ? { team_id: access.teamId } : { team_id: null, student_id: access.studentId }),
+});
+
 /**
- * What `viewerId` may do on the thread of `studentId` on a hand-in assignment
+ * What `viewerId` may do on the thread `ownerId` names on a hand-in assignment
  * of `classroomId`, or null when the thread is not theirs to see (or there is
- * no such assignment or student in this classroom).
+ * no such assignment, student or team in this classroom). `ownerId` is a
+ * student; on a team assignment a team of its set, or one of its members. A
+ * student's own thread is found from `viewerId` alone (their team's on a team
+ * assignment), whatever `ownerId` says for a team.
  */
 const threadAccess = async ({
   classroomId,
   assignmentId,
-  studentId,
+  ownerId,
   viewerId,
   now,
 }: {
   classroomId: string;
   assignmentId: string;
-  studentId: string;
+  ownerId: string;
   viewerId: string;
   now: Date;
 }): Promise<ThreadAccess | null> => {
-  if (!isId(classroomId) || !isId(assignmentId) || !isId(studentId) || !isId(viewerId)) {
+  if (!isId(classroomId) || !isId(assignmentId) || !isId(ownerId) || !isId(viewerId)) {
     return null;
   }
   const prisma = getPrisma();
   const [assignment, memberships] = await Promise.all([
     prisma.assignment.findFirst({
       where: { id: assignmentId, type: 'SUBMISSION', module: { classroom_id: classroomId } },
-      select: { id: true, type: true, is_published: true, release_at: true },
+      select: { id: true, type: true, is_published: true, release_at: true, team_tag_id: true },
     }),
     prisma.classroomMembership.findMany({
-      where: { classroom_id: classroomId, user_id: { in: [...new Set([viewerId, studentId])] } },
+      where: { classroom_id: classroomId, user_id: { in: [...new Set([viewerId, ownerId])] } },
       select: { user_id: true, role: true, has_accepted_invite: true },
     }),
   ]);
   if (!assignment) return null;
-  // The thread's student is a student of this classroom.
-  if (!memberships.some(m => m.user_id === studentId && m.role === 'STUDENT')) return null;
 
   const own = memberships.filter(m => m.user_id === viewerId);
   const staff = own.filter(m => TEACHING_TEAM.has(m.role));
-  if (staff.length > 0) {
+  const isStaff = staff.length > 0;
+
+  // Whose thread it is.
+  let thread: Pick<ThreadAccess, 'studentId' | 'teamId' | 'ownerIds'>;
+  if (assignment.team_tag_id) {
+    const set = (await loadHandInTeams(classroomId, [assignment.team_tag_id])).get(
+      assignment.team_tag_id
+    );
+    // Staff name a team (or a member); a student gets their own team's.
+    const team = isStaff
+      ? (set?.teams.get(ownerId) ?? set?.teams.get(set.teamOf.get(ownerId) ?? ''))
+      : set?.teams.get(set.teamOf.get(viewerId) ?? '');
+    if (!team) return null;
+    thread = { studentId: null, teamId: team.id, ownerIds: team.memberIds };
+  } else {
+    // The thread's student is a student of this classroom.
+    if (!memberships.some(m => m.user_id === ownerId && m.role === 'STUDENT')) return null;
+    if (!isStaff && viewerId !== ownerId) return null;
+    thread = { studentId: ownerId, teamId: null, ownerIds: [ownerId] };
+  }
+
+  if (isStaff) {
     return {
       asStaff: true,
       canWrite: staff.some(m => m.has_accepted_invite),
       canModerate: staff.some(m => m.has_accepted_invite && MODERATORS.has(m.role)),
+      ...thread,
     };
   }
   // A student: their own thread only, once the assignment is open to them.
-  if (viewerId !== studentId) return null;
   if (!openToStudents(assignment, now, { quizzesVisible: false })) return null;
   return {
     asStaff: false,
     canWrite: own.some(m => m.role === 'STUDENT' && m.has_accepted_invite),
     canModerate: false,
+    ...thread,
   };
 };
 
 const COMMENT_SELECT = {
   id: true,
   student_id: true,
+  team_id: true,
   author_id: true,
   body: true,
   created_at: true,
@@ -127,7 +172,7 @@ export interface HandInComment {
   body: string;
   createdAt: Date;
   author: { id: string; name: string | null; image: string | null };
-  /** Written by the teaching team (anyone but the thread's student). */
+  /** Written by the teaching team (anyone but the thread's student, or its team's members). */
   fromStaff: boolean;
   /** The viewer wrote it, or is an accepted OWNER or TEACHER of the classroom. */
   canDelete: boolean;
@@ -146,14 +191,16 @@ const toComment = (
     name: row.author.name ?? null,
     image: row.author.image ?? null,
   },
-  fromStaff: row.author_id !== row.student_id,
+  fromStaff: !access.ownerIds.includes(row.author_id),
   canDelete: row.author_id === viewerId || access.canModerate,
 });
 
 export interface HandInCommentThread {
   assignmentId: string;
-  studentId: string;
-  /** The viewer is the thread's student (their own data: not a staff read). */
+  /** The thread's student, or null for a team's thread (`teamId`). */
+  studentId: string | null;
+  teamId: string | null;
+  /** The viewer is the thread's student, or a member of its team (their own data: not a staff read). */
   isOwn: boolean;
   /** The viewer holds an accepted membership on the side they read it from. */
   canWrite: boolean;
@@ -162,38 +209,39 @@ export interface HandInCommentThread {
 }
 
 /**
- * The thread of `studentId` on a hand-in assignment of `classroomId`, as
+ * The thread `ownerId` names on a hand-in assignment of `classroomId`, as
  * `viewerId` may read it, or null (the same answer for a missing assignment,
- * another classroom's, a student not in the class and a thread that is not
- * the viewer's to see).
+ * another classroom's, a student or team not in the class and a thread that
+ * is not the viewer's to see).
  */
 export const listThread = async ({
   classroomId,
   assignmentId,
-  studentId,
+  ownerId,
   viewerId,
   now = new Date(),
 }: {
   classroomId: string;
   assignmentId: string;
-  /** Whose thread: the session user for a student, the one staff named. */
-  studentId: string;
+  /** Whose thread: the session user for a student, the student or team staff named. */
+  ownerId: string;
   /** The session user. */
   viewerId: string;
   now?: Date;
 }): Promise<HandInCommentThread | null> => {
-  const access = await threadAccess({ classroomId, assignmentId, studentId, viewerId, now });
+  const access = await threadAccess({ classroomId, assignmentId, ownerId, viewerId, now });
   if (!access) return null;
   const rows = await getPrisma().assignmentSubmissionComment.findMany({
-    where: { classroom_id: classroomId, assignment_id: assignmentId, student_id: studentId },
+    where: threadWhere(classroomId, assignmentId, access),
     select: COMMENT_SELECT,
     orderBy: [{ created_at: 'asc' }, { id: 'asc' }],
     take: HANDIN_COMMENTS_MAX_PER_THREAD,
   });
   return {
     assignmentId,
-    studentId,
-    isOwn: studentId === viewerId,
+    studentId: access.studentId,
+    teamId: access.teamId,
+    isOwn: !access.asStaff,
     canWrite: access.canWrite,
     comments: rows.map(row => toComment(row, viewerId, access)),
   };
@@ -232,7 +280,7 @@ const refused = (reason: HandInCommentRefusal) => ({
 });
 
 /**
- * Add `authorId`'s comment to the thread of `studentId` on a hand-in
+ * Add `authorId`'s comment to the thread `ownerId` names on a hand-in
  * assignment of `classroomId`. Recorded for `actor` (ASSIGNMENT_SUBMISSION,
  * CREATE, the comment's id): the assignment, the thread's student and the
  * body's length, never the text.
@@ -240,7 +288,7 @@ const refused = (reason: HandInCommentRefusal) => ({
 export const addComment = async ({
   classroomId,
   assignmentId,
-  studentId,
+  ownerId,
   authorId,
   body,
   actor,
@@ -248,8 +296,8 @@ export const addComment = async ({
 }: {
   classroomId: string;
   assignmentId: string;
-  /** Whose thread: the session user for a student, the one staff named. */
-  studentId: string;
+  /** Whose thread: the session user for a student, the student or team staff named. */
+  ownerId: string;
   /** The session user: never an id the client sent. */
   authorId: string;
   body: unknown;
@@ -259,7 +307,7 @@ export const addComment = async ({
   const access = await threadAccess({
     classroomId,
     assignmentId,
-    studentId,
+    ownerId,
     viewerId: authorId,
     now,
   });
@@ -271,16 +319,17 @@ export const addComment = async ({
 
   const row = await getPrisma().$transaction(async tx => {
     // One writer per thread at a time, so the cap holds.
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`handin-comments:${assignmentId}:${studentId}`}, 0))`;
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`handin-comments:${assignmentId}:${access.teamId ?? access.studentId}`}, 0))`;
     const held = await tx.assignmentSubmissionComment.count({
-      where: { classroom_id: classroomId, assignment_id: assignmentId, student_id: studentId },
+      where: threadWhere(classroomId, assignmentId, access),
     });
     if (held >= HANDIN_COMMENTS_MAX_PER_THREAD) return null;
     return tx.assignmentSubmissionComment.create({
       data: {
         classroom_id: classroomId,
         assignment_id: assignmentId,
-        student_id: studentId,
+        student_id: access.studentId,
+        team_id: access.teamId,
         author_id: authorId,
         body: text,
         created_at: now,
@@ -298,7 +347,7 @@ export const addComment = async ({
     data: {
       event: 'comment_added',
       assignment_id: assignmentId,
-      student_id: studentId,
+      ...(access.teamId ? { team_id: access.teamId } : { student_id: access.studentId }),
       body_length: text.length,
     },
   });
@@ -336,17 +385,21 @@ export const deleteComment = async ({
   const prisma = getPrisma();
   const row = await prisma.assignmentSubmissionComment.findFirst({
     where: { id: commentId, classroom_id: classroomId, assignment_id: assignmentId },
-    select: { id: true, student_id: true, author_id: true, body: true },
+    select: { id: true, student_id: true, team_id: true, author_id: true, body: true },
   });
   if (!row) return refused('not_found');
   const access = await threadAccess({
     classroomId,
     assignmentId,
-    studentId: row.student_id,
+    ownerId: row.team_id ?? row.student_id ?? '',
     viewerId: callerId,
     now,
   });
-  if (!access) return refused('not_found');
+  // The thread the caller may see is the comment's own (a student who has
+  // left the team no longer sees its thread).
+  if (!access || access.teamId !== row.team_id || access.studentId !== row.student_id) {
+    return refused('not_found');
+  }
   if (row.author_id !== callerId && !access.canModerate) return refused('not_allowed');
 
   const { count } = await prisma.assignmentSubmissionComment.deleteMany({
@@ -363,7 +416,7 @@ export const deleteComment = async ({
     data: {
       event: 'comment_deleted',
       assignment_id: assignmentId,
-      student_id: row.student_id,
+      ...(row.team_id ? { team_id: row.team_id } : { student_id: row.student_id }),
       author_id: row.author_id,
       body_length: row.body.length,
       moderated: row.author_id !== callerId,

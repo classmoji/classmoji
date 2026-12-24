@@ -224,6 +224,7 @@ const CREATE_FIELDS = [
   'repository_id',
   'quiz_id',
   'form_id',
+  'team_tag_id',
 ] as const;
 const UPDATE_FIELDS = FORM_FIELDS;
 
@@ -286,6 +287,19 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
         // below; the service checks the same rule again.
         if (assignmentCreateIdsRefusal(assignmentData)) {
           return { error: 'Failed to create assignment. Please try again.' };
+        }
+        // A team assignment names one of this classroom's team tags (the
+        // service checks the same rule again).
+        if (assignmentData.team_tag_id != null) {
+          if (
+            assignmentData.type !== 'SUBMISSION' ||
+            !(await ClassmojiService.organizationTag.isClassroomTag(
+              assignmentData.team_tag_id,
+              classroom.id
+            ))
+          ) {
+            return { error: 'Please choose a team tag from this classroom.' };
+          }
         }
         // A feedback place the assignment cannot have is refused before
         // anything is made: a template or repository created below would
@@ -412,6 +426,7 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
             tool: 'web:assignments.create',
             title: created.title,
             repository_id: created.repository_id ?? null,
+            ...(created.team_tag_id ? { team_tag_id: created.team_tag_id } : {}),
             ...(created.type === 'REPO' ? { feedback_place: created.feedback_place } : {}),
             ...(release ? { opened_in_repos: release.queued } : {}),
           },

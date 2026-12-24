@@ -133,14 +133,14 @@ describe.skipIf(!RUN)('hand-in comments, against the database', () => {
   const add = (
     authorId: string,
     role: 'OWNER' | 'TEACHER' | 'ASSISTANT' | 'STUDENT',
-    studentId: string,
+    ownerId: string,
     body: unknown,
     where: { classroomId?: string; assignmentId?: string } = {}
   ) =>
     svc.addComment({
       classroomId: where.classroomId ?? ids.x,
       assignmentId: where.assignmentId ?? ids.handin,
-      studentId,
+      ownerId,
       authorId,
       body,
       actor: actor(authorId, role),
@@ -148,13 +148,13 @@ describe.skipIf(!RUN)('hand-in comments, against the database', () => {
 
   const read = (
     viewerId: string,
-    studentId: string,
+    ownerId: string,
     where: { classroomId?: string; assignmentId?: string } = {}
   ) =>
     svc.listThread({
       classroomId: where.classroomId ?? ids.x,
       assignmentId: where.assignmentId ?? ids.handin,
-      studentId,
+      ownerId,
       viewerId,
     });
 

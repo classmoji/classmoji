@@ -1321,10 +1321,17 @@ model Assignment {
   // already under way may finish). Empty = never closes. REPO ignores it.
   closes_at        DateTime?
   grades_released  Boolean        @default(false)
+  // SUBMISSION only, set at creation and never changed: the team set (tag)
+  // whose teams hand in together, one hand-in per team. Empty = each student
+  // hands in their own. The tag cannot be deleted while an assignment names
+  // it; the database checks that at commit (a deferred constraint, in the
+  // migration), so a classroom delete still cascades through.
+  team_tag_id      String?
   created_at       DateTime       @default(now())
   updated_at       DateTime       @default(now()) @updatedAt
 
   module               Module                        @relation(fields: [module_id], references: [id], onDelete: Cascade)
+  team_tag             Tag?                          @relation("AssignmentTeamTag", fields: [team_tag_id], references: [id], onDelete: NoAction)
   repository           Repository?                   @relation(fields: [repository_id], references: [id], onDelete: Cascade)
   quiz                 Quiz?                         @relation(fields: [quiz_id], references: [id], onDelete: Cascade)
   form                 Form?                         @relation(fields: [form_id], references: [id], onDelete: Cascade)
@@ -1587,7 +1594,14 @@ model SubmissionFeedback {
 model AssignmentSubmission {
   id                 String    @id @default(uuid())
   assignment_id      String
+  /// An individual hand-in: its student. A team's: the member who handed it
+  /// in last.
   student_id         String
+  /// The team whose hand-in this is (a team assignment); empty for a
+  /// student's own. One row per assignment and team, and one per assignment
+  /// and student among the rows with no team (two partial unique indexes,
+  /// in the migration: Prisma cannot write them).
+  team_id            String?
   /// The assignment's classroom, stored so every read scopes by it.
   classroom_id       String
   /// The text handed in (at most HANDIN_TEXT_MAX_CHARS); empty when files only.
@@ -1614,9 +1628,11 @@ model AssignmentSubmission {
   classroom   Classroom                  @relation(fields: [classroom_id], references: [id], onDelete: Cascade)
   graded_by   User?                      @relation("AssignmentSubmissionGradedBy", fields: [graded_by_id], references: [id], onDelete: SetNull)
   feedback_by User?                      @relation("AssignmentSubmissionFeedbackBy", fields: [feedback_by_id], references: [id], onDelete: SetNull)
+  team        Team?                      @relation(fields: [team_id], references: [id], onDelete: Cascade)
   files       AssignmentSubmissionFile[]
 
-  @@unique([assignment_id, student_id])
+  @@index([assignment_id, student_id])
+  @@index([assignment_id, team_id])
   @@index([classroom_id])
   @@index([student_id])
   @@map("assignment_submissions")
@@ -1676,18 +1692,22 @@ model AssignmentSubmissionComment {
   /// The assignment's classroom, stored so every read scopes by it.
   classroom_id  String
   assignment_id String
-  /// Whose thread it is.
-  student_id    String
+  /// Whose thread it is: a student's own. Empty for a team's (`team_id`).
+  student_id    String?
+  /// The team whose thread it is (a team assignment); empty for a student's own.
+  team_id       String?
   author_id     String
   body          String
   created_at    DateTime @default(now())
 
   classroom  Classroom  @relation(fields: [classroom_id], references: [id], onDelete: Cascade)
   assignment Assignment @relation(fields: [assignment_id], references: [id], onDelete: Cascade)
-  student    User       @relation("AssignmentSubmissionCommentStudent", fields: [student_id], references: [id], onDelete: Cascade)
+  student    User?      @relation("AssignmentSubmissionCommentStudent", fields: [student_id], references: [id], onDelete: Cascade)
   author     User       @relation("AssignmentSubmissionCommentAuthor", fields: [author_id], references: [id], onDelete: Cascade)
+  team       Team?      @relation(fields: [team_id], references: [id], onDelete: Cascade)
 
   @@index([assignment_id, student_id, created_at])
+  @@index([assignment_id, team_id, created_at])
   @@index([classroom_id])
   @@index([author_id])
   @@map("assignment_submission_comments")
@@ -1791,10 +1811,12 @@ model Team {
   created_at   DateTime     @default(now())
   updated_at   DateTime     @default(now()) @updatedAt
 
-  classroom   Classroom        @relation(fields: [classroom_id], references: [id], onDelete: Cascade)
-  git_repos   GitRepo[]
-  memberships TeamMembership[]
-  tags        TeamTag[]
+  classroom        Classroom                     @relation(fields: [classroom_id], references: [id], onDelete: Cascade)
+  git_repos        GitRepo[]
+  memberships      TeamMembership[]
+  tags             TeamTag[]
+  hand_ins         AssignmentSubmission[]
+  hand_in_comments AssignmentSubmissionComment[]
 
   @@unique([classroom_id, slug])
   @@unique([provider, provider_id])
@@ -1822,10 +1844,12 @@ model Tag {
   created_at   DateTime @default(now())
   updated_at   DateTime @default(now()) @updatedAt
 
-  classroom    Classroom    @relation(fields: [classroom_id], references: [id], onDelete: Cascade)
-  repositories Repository[]
-  teams        TeamTag[]
-  team_sets    TeamSet[]
+  classroom        Classroom    @relation(fields: [classroom_id], references: [id], onDelete: Cascade)
+  repositories     Repository[]
+  teams            TeamTag[]
+  team_sets        TeamSet[]
+  // File upload assignments whose teams hand in together.
+  team_assignments Assignment[] @relation("AssignmentTeamTag")
 
   @@unique([classroom_id, name])
   @@map("tags")

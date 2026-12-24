@@ -20,6 +20,7 @@ export const PENDING_ACCEPT_MESSAGE = 'Accept your invitation on your classes pa
 export const HANDIN_REFUSALS: Record<string, string> = {
   not_found: 'This assignment is not open for submissions.',
   not_student: 'Accept your class invitation to submit work.',
+  no_team: "You're not on a team for this assignment yet. Ask your instructor to add you to one.",
   // Neutral: before grades are released a student is not told it is graded.
   graded: 'This submission can no longer change. Ask your instructor if you need to update it.',
   empty: 'Add a file or a note to submit.',

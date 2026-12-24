@@ -132,8 +132,11 @@ describe("the student's hand-in page", () => {
       gradesReleased: false,
     },
     extensionHours: 0,
+    team: null as { id: string; name: string; members: { id: string; name: string }[] } | null,
+    noTeam: false,
     submission: {
       id: 'sub-1',
+      submittedBy: null,
       body: 'mine',
       submittedAt: new Date(),
       firstSubmittedAt: new Date(),
@@ -146,7 +149,7 @@ describe("the student's hand-in page", () => {
       files: [],
     },
   });
-  const load = async (noGit: boolean, accepted: boolean, frozen = false) => {
+  const load = async (noGit: boolean, accepted: boolean, frozen = false, noTeam = false) => {
     mocks.requireStudentAccess.mockResolvedValue({
       userId: 'stu-1',
       classroom: {
@@ -157,7 +160,9 @@ describe("the student's hand-in page", () => {
       membership: { role: 'STUDENT' },
       impersonatedBy: null,
     });
-    mocks.findOwn.mockResolvedValue(own(frozen));
+    mocks.findOwn.mockResolvedValue(
+      noTeam ? { ...own(frozen), noTeam: true, submission: null } : own(frozen)
+    );
     mocks.isAcceptedStudent.mockResolvedValue(accepted);
     return (await student.loader({
       request: new Request('http://localhost/student/intro/handins/a-1'),
@@ -166,6 +171,7 @@ describe("the student's hand-in page", () => {
       context: {},
     } as never)) as {
       canSubmit: boolean;
+      canComment: boolean;
       whyNot: string | null;
       acceptLink: string | null;
       filesAvailable: boolean;
@@ -188,6 +194,49 @@ describe("the student's hand-in page", () => {
     expect(data.canSubmit).toBe(false);
     expect(data.whyNot).toBe('Accept your invitation on your classes page to submit work.');
     expect(data.acceptLink).toBe('/select-organization');
+  });
+
+  it('lets a student with no team on a team assignment neither submit nor comment, and says why', async () => {
+    const data = await load(true, true, false, true);
+
+    expect(data.canSubmit).toBe(false);
+    expect(data.canComment).toBe(false);
+    expect(data.whyNot).toBe(
+      "You're not on a team for this assignment yet. Ask your instructor to add you to one."
+    );
+    // A student on a team submits and comments as usual.
+    expect(await load(true, true)).toMatchObject({
+      canSubmit: true,
+      canComment: true,
+      whyNot: null,
+    });
+  });
+
+  it('answers a hand-in from a student with no team with that reason', async () => {
+    mocks.requireStudentAccess.mockResolvedValue({
+      userId: 'stu-1',
+      classroom: {
+        ...CLASSROOM,
+        students_use_git: false,
+        git_organization: { provider: 'GITHUB' },
+      },
+      membership: { role: 'STUDENT' },
+      impersonatedBy: null,
+    });
+    mocks.submitOwn.mockResolvedValue({ ok: false, reason: 'no_team' });
+    const form = new FormData();
+    form.append('body', 'ours');
+    const res = (await student.action({
+      request: new Request('http://localhost/student/intro/handins/a-1', {
+        method: 'POST',
+        body: form,
+      }),
+      params: { class: 'intro', id: 'a-1' },
+      url: new URL('http://localhost/student/intro/handins/a-1'),
+      context: {},
+    } as never)) as Response;
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ ok: false, error: expect.stringMatching(/team/i) });
   });
 
   it('offers files only when this server can store them', async () => {

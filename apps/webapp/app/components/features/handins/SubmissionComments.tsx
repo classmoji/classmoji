@@ -30,6 +30,8 @@ export interface SubmissionCommentsProps {
    * thread is their own, whatever is sent.
    */
   studentId?: string;
+  /** A team assignment: the thread is the team's (for staff, `studentId` names the team). */
+  team?: boolean;
   /** Whether the page lets this viewer write (not read-only, not View as, invite accepted). */
   canWrite: boolean;
   /** The session user, to mark their own comments. */
@@ -52,6 +54,7 @@ const SubmissionComments = ({
   classSlug,
   assignmentId,
   studentId,
+  team = false,
   canWrite,
   viewerId,
   className,
@@ -150,8 +153,12 @@ const SubmissionComments = ({
         <h2 className="text-sm font-semibold text-ink-1">Comments</h2>
         <p className="text-xs text-ink-3">
           {studentId && studentId !== viewerId
-            ? 'Only this student and the teaching team see these.'
-            : 'Only you and your teaching team see these.'}
+            ? team
+              ? 'Only this team and the teaching team see these.'
+              : 'Only this student and the teaching team see these.'
+            : team
+              ? 'Only your team and your teaching team see these.'
+              : 'Only you and your teaching team see these.'}
         </p>
       </div>
 

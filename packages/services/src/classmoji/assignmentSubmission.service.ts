@@ -156,6 +156,7 @@ const ASSIGNMENT_SELECT = {
   release_at: true,
   student_deadline: true,
   grades_released: true,
+  team_tag_id: true,
 } satisfies Prisma.AssignmentSelect;
 
 type HandInAssignment = Prisma.AssignmentGetPayload<{
@@ -208,14 +209,157 @@ const findHandInAssignment = async (
   });
 };
 
-/** Net extension hours one student bought on one assignment (never below 0). */
-const extensionHoursFor = async (classroomId: string, studentId: string, assignmentId: string) => {
+// ─── Teams ─────────────────────────────────────────────────────────────────
+
+/** A team that hands in together on a team assignment. */
+export interface HandInTeam {
+  id: string;
+  name: string;
+  /** Its members' user ids, in the order they joined. */
+  memberIds: string[];
+}
+
+/** The teams of one team set (tag): each team, and the team each member hands in with. */
+export interface HandInTeams {
+  teams: Map<string, HandInTeam>;
+  /** user id → team id. Someone in two teams of the set: the one they joined first. */
+  teamOf: Map<string, string>;
+}
+
+const NO_TEAMS: HandInTeams = { teams: new Map(), teamOf: new Map() };
+
+/**
+ * tag id → the classroom's teams carrying that tag (`HandInTeams`), for the
+ * team sets of team assignments. Read inside the classroom: a tag or a team of
+ * another classroom gives nothing.
+ */
+export const loadHandInTeams = async (
+  classroomId: string,
+  tagIds: readonly (string | null | undefined)[],
+  db: Prisma.TransactionClient | ReturnType<typeof getPrisma> = getPrisma()
+): Promise<Map<string, HandInTeams>> => {
+  const out = new Map<string, HandInTeams>();
+  const ids = [...new Set(tagIds.filter(isId))];
+  if (!isId(classroomId) || ids.length === 0) return out;
+  const teams = await db.team.findMany({
+    where: {
+      classroom_id: classroomId,
+      tags: { some: { tag_id: { in: ids }, tag: { classroom_id: classroomId } } },
+    },
+    select: {
+      id: true,
+      name: true,
+      tags: { select: { tag_id: true } },
+      memberships: {
+        select: { user_id: true, created_at: true },
+        orderBy: [{ created_at: 'asc' }, { id: 'asc' }],
+      },
+    },
+    orderBy: [{ name: 'asc' }, { id: 'asc' }],
+  });
+  for (const tagId of ids) {
+    const set: HandInTeams = { teams: new Map(), teamOf: new Map() };
+    const joined = new Map<string, number>();
+    for (const team of teams) {
+      if (!team.tags.some(t => t.tag_id === tagId)) continue;
+      set.teams.set(team.id, {
+        id: team.id,
+        name: team.name,
+        memberIds: team.memberships.map(m => m.user_id),
+      });
+      for (const m of team.memberships) {
+        const at = m.created_at.getTime();
+        const before = joined.get(m.user_id);
+        if (before === undefined || at < before) {
+          joined.set(m.user_id, at);
+          set.teamOf.set(m.user_id, team.id);
+        }
+      }
+    }
+    out.set(tagId, set);
+  }
+  return out;
+};
+
+/** The teams of one assignment's team set; none for an individual assignment. */
+const teamsOfAssignment = async (
+  classroomId: string,
+  assignment: { team_tag_id: string | null },
+  db: Prisma.TransactionClient | ReturnType<typeof getPrisma> = getPrisma()
+): Promise<HandInTeams> =>
+  assignment.team_tag_id
+    ? ((await loadHandInTeams(classroomId, [assignment.team_tag_id], db)).get(
+        assignment.team_tag_id
+      ) ?? NO_TEAMS)
+    : NO_TEAMS;
+
+/**
+ * Whose hand-in a student's is on an assignment: their own, their team's on a
+ * team assignment, or `none` (a team assignment, and no team of its set has
+ * them).
+ */
+type HandInOwner =
+  | { kind: 'student'; studentId: string }
+  | { kind: 'team'; team: HandInTeam }
+  | { kind: 'none' };
+
+const ownerOf = (
+  assignment: { team_tag_id: string | null },
+  teams: HandInTeams,
+  studentId: string
+): HandInOwner => {
+  if (!assignment.team_tag_id) return { kind: 'student', studentId };
+  const team = teams.teams.get(teams.teamOf.get(studentId) ?? '');
+  return team ? { kind: 'team', team } : { kind: 'none' };
+};
+
+/** The hand-in row of an owner on an assignment (never `none`). */
+const ownerWhere = (assignmentId: string, owner: Exclude<HandInOwner, { kind: 'none' }>) =>
+  owner.kind === 'team'
+    ? { assignment_id: assignmentId, team_id: owner.team.id }
+    : { assignment_id: assignmentId, team_id: null, student_id: owner.studentId };
+
+/**
+ * A hand-in whose owner is still in the classroom: a current STUDENT member's
+ * own, or a team's (the team is the classroom's).
+ */
+const currentOwnerWhere = (classroomId: string): Prisma.AssignmentSubmissionWhereInput => ({
+  OR: [
+    {
+      team_id: null,
+      student: {
+        classroom_memberships: { some: { classroom_id: classroomId, role: 'STUDENT' } },
+      },
+    },
+    { team: { classroom_id: classroomId } },
+  ],
+});
+
+/** Whether the user is a member of the team (a team hand-in is theirs too). */
+const isTeamMember = async (
+  teamId: string,
+  userId: string,
+  db: Prisma.TransactionClient | ReturnType<typeof getPrisma> = getPrisma()
+): Promise<boolean> =>
+  (await db.teamMembership.count({ where: { team_id: teamId, user_id: userId } })) > 0;
+
+/**
+ * The hours past the deadline an owner has: a student's own, or the most any
+ * member of the team bought.
+ */
+const ownerExtensionHours = async (
+  classroomId: string,
+  assignmentId: string,
+  owner: Exclude<HandInOwner, { kind: 'none' }>
+): Promise<number> => {
+  const studentIds = owner.kind === 'team' ? owner.team.memberIds : [owner.studentId];
+  if (studentIds.length === 0) return 0;
   const byStudent = await netQuizExtensionHoursByStudent({
     classroomId,
-    studentIds: [studentId],
+    studentIds,
     assignmentIds: [assignmentId],
   });
-  return Math.max(0, byStudent.get(studentId)?.get(assignmentId) ?? 0);
+  return Math.max(0, ...studentIds.map(id => byStudent.get(id)?.get(assignmentId) ?? 0));
 };
 
 // ─── Student: who may hand in ──────────────────────────────────────────────
@@ -239,6 +383,7 @@ export const isAcceptedStudent = async (classroomId: string, userId: string): Pr
  *   - `not_found`: no hand-in assignment of this classroom open to students
  *     with this id (another classroom's id answers the same);
  *   - `not_student`: the caller has no accepted STUDENT membership here;
+ *   - `no_team`: a team assignment, and no team of its set has the caller;
  *   - `graded`: the hand-in is graded, so it no longer changes;
  *   - `empty`: neither text nor a file;
  *   - `too_long`: the text is over `HANDIN_TEXT_MAX_CHARS`;
@@ -258,6 +403,7 @@ export const isAcceptedStudent = async (classroomId: string, userId: string): Pr
 export type HandInRefusal =
   | 'not_found'
   | 'not_student'
+  | 'no_team'
   | 'graded'
   | 'empty'
   | 'too_long'
@@ -355,6 +501,8 @@ export const startUpload = async ({
   if (!(await isAcceptedStudent(classroomId, studentId))) {
     return { ok: false, reason: 'not_student' };
   }
+  const owner = ownerOf(assignment, await teamsOfAssignment(classroomId, assignment), studentId);
+  if (owner.kind === 'none') return { ok: false, reason: 'no_team' };
   if (!Number.isSafeInteger(sizeBytes) || sizeBytes <= 0 || sizeBytes > HANDIN_FILE_MAX_BYTES) {
     return { ok: false, reason: 'file_too_large' };
   }
@@ -367,11 +515,7 @@ export const startUpload = async ({
   const refusal = await getPrisma().$transaction(async (tx): Promise<HandInRefusal | null> => {
     await lockClassroomHandInStorage(tx, classroomId);
     const graded = await tx.assignmentSubmission.count({
-      where: {
-        assignment_id: assignmentId,
-        student_id: studentId,
-        grade_emoji: { not: null },
-      },
+      where: { ...ownerWhere(assignmentId, owner), grade_emoji: { not: null } },
     });
     if (graded > 0) return 'graded';
     const underWay = await tx.assignmentSubmissionUpload.count({
@@ -495,6 +639,10 @@ export const submitOwn = async ({
     return refusedHandIn('not_found');
   }
   if (!(await isAcceptedStudent(classroomId, studentId))) return refusedHandIn('not_student');
+  // A team assignment: the caller's team hands in, and any member may.
+  const owner = ownerOf(assignment, await teamsOfAssignment(classroomId, assignment), studentId);
+  if (owner.kind === 'none') return refusedHandIn('no_team');
+  const ownerKey = owner.kind === 'team' ? `team:${owner.team.id}` : `student:${studentId}`;
 
   const text = normalizeHandInText(typeof body === 'string' ? body : '');
   if (text.length > HANDIN_TEXT_MAX_CHARS) return refusedHandIn('too_long');
@@ -528,8 +676,8 @@ export const submitOwn = async ({
 
   // What the transaction decides again under the row's lock, decided here
   // first so a hand-in that will be refused copies nothing.
-  const before = await prisma.assignmentSubmission.findUnique({
-    where: { assignment_id_student_id: { assignment_id: assignmentId, student_id: studentId } },
+  const before = await prisma.assignmentSubmission.findFirst({
+    where: { ...ownerWhere(assignmentId, owner), classroom_id: classroomId },
     select: { id: true, grade_emoji: true, files: { select: { id: true, size_bytes: true } } },
   });
   const refusalFor = (
@@ -551,7 +699,7 @@ export const submitOwn = async ({
   const early = refusalFor(before);
   if (early) return refusedHandIn(early);
 
-  const extensionHours = await extensionHoursFor(classroomId, studentId, assignmentId);
+  const extensionHours = await ownerExtensionHours(classroomId, assignmentId, owner);
 
   // The hand-in's id: the stored one, or the one its first hand-in creates.
   const submissionId = before?.id ?? randomUUID();
@@ -592,10 +740,17 @@ export const submitOwn = async ({
       async (tx): Promise<TxOutcome> => {
         // Locked so two hand-ins of the same student (two tabs) never interleave,
         // and a grade written meanwhile is seen before this one replaces the work.
-        const locked = await tx.$queryRaw<{ id: string }[]>`
-      SELECT id FROM assignment_submissions
-       WHERE assignment_id = ${assignmentId} AND student_id = ${studentId}
-       FOR UPDATE`;
+        // The owner's lock first: with no row yet there is nothing to lock, and
+        // two members of a team (or two tabs) would each create one.
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`handin-owner:${assignmentId}:${ownerKey}`}, 0))`;
+        const found = await tx.assignmentSubmission.findFirst({
+          where: { ...ownerWhere(assignmentId, owner), classroom_id: classroomId },
+          select: { id: true },
+        });
+        const locked = found
+          ? await tx.$queryRaw<{ id: string }[]>`
+      SELECT id FROM assignment_submissions WHERE id = ${found.id} FOR UPDATE`
+          : [];
         const existing = locked[0]
           ? await tx.assignmentSubmission.findUnique({
               where: { id: locked[0].id },
@@ -622,6 +777,8 @@ export const submitOwn = async ({
               body: text,
               submitted_at: now,
               submit_count: { increment: 1 },
+              // A team's hand-in names the member who handed it in last.
+              ...(owner.kind === 'team' ? { student_id: studentId } : {}),
             },
             select: { id: true },
           });
@@ -636,6 +793,7 @@ export const submitOwn = async ({
               id: submissionId,
               assignment_id: assignmentId,
               student_id: studentId,
+              team_id: owner.kind === 'team' ? owner.team.id : null,
               classroom_id: classroomId,
               body: text,
               submitted_at: now,
@@ -698,6 +856,7 @@ export const submitOwn = async ({
     data: {
       event: 'handed_in',
       assignment_id: assignmentId,
+      ...(owner.kind === 'team' ? { team_id: owner.team.id } : {}),
       body_length: text.length,
       file_count: outcome.kept + uploads.length,
       files_added: uploads.length,
@@ -754,8 +913,17 @@ export interface OwnHandIn {
     gradesReleased: boolean;
   };
   extensionHours: number;
+  /**
+   * A team assignment: the caller's team with its members' names, or
+   * `noTeam` when no team of its set has them (they cannot hand in). Null on
+   * an individual assignment.
+   */
+  team: { id: string; name: string; members: { id: string; name: string | null }[] } | null;
+  noTeam: boolean;
   submission: {
     id: string;
+    /** A team's hand-in: the member who handed it in last. Null on a student's own. */
+    submittedBy: { id: string; name: string | null } | null;
     body: string;
     submittedAt: Date;
     firstSubmittedAt: Date;
@@ -796,32 +964,39 @@ export const findOwn = async ({
 }): Promise<OwnHandIn | null> => {
   const assignment = await findHandInAssignment(classroomId, assignmentId);
   if (!assignment || !openToStudents(assignment, now, { quizzesVisible: false })) return null;
-  const [instructions, row, extensionHours] = await Promise.all([
+  const owner = ownerOf(assignment, await teamsOfAssignment(classroomId, assignment), studentId);
+  const [instructions, row, extensionHours, members] = await Promise.all([
     getPrisma().assignment.findUnique({
       where: { id: assignment.id },
       select: { description: true },
     }),
-    getPrisma().assignmentSubmission.findFirst({
-      where: {
-        assignment_id: assignmentId,
-        student_id: studentId,
-        classroom_id: classroomId,
-      },
-      select: {
-        id: true,
-        body: true,
-        submitted_at: true,
-        first_submitted_at: true,
-        submit_count: true,
-        is_late_override: true,
-        grade_emoji: true,
-        feedback: true,
-        feedback_at: true,
-        feedback_by: { select: { name: true } },
-        files: { select: FILE_SELECT, orderBy: { created_at: 'asc' } },
-      },
-    }),
-    extensionHoursFor(classroomId, studentId, assignmentId),
+    owner.kind === 'none'
+      ? null
+      : getPrisma().assignmentSubmission.findFirst({
+          where: { ...ownerWhere(assignmentId, owner), classroom_id: classroomId },
+          select: {
+            id: true,
+            body: true,
+            submitted_at: true,
+            first_submitted_at: true,
+            submit_count: true,
+            is_late_override: true,
+            grade_emoji: true,
+            feedback: true,
+            feedback_at: true,
+            feedback_by: { select: { name: true } },
+            student: { select: { id: true, name: true } },
+            files: { select: FILE_SELECT, orderBy: { created_at: 'asc' } },
+          },
+        }),
+    owner.kind === 'none' ? 0 : ownerExtensionHours(classroomId, assignmentId, owner),
+    owner.kind === 'team'
+      ? getPrisma().user.findMany({
+          where: { id: { in: owner.team.memberIds } },
+          select: { id: true, name: true },
+          orderBy: [{ name: 'asc' }, { id: 'asc' }],
+        })
+      : [],
   ]);
   const released = assignment.grades_released === true;
   return {
@@ -833,9 +1008,20 @@ export const findOwn = async ({
       gradesReleased: released,
     },
     extensionHours,
+    team:
+      owner.kind === 'team'
+        ? {
+            id: owner.team.id,
+            name: owner.team.name,
+            members: members.map(m => ({ id: m.id, name: m.name ?? null })),
+          }
+        : null,
+    noTeam: owner.kind === 'none',
     submission: row
       ? {
           id: row.id,
+          submittedBy:
+            owner.kind === 'team' ? { id: row.student.id, name: row.student.name ?? null } : null,
           body: row.body,
           submittedAt: row.submitted_at,
           firstSubmittedAt: row.first_submitted_at,
@@ -902,15 +1088,34 @@ export const ownStatesForStudent = async ({
   >();
   if (assignments.length === 0) return out;
   const ids = assignments.map(a => a.id);
-  const [rows, hours] = await Promise.all([
+  // Which of them are team assignments, and the caller's team on each.
+  const tagged = await getPrisma().assignment.findMany({
+    where: { id: { in: ids }, module: { classroom_id: classroomId }, team_tag_id: { not: null } },
+    select: { id: true, team_tag_id: true },
+  });
+  const teamSets = await loadHandInTeams(
+    classroomId,
+    tagged.map(a => a.team_tag_id)
+  );
+  const teamIdByAssignment = new Map<string, string | null>();
+  for (const a of tagged) {
+    teamIdByAssignment.set(a.id, teamSets.get(a.team_tag_id!)?.teamOf.get(studentId) ?? null);
+  }
+  const teamAssignmentIds = [...teamIdByAssignment.keys()];
+  const myTeamIds = [...new Set([...teamIdByAssignment.values()].filter(isId))];
+  const [found, hours] = await Promise.all([
     getPrisma().assignmentSubmission.findMany({
       where: {
         classroom_id: classroomId,
-        student_id: studentId,
         assignment_id: { in: ids },
+        OR: [
+          { team_id: null, student_id: studentId, assignment_id: { notIn: teamAssignmentIds } },
+          ...(myTeamIds.length > 0 ? [{ team_id: { in: myTeamIds } }] : []),
+        ],
       },
       select: {
         assignment_id: true,
+        team_id: true,
         submitted_at: true,
         is_late_override: true,
         grade_emoji: true,
@@ -922,6 +1127,10 @@ export const ownStatesForStudent = async ({
       assignmentIds: ids,
     }),
   ]);
+  // A team's hand-in counts only on the assignment whose set has that team for them.
+  const rows = found.filter(
+    row => row.team_id === null || teamIdByAssignment.get(row.assignment_id) === row.team_id
+  );
   const byId = new Map(assignments.map(a => [a.id, a]));
   for (const row of rows) {
     const a = byId.get(row.assignment_id);
@@ -944,8 +1153,20 @@ export const ownStatesForStudent = async ({
 // ─── Staff: read ───────────────────────────────────────────────────────────
 
 export interface StaffHandInRow {
+  /**
+   * Whose row it is. On a team assignment a team's row carries the team here
+   * (its id and name, no image) and its members in `team`.
+   */
   student: { id: string; name: string | null; image: string | null };
-  /** The viewer is this student (a staff member also enrolled). */
+  /** A team's row: the team and its members. Null for a student's row. */
+  team: {
+    id: string;
+    name: string;
+    members: { id: string; name: string | null; image: string | null }[];
+  } | null;
+  /** A team assignment, and no team of its set has this student. */
+  noTeam: boolean;
+  /** The viewer is this student, or a member of this team (staff also enrolled). */
   isOwn: boolean;
   /**
    * This student's due date: the deadline plus the hours they bought, as the
@@ -993,16 +1214,20 @@ export const listForStaff = async ({
     orderBy: { user: { name: 'asc' } },
   });
   const studentIds = [...new Set(roster.map(m => m.user.id))];
+  const teams = await teamsOfAssignment(classroomId, assignment);
   const [rows, hours] = await Promise.all([
     prisma.assignmentSubmission.findMany({
       where: {
         classroom_id: classroomId,
         assignment_id: assignmentId,
-        student_id: { in: studentIds },
+        ...(assignment.team_tag_id
+          ? { team_id: { in: [...teams.teams.keys()] } }
+          : { team_id: null, student_id: { in: studentIds } }),
       },
       select: {
         id: true,
         student_id: true,
+        team_id: true,
         submitted_at: true,
         submit_count: true,
         is_late_override: true,
@@ -1018,48 +1243,89 @@ export const listForStaff = async ({
       assignmentIds: [assignmentId],
     }),
   ]);
-  const byStudent = new Map(rows.map(r => [r.student_id, r]));
+  type Row = (typeof rows)[number];
   // A creator's own test student's hand-in reads like anyone's (not withheld).
   const viewerIsTestStudent = await isTestStudent(classroomId, viewerId);
-  const seen = new Set<string>();
+  const hoursOf = (ids: readonly string[]) =>
+    Math.max(0, ...ids.map(id => hours.get(id)?.get(assignmentId) ?? 0));
+  const submissionOf = (row: Row | undefined, extensionHours: number, withheld: boolean) =>
+    row
+      ? {
+          id: row.id,
+          submittedAt: row.submitted_at,
+          submitCount: row.submit_count,
+          lateHours: handInLateHours({
+            submittedAt: row.submitted_at,
+            deadline: assignment.student_deadline,
+            extensionHours,
+            isLateOverride: row.is_late_override,
+          }),
+          isLateOverride: row.is_late_override,
+          fileCount: row._count.files,
+          bodyLength: row.body.length,
+          gradeEmoji: withheld ? null : row.grade_emoji,
+          hasFeedback: withheld ? false : Boolean(row.feedback),
+          withheld,
+        }
+      : null;
   const out: StaffHandInRow[] = [];
+  const people = new Map<string, { id: string; name: string | null; image: string | null }>();
   for (const { user } of roster) {
-    if (seen.has(user.id)) continue;
-    seen.add(user.id);
-    const row = byStudent.get(user.id);
-    const isOwn = !viewerIsTestStudent && user.id === viewerId;
+    if (!people.has(user.id)) {
+      people.set(user.id, { id: user.id, name: user.name ?? null, image: user.image ?? null });
+    }
+  }
+
+  if (assignment.team_tag_id) {
+    // One row per team of the set, then the students no team of it has.
+    const byTeam = new Map(rows.map(r => [r.team_id, r]));
+    for (const team of teams.teams.values()) {
+      // Its members who are students of the class now.
+      const members = team.memberIds.flatMap(id => people.get(id) ?? []);
+      const isOwn = !viewerIsTestStudent && team.memberIds.includes(viewerId);
+      const withheld = withholdsOwnFeedback({
+        isOwnSubmission: isOwn,
+        gradesReleased: assignment.grades_released,
+      });
+      const extensionHours = hoursOf(team.memberIds);
+      out.push({
+        student: { id: team.id, name: team.name, image: null },
+        team: { id: team.id, name: team.name, members },
+        noTeam: false,
+        isOwn,
+        dueAt: effectiveDeadline(assignment.student_deadline, extensionHours),
+        submission: submissionOf(byTeam.get(team.id), extensionHours, withheld),
+      });
+    }
+    for (const person of people.values()) {
+      if (teams.teamOf.has(person.id)) continue;
+      out.push({
+        student: person,
+        team: null,
+        noTeam: true,
+        isOwn: !viewerIsTestStudent && person.id === viewerId,
+        dueAt: effectiveDeadline(assignment.student_deadline, hoursOf([person.id])),
+        submission: null,
+      });
+    }
+    return { assignment, rows: out };
+  }
+
+  const byStudent = new Map(rows.map(r => [r.student_id, r]));
+  for (const person of people.values()) {
+    const isOwn = !viewerIsTestStudent && person.id === viewerId;
     const withheld = withholdsOwnFeedback({
       isOwnSubmission: isOwn,
       gradesReleased: assignment.grades_released,
     });
-    const extensionHours = Math.max(0, hours.get(user.id)?.get(assignmentId) ?? 0);
+    const extensionHours = hoursOf([person.id]);
     out.push({
-      student: {
-        id: user.id,
-        name: user.name ?? null,
-        image: user.image ?? null,
-      },
+      student: person,
+      team: null,
+      noTeam: false,
       isOwn,
       dueAt: effectiveDeadline(assignment.student_deadline, extensionHours),
-      submission: row
-        ? {
-            id: row.id,
-            submittedAt: row.submitted_at,
-            submitCount: row.submit_count,
-            lateHours: handInLateHours({
-              submittedAt: row.submitted_at,
-              deadline: assignment.student_deadline,
-              extensionHours,
-              isLateOverride: row.is_late_override,
-            }),
-            isLateOverride: row.is_late_override,
-            fileCount: row._count.files,
-            bodyLength: row.body.length,
-            gradeEmoji: withheld ? null : row.grade_emoji,
-            hasFeedback: withheld ? false : Boolean(row.feedback),
-            withheld,
-          }
-        : null,
+      submission: submissionOf(byStudent.get(person.id), extensionHours, withheld),
     });
   }
   return { assignment, rows: out };
@@ -1068,7 +1334,15 @@ export const listForStaff = async ({
 export interface StaffHandInDetail {
   id: string;
   assignmentId: string;
+  /** Whose hand-in: the student, or on a team's hand-in the team (id and name). */
   student: { id: string; name: string | null; image: string | null };
+  /** A team's hand-in: the team, its members, and who handed it in last. */
+  team: {
+    id: string;
+    name: string;
+    members: { id: string; name: string | null; image: string | null }[];
+    submittedBy: { id: string; name: string | null };
+  } | null;
   isOwn: boolean;
   withheld: boolean;
   body: string;
@@ -1106,16 +1380,22 @@ export const findForStaff = async ({
       id: submissionId,
       classroom_id: classroomId,
       assignment: { type: 'SUBMISSION', module: { classroom_id: classroomId } },
-      student: {
-        classroom_memberships: {
-          some: { classroom_id: classroomId, role: 'STUDENT' },
-        },
-      },
+      ...currentOwnerWhere(classroomId),
     },
     select: {
       id: true,
       assignment_id: true,
       student_id: true,
+      team: {
+        select: {
+          id: true,
+          name: true,
+          memberships: {
+            select: { user: { select: { id: true, name: true, image: true } } },
+            orderBy: { user: { name: 'asc' } },
+          },
+        },
+      },
       body: true,
       submitted_at: true,
       first_submitted_at: true,
@@ -1133,8 +1413,17 @@ export const findForStaff = async ({
     },
   });
   if (!row) return null;
-  const extensionHours = await extensionHoursFor(classroomId, row.student_id, row.assignment_id);
-  const isOwn = row.student_id === viewerId && !(await isTestStudent(classroomId, viewerId));
+  const memberIds = row.team?.memberships.map(m => m.user.id) ?? [];
+  const extensionHours = await ownerExtensionHours(
+    classroomId,
+    row.assignment_id,
+    row.team
+      ? { kind: 'team', team: { id: row.team.id, name: row.team.name, memberIds } }
+      : { kind: 'student', studentId: row.student_id }
+  );
+  const isOwn =
+    (row.team ? memberIds.includes(viewerId) : row.student_id === viewerId) &&
+    !(await isTestStudent(classroomId, viewerId));
   const withheld = withholdsOwnFeedback({
     isOwnSubmission: isOwn,
     gradesReleased: row.assignment.grades_released,
@@ -1142,11 +1431,25 @@ export const findForStaff = async ({
   return {
     id: row.id,
     assignmentId: row.assignment_id,
-    student: {
-      id: row.student.id,
-      name: row.student.name ?? null,
-      image: row.student.image ?? null,
-    },
+    student: row.team
+      ? { id: row.team.id, name: row.team.name, image: null }
+      : {
+          id: row.student.id,
+          name: row.student.name ?? null,
+          image: row.student.image ?? null,
+        },
+    team: row.team
+      ? {
+          id: row.team.id,
+          name: row.team.name,
+          members: row.team.memberships.map(m => ({
+            id: m.user.id,
+            name: m.user.name ?? null,
+            image: m.user.image ?? null,
+          })),
+          submittedBy: { id: row.student.id, name: row.student.name ?? null },
+        }
+      : null,
     isOwn,
     withheld,
     body: row.body,
@@ -1196,6 +1499,19 @@ const refusedStaff = (reason: HandInStaffRefusal): HandInStaffOutcome => ({
  * read it back, or null. With `assignmentId`, only a hand-in of that
  * assignment (the grading page's own) answers.
  */
+/**
+ * Whether a hand-in is the caller's own: theirs, or their team's. The creator
+ * may work on their own test student ("Student view").
+ */
+const isOwnForStaff = async (
+  tx: Prisma.TransactionClient,
+  classroomId: string,
+  row: { student_id: string; team_id: string | null },
+  callerId: string
+): Promise<boolean> =>
+  (row.team_id ? await isTeamMember(row.team_id, callerId, tx) : row.student_id === callerId) &&
+  !(await isTestStudent(classroomId, callerId, tx));
+
 const lockForStaff = async (
   tx: Prisma.TransactionClient,
   classroomId: string,
@@ -1213,16 +1529,13 @@ const lockForStaff = async (
       classroom_id: classroomId,
       ...(assignmentId !== undefined ? { assignment_id: assignmentId } : {}),
       assignment: { type: 'SUBMISSION', module: { classroom_id: classroomId } },
-      student: {
-        classroom_memberships: {
-          some: { classroom_id: classroomId, role: 'STUDENT' },
-        },
-      },
+      ...currentOwnerWhere(classroomId),
     },
     select: {
       id: true,
       assignment_id: true,
       student_id: true,
+      team_id: true,
       grade_emoji: true,
       feedback: true,
       is_late_override: true,
@@ -1263,10 +1576,7 @@ export const setGrade = async ({
   const result = await getPrisma().$transaction(async tx => {
     const row = await lockForStaff(tx, classroomId, submissionId, assignmentId);
     if (!row) return { refusal: 'not_found' as const };
-    // The creator may work on their own test student ("Student view").
-    if (row.student_id === graderId && !(await isTestStudent(classroomId, graderId, tx))) {
-      return { refusal: 'self' as const };
-    }
+    if (await isOwnForStaff(tx, classroomId, row, graderId)) return { refusal: 'self' as const };
     if (row.grade_emoji === emoji) return { row, changed: false };
     await tx.assignmentSubmission.update({
       where: { id: row.id },
@@ -1293,6 +1603,7 @@ export const setGrade = async ({
       field: 'grade',
       assignment_id: result.row.assignment_id,
       student_id: result.row.student_id,
+      ...(result.row.team_id ? { team_id: result.row.team_id } : {}),
       emoji,
       previous: result.row.grade_emoji,
       cleared: emoji === null,
@@ -1330,10 +1641,7 @@ export const setFeedback = async ({
   const result = await getPrisma().$transaction(async tx => {
     const row = await lockForStaff(tx, classroomId, submissionId, assignmentId);
     if (!row) return { refusal: 'not_found' as const };
-    // The creator may work on their own test student ("Student view").
-    if (row.student_id === authorId && !(await isTestStudent(classroomId, authorId, tx))) {
-      return { refusal: 'self' as const };
-    }
+    if (await isOwnForStaff(tx, classroomId, row, authorId)) return { refusal: 'self' as const };
     if ((row.feedback ?? null) === next) return { row, changed: false };
     await tx.assignmentSubmission.update({
       where: { id: row.id },
@@ -1360,6 +1668,7 @@ export const setFeedback = async ({
       field: 'feedback',
       assignment_id: result.row.assignment_id,
       student_id: result.row.student_id,
+      ...(result.row.team_id ? { team_id: result.row.team_id } : {}),
       cleared: next === null,
       length: body.length,
       previous_length: result.row.feedback?.length ?? 0,
@@ -1392,10 +1701,7 @@ export const setLateOverride = async ({
   const result = await getPrisma().$transaction(async tx => {
     const row = await lockForStaff(tx, classroomId, submissionId, assignmentId);
     if (!row) return { refusal: 'not_found' as const };
-    // The creator may work on their own test student ("Student view").
-    if (row.student_id === callerId && !(await isTestStudent(classroomId, callerId, tx))) {
-      return { refusal: 'self' as const };
-    }
+    if (await isOwnForStaff(tx, classroomId, row, callerId)) return { refusal: 'self' as const };
     if (row.is_late_override === value) return { row, changed: false };
     await tx.assignmentSubmission.update({
       where: { id: row.id },
@@ -1415,6 +1721,7 @@ export const setLateOverride = async ({
       field: 'is_late_override',
       assignment_id: result.row.assignment_id,
       student_id: result.row.student_id,
+      ...(result.row.team_id ? { team_id: result.row.team_id } : {}),
       value,
       previous: result.row.is_late_override,
     },
@@ -1467,14 +1774,19 @@ export const findFileForDownload = async ({
           module: { classroom_id: classroomId },
         },
         ...(viewerIsTeachingTeam
-          ? {
-              student: {
-                classroom_memberships: {
-                  some: { classroom_id: classroomId, role: 'STUDENT' },
+          ? currentOwnerWhere(classroomId)
+          : {
+              // Their own, or their team's (a team of this classroom they are in now).
+              OR: [
+                { team_id: null, student_id: viewerId },
+                {
+                  team: {
+                    classroom_id: classroomId,
+                    memberships: { some: { user_id: viewerId } },
+                  },
                 },
-              },
-            }
-          : { student_id: viewerId }),
+              ],
+            }),
       },
     },
     select: {
@@ -1483,7 +1795,12 @@ export const findFileForDownload = async ({
       size_bytes: true,
       storage_key: true,
       submission: {
-        select: { id: true, assignment_id: true, student_id: true },
+        select: {
+          id: true,
+          assignment_id: true,
+          student_id: true,
+          team: { select: { memberships: { where: { user_id: viewerId }, select: { id: true } } } },
+        },
       },
     },
   });
@@ -1496,7 +1813,9 @@ export const findFileForDownload = async ({
     submissionId: file.submission.id,
     assignmentId: file.submission.assignment_id,
     studentId: file.submission.student_id,
-    isOwn: file.submission.student_id === viewerId,
+    isOwn: file.submission.team
+      ? file.submission.team.memberships.length > 0
+      : file.submission.student_id === viewerId,
   };
 };
 
@@ -1539,25 +1858,40 @@ export const submittedForGradebook = async (
     select: {
       assignment_id: true,
       student_id: true,
+      team_id: true,
       grade_emoji: true,
-      assignment: { select: { grades_released: true } },
+      assignment: { select: { grades_released: true, team_tag_id: true } },
     },
   });
+  // A team's hand-in is each of its members': the members the set gives it now.
+  const teamSets = await loadHandInTeams(
+    classroomId,
+    rows.map(row => row.assignment.team_tag_id)
+  );
   const out: Record<string, Record<string, { submitted: true; graded: boolean }>> = {};
   // A creator's own test student's hand-ins are not withheld from them.
   const viewerIsTestStudent =
     viewerId !== undefined && isId(viewerId) && (await isTestStudent(classroomId, viewerId));
   for (const row of rows) {
-    (out[row.assignment_id] ??= {})[row.student_id] = {
-      submitted: true,
-      graded:
-        row.grade_emoji !== null &&
-        !withholdsOwnFeedback({
-          isOwnSubmission:
-            viewerId !== undefined && row.student_id === viewerId && !viewerIsTestStudent,
-          gradesReleased: row.assignment.grades_released,
-        }),
-    };
+    const set = row.assignment.team_tag_id ? teamSets.get(row.assignment.team_tag_id) : undefined;
+    // A hand-in that does not match its assignment (a team's on an individual
+    // one, or the reverse) is nobody's.
+    if (Boolean(row.team_id) !== Boolean(row.assignment.team_tag_id)) continue;
+    const owners = row.team_id
+      ? [...(set?.teamOf ?? [])].filter(([, teamId]) => teamId === row.team_id).map(([id]) => id)
+      : [row.student_id];
+    for (const studentId of owners) {
+      (out[row.assignment_id] ??= {})[studentId] = {
+        submitted: true,
+        graded:
+          row.grade_emoji !== null &&
+          !withholdsOwnFeedback({
+            isOwnSubmission:
+              viewerId !== undefined && studentId === viewerId && !viewerIsTestStudent,
+            gradesReleased: row.assignment.grades_released,
+          }),
+      };
+    }
   }
   return out;
 };
@@ -1622,25 +1956,40 @@ export const loadHandInGradeItems = async ({
   const studentIds = [...new Set(roster.map(m => m.user_id))];
   if (studentIds.length === 0) return byUser;
   const assignmentIds = open.map(a => a.id);
+  const teamSets = await loadHandInTeams(
+    classroomId,
+    open.map(a => a.team_tag_id)
+  );
+  // Teammates outside `userIds` count too: a team's hours are the most any member bought.
+  const hourStudentIds = [
+    ...new Set([
+      ...studentIds,
+      ...[...teamSets.values()].flatMap(set => [...set.teams.values()].flatMap(t => t.memberIds)),
+    ]),
+  ];
   const [rows, hours] = await Promise.all([
     prisma.assignmentSubmission.findMany({
       where: {
         classroom_id: classroomId,
         assignment_id: { in: assignmentIds },
-        student_id: { in: studentIds },
+        OR: [{ team_id: null, student_id: { in: studentIds } }, { team_id: { not: null } }],
       },
       select: {
         assignment_id: true,
         student_id: true,
+        team_id: true,
         submitted_at: true,
         grade_emoji: true,
         is_late_override: true,
       },
     }),
-    netQuizExtensionHoursByStudent({ classroomId, studentIds, assignmentIds }),
+    netQuizExtensionHoursByStudent({ classroomId, studentIds: hourStudentIds, assignmentIds }),
   ]);
   const key = (a: string, b: string) => `${a}\u0000${b}`;
-  const rowByKey = new Map(rows.map(r => [key(r.assignment_id, r.student_id), r]));
+  // Keyed by assignment and owner: `s:<student id>` or `t:<team id>`.
+  const rowByKey = new Map(
+    rows.map(r => [key(r.assignment_id, r.team_id ? `t:${r.team_id}` : `s:${r.student_id}`), r])
+  );
   const latePenaltyPerHour = settings?.late_penalty_points_per_hour ?? 0;
   // A creator's own test student's grades are not withheld from them.
   const viewerIsTestStudent =
@@ -1656,10 +2005,16 @@ export const loadHandInGradeItems = async ({
       ) {
         continue;
       }
+      // A team assignment: the team's hand-in and hours. With no team, the
+      // student has no hand-in (it counts as missing once past due).
+      const set = assignment.team_tag_id ? teamSets.get(assignment.team_tag_id) : undefined;
+      const team = set?.teams.get(set.teamOf.get(studentId) ?? '');
+      const ownerKey = assignment.team_tag_id ? (team ? `t:${team.id}` : null) : `s:${studentId}`;
+      const hourIds = team ? team.memberIds : [studentId];
       const item = handInGradeItem({
         assignment,
-        submission: rowByKey.get(key(assignment.id, studentId)) ?? null,
-        extensionHours: hours.get(studentId)?.get(assignment.id) ?? 0,
+        submission: ownerKey ? (rowByKey.get(key(assignment.id, ownerKey)) ?? null) : null,
+        extensionHours: Math.max(0, ...hourIds.map(id => hours.get(id)?.get(assignment.id) ?? 0)),
         latePenaltyPerHour,
         emojiScale,
         now,

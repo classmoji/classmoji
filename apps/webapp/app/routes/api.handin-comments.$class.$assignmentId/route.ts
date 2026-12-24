@@ -17,9 +17,10 @@ import type { Route } from './+types/route';
  *   POST { intent: 'add', body, studentId? }   → { ok, comment }
  *   POST { intent: 'delete', commentId }       → { ok }
  *
- * Who: the four classroom roles. A student addresses their own thread only:
- * the student is the session user, and a student id in the request is not
- * read. The teaching team names the student, and the service answers a
+ * Who: the four classroom roles. A student addresses their own thread only
+ * (their team's on a team assignment): the student is the session user, and
+ * a student id in the request is not read. The teaching team names the
+ * student (on a team assignment, the team), and the service answers a
  * student who is not in this classroom as a missing thread (404). A staff read
  * of a student's thread writes a VIEW row; a person reading their own writes
  * none. Writes are refused in a classroom that is read-only for the caller,
@@ -55,7 +56,7 @@ const refuse = (reason: string) => {
   return Response.json({ ok: false, error }, { status });
 };
 
-/** Whose thread: the one staff named (their own with none named), the session user for a student. */
+/** Whose thread: the student or team staff named (their own with none named), the session user for a student. */
 const threadStudent = (role: string | undefined, userId: string, named: unknown): string =>
   TEACHING_TEAM.has(role ?? '') && typeof named === 'string' && named !== '' ? named : userId;
 
@@ -71,7 +72,7 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
   const thread = await ClassmojiService.assignmentSubmissionComment.listThread({
     classroomId: classroom.id,
     assignmentId: params.assignmentId!,
-    studentId: threadStudent(
+    ownerId: threadStudent(
       membership?.role,
       userId,
       new URL(request.url).searchParams.get('student')
@@ -86,7 +87,7 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
       tool: 'web:handins.comments',
       data: {
         assignment_id: thread.assignmentId,
-        student_id: thread.studentId,
+        ...(thread.teamId ? { team_id: thread.teamId } : { student_id: thread.studentId }),
         count: thread.comments.length,
       },
     });
@@ -99,6 +100,7 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
       ok: true,
       thread: {
         studentId: thread.studentId,
+        teamId: thread.teamId,
         canWrite: thread.canWrite && writable,
         comments: thread.comments.map(c => ({ ...c, canDelete: c.canDelete && writable })),
       },
@@ -151,7 +153,7 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
     const result = await ClassmojiService.assignmentSubmissionComment.addComment({
       classroomId: classroom.id,
       assignmentId: params.assignmentId!,
-      studentId: threadStudent(membership?.role, userId, input.studentId),
+      ownerId: threadStudent(membership?.role, userId, input.studentId),
       authorId: userId,
       body: input.body,
       actor: await auditActor(request, gate, TOOL),

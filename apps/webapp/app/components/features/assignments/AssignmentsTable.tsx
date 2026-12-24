@@ -30,6 +30,8 @@ export interface AssignmentRowData {
   submission_mode?: 'ISSUE' | 'REPO' | string;
   /** REPO assignments: where feedback goes (`FeedbackPlace`). */
   feedback_place?: string;
+  /** File upload assignments: the team tag whose teams submit together. */
+  team_tag_id?: string | null;
   weight: number;
   is_extra_credit: boolean;
   is_published: boolean;

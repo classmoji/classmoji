@@ -96,6 +96,8 @@ export const loader = async ({ params, request, url }: Route.LoaderArgs) => {
       studentDeadline: listed.assignment.student_deadline,
       gradesReleased: listed.assignment.grades_released,
       isPublished: listed.assignment.is_published,
+      // A team assignment: one row and one submission per team.
+      isTeam: listed.assignment.team_tag_id !== null,
     },
     rows: listed.rows,
     viewerId: userId,
@@ -280,9 +282,10 @@ const matches = (row: Row, filter: Filter) =>
         ? (row.submission?.lateHours ?? 0) > 0
         : !row.submission;
 
-/** A student's status pill. Missing once their own due date has passed. */
+/** A student's (or team's) status pill. Missing once their own due date has passed. */
 const StatusPill = ({ row }: { row: Row }) => {
   const s = row.submission;
+  if (row.noTeam) return <Pill hue="honey">No team</Pill>;
   if (!s) {
     const pastDue = row.dueAt != null && dayjs().isAfter(dayjs(row.dueAt));
     return pastDue ? <Pill hue="rose">Missing</Pill> : <Pill hue="neutral">Not submitted</Pill>;
@@ -303,6 +306,15 @@ const Stat = ({ label, value, of }: { label: string; value: number; of?: number 
 
 const studentName = (row: { student: { name: string | null } }) =>
   row.student.name ?? 'Unnamed student';
+
+/** A team's members, by name: "Ada, Grace and Linus". */
+const memberNames = (team: { members: { name: string | null }[] } | null): string => {
+  const names = (team?.members ?? []).map(m => m.name ?? 'Unnamed student');
+  if (names.length === 0) return 'No members';
+  return names.length === 1
+    ? names[0]!
+    : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+};
 
 /**
  * The screen has two states in one route. With no `?s=`: the roster, with
@@ -377,7 +389,12 @@ const HandInsPage = ({ loaderData }: Route.ComponentProps) => {
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
     return rows.filter(
-      row => matches(row, filter) && (!q || studentName(row).toLowerCase().includes(q))
+      row =>
+        matches(row, filter) &&
+        (!q ||
+          studentName(row).toLowerCase().includes(q) ||
+          // A team is found by a member's name too.
+          (row.team?.members ?? []).some(m => (m.name ?? '').toLowerCase().includes(q)))
     );
   }, [rows, filter, query]);
 
@@ -467,7 +484,12 @@ const HandInsPage = ({ loaderData }: Route.ComponentProps) => {
         </div>
 
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-4">
-          <Stat label="Submitted" value={stats.submitted} of={rows.length} />
+          <Stat
+            label="Submitted"
+            value={stats.submitted}
+            // Students no team has cannot submit: they are not counted.
+            of={rows.filter(row => !row.noTeam).length}
+          />
           <Stat label="Late" value={stats.late} />
           <Stat label="Graded" value={stats.graded} of={stats.submitted} />
           <Stat label="To grade" value={stats.ungraded} />
@@ -487,7 +509,7 @@ const HandInsPage = ({ loaderData }: Route.ComponentProps) => {
           <SearchInput
             query={query}
             setQuery={setQuery}
-            placeholder="Search students"
+            placeholder={assignment.isTeam ? 'Search teams' : 'Search students'}
             className=""
             width="18rem"
           />
@@ -510,7 +532,9 @@ const HandInsPage = ({ loaderData }: Route.ComponentProps) => {
             <table className="w-full text-sm">
               <thead>
                 <tr className="text-left text-xs text-ink-3">
-                  <th className="px-3 py-2 font-medium">Student</th>
+                  <th className="px-3 py-2 font-medium">
+                    {assignment.isTeam ? 'Team' : 'Student'}
+                  </th>
                   <th className="px-3 py-2 font-medium">Status</th>
                   <th className="px-3 py-2 font-medium hidden sm:table-cell">Submitted</th>
                   <th className="px-3 py-2 font-medium hidden md:table-cell">Files</th>
@@ -535,10 +559,21 @@ const HandInsPage = ({ loaderData }: Route.ComponentProps) => {
                             seed={row.student.id}
                             size={28}
                           />
-                          <span className="truncate font-medium text-ink-1">
-                            {studentName(row)}
+                          <span className="min-w-0">
+                            <span className="block truncate font-medium text-ink-1">
+                              {studentName(row)}
+                            </span>
+                            {row.team && (
+                              <span className="block truncate text-xs text-ink-3">
+                                {memberNames(row.team)}
+                              </span>
+                            )}
                           </span>
-                          {row.isOwn && <span className="text-xs text-ink-3">(you)</span>}
+                          {row.isOwn && (
+                            <span className="text-xs text-ink-3">
+                              {row.team ? '(your team)' : '(you)'}
+                            </span>
+                          )}
                         </div>
                       </td>
                       <td className="px-3 py-2.5">
@@ -604,7 +639,7 @@ const HandInsPage = ({ loaderData }: Route.ComponentProps) => {
             <SearchInput
               query={query}
               setQuery={setQuery}
-              placeholder="Search students"
+              placeholder={assignment.isTeam ? 'Search teams' : 'Search students'}
               className=""
               width="100%"
             />
@@ -638,20 +673,25 @@ const HandInsPage = ({ loaderData }: Route.ComponentProps) => {
                       <span className="block truncate">{studentName(row)}</span>
                       <span
                         className={`block truncate text-xs font-normal ${
-                          !s && row.dueAt != null && dayjs().isAfter(dayjs(row.dueAt))
+                          !s &&
+                          !row.noTeam &&
+                          row.dueAt != null &&
+                          dayjs().isAfter(dayjs(row.dueAt))
                             ? 'text-rose-ink'
                             : s && s.lateHours > 0
                               ? 'text-amber-ink'
                               : 'text-ink-3'
                         }`}
                       >
-                        {!s
-                          ? row.dueAt != null && dayjs().isAfter(dayjs(row.dueAt))
-                            ? 'Missing'
-                            : 'Not submitted'
-                          : s.lateHours > 0
-                            ? `${s.lateHours}h late · ${fmt(s.submittedAt)}`
-                            : fmt(s.submittedAt)}
+                        {row.noTeam
+                          ? 'No team'
+                          : !s
+                            ? row.dueAt != null && dayjs().isAfter(dayjs(row.dueAt))
+                              ? 'Missing'
+                              : 'Not submitted'
+                            : s.lateHours > 0
+                              ? `${s.lateHours}h late · ${fmt(s.submittedAt)}`
+                              : fmt(s.submittedAt)}
                       </span>
                     </span>
                     {s?.gradeEmoji ? (
@@ -712,12 +752,22 @@ const HandInsPage = ({ loaderData }: Route.ComponentProps) => {
             <span className="hidden lg:inline text-sm font-semibold text-ink-1">
               {studentName(selected)}
             </span>
+            {selected.team && (
+              <span className="hidden xl:inline max-w-64 truncate text-sm text-ink-3">
+                {memberNames(selected.team)}
+              </span>
+            )}
             <span className="text-sm text-ink-3 tabular-nums">
               {at + 1} of {submitted.length}
             </span>
             <div className="flex flex-wrap items-center gap-2 text-sm text-ink-2">
               {selectedRow && <StatusPill row={selectedRow} />}
               <span>{fmt(selected.submittedAt)}</span>
+              {selected.team && (
+                <span className="text-ink-3">
+                  by {selected.team.submittedBy.name ?? 'a member'}
+                </span>
+              )}
               {selected.submitCount > 1 && (
                 <span className="text-ink-3">submitted {selected.submitCount} times</span>
               )}
@@ -749,7 +799,7 @@ const HandInsPage = ({ loaderData }: Route.ComponentProps) => {
               {selected.body && (
                 <section>
                   <h2 className="text-sm font-semibold text-ink-1 mb-1.5">
-                    Notes from the student
+                    {selected.team ? 'Notes from the team' : 'Notes from the student'}
                   </h2>
                   <div className="whitespace-pre-wrap break-words text-sm text-ink-1">
                     {selected.body}
@@ -922,6 +972,7 @@ const HandInsPage = ({ loaderData }: Route.ComponentProps) => {
                 classSlug={classSlug}
                 assignmentId={assignment.id}
                 studentId={selected.student.id}
+                team={selected.team !== null}
                 canWrite={canGrade}
                 viewerId={loaderData.viewerId}
               />

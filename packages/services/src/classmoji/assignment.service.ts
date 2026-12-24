@@ -843,6 +843,12 @@ export interface AssignmentWriteInput {
   repository_id?: string | null;
   quiz_id?: string | null;
   form_id?: string | null;
+  /**
+   * SUBMISSION only, on create only: the team set (one of the classroom's
+   * tags) whose teams hand in together. Left out or null: each student hands
+   * in their own. Refused with `TeamAssignmentError`.
+   */
+  team_tag_id?: string | null;
   title: string;
   weight?: number;
   is_extra_credit?: boolean;
@@ -980,6 +986,24 @@ const toDate = (value: Date | string | null | undefined): Date | null | undefine
  * are proven to live in that classroom before anything is written; the
  * type/target shape is then validated by `create`.
  */
+/**
+ * A create that names a team set the assignment cannot have: `not_file_upload`
+ * (only a SUBMISSION assignment hands in by team) or `not_classroom_tag` (not
+ * one of this classroom's tags). Nothing has been written.
+ */
+export class TeamAssignmentError extends Error {
+  readonly reason: 'not_file_upload' | 'not_classroom_tag';
+  constructor(reason: 'not_file_upload' | 'not_classroom_tag') {
+    super(
+      reason === 'not_file_upload'
+        ? 'Only a file upload assignment can be submitted by teams'
+        : 'Team set not found in classroom'
+    );
+    this.name = 'TeamAssignmentError';
+    this.reason = reason;
+  }
+}
+
 export const createInClassroom = async (classroomId: string, input: AssignmentWriteInput) => {
   const prisma = getPrisma();
   // A quiz's assignment is created with the quiz, by the quiz service, so the
@@ -1019,6 +1043,19 @@ export const createInClassroom = async (classroomId: string, input: AssignmentWr
     });
     if (!form) throw new Error('Form not found in classroom');
   }
+  // A team assignment: file upload only, and a team set of this classroom.
+  const teamTagId = input.team_tag_id ?? null;
+  if (teamTagId !== null) {
+    if (input.type !== 'SUBMISSION') throw new TeamAssignmentError('not_file_upload');
+    const tag =
+      typeof teamTagId === 'string' && teamTagId !== ''
+        ? await prisma.tag.findFirst({
+            where: { id: teamTagId, classroom_id: classroomId },
+            select: { id: true },
+          })
+        : null;
+    if (!tag) throw new TeamAssignmentError('not_classroom_tag');
+  }
 
   const created = await create({
     module_id: input.module_id,
@@ -1029,6 +1066,7 @@ export const createInClassroom = async (classroomId: string, input: AssignmentWr
     repository_id: input.repository_id ?? null,
     quiz_id: input.quiz_id ?? null,
     form_id: input.form_id ?? null,
+    team_tag_id: teamTagId,
     title: input.title,
     weight: input.weight,
     is_extra_credit: input.is_extra_credit ?? false,
@@ -1563,10 +1601,14 @@ const getGradedRecipientsForAssignment = async (assignmentId: string): Promise<s
   // A hand-in assignment's graded students (SUBMISSION).
   const handIns = await getPrisma().assignmentSubmission.findMany({
     where: { assignment_id: assignmentId, grade_emoji: { not: null } },
-    select: { student_id: true },
+    select: { student_id: true, team_id: true },
   });
-  for (const h of handIns) userIds.add(h.student_id);
   const teamIds = new Set<string>();
+  // A team's hand-in notifies its members (below), a student's own that student.
+  for (const h of handIns) {
+    if (h.team_id) teamIds.add(h.team_id);
+    else userIds.add(h.student_id);
+  }
   for (const r of repos) {
     if (r.git_repo.student_id) userIds.add(r.git_repo.student_id);
     if (r.git_repo.team_id) teamIds.add(r.git_repo.team_id);
