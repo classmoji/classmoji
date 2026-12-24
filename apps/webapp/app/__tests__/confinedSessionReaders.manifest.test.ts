@@ -17,8 +17,9 @@
  *   - SIGNED_OUT: a bare `getAuthSession` or `requireAuth`, which reads a
  *     confined session as no session at all (a redirect to sign in, an empty
  *     answer, or 401).
- *   - LINK_FLOW: the LTI link screen, which reads only its own link state's
- *     link session (`linkScreen`) and answers View as with its notice.
+ *   - LINK_FLOW: the LTI link screen, which acts on its own link state's link
+ *     session only (`linkScreen`) and answers View as with its notice. A bare
+ *     read there is allowed only where ALSO_BARE says why.
  *
  * The link flow's endpoints in packages/auth (the code send and verify, the
  * confirm, an email sign-up or sign-in naming the link screen) and
@@ -89,12 +90,14 @@ const REFUSED: Record<string, string> = {
   'utils/helpers.ts': 'checkAuth',
 };
 
-/** A REFUSED file's bare read, and why it is safe. */
+/** A REFUSED or LINK_FLOW file's bare read, and why it is safe. */
 const ALSO_BARE: Record<string, string> = {
   'routes/_user.create-classroom/action.ts': 'inside checkAuth, which has already refused',
   'routes/api.$operation/route.ts': 'inside checkAuth, which has already refused',
   'routes/_user.select-organization/route.tsx':
     'the loader, which redirects a session it reads as signed out to / before reading anything',
+  'routes/lti.link/route.tsx':
+    'whether the browser holds a full session, which linking ends: yes or no, never whose',
   'utils/helpers.ts': 'addAuditLog, whose callers are all owner or staff routes',
 };
 
@@ -155,7 +158,9 @@ describe('confined session readers', () => {
   it('lists no file that no longer reads the session', () => {
     const listed = [...Object.values(LISTS).flatMap(Object.keys), ...Object.keys(ALSO_BARE)];
     expect(listed.filter(file => !readers.has(file))).toEqual([]);
-    expect(Object.keys(ALSO_BARE).filter(file => !(file in REFUSED))).toEqual([]);
+    expect(Object.keys(ALSO_BARE).filter(file => !(file in REFUSED || file in LINK_FLOW))).toEqual(
+      []
+    );
   });
 
   it('reads the session the way each list says', () => {
@@ -174,7 +179,8 @@ describe('confined session readers', () => {
       if (file in SIGNED_OUT && (optsIn || refuses)) {
         return [`${file}: listed SIGNED_OUT but opts in or refuses`];
       }
-      if (file in LINK_FLOW && (optsIn || refuses || bare || !/'viewing_as'/.test(text))) {
+      const linkBare = bare && !(file in ALSO_BARE);
+      if (file in LINK_FLOW && (optsIn || refuses || linkBare || !/'viewing_as'/.test(text))) {
         return [`${file}: listed LINK_FLOW but reads another way, or lets View as through`];
       }
       return [];
