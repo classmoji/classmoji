@@ -1042,7 +1042,12 @@ export const resolveRepo = async ({
     }
   }
 
-  if (gradesChanged) await queueSubmissionSync(stored.git_repo_assignment_id!);
+  // Also when this run changed no grade: the same resolution sent again may
+  // follow a first run that ended before this. An unchanged score sent again
+  // changes nothing. A resolution that names no grades leaves the score alone.
+  if (finalGrades && stored.git_repo_assignment_id) {
+    await queueSubmissionSync(stored.git_repo_assignment_id);
+  }
 
   return { request: stored, alreadyResolved: false, gradeChange };
 };

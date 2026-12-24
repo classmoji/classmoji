@@ -397,6 +397,19 @@ describe.skipIf(!RUN)('every grade-changing path posts the new score (real datab
     const synced = await syncQueued();
     expect(synced.pairs).toEqual([{ assignmentId, userId: student }]);
     expect({ canvas: synced.canvas, coursera: synced.coursera }).toEqual(both(100));
+
+    // The same resolution sent again queues the score again, in case the first
+    // attempt ended before it was queued.
+    trigger.calls.length = 0;
+    await regradeRequest.resolveRepo({
+      id: approved.id,
+      status: 'APPROVED',
+      resolvedById: teacher,
+      tool: 'test',
+      finalGrades: ['🔥'],
+    });
+    const again = await syncQueued();
+    expect(again.pairs).toEqual([{ assignmentId, userId: student }]);
   });
 
   // ─── A quiz score ──────────────────────────────────────────────────────────
