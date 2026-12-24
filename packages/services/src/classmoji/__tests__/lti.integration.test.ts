@@ -72,11 +72,11 @@ describe.skipIf(!RUN)('LTI registry (real database)', async () => {
   };
   const platformInput = (over: Partial<Parameters<typeof lti.createPlatform>[0]> = {}) => ({
     name: `Test LMS ${suite}`,
-    issuer: `https://${suite}.lms.example.com`,
-    auth_url: `https://${suite}.lms.example.com/auth`,
-    keys_url: `https://${suite}.lms.example.com/jwks`,
-    token_url: `https://${suite}.lms.example.com/token`,
-    api_origin: `https://${suite}.lms.example.com`,
+    issuer: `https://${suite}.lms.coursera.org`,
+    auth_url: `https://${suite}.lms.coursera.org/auth`,
+    keys_url: `https://${suite}.lms.coursera.org/jwks`,
+    token_url: `https://${suite}.lms.coursera.org/token`,
+    api_origin: `https://${suite}.lms.coursera.org`,
     multi_tenant: false,
     kind: 'coursera' as const,
     ...over,
@@ -132,9 +132,9 @@ describe.skipIf(!RUN)('LTI registry (real database)', async () => {
 
   describe('platform URLs', () => {
     it.each([
-      ['http://lms.example.com/x'],
-      ['https://lms.example.com:8443/x'],
-      ['https://user:pw@lms.example.com/x'],
+      ['http://lms.coursera.org/x'],
+      ['https://lms.coursera.org:8443/x'],
+      ['https://user:pw@lms.coursera.org/x'],
       ['https://localhost/x'],
       ['https://10.0.0.1/x'],
       ['https://[::1]/x'],
@@ -176,17 +176,37 @@ describe.skipIf(!RUN)('LTI registry (real database)', async () => {
     });
 
     it('says a host pattern needs a multi-tenant platform', () => {
-      const input = platformInput({ api_origin: 'https://*.instructure.com' });
+      const input = platformInput({
+        kind: 'canvas',
+        api_origin: 'https://*.instructure.com',
+      });
       expect(() => lti.checkPlatformInput(input)).toThrow(/Turn on Multi-tenant/);
       expect(lti.checkPlatformInput({ ...input, multi_tenant: true }).api_origin).toBe(
         'https://*.instructure.com'
       );
     });
 
+    it.each([
+      ['issuer', 'https://lms.example.com', 'Issuer: '],
+      ['keys_url', 'https://notcoursera.org/jwks', 'Keys URL: '],
+      ['token_url', 'https://coursera.org.example.com/token', 'Token URL: '],
+      ['api_origin', 'https://api.example.com', 'API origin: '],
+    ] as const)(
+      'keeps a Coursera platform on coursera.org (%s), and a Canvas one free',
+      (field, url, label) => {
+        const input = platformInput({ [field]: url });
+        expect(() => lti.checkPlatformInput(input)).toThrow(`${label}A Coursera`);
+        expect(lti.checkPlatformInput({ ...input, kind: 'canvas' })[field]).toBe(url);
+        expect(
+          lti.checkPlatformInput(platformInput({ issuer: 'https://coursera.org' })).issuer
+        ).toBe('https://coursera.org');
+      }
+    );
+
     // MUTATION: drop the kind check from `checkPlatformInput` → this fails.
     it('takes Canvas and Coursera only, on create and on edit', async () => {
       const other = platformInput({
-        issuer: `https://kind-${suite}.lms.example.com`,
+        issuer: `https://kind-${suite}.lms.coursera.org`,
         kind: 'other' as never,
       });
       await expect(lti.createPlatform(other)).rejects.toMatchObject({ code: 'invalid_kind' });
@@ -219,7 +239,7 @@ describe.skipIf(!RUN)('LTI registry (real database)', async () => {
   });
 
   it('reads the keys URL on save and writes nothing unless it answers an RSA signing key', async () => {
-    const issuer = `https://probe-${suite}.lms.example.com`;
+    const issuer = `https://probe-${suite}.lms.coursera.org`;
     const input = platformInput({ issuer, keys_url: `${issuer}/jwks` });
     const answers: [unknown, boolean][] = [
       [{ keys: [] }, false],
@@ -257,7 +277,7 @@ describe.skipIf(!RUN)('LTI registry (real database)', async () => {
     }
     expect(await db.ltiPlatform.count({ where: { issuer } })).toBe(0);
     const platform = await db.ltiPlatform.findUniqueOrThrow({ where: { id: ids.platform } });
-    expect(platform.keys_url).toBe(`https://${suite}.lms.example.com/jwks`);
+    expect(platform.keys_url).toBe(`https://${suite}.lms.coursera.org/jwks`);
   });
 
   describe('installs', () => {
@@ -371,7 +391,7 @@ describe.skipIf(!RUN)('LTI registry (real database)', async () => {
       expect(await approved()).toBe(1);
       await lti.updatePlatform(
         ids.platform,
-        platformInput({ auth_url: `https://${suite}.lms.example.com/auth2` })
+        platformInput({ auth_url: `https://${suite}.lms.coursera.org/auth2` })
       );
       expect(await approved()).toBe(0);
     });
@@ -417,7 +437,7 @@ describe.skipIf(!RUN)('LTI registry (real database)', async () => {
     it.each(['classroom identity', 'course identity', 'lti account', 'launch block'] as const)(
       'freezes the kind and multi_tenant while the platform holds an LMS user row (%s), with no proven install',
       async row => {
-        const host = `rows-${row.replace(/ /g, '')}-${suite}.lms.example.com`;
+        const host = `rows-${row.replace(/ /g, '')}-${suite}.lms.coursera.org`;
         const input = platformInput({
           name: `rows ${row} ${suite}`,
           issuer: `https://${host}`,
@@ -484,7 +504,7 @@ describe.skipIf(!RUN)('LTI registry (real database)', async () => {
     );
 
     it('a platform with no proven install and no LMS user row may change its kind and multi_tenant', async () => {
-      const host = `fresh-${suite}.lms.example.com`;
+      const host = `fresh-${suite}.lms.coursera.org`;
       const input = platformInput({
         name: `fresh ${suite}`,
         issuer: `https://${host}`,
@@ -512,7 +532,7 @@ describe.skipIf(!RUN)('LTI registry (real database)', async () => {
       await db.ltiInstall.update({
         where: { id: proven.id },
         data: {
-          api_origin: `https://${suite}.lms.example.com`,
+          api_origin: `https://${suite}.lms.coursera.org`,
           token_url: platformInput().token_url,
         },
       });
@@ -521,7 +541,7 @@ describe.skipIf(!RUN)('LTI registry (real database)', async () => {
       // An unchanged origin and token URL move nothing, and a rename unapproves nothing.
       const same = await lti.updatePlatform(
         ids.platform,
-        platformInput({ auth_url: `https://${suite}.lms.example.com/auth2`, name: 'Same URLs' })
+        platformInput({ auth_url: `https://${suite}.lms.coursera.org/auth2`, name: 'Same URLs' })
       );
       expect(same.movedInstalls).toEqual([]);
       expect(same.unapprovedInstalls).toEqual([]);
@@ -532,9 +552,9 @@ describe.skipIf(!RUN)('LTI registry (real database)', async () => {
       const result = await lti.updatePlatform(
         ids.platform,
         platformInput({
-          auth_url: `https://${suite}.lms.example.com/auth2`,
-          api_origin: `https://www.${suite}.lms.example.com`,
-          token_url: `https://${suite}.lms.example.com/token2`,
+          auth_url: `https://${suite}.lms.coursera.org/auth2`,
+          api_origin: `https://www.${suite}.lms.coursera.org`,
+          token_url: `https://${suite}.lms.coursera.org/token2`,
         }),
         {
           audit: r => ({
@@ -554,8 +574,8 @@ describe.skipIf(!RUN)('LTI registry (real database)', async () => {
       });
       const after = await db.ltiInstall.findUniqueOrThrow({ where: { id: proven.id } });
       expect(after).toMatchObject({
-        api_origin: `https://www.${suite}.lms.example.com`,
-        token_url: `https://${suite}.lms.example.com/token2`,
+        api_origin: `https://www.${suite}.lms.coursera.org`,
+        token_url: `https://${suite}.lms.coursera.org/token2`,
         approved_at: null,
         approved_by: null,
       });
@@ -671,8 +691,8 @@ describe.skipIf(!RUN)('LTI registry (real database)', async () => {
         const kept = await lti.updatePlatform(
           ids.platform,
           await asInput({
-            token_url: `https://${suite}.lms.example.com/token3`,
-            api_origin: `https://${suite}.lms.example.com`,
+            token_url: `https://${suite}.lms.coursera.org/token3`,
+            api_origin: `https://${suite}.lms.coursera.org`,
           })
         );
         expect(kept.endedSessionUsers).toBe(0);
@@ -680,7 +700,7 @@ describe.skipIf(!RUN)('LTI registry (real database)', async () => {
         expect(await epoch()).toBe(before);
         const ended = await lti.updatePlatform(
           ids.platform,
-          await asInput({ keys_url: `https://${suite}.lms.example.com/jwks2` })
+          await asInput({ keys_url: `https://${suite}.lms.coursera.org/jwks2` })
         );
         expect(ended.endedSessionUsers).toBe(1);
         expect(await db.session.count({ where: { token } })).toBe(0);
@@ -696,7 +716,7 @@ describe.skipIf(!RUN)('LTI registry (real database)', async () => {
      * class X and one launch session under it (owner B's). `drop` removes them.
      */
     async function platformWithSession(label: string) {
-      const host = `${label}-${suite}.lms.example.com`;
+      const host = `${label}-${suite}.lms.coursera.org`;
       const input = platformInput({
         name: `${label} ${suite}`,
         issuer: `https://${host}`,
@@ -858,7 +878,7 @@ describe.skipIf(!RUN)('LTI registry (real database)', async () => {
 
     it('moves many installs in one edit and names a bounded number of them', async () => {
       const many = await lti.createPlatform(
-        platformInput({ name: `Many ${suite}`, issuer: `https://many-${suite}.example.com` })
+        platformInput({ name: `Many ${suite}`, issuer: `https://many-${suite}.coursera.org` })
       );
       const count = lti.PLATFORM_EDIT_AUDIT_IDS + 2;
       await db.ltiInstall.createMany({
@@ -869,7 +889,7 @@ describe.skipIf(!RUN)('LTI registry (real database)', async () => {
           registered_by: ids.ownerA,
           proven_at: new Date(),
           approved_at: new Date(),
-          api_origin: `https://${suite}.lms.example.com`,
+          api_origin: `https://${suite}.lms.coursera.org`,
           token_url: platformInput().token_url,
         })),
       });
@@ -878,8 +898,8 @@ describe.skipIf(!RUN)('LTI registry (real database)', async () => {
           many.id,
           platformInput({
             name: `Many ${suite}`,
-            issuer: `https://many-${suite}.example.com`,
-            token_url: `https://${suite}.lms.example.com/token-many`,
+            issuer: `https://many-${suite}.coursera.org`,
+            token_url: `https://${suite}.lms.coursera.org/token-many`,
           })
         );
         expect(result).toMatchObject({ movedCount: count, unapprovedCount: count });
@@ -889,7 +909,7 @@ describe.skipIf(!RUN)('LTI registry (real database)', async () => {
           await db.ltiInstall.count({
             where: {
               platform_id: many.id,
-              token_url: `https://${suite}.lms.example.com/token-many`,
+              token_url: `https://${suite}.lms.coursera.org/token-many`,
               approved_at: null,
             },
           })

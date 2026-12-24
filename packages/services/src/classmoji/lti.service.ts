@@ -496,10 +496,18 @@ export const LTI_PLATFORM_KINDS = [
   'coursera',
 ] as const satisfies readonly LtiPlatformKind[];
 
+/** Whether a platform URL (or an origin pattern) is on coursera.org or a host under it. */
+const onCoursera = (url: string): boolean => {
+  const host = new URL(url.replace('*.', '')).hostname;
+  return host === 'coursera.org' || host.endsWith('.coursera.org');
+};
+
 /**
  * A platform as typed, checked and normalized: refused for a kind that is not
  * one of `LTI_PLATFORM_KINDS`, or for a URL that is not acceptable, naming the
- * field.
+ * field. Coursera is one service: the addresses that decide whose launches
+ * and answers a platform's are (issuer, keys, token, API) are on coursera.org.
+ * Canvas is run by schools on their own hosts, so its addresses are free.
  */
 export function checkPlatformInput(input: PlatformInput): PlatformInput {
   if (!(LTI_PLATFORM_KINDS as readonly string[]).includes(input.kind)) refuse('invalid_kind');
@@ -520,6 +528,16 @@ export function checkPlatformInput(input: PlatformInput): PlatformInput {
         ? 'https://*.host is for a multi-tenant platform. Turn on Multi-tenant, or enter one host.'
         : `${MESSAGES.invalid_url} No path.`
     );
+  if (input.kind === 'coursera') {
+    for (const [label, url] of [
+      ['Issuer', issuer],
+      ['Keys URL', keys_url],
+      ['Token URL', token_url],
+      ['API origin', api_origin],
+    ] as const) {
+      if (!onCoursera(url)) badField(label, 'A Coursera platform’s address is on coursera.org.');
+    }
+  }
   const name = input.name.trim().slice(0, 120);
   if (!name) refuse('invalid_name');
   return {

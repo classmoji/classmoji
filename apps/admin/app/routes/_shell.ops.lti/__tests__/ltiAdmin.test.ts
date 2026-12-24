@@ -278,7 +278,10 @@ describe('platforms', () => {
 
   it('add: the new id, the kind and multi-tenant; never the name or URLs', async () => {
     mocks.createPlatform.mockResolvedValue({ id: 'plat-new' });
-    await expect(post({ intent: 'create', ...PLATFORM_INPUT, kind: 'coursera' })).resolves.toEqual({
+    const coursera = Object.fromEntries(
+      Object.entries(PLATFORM_INPUT).map(([k, v]) => [k, v.replace('example.edu', 'coursera.org')])
+    );
+    await expect(post({ intent: 'create', ...coursera, kind: 'coursera' })).resolves.toEqual({
       ok: true,
       intent: 'create',
     });
@@ -293,7 +296,7 @@ describe('platforms', () => {
       classroom_id: null,
       data: { kind: 'coursera', multi_tenant: false },
     });
-    expect(JSON.stringify(row)).not.toMatch(/example\.edu|Test LMS/);
+    expect(JSON.stringify(row)).not.toMatch(/coursera\.org|Test LMS/);
   });
 
   it.each(['other', 'moodle', ''])(
