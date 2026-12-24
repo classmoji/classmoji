@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useFetcher, useNavigate, useSearchParams } from 'react-router';
 import { Input, Select, Switch } from 'antd';
 import dayjs from 'dayjs';
-import { IconChevronLeft, IconChevronRight, IconDownload } from '@tabler/icons-react';
+import { IconChevronLeft, IconChevronRight, IconDownload, IconX } from '@tabler/icons-react';
 import { Avatar, Button, Panel, Pill, useCallout } from '@classmoji/ui-components';
 
 import { ClassmojiService } from '@classmoji/services';
@@ -597,237 +597,316 @@ const HandInsPage = ({ loaderData }: Route.ComponentProps) => {
         items={crumbs}
       />
 
-      <Panel className="px-3 py-2.5 mb-3 flex flex-wrap items-center gap-x-3 gap-y-2">
-        <div className="flex items-center gap-1">
-          <button
-            type="button"
-            className="btn btn-sm"
-            disabled={!previous?.submission}
-            onClick={() => previous?.submission && open(previous.submission.id)}
-            aria-label="Previous student"
-            title="Previous student (K)"
-          >
-            <IconChevronLeft size={16} />
-          </button>
-          <button
-            type="button"
-            className="btn btn-sm"
-            disabled={!next?.submission}
-            onClick={() => next?.submission && open(next.submission.id)}
-            aria-label="Next student"
-            title="Next student (J)"
-          >
-            <IconChevronRight size={16} />
-          </button>
-        </div>
-        <Select
-          aria-label="Student"
-          value={selected.id}
-          onChange={open}
-          showSearch
-          optionFilterProp="label"
-          style={{ minWidth: '14rem' }}
-          options={submitted.map(row => ({
-            value: row.submission?.id ?? '',
-            label: `${studentName(row)}${row.submission?.gradeEmoji ? '' : needsGrading(row) ? ' · to grade' : ''}`,
-          }))}
-        />
-        <span className="text-sm text-ink-3 tabular-nums">
-          {at + 1} of {submitted.length}
-        </span>
-        <div className="flex flex-wrap items-center gap-2 text-sm text-ink-2">
-          {selectedRow && <StatusPill row={selectedRow} />}
-          <span>{fmt(selected.submittedAt)}</span>
-          {selected.submitCount > 1 && (
-            <span className="text-ink-3">submitted {selected.submitCount} times</span>
-          )}
-        </div>
-        <div className="ml-auto flex items-center gap-2">
-          {releaseControl}
-          <Button
-            disabled={!nextUngraded?.submission}
-            onClick={() => nextUngraded?.submission && open(nextUngraded.submission.id)}
-            title="Next to grade (U)"
-          >
-            Next to grade
-          </Button>
-        </div>
-      </Panel>
-
-      <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_22rem] items-start">
-        {/* The work */}
-        <Panel className="p-4 flex flex-col gap-4 min-w-0">
-          {selected.body && (
-            <section>
-              <h2 className="text-sm font-semibold text-ink-1 mb-1.5">Notes from the student</h2>
-              <div className="whitespace-pre-wrap break-words text-sm text-ink-1">
-                {selected.body}
-              </div>
-            </section>
-          )}
-          <section className="flex flex-col gap-2 min-w-0">
-            <h2 className="text-sm font-semibold text-ink-1">
-              Files{selected.files.length > 0 ? ` (${selected.files.length})` : ''}
-            </h2>
-            {selected.files.length === 0 ? (
-              <div className="text-sm text-ink-3">No files in this submission.</div>
-            ) : (
-              <>
-                <div className="flex flex-wrap gap-2" role="tablist" aria-label="Submitted files">
-                  {selected.files.map(f => {
-                    const active = f.id === file?.id;
-                    return (
-                      <button
-                        key={f.id}
-                        type="button"
-                        role="tab"
-                        aria-selected={active}
-                        onClick={() => setFileId(f.id)}
-                        className={`inline-flex max-w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm ring-1 ${
-                          active
-                            ? 'ring-accent text-ink-0 font-medium'
-                            : 'ring-line text-ink-2 hover:text-ink-1 hover:ring-line-strong'
-                        }`}
-                      >
-                        <FileTypeIcon name={f.filename} size={16} />
-                        <span className="truncate">{f.filename}</span>
-                        <span className="text-xs text-ink-3 shrink-0">
-                          {formatBytes(f.sizeBytes)}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-                {file && (
-                  <div className="rounded-lg ring-1 ring-line overflow-hidden">
-                    <div className="flex items-center gap-3 border-b border-line px-3 py-2 text-sm">
-                      <span className="min-w-0 flex-1 truncate font-medium text-ink-1">
-                        {file.filename}
-                      </span>
-                      <a
-                        href={`/api/handin-file/${classSlug}/${file.id}`}
-                        className="inline-flex shrink-0 items-center gap-1 text-ink-2 hover:text-ink-1"
-                      >
-                        <IconDownload size={15} /> Download
-                      </a>
-                    </div>
-                    <div className="h-[70vh] overflow-auto">
-                      <HandInFilePreview classSlug={classSlug} file={file} />
-                    </div>
-                  </div>
-                )}
-              </>
-            )}
-          </section>
-        </Panel>
-
-        {/* The assessment */}
-        <div className="flex flex-col gap-3 min-w-0">
-          {selected.isOwn ? (
-            <Panel className="p-4 text-sm text-ink-3">
-              This is your own submission: someone else grades it.
-            </Panel>
-          ) : (
-            <>
-              <Panel className="p-4">
-                <h2 className="text-sm font-semibold text-ink-1 mb-2">Grade</h2>
-                {scale.length === 0 ? (
-                  <div className="text-sm text-ink-3">
-                    This classroom has no grading scale yet. Set one in Settings.
-                  </div>
-                ) : (
-                  <div className="flex flex-wrap gap-1.5">
-                    {scale.map(emoji => {
-                      const isSelected = selected.gradeEmoji === emoji;
-                      return (
-                        <button
-                          key={emoji}
-                          type="button"
-                          disabled={!canGrade || busy}
-                          aria-pressed={isSelected}
-                          onClick={() =>
-                            post('grade', {
-                              submissionId: selected.id,
-                              emoji: isSelected ? null : emoji,
-                            })
-                          }
-                          className={`px-2 py-1 rounded-md ring-1 disabled:cursor-not-allowed disabled:opacity-50 ${
-                            isSelected
-                              ? 'ring-amber-bord bg-amber-bg'
-                              : 'ring-line hover:bg-panel-hover'
-                          }`}
-                        >
-                          <Emoji emoji={emoji} />
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-                <div className="mt-2 text-xs text-ink-3">
-                  {selected.gradedBy
-                    ? `By ${selected.gradedBy.name ?? 'a grader'} · ${fmt(selected.gradedAt)}`
-                    : 'Not graded yet'}
-                  {!assignment.gradesReleased && ' · students see it once grades are released'}
-                </div>
-              </Panel>
-
-              <Panel className="p-4">
-                <h2 className="text-sm font-semibold text-ink-1 mb-2">Feedback</h2>
-                <Input.TextArea
-                  rows={5}
-                  value={feedback}
-                  maxLength={SUBMISSION_FEEDBACK_MAX_CHARS}
-                  disabled={!canGrade}
-                  onChange={e => setFeedback(e.target.value)}
-                  placeholder="Students read this once grades are released."
-                />
-                <div className="mt-2 flex items-center justify-between gap-2">
-                  <span className="text-xs text-ink-3">
-                    {selected.feedbackBy
-                      ? `Last edited by ${selected.feedbackBy.name ?? 'a grader'} · ${fmt(selected.feedbackAt)}`
-                      : ''}
-                  </span>
+      <div className="grid gap-3 lg:grid-cols-[17rem_minmax(0,1fr)] items-start">
+        {/* The list stays beside the open submission (wide screens). */}
+        <Panel className="hidden lg:flex flex-col p-2 sticky top-3 max-h-[calc(100vh-7rem)]">
+          <div className="p-1 pb-2">
+            <SearchInput
+              query={query}
+              setQuery={setQuery}
+              placeholder="Search students"
+              className=""
+              width="100%"
+            />
+          </div>
+          <ul className="min-h-0 flex-1 overflow-y-auto">
+            {visible.map(row => {
+              const s = row.submission;
+              const active = s?.id === selected.id;
+              return (
+                <li key={row.student.id}>
                   <button
                     type="button"
-                    className="btn btn-primary shrink-0"
-                    disabled={!canGrade || busy || !feedbackDirty}
-                    onClick={() => post('feedback', { submissionId: selected.id, feedback })}
+                    disabled={!s}
+                    aria-current={active}
+                    onClick={() => s && open(s.id)}
+                    className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm ${
+                      active
+                        ? 'bg-nav-hover text-ink-0 font-medium'
+                        : s
+                          ? 'text-ink-1 hover:bg-nav-hover'
+                          : 'text-ink-3 cursor-default'
+                    }`}
                   >
-                    Save feedback
-                  </button>
-                </div>
-              </Panel>
-
-              {assignment.studentDeadline && (
-                <Panel className="p-4 flex flex-col gap-2 text-sm text-ink-2">
-                  <h2 className="text-sm font-semibold text-ink-1">Lateness</h2>
-                  <span>
-                    {selected.lateHours > 0
-                      ? `Submitted ${selected.lateHours}h after the due date.`
-                      : selected.isLateOverride
-                        ? 'The late penalty is waived.'
-                        : 'Submitted on time.'}
-                  </span>
-                  <label className="flex items-center gap-2">
-                    <Switch
-                      size="small"
-                      checked={selected.isLateOverride}
-                      disabled={!canGrade || busy}
-                      onChange={value => post('lateOverride', { submissionId: selected.id, value })}
+                    <Avatar
+                      image={row.student.image}
+                      name={row.student.name}
+                      seed={row.student.id}
+                      size={24}
                     />
-                    Waive the late penalty
-                  </label>
-                </Panel>
+                    <span className="min-w-0 flex-1 truncate">{studentName(row)}</span>
+                    {s?.gradeEmoji ? (
+                      <Emoji emoji={s.gradeEmoji} fontSize={15} />
+                    ) : needsGrading(row) ? (
+                      <span className="size-2 shrink-0 rounded-full bg-accent" title="To grade" />
+                    ) : !s ? (
+                      <span className="text-xs text-ink-4">–</span>
+                    ) : null}
+                  </button>
+                </li>
+              );
+            })}
+            {visible.length === 0 && (
+              <li className="px-2 py-3 text-sm text-ink-3">No students match.</li>
+            )}
+          </ul>
+        </Panel>
+
+        <div className="min-w-0 flex flex-col">
+          <Panel className="px-3 py-2.5 mb-3 flex flex-wrap items-center gap-x-3 gap-y-2">
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={!previous?.submission}
+                onClick={() => previous?.submission && open(previous.submission.id)}
+                aria-label="Previous student"
+                title="Previous student (K)"
+              >
+                <IconChevronLeft size={16} />
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={!next?.submission}
+                onClick={() => next?.submission && open(next.submission.id)}
+                aria-label="Next student"
+                title="Next student (J)"
+              >
+                <IconChevronRight size={16} />
+              </button>
+            </div>
+            <Select
+              aria-label="Student"
+              className="lg:hidden"
+              value={selected.id}
+              onChange={open}
+              showSearch
+              optionFilterProp="label"
+              style={{ minWidth: '14rem' }}
+              options={submitted.map(row => ({
+                value: row.submission?.id ?? '',
+                label: `${studentName(row)}${row.submission?.gradeEmoji ? '' : needsGrading(row) ? ' · to grade' : ''}`,
+              }))}
+            />
+            <span className="hidden lg:inline text-sm font-semibold text-ink-1">
+              {studentName(selected)}
+            </span>
+            <span className="text-sm text-ink-3 tabular-nums">
+              {at + 1} of {submitted.length}
+            </span>
+            <div className="flex flex-wrap items-center gap-2 text-sm text-ink-2">
+              {selectedRow && <StatusPill row={selectedRow} />}
+              <span>{fmt(selected.submittedAt)}</span>
+              {selected.submitCount > 1 && (
+                <span className="text-ink-3">submitted {selected.submitCount} times</span>
               )}
-            </>
-          )}
-          <SubmissionComments
-            classSlug={classSlug}
-            assignmentId={assignment.id}
-            studentId={selected.student.id}
-            canWrite={canGrade}
-            viewerId={loaderData.viewerId}
-          />
+            </div>
+            <div className="ml-auto flex items-center gap-2">
+              {releaseControl}
+              <Button
+                disabled={!nextUngraded?.submission}
+                onClick={() => nextUngraded?.submission && open(nextUngraded.submission.id)}
+                title="Next to grade (U)"
+              >
+                Next to grade
+              </Button>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => open(null)}
+                aria-label="Close submission"
+                title="Close and show the full list"
+              >
+                <IconX size={16} />
+              </button>
+            </div>
+          </Panel>
+
+          <div className="grid gap-3 2xl:grid-cols-[minmax(0,1fr)_22rem] items-start">
+            {/* The work */}
+            <Panel className="p-4 flex flex-col gap-4 min-w-0">
+              {selected.body && (
+                <section>
+                  <h2 className="text-sm font-semibold text-ink-1 mb-1.5">
+                    Notes from the student
+                  </h2>
+                  <div className="whitespace-pre-wrap break-words text-sm text-ink-1">
+                    {selected.body}
+                  </div>
+                </section>
+              )}
+              <section className="flex flex-col gap-2 min-w-0">
+                <h2 className="text-sm font-semibold text-ink-1">
+                  Files{selected.files.length > 0 ? ` (${selected.files.length})` : ''}
+                </h2>
+                {selected.files.length === 0 ? (
+                  <div className="text-sm text-ink-3">No files in this submission.</div>
+                ) : (
+                  <>
+                    <div
+                      className="flex flex-wrap gap-2"
+                      role="tablist"
+                      aria-label="Submitted files"
+                    >
+                      {selected.files.map(f => {
+                        const active = f.id === file?.id;
+                        return (
+                          <button
+                            key={f.id}
+                            type="button"
+                            role="tab"
+                            aria-selected={active}
+                            onClick={() => setFileId(f.id)}
+                            className={`inline-flex max-w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm ring-1 ${
+                              active
+                                ? 'ring-accent text-ink-0 font-medium'
+                                : 'ring-line text-ink-2 hover:text-ink-1 hover:ring-line-strong'
+                            }`}
+                          >
+                            <FileTypeIcon name={f.filename} size={16} />
+                            <span className="truncate">{f.filename}</span>
+                            <span className="text-xs text-ink-3 shrink-0">
+                              {formatBytes(f.sizeBytes)}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {file && (
+                      <div className="rounded-lg ring-1 ring-line overflow-hidden">
+                        <div className="flex items-center gap-3 border-b border-line px-3 py-2 text-sm">
+                          <span className="min-w-0 flex-1 truncate font-medium text-ink-1">
+                            {file.filename}
+                          </span>
+                          <a
+                            href={`/api/handin-file/${classSlug}/${file.id}`}
+                            className="inline-flex shrink-0 items-center gap-1 text-ink-2 hover:text-ink-1"
+                          >
+                            <IconDownload size={15} /> Download
+                          </a>
+                        </div>
+                        <div className="h-[70vh] overflow-auto">
+                          <HandInFilePreview classSlug={classSlug} file={file} />
+                        </div>
+                      </div>
+                    )}
+                  </>
+                )}
+              </section>
+            </Panel>
+
+            {/* The assessment */}
+            <div className="flex flex-col gap-3 min-w-0">
+              {selected.isOwn ? (
+                <Panel className="p-4 text-sm text-ink-3">
+                  This is your own submission: someone else grades it.
+                </Panel>
+              ) : (
+                <>
+                  <Panel className="p-4">
+                    <h2 className="text-sm font-semibold text-ink-1 mb-2">Grade</h2>
+                    {scale.length === 0 ? (
+                      <div className="text-sm text-ink-3">
+                        This classroom has no grading scale yet. Set one in Settings.
+                      </div>
+                    ) : (
+                      <div className="flex flex-wrap gap-1.5">
+                        {scale.map(emoji => {
+                          const isSelected = selected.gradeEmoji === emoji;
+                          return (
+                            <button
+                              key={emoji}
+                              type="button"
+                              disabled={!canGrade || busy}
+                              aria-pressed={isSelected}
+                              onClick={() =>
+                                post('grade', {
+                                  submissionId: selected.id,
+                                  emoji: isSelected ? null : emoji,
+                                })
+                              }
+                              className={`px-2 py-1 rounded-md ring-1 disabled:cursor-not-allowed disabled:opacity-50 ${
+                                isSelected
+                                  ? 'ring-amber-bord bg-amber-bg'
+                                  : 'ring-line hover:bg-panel-hover'
+                              }`}
+                            >
+                              <Emoji emoji={emoji} />
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                    <div className="mt-2 text-xs text-ink-3">
+                      {selected.gradedBy
+                        ? `By ${selected.gradedBy.name ?? 'a grader'} · ${fmt(selected.gradedAt)}`
+                        : 'Not graded yet'}
+                      {!assignment.gradesReleased && ' · students see it once grades are released'}
+                    </div>
+                  </Panel>
+
+                  <Panel className="p-4">
+                    <h2 className="text-sm font-semibold text-ink-1 mb-2">Feedback</h2>
+                    <Input.TextArea
+                      rows={5}
+                      value={feedback}
+                      maxLength={SUBMISSION_FEEDBACK_MAX_CHARS}
+                      disabled={!canGrade}
+                      onChange={e => setFeedback(e.target.value)}
+                      placeholder="Students read this once grades are released."
+                    />
+                    <div className="mt-2 flex items-center justify-between gap-2">
+                      <span className="text-xs text-ink-3">
+                        {selected.feedbackBy
+                          ? `Last edited by ${selected.feedbackBy.name ?? 'a grader'} · ${fmt(selected.feedbackAt)}`
+                          : ''}
+                      </span>
+                      <button
+                        type="button"
+                        className="btn btn-primary shrink-0"
+                        disabled={!canGrade || busy || !feedbackDirty}
+                        onClick={() => post('feedback', { submissionId: selected.id, feedback })}
+                      >
+                        Save feedback
+                      </button>
+                    </div>
+                  </Panel>
+
+                  {assignment.studentDeadline && (
+                    <Panel className="p-4 flex flex-col gap-2 text-sm text-ink-2">
+                      <h2 className="text-sm font-semibold text-ink-1">Lateness</h2>
+                      <span>
+                        {selected.lateHours > 0
+                          ? `Submitted ${selected.lateHours}h after the due date.`
+                          : selected.isLateOverride
+                            ? 'The late penalty is waived.'
+                            : 'Submitted on time.'}
+                      </span>
+                      <label className="flex items-center gap-2">
+                        <Switch
+                          size="small"
+                          checked={selected.isLateOverride}
+                          disabled={!canGrade || busy}
+                          onChange={value =>
+                            post('lateOverride', { submissionId: selected.id, value })
+                          }
+                        />
+                        Waive the late penalty
+                      </label>
+                    </Panel>
+                  )}
+                </>
+              )}
+              <SubmissionComments
+                classSlug={classSlug}
+                assignmentId={assignment.id}
+                studentId={selected.student.id}
+                canWrite={canGrade}
+                viewerId={loaderData.viewerId}
+              />
+            </div>
+          </div>
         </div>
       </div>
     </div>
