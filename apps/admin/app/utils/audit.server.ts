@@ -4,19 +4,42 @@ import { prisma } from '~/utils/db.server';
 
 /**
  * Reads of a list of people or classrooms (and of Home, which lists the
- * latest people and classrooms), and of the ⌘K search. Counts and the shape of
- * the filter only: never the search text or the rows shown.
+ * latest people and classrooms), of the ⌘K search, and of the LTI installs and
+ * course links (whose proof and bind launches name LMS users). Counts and the
+ * shape of the filter only: never the search text or the rows shown.
  */
 export const LIST_VIEW_ACTIONS = [
   'people.list.view',
   'classrooms.list.view',
   'home.view',
   'search.view',
+  'lti.installs.view',
+  'lti.course_links.view',
 ] as const;
 export type ListViewAction = (typeof LIST_VIEW_ACTIONS)[number];
 
 /** Every page-view row: hidden from the activity log's default list, as the opened pages are. */
 export const VIEW_ACTIONS = ['user.view', 'classroom.view', ...LIST_VIEW_ACTIONS] as const;
+
+/** The LTI registry's changes (routes/_shell.ops.lti*): ids, codes and counts in `data`. */
+export type LtiAuditAction =
+  | 'lti.platform.create'
+  | 'lti.platform.update'
+  | 'lti.platform.disable'
+  | 'lti.install.approve'
+  | 'lti.install.disable'
+  | 'lti.install.delete'
+  | 'lti.course_link.approve'
+  | 'lti.course_link.reject'
+  | 'lti.course_link.disable'
+  | 'lti.key.create';
+export type LtiAuditTarget =
+  | 'lti_platform'
+  | 'lti_install'
+  | 'lti_installs'
+  | 'lti_course_link'
+  | 'lti_course_links'
+  | 'lti_tool_key';
 
 /** One platform audit row, as the admin app names its parts. */
 export interface PlatformAuditEntry {
@@ -32,8 +55,18 @@ export interface PlatformAuditEntry {
     | 'gitlab_instance.approve'
     | 'gitlab_instance.reject'
     | 'gitlab_instance.toggle'
-    | 'gitlab_instance.credentials';
-  targetType: 'user' | 'users' | 'classroom' | 'classrooms' | 'home' | 'search' | 'gitlab_instance';
+    | 'gitlab_instance.credentials'
+    | 'address.support_change.issue'
+    | LtiAuditAction;
+  targetType:
+    | 'user'
+    | 'users'
+    | 'classroom'
+    | 'classrooms'
+    | 'home'
+    | 'search'
+    | 'gitlab_instance'
+    | LtiAuditTarget;
   targetId?: string | null;
   classroomId?: string | null;
   data?: Prisma.InputJsonValue;
@@ -121,7 +154,7 @@ export const auditListView = async (
   entry: {
     actorId: string;
     action: Exclude<ListViewAction, 'search.view'>;
-    targetType: 'users' | 'classrooms' | 'home';
+    targetType: 'users' | 'classrooms' | 'home' | 'lti_installs' | 'lti_course_links';
     /** Every filter but the search, in a fixed order (with a search, the row's key). */
     filters: readonly ListViewFilter[];
     /** What the load found: the rows shown and the matches in all. */

@@ -54,7 +54,9 @@ export const useNotifiedFetcher = () => {
     } else {
       callout.show(payload);
     }
-    fetcher.reset();
+    // Clearing posts a request that reloads the page's loaders: once the
+    // session has ended, that would leave for sign-in and lose typed text.
+    if (!fetcher.data?.signedOut) fetcher.reset();
   };
 
   useEffect(() => {

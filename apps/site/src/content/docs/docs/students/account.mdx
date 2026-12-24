@@ -1,0 +1,85 @@
+---
+title: Your account
+description: Signing in, changing your email or password, connecting Github or Gitlab, and personal settings
+---
+
+import Screenshot from '~/components/Screenshot.astro';
+import imgConnections from './img-connections.png';
+
+Your account settings apply to every class you are in. Open your profile menu and choose **Account Settings**. The tabs are **General**, **Connections**, **Appearance**, **Notifications** and **Billing**.
+
+<Screenshot src={imgConnections} alt="The Connections tab of Account Settings with Github connected and a Connect Gitlab button" frame url="app.classmoji.io/settings/connections" size="lg" />
+
+### Signing in
+
+The sign-in page offers:
+
+- **Continue with Github**
+- **Continue with Gitlab.com**, or **Continue with self-hosted Gitlab** if your school runs its own Gitlab. Enter its address under **Your Gitlab address** (for example `gitlab.yourschool.edu`) and click **Continue**. If your instructor gave you a class sign-in link or an invite link, use it: the button then names your school's Gitlab and you type nothing. Your browser remembers the Gitlab you used last.
+- **Continue with email**: sign in with your email and password, or choose **Create an account**. A new account is confirmed with a 8-digit code sent to your email. **Forgot password?** sends a code to reset it.
+
+All of these lead to the same account once they are connected, and you see every one of your classes however you signed in.
+
+If signing in a new way says an account with your email already exists, sign in the way you usually do, then add the other one under **Connections** or **General > Password**.
+
+### Change your email
+
+Your email is where invitations and notification emails reach you.
+
+1. On **General**, click **Change** beside **Email Address**.
+2. Enter the new address and click **Send code**.
+3. Enter the 8-digit code from that inbox and click **Verify and save**. Use **Resend** if it didn't arrive.
+
+Class invitations that were sent to the new address are added to your account as soon as it is verified. That is the fix if your instructor invited an address you didn't sign up with.
+
+An address that another Classmoji account already uses is refused.
+
+### School ID and name
+
+**School ID** on **General** is editable: type it and click **Save**. Your instructors see it with your name. **Full Name** can't be changed here.
+
+### Password
+
+Under **Password** on **General**:
+
+- If you signed up with Github or Gitlab, enter a new password twice and click **Set password**. You can then also sign in with your email.
+- If you already have one, enter your **Current password** and the new one, then click **Change password**. Other devices are signed out.
+
+Passwords need at least 8 characters.
+
+### Connect Github or Gitlab
+
+**Connections** lists the git accounts linked to your Classmoji account, with the username each is connected as. A class on Github uses your Github account for your repositories; a class on Gitlab uses your Gitlab account.
+
+- **Connect Github** sends you to Github to approve, then brings you back.
+- **Connect Gitlab** lets you pick gitlab.com or enter a self-hosted address and click **Connect**.
+
+A school's own Gitlab works only after someone at the school has requested it and the Classmoji team has approved it. If it is still waiting for Classmoji's approval, you are told so and can connect once it is approved. If the page says it isn't connected to Classmoji yet, ask your instructor: the **Set it up** link there is for instructors and Gitlab admins (see [Use Gitlab](/docs/instructors/gitlab)).
+
+You can connect one Github account and one Gitlab account. An account that is already linked to a different Classmoji account can't be connected. There is no button to disconnect an account.
+
+If your class doesn't use git for students, you don't need to connect anything.
+
+### Appearance
+
+**Appearance** changes how Classmoji looks for you:
+
+- **Theme**: **Light**, **Dark** or **System**
+- **Accent** color and **Background**
+- **UI font size**, from 14 to 20 pixels
+- **Contrast**, **Translucent sidebar** and **Use pointer cursors**
+
+These are saved in your browser, so set them again on another device.
+
+### Notifications
+
+**Notifications** chooses which events you get an email for. In-app notifications always appear in the bell. See [Notifications](/docs/instructors/notifications) for what each one means.
+
+### Billing
+
+**Billing** is for instructors. Students never pay for Classmoji.
+
+### What's next
+
+- [Join a classroom](/docs/students/join-a-classroom)
+- [View grades](/docs/students/view-grades)

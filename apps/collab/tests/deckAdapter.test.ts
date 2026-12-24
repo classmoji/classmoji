@@ -187,6 +187,37 @@ describe('authorize', () => {
     });
   });
 
+  it('holds a confined session to STUDENT in its own classroom and nothing elsewhere', async () => {
+    const adapter = createDeckAdapter(makeDeps({}, roles));
+    // An owner's row does not count for a confined session: it is refused as a student.
+    expect(
+      await adapter.authorize({
+        userId: 'owner',
+        docId: SLIDE.id,
+        confined: { classroomId: 'class-1' },
+      })
+    ).toMatchObject({ ok: false, reason: 'forbidden', classroomId: 'class-1', role: null });
+    expect(
+      await adapter.authorize({
+        userId: 'student',
+        docId: SLIDE.id,
+        confined: { classroomId: 'class-1' },
+      })
+    ).toMatchObject({ ok: false, reason: 'forbidden', role: 'STUDENT' });
+    // Confined to another classroom, it holds no role in this one.
+    expect(
+      await adapter.authorize({
+        userId: 'student',
+        docId: SLIDE.id,
+        confined: { classroomId: 'class-2' },
+      })
+    ).toMatchObject({ ok: false, reason: 'forbidden', role: null });
+    // The same owner on a full session edits.
+    expect((await adapter.authorize({ userId: 'owner', docId: SLIDE.id, confined: null })).ok).toBe(
+      true
+    );
+  });
+
   it('refuses unflagged classrooms, locked classrooms, and non-decks', async () => {
     const flagOff = createDeckAdapter(
       makeDeps(

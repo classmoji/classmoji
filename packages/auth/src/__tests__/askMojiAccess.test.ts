@@ -14,6 +14,19 @@ const mocks = vi.hoisted(() => ({
   auditCreate: vi.fn(),
   recordNonMemberRefusal: vi.fn(),
   getClassroomForUI: vi.fn(),
+  liveConfinedSession: vi.fn(),
+  endSessionRow: vi.fn(),
+}));
+
+vi.mock('@classmoji/services/lti-launch', async importOriginal => ({
+  ...(await importOriginal<object>()),
+  liveConfinedSession: (...a: unknown[]) => mocks.liveConfinedSession(...a),
+  endSessionRow: (...a: unknown[]) => mocks.endSessionRow(...a),
+}));
+// No link session here (the LTI link screen's sign-in): every session read is a launch's.
+vi.mock('@classmoji/services/lti-link', async importOriginal => ({
+  ...(await importOriginal<object>()),
+  isLinkSession: async () => false,
 }));
 
 vi.mock('better-auth', () => ({
@@ -163,6 +176,57 @@ describe('assertAskMojiAccess', () => {
       actorUserId: 'admin-1',
       webSessionId: 'web-imp',
       impersonation: { by: 'admin-1', sessionId: 'web-imp', expiresAt: expiresAt.toISOString() },
+    });
+  });
+
+  describe('a confined launch session', () => {
+    const live = (classroomId = 'class-1') => ({
+      sessionId: 'conf-1',
+      userId: 'user-1',
+      classroomId,
+      classroomSlug: SLUG,
+      courseLinkId: 'link-1',
+      userKey: 'key-1',
+      embedded: true,
+    });
+    const confinedTo = (classroomId: string) => {
+      signedIn(['STUDENT'], { id: 'conf-1', lti_classroom_id: classroomId });
+      mocks.liveConfinedSession.mockResolvedValue(live(classroomId));
+    };
+
+    it('asks as STUDENT, its conversations and tokens bound to that session', async () => {
+      confinedTo('class-1');
+      const access = await assertAskMojiAccess(request(), SLUG);
+      expect(access).toMatchObject({
+        userId: 'user-1',
+        actorUserId: 'user-1',
+        impersonation: null,
+        confinedSessionId: 'conf-1',
+        webSessionId: 'conf-1',
+        classroom: { id: 'class-1' },
+        roles: ['STUDENT'],
+        highestRole: 'STUDENT',
+      });
+      expect(mocks.liveConfinedSession).toHaveBeenCalledWith('conf-1');
+      // The gate looked the membership up as STUDENT only.
+      expect(mocks.findByClassroomAndUser).toHaveBeenCalledWith('class-1', 'user-1', ['STUDENT']);
+    });
+
+    it('is refused in another classroom', async () => {
+      confinedTo('class-other');
+      const refused = await rejection(assertAskMojiAccess(request(), SLUG));
+      expect(refused.status).toBe(403);
+    });
+
+    it('is signed out once its session has ended', async () => {
+      confinedTo('class-1');
+      mocks.liveConfinedSession.mockResolvedValue(null);
+      expect((await rejection(assertAskMojiAccess(request(), SLUG))).status).toBe(401);
+    });
+
+    it('a full session carries no confined session id', async () => {
+      signedIn(['STUDENT']);
+      expect((await assertAskMojiAccess(request(), SLUG)).confinedSessionId).toBeNull();
     });
   });
 

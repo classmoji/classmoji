@@ -13,7 +13,7 @@ import {
 } from './commentsPlugin.ts';
 import { occurrenceAt, quoteForSelection } from './quoteAnchor.ts';
 import { QUOTE_MAX, type NewThreadDraft } from './types.ts';
-import { buildScrollMessage } from '../../routes/$classroomSlug/embedBridge.ts';
+import { bridgeTarget, buildScrollMessage } from '../../routes/$classroomSlug/embedBridge.ts';
 import { TERM_CLASS, TERM_DEFINED_ATTR } from '../lexicon/termRender.ts';
 
 import './comments.css';
@@ -498,14 +498,15 @@ export function CommentsHost({
       // (typically the first one, read top to bottom) visibly jumps to.
       // `content`'s own top, in this document's pixel coordinates, is
       // exactly what nothing here has moved out from under it in that case.
-      if (viewportTracking && embedParentOrigin && classroomSlug && window.parent !== window) {
+      const target = viewportTracking ? bridgeTarget(embedParentOrigin) : null;
+      if (target && classroomSlug && window.parent !== window) {
         window.parent.postMessage(
           buildScrollMessage({
             classroomSlug,
             top: content.getBoundingClientRect().top,
             align: 'center',
           }),
-          embedParentOrigin
+          target
         );
       }
       setFlash(previous => ({

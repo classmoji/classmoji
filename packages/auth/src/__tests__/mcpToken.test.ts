@@ -35,6 +35,8 @@ interface FakeTokenRow {
   expires_at: Date;
   impersonation_session_id: string | null;
   impersonated_by: string | null;
+  confined_session_id?: string | null;
+  confined_classroom_id?: string | null;
 }
 
 interface FakeSession {
@@ -49,8 +51,18 @@ const mocks = vi.hoisted(() => {
   const state: {
     table: FakeTokenRow[];
     sessions: FakeSession[];
+    /** Launch-only accounts (`lti_created_at` set), by user id. */
+    launchOnly: Set<string>;
+    /** Live confined sessions, as `liveConfinedSession` answers them. */
+    confined: Array<{ sessionId: string; userId: string; classroomId: string }>;
     transactionOptions: unknown;
-  } = { table: [], sessions: [], transactionOptions: undefined };
+  } = {
+    table: [],
+    sessions: [],
+    launchOnly: new Set(),
+    confined: [],
+    transactionOptions: undefined,
+  };
 
   const create = vi.fn(({ data }: any) => {
     const row = { ...data } as FakeTokenRow;
@@ -76,6 +88,16 @@ const mocks = vi.hoisted(() => {
     Promise.resolve(state.sessions.find(s => s.id === where?.id) ?? null)
   );
   const executeRaw = vi.fn((..._args: any[]) => Promise.resolve(1));
+  const userFindUnique = vi.fn(({ where }: any) =>
+    Promise.resolve({ lti_created_at: state.launchOnly.has(where?.id) ? new Date(0) : null })
+  );
+  /** Which handle the confined session was read through. */
+  const confinedReads: unknown[] = [];
+  const liveConfinedSession = vi.fn((sessionId: string, db: unknown) => {
+    calls.push('liveConfinedSession');
+    confinedReads.push(db);
+    return Promise.resolve(state.confined.find(c => c.sessionId === sessionId) ?? null);
+  });
 
   const record =
     <T extends (...args: any[]) => any>(name: string, fn: T) =>
@@ -96,6 +118,7 @@ const mocks = vi.hoisted(() => {
       deleteMany: record(`${prefix}deleteMany`, deleteMany),
     },
     session: { findUnique: record(`${prefix}session.findUnique`, sessionFindUnique) },
+    user: { findUnique: record(`${prefix}user.findUnique`, userFindUnique) },
     $executeRaw: record(`${prefix}$executeRaw`, executeRaw),
   });
   const tx = handle('tx.');
@@ -108,10 +131,25 @@ const mocks = vi.hoisted(() => {
     },
   };
 
-  return { calls, state, create, deleteMany, sessionFindUnique, executeRaw, client, tx };
+  return {
+    calls,
+    state,
+    create,
+    deleteMany,
+    sessionFindUnique,
+    executeRaw,
+    userFindUnique,
+    liveConfinedSession,
+    confinedReads,
+    client,
+    tx,
+  };
 });
 
 vi.mock('@classmoji/database', () => ({ default: () => mocks.client }));
+vi.mock('@classmoji/services/lti-launch', () => ({
+  liveConfinedSession: mocks.liveConfinedSession,
+}));
 
 const {
   ASK_MOJI_CLIENT_ID,
@@ -161,11 +199,16 @@ beforeEach(() => {
   mocks.calls.length = 0;
   mocks.state.table = [];
   mocks.state.sessions = [];
+  mocks.state.launchOnly = new Set();
+  mocks.state.confined = [];
+  mocks.confinedReads.length = 0;
   mocks.state.transactionOptions = undefined;
   mocks.create.mockClear();
   mocks.deleteMany.mockClear();
   mocks.sessionFindUnique.mockClear();
   mocks.executeRaw.mockClear();
+  mocks.userFindUnique.mockClear();
+  mocks.liveConfinedSession.mockClear();
 });
 
 describe('hashInternalToken', () => {
@@ -277,6 +320,80 @@ describe('mintMcpAccessToken — under View as', () => {
   });
 });
 
+describe('mintMcpAccessToken — under a confined launch session', () => {
+  const confinedSession = () =>
+    mocks.state.confined.push({ sessionId: 'conf-1', userId: USER, classroomId: 'class-a' });
+
+  it('names the session and its classroom, read live through the transaction', async () => {
+    mocks.state.launchOnly.add(USER);
+    confinedSession();
+    await mintMcpAccessToken(USER, { confinedSessionId: 'conf-1' });
+
+    expect(mocks.liveConfinedSession).toHaveBeenCalledWith('conf-1', mocks.tx);
+    expect(createdData()).toMatchObject({
+      confined_session_id: 'conf-1',
+      confined_classroom_id: 'class-a',
+      impersonation_session_id: null,
+      impersonated_by: null,
+      scopes: ['read'],
+    });
+    expect(mocks.calls).toEqual([
+      '$transaction',
+      'tx.$executeRaw',
+      'liveConfinedSession',
+      'tx.deleteMany',
+      'tx.create',
+    ]);
+  });
+
+  // MUTATION: drop the user check, or skip the live read → the matching case fails.
+  it.each([
+    ['is not live', () => undefined],
+    [
+      'is another user’s',
+      () =>
+        mocks.state.confined.push({
+          sessionId: 'conf-1',
+          userId: 'user-2',
+          classroomId: 'class-a',
+        }),
+    ],
+  ])('mints nothing when the session %s', async (_label, arrange) => {
+    mocks.state.launchOnly.add(USER);
+    arrange();
+    await expect(mintMcpAccessToken(USER, { confinedSessionId: 'conf-1' })).rejects.toThrow(
+      /confined session/
+    );
+    expect(mocks.create).not.toHaveBeenCalled();
+  });
+
+  it('refuses a turn that names both a View as and a confined session', async () => {
+    viewAsSession();
+    confinedSession();
+    await expect(
+      mintMcpAccessToken(USER, { impersonationSessionId: 'sess-1', confinedSessionId: 'conf-1' })
+    ).rejects.toThrow(/not both/);
+    expect(mocks.create).not.toHaveBeenCalled();
+  });
+
+  // MUTATION: drop the launch-only check → an unconfined token for a learner; fails.
+  it('refuses a launch-only account’s turn that names no session', async () => {
+    mocks.state.launchOnly.add(USER);
+    await expect(mintMcpAccessToken(USER)).rejects.toThrow(/launch-only/);
+    expect(mocks.create).not.toHaveBeenCalled();
+  });
+
+  it('still mints for a launch-only account under a platform admin’s View as', async () => {
+    mocks.state.launchOnly.add(USER);
+    viewAsSession();
+    await mintMcpAccessToken(USER, { impersonationSessionId: 'sess-1' });
+    expect(createdData()).toMatchObject({
+      impersonated_by: 'admin-1',
+      confined_session_id: null,
+    });
+  });
+});
+
 describe('mintMcpAccessToken — hygiene', () => {
   // MUTATION: drop the `user_id` clause → other users' rows go too; fails.
   it('deletes this user’s expired Ask Moji rows when it mints, and nothing live', async () => {
@@ -310,7 +427,13 @@ describe('mintMcpAccessToken — concurrency', () => {
   it('takes a per-user advisory lock before it deletes and creates, all in the transaction', async () => {
     await mintMcpAccessToken(USER);
 
-    expect(mocks.calls).toEqual(['$transaction', 'tx.$executeRaw', 'tx.deleteMany', 'tx.create']);
+    expect(mocks.calls).toEqual([
+      '$transaction',
+      'tx.$executeRaw',
+      'tx.user.findUnique',
+      'tx.deleteMany',
+      'tx.create',
+    ]);
     const [strings, key] = mocks.executeRaw.mock.calls[0] as unknown as [
       TemplateStringsArray,
       unknown,

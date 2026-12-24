@@ -5,13 +5,15 @@
  * mode, once per worker, and loads it with the page's stylesheets. Each load
  * of the page's data (`/data.json`, the first one and every revalidation)
  * answers what `data()` returns at that moment; `loads()` counts them. The
- * spec mocks `/api/lexicon*` itself.
+ * spec mocks `/api/lexicon*` itself. `framed` mounts it in a frame of that
+ * height on a host page, as the webapp's reader frames it, the messages it
+ * posts the host collected in the host's `window.__posted`.
  */
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { Page } from '@playwright/test';
+import { expect, type Frame, type Page } from '@playwright/test';
 import { rolldown } from 'rolldown';
 
 import type { LexiconPageData } from '~/components/lexicon/page/types.ts';
@@ -74,11 +76,32 @@ function harnessBundle(): Promise<string> {
 export async function mountLexiconPage(
   page: Page,
   data: () => LexiconPageData,
-  { hash = '', dark = false }: { hash?: string; dark?: boolean } = {}
-): Promise<{ loads: () => number }> {
+  {
+    hash = '',
+    dark = false,
+    framed,
+  }: {
+    hash?: string;
+    dark?: boolean;
+    /** Framed on a host page; `under` puts that page on another origin (an LMS's). */
+    framed?: { height: number; under?: string };
+  } = {}
+): Promise<{ loads: () => number; frame: () => Frame | null }> {
   const code = await harnessBundle();
   const css = STYLESHEETS.map(file => readFileSync(file, 'utf-8')).join('\n');
   let loads = 0;
+  /** The host page: records what it is sent, and frames the harness at its own origin. */
+  const hostPage = (url: string) => {
+    const frameQuery = new URL(url).searchParams.toString();
+    return {
+      contentType: 'text/html',
+      body:
+        `<!doctype html><html><head><meta charset="utf-8"></head><body style="margin:0">` +
+        `<script>window.__posted=[];addEventListener('message',e=>window.__posted.push(e.data));</script>` +
+        `<iframe name="lexicon" src="${LEXICON_HARNESS_ORIGIN}/?${frameQuery}" style="border:0;width:100%;height:${framed?.height ?? 0}px"></iframe>` +
+        `</body></html>`,
+    };
+  };
   await page.route(`${LEXICON_HARNESS_ORIGIN}/**`, route => {
     const { pathname } = new URL(route.request().url());
     if (pathname === '/lexicon.js')
@@ -88,6 +111,7 @@ export async function mountLexiconPage(
       return route.fulfill({ json: data() });
     }
     if (pathname.startsWith('/api/')) return route.fallback();
+    if (pathname === '/host') return route.fulfill(hostPage(route.request().url()));
     return route.fulfill({
       contentType: 'text/html',
       body:
@@ -95,10 +119,22 @@ export async function mountLexiconPage(
         `<body><div id="root"></div><script type="module" src="/lexicon.js"></script></body></html>`,
     });
   });
+  if (framed?.under) {
+    await page.route(`${framed.under}/**`, route => route.fulfill(hostPage(route.request().url())));
+  }
   const query = new URLSearchParams();
   if (hash) query.set('hash', hash);
   if (dark) query.set('dark', '1');
+  if (framed) {
+    query.set('embed', '1');
+    await page.goto(`${framed.under ?? LEXICON_HARNESS_ORIGIN}/host?${query}`);
+    const frame = () => page.frame({ name: 'lexicon' });
+    await expect
+      .poll(() => frame()?.evaluate(() => (window as { __ready?: boolean }).__ready))
+      .toBe(true);
+    return { loads: () => loads, frame };
+  }
   await page.goto(`${LEXICON_HARNESS_ORIGIN}/${query.size ? `?${query}` : ''}`);
   await page.waitForFunction(() => (window as unknown as { __ready?: boolean }).__ready === true);
-  return { loads: () => loads };
+  return { loads: () => loads, frame: () => null };
 }

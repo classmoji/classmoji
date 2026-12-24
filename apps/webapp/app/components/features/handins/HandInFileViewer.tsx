@@ -22,6 +22,7 @@ import {
   type ZipRow,
 } from './filePreview';
 import FileTypeIcon from './FileTypeIcon';
+import { HANDIN_SESSION_ENDED } from '~/utils/handInRefusals';
 
 const PdfPages = lazy(() => import('./PdfPages'));
 import './handInViewer.css';
@@ -272,6 +273,9 @@ const ZipView = ({
   );
 };
 
+/** The download answered that nobody is signed in. */
+class SessionEnded extends Error {}
+
 /** One file shown: a submitted file, or an entry of a submitted zip (`nested`). */
 const Preview = ({
   name,
@@ -293,9 +297,13 @@ const Preview = ({
         if (live) setShown(next);
         else if (url) URL.revokeObjectURL(url);
       })
-      .catch(() => {
-        if (live)
-          setShown({ state: 'none', why: 'This file could not be read. Download it to open it.' });
+      .catch((error: unknown) => {
+        if (!live) return;
+        const why =
+          error instanceof SessionEnded
+            ? HANDIN_SESSION_ENDED
+            : 'This file could not be read. Download it to open it.';
+        setShown({ state: 'none', why });
       });
     return () => {
       live = false;
@@ -340,6 +348,7 @@ const useFileLoad = (classSlug: string, file: ViewableFile | null): Load | null 
       // Its stored size decides before anything is fetched.
       if (sizeBytes > maxBytes) return 'too_large';
       const response = await fetch(hrefFor(classSlug, id));
+      if (response.status === 401) throw new SessionEnded();
       if (!response.ok) throw new Error(`download failed: ${response.status}`);
       const bytes = new Uint8Array(await response.arrayBuffer());
       return bytes.byteLength > maxBytes ? 'too_large' : bytes;

@@ -59,6 +59,7 @@ import {
   classroomAllowsTurn,
   findStoredMessage,
   grantHolds as chatGrantHolds,
+  grantSessionStands,
   isObject,
   nextCreatedAt,
   replyStateAfter,
@@ -81,6 +82,7 @@ import {
   type LockedAttempt,
   type Tx,
 } from './quizGrading.service.ts';
+import { queueAttemptSync } from './ltiGradeQueue.ts';
 
 // ─── Refusals ───────────────────────────────────────────────────────────────
 
@@ -312,7 +314,8 @@ const grantHolds = (attempt: LockedAttempt, now: number): boolean =>
  *   deadline (permanent);
  * - its owner is still a member of the quiz's classroom with an allowed role
  *   (permanent); with several roles, the strongest one decides below;
- * - the chat grant still holds (temporary: the session route writes a new one);
+ * - the chat grant still holds, and the launch session it was issued under
+ *   still stands (temporary: the session route writes a new one);
  * - the classroom's status lets that role act (temporary: LOCKED or
  *   UNPUBLISHED can be lifted);
  * - a student's quiz is still open to them (temporary): its assignment is
@@ -348,7 +351,15 @@ const revalidate = async (
   const role = memberships
     .map(m => m.role as AllowedRole)
     .reduce((a, b) => (ALLOWED_ROLES.indexOf(b) > ALLOWED_ROLES.indexOf(a) ? b : a));
-  if (!grantHolds(attempt, now)) throw new QuizChatRefusal('temporary', 'session_ended');
+  if (
+    !grantHolds(attempt, now) ||
+    !(await grantSessionStands(tx, attempt.chat_grant, {
+      userId: attempt.user_id,
+      classroomId: attempt.quiz.classroom_id,
+    }))
+  ) {
+    throw new QuizChatRefusal('temporary', 'session_ended');
+  }
   const status = attempt.quiz.classroom.status;
   if (!classroomAllowsTurn({ status, role })) {
     throw new QuizChatRefusal(
@@ -888,7 +899,10 @@ export const admitStudentMessage = async (i: {
     };
   }, LOCKED_TX_OPTIONS);
   // Thrown only now, so the completion it follows is committed.
-  if (outcome.status === 'turn_limit') throw new QuizChatRefusal('permanent', 'turn_limit');
+  if (outcome.status === 'turn_limit') {
+    await queueAttemptSync(i.attemptId);
+    throw new QuizChatRefusal('permanent', 'turn_limit');
+  }
   return outcome;
 };
 
@@ -909,20 +923,26 @@ export const admitStudentMessage = async (i: {
  * recorded so far, every other question counted as skipped, the open one
  * included, `ended_by: 'turn_limit'`) and returns the evaluation record.
  */
-export const submitAtMessageLimit = (f: {
+export const submitAtMessageLimit = async (f: {
   attemptId: string;
   fence: string;
   inputMessageId: string | null;
   runId: string;
-}): Promise<QuizEvaluationRecordV2 | null> =>
-  getPrisma().$transaction(async (tx): Promise<QuizEvaluationRecordV2 | null> => {
-    const attempt = await lockAttempt(tx, f.attemptId);
-    if (!attempt || attempt.agent_runtime !== TRIGGER_CHAT_RUNTIME) return null;
-    if (attempt.completed_at) return null;
-    if (!f.fence || attempt.turn_fence !== f.fence) return null;
-    if ((await admittedStudentMessages(tx, attempt.id)) < MAX_STUDENT_TURNS) return null;
-    return completeAtTurnLimit(tx, attempt, f.runId, f.inputMessageId);
-  }, LOCKED_TX_OPTIONS);
+}): Promise<QuizEvaluationRecordV2 | null> => {
+  const record = await getPrisma().$transaction(
+    async (tx): Promise<QuizEvaluationRecordV2 | null> => {
+      const attempt = await lockAttempt(tx, f.attemptId);
+      if (!attempt || attempt.agent_runtime !== TRIGGER_CHAT_RUNTIME) return null;
+      if (attempt.completed_at) return null;
+      if (!f.fence || attempt.turn_fence !== f.fence) return null;
+      if ((await admittedStudentMessages(tx, attempt.id)) < MAX_STUDENT_TURNS) return null;
+      return completeAtTurnLimit(tx, attempt, f.runId, f.inputMessageId);
+    },
+    LOCKED_TX_OPTIONS
+  );
+  if (record) await queueAttemptSync(f.attemptId);
+  return record;
+};
 
 /**
  * Admit the `begin` action: the same revalidation, refused once a question has

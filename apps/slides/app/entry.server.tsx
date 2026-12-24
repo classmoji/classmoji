@@ -24,6 +24,7 @@ import { reportRenderError, reportRouteError } from '@classmoji/utils/sentry-ser
 
 import { NonceContext } from '~/utils/cspNonce';
 import { appContentSecurityPolicy, cspHeaderName } from '~/utils/csp.server';
+import { frameAncestorsContext } from '~/utils/frameAncestors.server';
 
 export const streamTimeout = 5_000;
 
@@ -40,7 +41,7 @@ export default function handleRequest(
   responseStatusCode: number,
   responseHeaders: Headers,
   routerContext: EntryContext,
-  _loadContext: RouterContextProvider
+  loadContext: RouterContextProvider
 ) {
   // https://httpwg.org/specs/rfc9110.html#HEAD
   if (request.method.toUpperCase() === 'HEAD') {
@@ -55,7 +56,12 @@ export default function handleRequest(
   if (!responseHeaders.has(policyHeader)) {
     responseHeaders.set(
       policyHeader,
-      appContentSecurityPolicy({ nonce, url: new URL(request.url) })
+      appContentSecurityPolicy({
+        nonce,
+        url: new URL(request.url),
+        // A confined launch session's deck: framed by its platform (root.server.ts).
+        frameAncestors: loadContext?.get(frameAncestorsContext) ?? null,
+      })
     );
   }
 

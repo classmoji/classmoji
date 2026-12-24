@@ -79,6 +79,9 @@ const LOADERS: Record<string, Entry> = {
   // ── grading ──
   'admin.$class.grades#loader': 'view:web:grades.view',
   'admin.$class.grades.export#loader': 'view:web:grades.export_csv',
+  // The LMS roster (`web:grades.lms.roster`, LTI_ROSTER) or the grade sync
+  // state (`web:grades.lms.sync_state`, LTI_GRADE): one VIEW row for the view shown.
+  'admin.$class.grades_.lms#loader': 'view:web:grades.lms.roster',
   'admin.$class.grades.submissions.$submissionId#loader': 'view:web:grades.submission_panel',
   'assistant.$class_.grading#loader': 'view:web:grading.view',
   'admin.$class.assignments_.$id#loader': 'view:web:assignment.submissions',
@@ -147,6 +150,14 @@ const LOADERS: Record<string, Entry> = {
   'admin.$class.settings.repos#loader': SETTINGS,
   'admin.$class.settings.team#loader': SETTINGS,
   'admin.$class.settings.website#loader': SETTINGS,
+  'admin.$class.settings#loader':
+    'none:the settings tabs (whether LTI setup is open to the caller)',
+  // The caller's own installs and the classroom's course links; under View as
+  // the owner's, read by a platform admin: a VIEW row.
+  'admin.$class.settings.lti#loader': 'view:web:settings.lti.view',
+  // The Coursera plugin's zip: this webapp's origin and a course link id the
+  // screen shows already; refused under View as.
+  'admin.$class.settings.lti.plugin#loader': SETTINGS,
   'student.$class.settings#loader': "own:the caller's own settings",
 
   // ── API ──

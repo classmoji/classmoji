@@ -12,6 +12,7 @@ const SECTIONS = [
   { to: '/ops/delivery', label: 'Content delivery' },
   { to: '/ops/activity', label: 'Activity log' },
   { to: '/ops/gitlab', label: 'Gitlab' },
+  { to: '/ops/lti', label: 'LTI' },
 ];
 
 export default function Ops() {

@@ -33,7 +33,13 @@
 import { useState, type ReactNode } from 'react';
 import { redirect, useLoaderData } from 'react-router';
 import { Button } from '@classmoji/ui-components';
-import { auth, isViewingAsAnotherUser, verifiedAuthorizationQuery } from '@classmoji/auth/server';
+import {
+  confinedMarkerOf,
+  isViewingAsAnotherUser,
+  verifiedAuthorizationQuery,
+} from '@classmoji/auth/server';
+import { readBetterAuthSession } from '~/utils/betterAuthSession.server';
+import { CONFINED_REFUSED_MESSAGE } from '~/utils/confinedMessage';
 import { isAllowedRedirectTarget } from '@classmoji/auth/oauth-redirect';
 import getPrisma from '@classmoji/database';
 import { CONNECT_APP_IMPERSONATION_MESSAGE } from '~/utils/impersonationSession';
@@ -80,7 +86,10 @@ export const loader = async ({ request, url }: LoaderFunctionArgs) => {
     : null;
   if (!clientId || !client || client.disabled) return { state: 'invalid' as const };
 
-  const session = await auth.api.getSession({ headers: request.headers });
+  const session = await readBetterAuthSession(request);
+  // A confined launch session (an LMS learner's) never connects an app: the
+  // token would act beyond its one classroom.
+  if (confinedMarkerOf(session)) return { state: 'confined' as const };
   if (!session?.user) return redirect(`/?${signed}`);
 
   return {
@@ -112,6 +121,15 @@ const CannotConnect = () => (
     <h1 className="text-lg font-semibold text-ink-0 mb-2">Can&apos;t connect this app</h1>
     <p className="text-sm text-ink-2" data-testid="connect-app-expired">
       {CONNECTION_EXPIRED_MESSAGE}
+    </p>
+  </Card>
+);
+
+const ConfinedRefused = () => (
+  <Card>
+    <h1 className="text-lg font-semibold text-ink-0 mb-2">Can&apos;t connect this app</h1>
+    <p className="text-sm text-ink-2" data-testid="connect-app-confined">
+      {CONFINED_REFUSED_MESSAGE}
     </p>
   </Card>
 );
@@ -225,6 +243,7 @@ const ConsentForm = ({
 
 const OAuthConsent = () => {
   const data = useLoaderData<typeof loader>() as LoaderData;
+  if ('state' in data && data.state === 'confined') return <ConfinedRefused />;
   if (!('state' in data) || data.state !== 'ready') return <CannotConnect />;
   return <ConsentForm {...data} />;
 };

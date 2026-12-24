@@ -65,7 +65,7 @@ const REFUSALS: Record<string, { text: React.ReactNode; again?: boolean }> = {
   },
   signed_out: { text: 'Sign in again to continue.' },
 };
-const UNKNOWN_REFUSAL = {
+const UNKNOWN_REFUSAL: { text: React.ReactNode; again?: boolean } = {
   text: <>The accounts could not be merged. {SUPPORT}</>,
 };
 

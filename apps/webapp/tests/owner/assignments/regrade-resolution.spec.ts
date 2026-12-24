@@ -17,9 +17,8 @@ import {
 /**
  * Regrade resolution: the drawer's live staging (Site 1 steps, Site 2
  * footer), the submission row after a decision (Site 3), and the read-only
- * drawer once resolved (Site 4) — the matrix in
- * docs/plans/2026-12-19-regrade-resolution-matrix.md (see the task's own
- * plan). Each case seeds its own Repository/Assignment/GitRepo/
+ * drawer once resolved (Site 4), as a matrix of cases. Each case seeds its
+ * own Repository/Assignment/GitRepo/
  * GitRepoAssignment via `seedStudentSubmission`, plus its prior grade(s) and
  * regrade request directly through Prisma, then drives only the staging
  * clicks and Approve/Deny through the real UI.

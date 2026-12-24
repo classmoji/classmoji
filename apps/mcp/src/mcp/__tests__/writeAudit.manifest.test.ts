@@ -116,6 +116,24 @@ const WRITES: Record<string, Entry> = {
   // The import service writes the retry's row (phases reset), or how the
   // attempt ended when its run could not start; the run itself records its end.
   import_job_retry: { kind: 'service', fn: 'classroomImport.retry', actor: 'serviceActor' },
+  // ── LTI setup: the LTI service writes the LTI_CONNECTION row for the actor
+  // (a created install only; an unbind; an embedded switch that changed) ──
+  lti_install_register: { kind: 'service', fn: 'registerInstall', actor: 'serviceActor' },
+  lti_install_withdraw: { kind: 'service', fn: 'withdrawInstall', actor: 'serviceActor' },
+  lti_course_unbind: { kind: 'service', fn: 'unbindCourseLink', actor: 'serviceActor' },
+  lti_pairing_undo: { kind: 'service', fn: 'undoPairing', actor: 'serviceActor' },
+  lti_course_link_update: {
+    kind: 'service',
+    fn: ['setCourseLinkEmbedded', 'setCourseLinkGradebookSync'],
+    actor: 'serviceActor',
+  },
+  // ── LMS gradebook sync: the gradebook service writes the LTI_ROSTER row ──
+  lti_roster_match: { kind: 'service', fn: 'matchRosterMember', actor: 'serviceActor' },
+  lti_course_sync: {
+    kind: 'service',
+    fn: ['requestCourseSync', 'remakeColumns'],
+    actor: 'serviceActor',
+  },
   // A submission: token.purchaseExtensionHours; a quiz: the same row from
   // token.purchaseQuizExtensionHours (pinned by extensions.test.ts).
   extension_purchase: {
@@ -141,6 +159,8 @@ const WRITES: Record<string, Entry> = {
   // records the completed removal (classroomMembership.remove) for the actor
   // the payload carries.
   roster_remove_student: { kind: 'both', fn: 'buildRemoveUserPayload', actor: 'serviceActor' },
+  // The removal block's lift: the service records it for the actor.
+  roster_block_lift: { kind: 'service', fn: 'ltiBlock.liftBlock', actor: 'serviceActor' },
   // ── settings: the settings service writes the row for the actor ──
   // One row for the settings and the name together, when either changed.
   classroom_settings_update: {

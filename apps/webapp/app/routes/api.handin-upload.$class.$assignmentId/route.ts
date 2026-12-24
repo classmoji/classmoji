@@ -3,7 +3,11 @@ import { studentsWithoutGit } from '@classmoji/utils';
 import { recordMutationRefusal, recordRefusal } from '@classmoji/auth/refusal-audit';
 import { assertClassroomMutationAllowed, requireStudentAccess } from '~/utils/helpers';
 import { handInRefusalMessage, handInRefusalStatus } from '~/utils/handInRefusals';
+import { readLimitedJson } from '~/utils/limitedJson.server';
 import type { Route } from './+types/route';
+
+/** A file's name, type and size: far less than this. */
+const REQUEST_MAX_BYTES = 16 * 1024;
 
 /**
  * Start the upload of one file for the caller's own submission on a file
@@ -48,20 +52,21 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
     );
   }
 
-  let input: { filename?: unknown; contentType?: unknown; sizeBytes?: unknown };
-  try {
-    input = (await request.json()) as typeof input;
-  } catch {
-    return Response.json({ ok: false, error: 'Invalid request.' }, { status: 400 });
+  const input = await readLimitedJson(request, REQUEST_MAX_BYTES);
+  if (input === 'too_large' || !input) {
+    return Response.json(
+      { ok: false, error: 'Invalid request.' },
+      { status: input === 'too_large' ? 413 : 400 }
+    );
   }
 
   const result = await ClassmojiService.assignmentSubmission.startUpload({
     classroomId: classroom.id,
     assignmentId: params.assignmentId!,
     studentId: userId,
-    filename: typeof input?.filename === 'string' ? input.filename : '',
-    contentType: typeof input?.contentType === 'string' ? input.contentType : '',
-    sizeBytes: typeof input?.sizeBytes === 'number' ? input.sizeBytes : Number.NaN,
+    filename: typeof input.filename === 'string' ? input.filename : '',
+    contentType: typeof input.contentType === 'string' ? input.contentType : '',
+    sizeBytes: typeof input.sizeBytes === 'number' ? input.sizeBytes : Number.NaN,
   });
   if (!result.ok) {
     return Response.json(

@@ -37,9 +37,16 @@ import {
   sectionViewerFromMemberships,
 } from './sectionViewerRule.ts';
 import type { SectionViewer } from './sectionViewerRule.ts';
+import { confinedMembershipWhere, type ConfinedScope } from './confinedScope.ts';
+import { queueGradeSync } from './ltiGradeQueue.ts';
 
 export { NO_SECTION_VIEWER, sectionViewerFromMemberships };
-export type { SectionViewer };
+export type { SectionViewer, ConfinedScope };
+/**
+ * The confined-session membership rule (`./confinedScope.ts`), for callers of
+ * this service that read membership rows of their own (the class site).
+ */
+export { confinedMembershipWhere };
 
 /** Longest block id accepted. BlockNote ids are uuids (36 chars). */
 export const BLOCK_ID_MAX_LENGTH = 64;
@@ -88,6 +95,7 @@ export const sectionViewer = async ({
   userId,
   classroomId,
   roleCeiling,
+  confined,
 }: {
   userId: string;
   classroomId: string;
@@ -104,11 +112,18 @@ export const sectionViewer = async ({
    * change, every existing caller is unaffected.
    */
   roleCeiling?: Role | null;
+  /**
+   * The caller's confined launch session (`ConfinedScope`), else null: in its
+   * own classroom only its STUDENT rows count; in any other it is no member.
+   */
+  confined?: ConfinedScope | null;
 }): Promise<SectionViewer> => {
   if (!isSectionId(userId) || !isSectionId(classroomId)) return { ...NO_SECTION_VIEWER };
+  const scope = confinedMembershipWhere(confined, classroomId);
+  if (!scope) return { ...NO_SECTION_VIEWER };
 
   const rows = await getPrisma().classroomMembership.findMany({
-    where: { user_id: userId, classroom_id: classroomId },
+    where: { user_id: userId, classroom_id: classroomId, ...scope },
     select: { role: true, has_accepted_invite: true },
   });
   return sectionViewerFromMemberships(clampToCeiling(rows, roleCeiling));
@@ -174,6 +189,7 @@ export const setChecked = async ({
     const { count } = await prisma.pageSectionCheck.deleteMany({
       where: { page_id: pageId, user_id: userId, block_id: blockId },
     });
+    if (count > 0) await queueGradeSync({ pageId, userIds: [userId] });
     return { checked: false, changed: count > 0 };
   }
 
@@ -183,6 +199,8 @@ export const setChecked = async ({
     data: [{ page_id: pageId, user_id: userId, block_id: blockId }],
     skipDuplicates: true,
   });
+  // A page's LMS score is its completion: every check target ticked.
+  if (count > 0) await queueGradeSync({ pageId, userIds: [userId] });
   return { checked: true, changed: count > 0 };
 };
 

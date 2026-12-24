@@ -21,13 +21,34 @@ import type { AskMojiAccess } from "@classmoji/services";
 import type { Role } from "@classmoji/database/client";
 import * as auditService from "@classmoji/services/audit";
 import * as authEmailService from "@classmoji/services/auth-email";
+import { betterAuthOtpHash } from "@classmoji/services/address-code";
+import {
+  platformAdminIds,
+  roleIncludesAdmin,
+} from "@classmoji/services/staff-powers";
 import * as classroomService from "@classmoji/services/classroom";
 import * as classroomMembershipService from "@classmoji/services/classroom-membership";
 import * as githubUserTokenService from "@classmoji/services/github-user-token";
 import * as subscriptionService from "@classmoji/services/subscription";
+import * as ltiLaunchService from "@classmoji/services/lti-launch";
+import {
+  bumpSessionEpoch,
+  readSessionEpoch,
+  readSessionEpochFor,
+} from "@classmoji/services/session-epoch";
+import {
+  isLaunchOnlyUser,
+  LAUNCH_ONLY_REFUSED_MESSAGE,
+} from "@classmoji/services/launch-only";
 import { clientIpHeader } from "@classmoji/utils";
+import { reportError } from "@classmoji/utils/error-report";
 import { noteSeen } from "./lastSeen.ts";
-import { addressOutcome, applyProvenAddress } from "./addressProof.ts";
+import {
+  addressOutcome,
+  applyProvenAddress,
+  SIGN_IN_PROVIDERS,
+  type OnMove,
+} from "./addressProof.ts";
 import { onAuthApiError } from "./apiErrorHook.ts";
 import {
   rememberSessionImpersonator,
@@ -55,6 +76,7 @@ import {
   applyAppConnectionRules,
   IMPERSONATE_USER_PATH,
   OAUTH_AUTHORIZE_PATH,
+  refuseOAuthQuery,
   type AppConnectionSession,
   type BeforeHookContextChange,
 } from "./appConnectionGuard.ts";
@@ -66,6 +88,7 @@ import {
   offlineAccessChange,
   openRegistrationChange,
   refuseBackchannelLogout,
+  refuseConfinedGrant,
   refuseDpopBoundAuthorization,
   refuseDpopBoundRegistration,
   resourceParamChange,
@@ -78,9 +101,43 @@ import {
   mapGitLabProfile,
   onAccountCreated,
 } from "./providerProfile.ts";
+import {
+  CONFINED_ALLOWED_PATHS,
+  confinedPathRule,
+  fixConfinedCookies,
+  carriesTopLevelFrameCookie,
+  frameCookieName,
+  frameSessionRule,
+  frameSessionSetCookies,
+  liveFrameSession,
+  readsFrameCookie,
+  writesFrameCookie,
+  redactConfinedGetSession,
+} from "./lti/confinedHooks.ts";
+import { isFramedRequest, parseCookieHeader } from "./lti/cookies.ts";
+import { lti } from "./lti/plugin.ts";
+import { crossSiteRefusesConfined } from "./lti/crossSite.ts";
+export { firstPartyOrigin } from "./lti/crossSite.ts";
+import { LTI_ENDPOINT_PATHS, LTI_LINK_VERIFY_PATH } from "./lti/paths.ts";
+import {
+  dropSetCookies,
+  LINK_NO_SIGN_UP_MESSAGE,
+  linkCallbackRefusal,
+  LINK_SIGN_IN_PATHS,
+  linkSignInRule,
+  linkStampFor,
+  noteLinkSignUp,
+  refusesNewLinkUser,
+} from "./lti/linkHooks.ts";
+import { SIGN_UP_PASSWORD_LENGTH } from "./signUpRules.ts";
+import * as ltiLinkService from "@classmoji/services/lti-link";
 
 export { AUTH_SECRET, COOKIE_PREFIX };
-export { CONNECT_APP_VIEWING_AS_MESSAGE } from "./appConnectionGuard.ts";
+export {
+  CONNECT_APP_LAUNCH_SESSION_MESSAGE,
+  CONNECT_APP_VIEWING_AS_MESSAGE,
+  LAUNCH_NO_APP_CONNECTION_MESSAGE,
+} from "./appConnectionGuard.ts";
 export { AUTH_ISSUER, MCP_RESOURCE } from "./mcpResource.ts";
 export {
   BACKCHANNEL_LOGOUT_REFUSED_MESSAGE,
@@ -189,7 +246,8 @@ async function lookupBothSessionsForHook(ctx: {
  *   2. the cookie cache read, and 3. the database read
  *      (lookupBothSessionsForHook).
  * A rule that refuses while viewing as someone refuses when any of them is a
- * platform admin viewing as another user (`impersonatedBy`).
+ * platform admin viewing as another user (`impersonatedBy`); connecting an app
+ * is refused too when any of them is a confined session (`lti_classroom_id`).
  */
 async function lookupViewAsSessionsForHook(ctx: {
   context: { session?: unknown };
@@ -219,21 +277,9 @@ const isViewingAs = (sessions: readonly HookSession[]) =>
  * Read at module load, so changes need a restart. That is intentional — this is
  * deployment configuration, not runtime state.
  */
-export const PLATFORM_ADMIN_USER_IDS: string[] = (
-  process.env.PLATFORM_ADMIN_USER_IDS ?? ""
-)
-  .split(",")
-  .map((id) => id.trim())
-  .filter(Boolean);
+export const PLATFORM_ADMIN_USER_IDS: string[] = platformAdminIds();
 
-/**
- * Whether a `User.role` value (better-auth's admin plugin field, a
- * comma-separated list) names an admin role: any value that contains "admin",
- * in any case, so `admin`, `Admin` and `user,admin` all count.
- */
-export function roleIncludesAdmin(role: unknown): boolean {
-  return typeof role === "string" && /admin/i.test(role);
-}
+export { roleIncludesAdmin };
 
 /**
  * Whether this user may start "view as": platform admins only
@@ -342,6 +388,56 @@ export const ACCOUNT_LINK_PATHS: ReadonlySet<string> = new Set([
   "/unlink-account",
 ]);
 
+/** better-auth's unlink endpoint. */
+export const UNLINK_ACCOUNT_PATH = "/unlink-account";
+
+/**
+ * The accounts a person signs in with: the only ones /unlink-account removes.
+ * The others (the LMS identities `lti` and `lti-linked`, the repo accounts)
+ * only the LTI endpoints add and remove.
+ */
+export { SIGN_IN_PROVIDERS };
+
+export const UNLINK_NOT_HERE_MESSAGE = "This account can't be removed here.";
+export const UNLINK_LAST_SIGN_IN_MESSAGE =
+  "Add another way to sign in before removing this one.";
+
+/**
+ * /unlink-account refuses an LMS or repo account, and a user's last sign-in
+ * account: better-auth counts every Account (api/routes/account.mjs), so an
+ * LMS identity alone would otherwise let the last way to sign in go. The body
+ * names the Account row by its id (`accountId`, better-auth 1.7); the row is
+ * looked up among the session user's own, and one that is not theirs is left
+ * to better-auth, which answers it as not found.
+ */
+async function refuseUnlinkRule(ctx: {
+  body?: unknown;
+  context: { session?: unknown };
+  headers?: Headers;
+}): Promise<void> {
+  const body = isRecord(ctx.body) ? ctx.body : {};
+  const rowId = typeof body.accountId === "string" ? body.accountId : "";
+  if (!rowId) return;
+  const sessions = await lookupViewAsSessionsForHook(ctx);
+  const userId = sessions.find((read) => read?.user?.id)?.user?.id;
+  if (!userId) return; // better-auth answers the unauthenticated call itself.
+  const accounts = await getPrisma().account.findMany({
+    where: { user_id: userId },
+    select: { id: true, provider_id: true },
+  });
+  const target = accounts.find((a) => a.id === rowId);
+  if (!target) return;
+  if (!SIGN_IN_PROVIDERS.has(target.provider_id)) {
+    throw new APIError("FORBIDDEN", { message: UNLINK_NOT_HERE_MESSAGE });
+  }
+  const otherSignIns = accounts.filter(
+    (a) => a.id !== rowId && SIGN_IN_PROVIDERS.has(a.provider_id),
+  );
+  if (otherSignIns.length === 0) {
+    throw new APIError("FORBIDDEN", { message: UNLINK_LAST_SIGN_IN_MESSAGE });
+  }
+}
+
 /**
  * The emailOTP plugin's "send a code" endpoint. Its body's `type` may be
  * email-verification, sign-in or forget-password; the sign-in page only ever
@@ -393,6 +489,12 @@ export const ACCOUNT_CHANGE_PATHS: ReadonlySet<string> = new Set([
   "/revoke-sessions",
   "/revoke-other-sessions",
 ]);
+
+/** The profile endpoint (better-auth's /update-user). */
+export const UPDATE_USER_PATH = "/update-user";
+
+export const ADDRESS_NOT_UPDATABLE_MESSAGE =
+  "Your address can't be changed here. Change it in account settings.";
 
 export const ACCOUNT_CHANGE_VIEWING_AS_MESSAGE =
   "Changing a password, profile or sessions isn't available while viewing as another user.";
@@ -450,7 +552,8 @@ export async function isViewingAsAnotherUser(
 /**
  * Whether `userId`'s own session is still open, read from its row: an ended
  * session can stay in the cookie cache for up to its maxAge. For a change that
- * finishes something begun earlier. Never true for a "View as" session.
+ * finishes something begun earlier. Never true for a "View as" session, nor for
+ * a confined launch session or a link session.
  */
 export async function isSessionOpen(
   request: Request,
@@ -459,18 +562,20 @@ export async function isSessionOpen(
   const open = await readOpenSession(request);
   if (!open) return false;
   // test-login's session (development) is taken as it is.
-  return open.userId === userId && (open.dev || !open.viewAs);
+  return open.userId === userId && (open.dev || (!open.viewAs && !open.confined));
 }
 
 /**
  * The request's session as its row has it, never the cookie cache: whose it
- * is, its id, and whether it is a "View as" session. Null when the row is
+ * is, its id, and whether it is a "View as" session or one an LMS opened. Null when the row is
  * gone. For isSessionOpen, and for a change that must name the session.
  */
 export async function readOpenSession(request: Request): Promise<{
   userId: string;
   sessionId: string | null;
   viewAs: boolean;
+  /** A confined launch session or a link session (an LMS opened it). */
+  confined: boolean;
   dev: boolean;
 } | null> {
   const stored = await auth.api.getSession({
@@ -484,6 +589,7 @@ export async function readOpenSession(request: Request): Promise<{
       viewAs: Boolean(
         (stored.session as { impersonatedBy?: unknown }).impersonatedBy,
       ),
+      confined: Boolean(confinedMarkerOf(stored)),
       dev: false,
     };
   }
@@ -500,6 +606,7 @@ export async function readOpenSession(request: Request): Promise<{
         userId: dev.userId,
         sessionId: typeof row?.id === "string" ? row.id : null,
         viewAs: Boolean(row?.impersonatedBy),
+        confined: false,
         dev: true,
       };
     }
@@ -713,6 +820,8 @@ interface AuthSessionResult {
   token: string | null;
   userLogin: string;
   session: object;
+  /** A confined launch session's live state (getAuthSession `allowConfined`), else null. */
+  confined?: ltiLaunchService.ConfinedSessionInfo | null;
 }
 
 interface AccessOptions {
@@ -803,6 +912,19 @@ interface SlideAccessResult {
   canViewSpeakerNotes: boolean;
   /** The platform admin viewing as `userId` ("View as"), else null: for audit rows. */
   impersonatedBy: string | null;
+  /**
+   * The origins a confined launch session counted here (in its own
+   * classroom) sends its frame messages to (`frameResizeOrigins`: Canvas's)
+   * when its course link frames Classmoji (`embedded`); else null.
+   */
+  frameResizeOrigins: string[] | null;
+  /**
+   * The launch session (`launchId`) when the viewer is a confined launch
+   * session counted here (in its own classroom), else null: the deck then
+   * shows whose account the launch opened (the slides app's account line),
+   * its report link made for that launch.
+   */
+  launchId: string | null;
 }
 
 type ClassroomRecord = NonNullable<
@@ -826,6 +948,8 @@ interface ClassroomAccessResult {
    * `impersonated_by` of the audit rows the caller writes.
    */
   impersonatedBy: string | null;
+  /** The confined launch session the caller holds (its classroom is this one), else null. */
+  confined: ltiLaunchService.ConfinedSessionInfo | null;
 }
 
 /** Privilege order for deterministic multi-role resolution (highest first). */
@@ -835,6 +959,23 @@ const ROLE_PRIORITY: readonly Role[] = [
   "ASSISTANT",
   "STUDENT",
 ];
+
+/**
+ * The one rule for which memberships a confined launch session sees: in its
+ * own classroom, STUDENT only (when the caller looks STUDENT up, or any role);
+ * in any other classroom, none. `undefined` for a full session (no change).
+ */
+export function confinedRoles(
+  confined: { classroomId: string } | null | undefined,
+  classroomId: string,
+  rolesForLookup: readonly Role[],
+): Role[] | "none" | undefined {
+  if (!confined) return undefined;
+  if (confined.classroomId !== classroomId) return "none";
+  if (rolesForLookup.length > 0 && !rolesForLookup.includes("STUDENT"))
+    return "none";
+  return ["STUDENT"];
+}
 
 /**
  * Resolve the CALLER's membership in a classroom, deterministically.
@@ -1109,6 +1250,7 @@ async function resetUnverifiedPasswordAccount(user: {
   if (passwordsRemoved === 0) return;
   if (sessionTokens.length > 0) {
     await (await auth.$context).internalAdapter.deleteSessions(sessionTokens);
+    await bumpSessionEpoch(user.id);
   }
   await auditService.recordPlatformAudit({
     actor_id: null,
@@ -1141,7 +1283,8 @@ const RESET_PASSWORD_CODE_PATH = "/email-otp/reset-password";
  * endpoint and counts and refuses a wrong one as the endpoint does.
  *
  * One PlatformAuditLog row (`address.proven`) on the account the address was
- * on: the outcome, the new account's id and counts, never the address.
+ * on: the outcome, the new account's id and counts, never the address
+ * (applyAndRecordProof).
  */
 async function settleProvenAddress(ctx: BeforeHookContext): Promise<void> {
   const { email: typed, otp } = isRecord(ctx.body) ? ctx.body : {};
@@ -1163,8 +1306,26 @@ async function settleProvenAddress(ctx: BeforeHookContext): Promise<void> {
       ? "forget-password"
       : "email-verification";
   await auth.api.checkVerificationOTP({ body: { email, otp, type } });
-  const applied = await applyProvenAddress(prisma, email, DEFAULT_USER_ROLE);
-  if (!applied) return;
+  await applyAndRecordProof(email, ctx.path);
+}
+
+/**
+ * Applies what a proven address does (applyProvenAddress) and records it.
+ * `onMove`: only when it goes to a new account, in the move's transaction.
+ * That account's id, or null.
+ */
+async function applyAndRecordProof(
+  email: string,
+  path: string | undefined,
+  onMove?: OnMove,
+): Promise<string | null> {
+  const applied = await applyProvenAddress(
+    getPrisma(),
+    email,
+    DEFAULT_USER_ROLE,
+    onMove,
+  );
+  if (!applied) return null;
   await auditService.recordPlatformAudit({
     actor_id: null,
     action: "address.proven",
@@ -1173,7 +1334,7 @@ async function settleProvenAddress(ctx: BeforeHookContext): Promise<void> {
     classroom_id: null,
     data: {
       tool: "auth:address.proven",
-      path: ctx.path ?? null,
+      path: path ?? null,
       ...applied.changes,
     },
   });
@@ -1184,17 +1345,34 @@ async function settleProvenAddress(ctx: BeforeHookContext): Promise<void> {
     await recordViewAs(
       "impersonate.end",
       row,
-      ctx.path,
+      path,
       "system",
       viewed,
     ).catch((error) =>
       console.error("[auth] View as end not recorded", error),
     );
   }
+  return applied.changes.newUserId;
 }
+
+/**
+ * The same rule for the LTI link screen's create path (./lti/plugin.ts), whose
+ * own code proves the address. That path asks for a new account, so whose
+ * session the browser holds makes no difference there.
+ */
+const linkAddressProof = {
+  moves: async (email: string) => {
+    const outcome = (await addressOutcome(getPrisma(), email))?.outcome;
+    return outcome === "moved" || outcome === "released";
+  },
+  settle: (email: string, store: OnMove) =>
+    applyAndRecordProof(email, LTI_LINK_VERIFY_PATH, store),
+};
 
 /** The parts of the `hooks.before` context the rules in BEFORE_HOOK_RULES read. */
 export interface BeforeHookContext extends OAuthRuleContext {
+  /** better-auth's context; `secret` is the one it signs cookies with. */
+  context: OAuthRuleContext["context"] & { secret?: string };
   path?: string;
   method?: string;
   headers?: Headers;
@@ -1245,7 +1423,9 @@ export const VIEW_AS_WHILE_CONNECTING_MESSAGE =
  * another test of the path. Every rule's paths are pinned path by path in
  * __tests__/beforeHookRules.test.ts.
  *
- * Order matters in two places:
+ * Order matters in three places:
+ *   - every path: the frame session cookie is read first, so each rule after
+ *     it (the confined session's paths included) sees the frame's session;
  *   - /oauth2/authorize: the resource and `offline_access` are settled before
  *     the app-connection rule judges the request and adds `prompt=consent`;
  *     each rule sees the changes the ones before it made, and the changes are
@@ -1253,6 +1433,41 @@ export const VIEW_AS_WHILE_CONNECTING_MESSAGE =
  *   - /admin/impersonate-user: who may view as whom is decided first.
  */
 export const BEFORE_HOOK_RULES: readonly BeforeHookRule[] = [
+  {
+    // A request that reads the frame session cookie (a launch session opened
+    // inside the LMS page's frame; its exact name, never on a top-level
+    // navigation) is read as the live launch session it names alone, or as
+    // signed out, before any rule reads the session (./lti/confinedHooks.ts).
+    name: "lti-frame-session",
+    paths: { allExcept: new Set() },
+    run: async (ctx) => frameSessionRule(ctx),
+  },
+  {
+    // A confined launch session reaches /get-session, /sign-out and the LTI
+    // endpoints only; a sign-in path ends it and runs signed out
+    // (./lti/confinedHooks.ts). One indexed read, only when a session cookie
+    // is sent.
+    name: "lti-confined",
+    paths: { allExcept: CONFINED_ALLOWED_PATHS },
+    run: async (ctx) => confinedPathRule(ctx),
+  },
+  {
+    // The LTI endpoints open confined sessions, and a confined session
+    // connects no app: none of them takes an authorization query, which
+    // oauth-provider would keep and resume for the session the answer sets.
+    name: "lti-no-app-connection",
+    paths: { only: LTI_ENDPOINT_PATHS },
+    run: async (ctx) => refuseOAuthQuery(ctx),
+  },
+  {
+    // A sign-in naming the LTI link screen carries no authorization query, and
+    // names the link state the browser's cookie holds; a provider sign-in carries it to the callback in the
+    // OAuth state's server context; an email sign-up there records the
+    // address it typed on the state (./lti/linkHooks.ts).
+    name: "lti-link-sign-in",
+    paths: { only: LINK_SIGN_IN_PATHS },
+    run: async (ctx) => linkSignInRule(ctx),
+  },
   {
     // Client registration takes no back-channel logout endpoint.
     name: "register-no-backchannel-logout",
@@ -1282,6 +1497,13 @@ export const BEFORE_HOOK_RULES: readonly BeforeHookRule[] = [
     name: "token-no-dpop-proof",
     paths: { only: new Set([OAUTH_TOKEN_PATH]) },
     run: async (ctx) => dpopProofIgnored(ctx),
+  },
+  {
+    // No token is issued for a code or refresh token bound to a confined
+    // session, before the grant is read for anything else.
+    name: "token-no-confined-grant",
+    paths: { only: new Set([OAUTH_TOKEN_PATH]) },
+    run: async (ctx) => refuseConfinedGrant(ctx),
   },
   {
     // Every authorization and token request names the MCP resource, so every
@@ -1330,10 +1552,35 @@ export const BEFORE_HOOK_RULES: readonly BeforeHookRule[] = [
     run: (ctx) => refuseWhileViewingAs(ctx, ACCOUNT_LINK_VIEWING_AS_MESSAGE),
   },
   {
+    // No LMS or repo account, and never the last sign-in account.
+    name: "unlink-account-keeps-sign-in",
+    paths: { only: new Set([UNLINK_ACCOUNT_PATH]) },
+    run: (ctx) => refuseUnlinkRule(ctx),
+  },
+  {
     // No password, profile or session is changed while viewing as another user.
     name: "account-change-while-viewing-as",
     paths: { only: ACCOUNT_CHANGE_PATHS },
     run: (ctx) => refuseWhileViewingAs(ctx, ACCOUNT_CHANGE_VIEWING_AS_MESSAGE),
+  },
+  {
+    // /update-user never writes the address. better-auth refuses a truthy
+    // `email` (api/routes/update-user.mjs:53) but passes a falsy one (`""`)
+    // on to the update as a user field; any `email` key is refused here. An
+    // address changes only through an address code or the support link.
+    name: "update-user-no-address",
+    paths: { only: new Set([UPDATE_USER_PATH]) },
+    run: async (ctx) => {
+      const body = ctx.body;
+      if (
+        isRecord(body) &&
+        Object.prototype.hasOwnProperty.call(body, "email")
+      ) {
+        throw new APIError("BAD_REQUEST", {
+          message: ADDRESS_NOT_UPDATABLE_MESSAGE,
+        });
+      }
+    },
   },
   {
     // This path sends address-verification codes only; a reset code has its
@@ -1383,7 +1630,8 @@ export const BEFORE_HOOK_RULES: readonly BeforeHookRule[] = [
   },
   {
     // Connecting apps: the consent page is always shown, and no app is
-    // connected while viewing as another user (./appConnectionGuard.ts). On
+    // connected while viewing as another user or by a confined launch
+    // session (./appConnectionGuard.ts). On
     // the three endpoints that can issue a code. An authorization saved
     // across a sign-in is resumed by oauth-provider dispatching
     // /oauth2/authorize, and so are consent and continue; `hooks.before` runs
@@ -1464,13 +1712,39 @@ interface AfterHookContext {
  * `hooks.after`, once an endpoint has answered:
  *   - a password change that signs out the user's other sessions also ends
  *     their app connections (revokeOAuthGrants);
+ *   - a revoke of one, several or the other sessions bumps the user's session
+ *     epoch (bumpEpochAfterRevoke);
  *   - an approved app connection writes its audit row (recordConsentGrant).
  * A before-hook refusal ends the request before either runs (better-auth
  * 1.7.18 api/dispatch.mjs, `dispatchAuthEndpoint`).
  */
 async function applyAfterHookRules(ctx: AfterHookContext): Promise<void> {
   if (ctx.path === "/change-password") return endGrantsAfterPasswordChange(ctx);
+  if (ctx.path && SESSION_REVOKE_PATHS.has(ctx.path))
+    return bumpEpochAfterRevoke(ctx);
   if (ctx.path === OAUTH_CONSENT_PATH) return recordConsentGrant(ctx);
+}
+
+/** better-auth's endpoints that delete some of the signed-in user's sessions. */
+export const SESSION_REVOKE_PATHS: ReadonlySet<string> = new Set([
+  "/revoke-session",
+  "/revoke-sessions",
+  "/revoke-other-sessions",
+]);
+
+/**
+ * A revoke that succeeded deleted session rows of the signed-in user: their
+ * epoch moves, so no cookie cache of an ended session is read again. The
+ * session that asked reads its row once and is cached again.
+ */
+async function bumpEpochAfterRevoke(ctx: AfterHookContext): Promise<void> {
+  if (ctx.context.returned === undefined || isAPIError(ctx.context.returned))
+    return;
+  const userId = (
+    ctx.context.session as { user?: { id?: unknown } } | null | undefined
+  )?.user?.id;
+  if (!userId) return;
+  await bumpSessionEpoch(String(userId));
 }
 
 /** A password change with `revokeOtherSessions` that succeeded ends the user's app connections. */
@@ -1489,6 +1763,9 @@ async function endGrantsAfterPasswordChange(
     ctx.context.session as { user?: { id?: unknown } } | null | undefined
   )?.user?.id;
   if (!userId) return;
+  // The other sessions are gone: their cookie caches are read again. The
+  // session this change made reads its row once and is cached again.
+  await bumpSessionEpoch(String(userId));
   await revokeOAuthGrants(String(userId), "password_change", {
     actorId: String(userId),
     path: ctx.path ?? null,
@@ -1686,6 +1963,40 @@ const CIMD_PLUGIN_OPTIONS: Parameters<typeof cimd>[0] = {
   metadataProfile: "mcp-2026-07-28",
 };
 
+/**
+ * better-auth's cookie cache version for a session: its user's session epoch
+ * (users.session_epoch), read from the database, never from the cookie. When
+ * the read fails the answer is new each time, so it matches no cookie (not
+ * even one written during another failed read) and the session is read from
+ * its row instead.
+ *
+ * For an account whose address is not verified it is new each time too: each
+ * read goes to the session row, so registration, which can take minutes, never
+ * finishes for an account from a cookie alone.
+ *
+ * With the session's token it is the epoch only while the session's row
+ * exists (readSessionEpochFor): a cache written after a switch-off deleted the
+ * row and bumped the epoch (the row read first, the version after) is never
+ * trusted. "No live session" is new each time, like a failed read, so a cache
+ * written with it never matches a later read that finds the row still gone.
+ */
+export async function sessionCacheVersion(
+  session: { token?: unknown } | null | undefined,
+  user: { id?: unknown; emailVerified?: unknown } | null | undefined,
+): Promise<string> {
+  if (!user?.id || !user.emailVerified) return `none:${randomUUID()}`;
+  try {
+    const version =
+      typeof session?.token === "string" && session.token
+        ? await readSessionEpochFor(String(user.id), session.token)
+        : await readSessionEpoch(String(user.id));
+    return version === "none" ? `none:${randomUUID()}` : version;
+  } catch (error) {
+    console.error("[auth] session epoch not read", error);
+    return `unavailable:${randomUUID()}`;
+  }
+}
+
 export const auth = betterAuth({
   basePath: AUTH_BASE_PATH,
   baseURL: process.env.WEBAPP_URL,
@@ -1737,18 +2048,23 @@ export const auth = betterAuth({
         }
       : {}),
   },
-  // Email + password sign-in. Addresses are confirmed with a 6-digit code (the
-  // emailOTP plugin below), the same way registration confirms a school email.
+  // Email + password sign-in. Addresses are confirmed with an 8-digit code (the
+  // emailOTP plugin below), as registration confirms a school email with an
+  // address code.
   emailAndPassword: {
     enabled: true,
     requireEmailVerification: true,
-    minPasswordLength: 8,
+    minPasswordLength: SIGN_UP_PASSWORD_LENGTH.min,
+    maxPasswordLength: SIGN_UP_PASSWORD_LENGTH.max,
     autoSignIn: false,
     revokeSessionsOnPasswordReset: true,
     // A reset (by link or by code) also ends the user's app connections.
     // Called once the new password is in place (better-auth 1.7.18
     // api/routes/password.mjs:164, plugins/email-otp/routes.mjs:583).
+    // It also bumps the user's session epoch, so a browser holding a
+    // signed-out session's cookie cache reads the (deleted) row again.
     onPasswordReset: async ({ user }) => {
+      await bumpSessionEpoch(String(user.id));
       await revokeOAuthGrants(String(user.id), "password_reset", {
         actorId: String(user.id),
       });
@@ -1815,12 +2131,14 @@ export const auth = betterAuth({
     cookieCache: {
       enabled: true,
       maxAge: 60 * 60 * 24, // 24 hours
-      // A cached session is used only when its version matches. For an
-      // account whose address is not verified it never does: each read goes
-      // to the session row, so a session that ends (settleProvenAddress,
-      // resetUnverifiedPasswordAccount) is over at once. "1" is better-auth's
-      // own default.
-      version: (_session, user) => (user.emailVerified ? "1" : randomUUID()),
+      // The user's session epoch (users.session_epoch), read from the
+      // database on every cached read: better-auth writes it into each
+      // `session_data` cookie and reads the session row again when the
+      // cookie's differs (better-auth 1.7.18 cookies/index.mjs:80-88,
+      // api/routes/session.mjs:59-68). Every event that ends a user's
+      // sessions bumps it (bumpSessionEpoch), so an ended session's cookie
+      // cache is never trusted again. One indexed read per cached request.
+      version: sessionCacheVersion,
     },
     modelName: "Session",
     fields: {
@@ -1838,6 +2156,36 @@ export const auth = betterAuth({
     // The provider the session signed in with: its GitLab/Github mode.
     additionalFields: {
       sign_in_provider: { type: "string", required: false, input: false },
+      // A confined launch session's marker: the classroom and course link it
+      // opened (null on every other session). Never input; only the LTI
+      // helper writes them, through Prisma. A confined session never has a
+      // cookie cache, and /get-session hands out these two markers and no
+      // other session field of the LTI helper's.
+      lti_classroom_id: { type: "string", required: false, input: false },
+      lti_course_link_id: { type: "string", required: false, input: false },
+      // The confined session's LMS user key and, for the test student, the
+      // platform's act-as field: kept on the row for the live check and its
+      // audit rows; a link session's LMS user key and nonce mark
+      // (./lti/linkHooks.ts), written only by `session.create.before`. None
+      // is handed out.
+      lti_user_key: {
+        type: "string",
+        required: false,
+        input: false,
+        returned: false,
+      },
+      lti_acting_id: {
+        type: "string",
+        required: false,
+        input: false,
+        returned: false,
+      },
+      lti_link_nonce: {
+        type: "string",
+        required: false,
+        input: false,
+        returned: false,
+      },
     },
   },
   advanced: {
@@ -1911,6 +2259,19 @@ export const auth = betterAuth({
             impersonatedBy?: unknown;
             userId?: unknown;
           };
+          // A launch-only account gets no session from better-auth on any
+          // path: its only sessions are the LTI helper's confined ones
+          // (written through Prisma, so no hook sees them) and a platform
+          // admin's View as.
+          if (
+            !impersonatedBy &&
+            userId &&
+            (await isLaunchOnlyUser(String(userId)))
+          ) {
+            throw new APIError("FORBIDDEN", {
+              message: LAUNCH_ONLY_REFUSED_MESSAGE,
+            });
+          }
           if (impersonatedBy) {
             if (!mayViewAs(String(impersonatedBy))) {
               throw new APIError("FORBIDDEN", {
@@ -1923,13 +2284,27 @@ export const auth = betterAuth({
               });
             }
           }
+          // A sign-in from the LTI link screen makes a link session: stamped
+          // with its state, reaching only the link flow (./lti/linkHooks.ts).
+          const stamp = await linkStampFor(
+            ctx as Parameters<typeof linkStampFor>[0],
+            {
+              impersonated: Boolean(impersonatedBy),
+            },
+          );
           // A self-managed GitLab signs in through its own callback path.
           if (ctx?.path === GITLAB_INSTANCE_CALLBACK_PATH) {
-            return { data: { ...session, sign_in_provider: "GITLAB" } };
+            return {
+              data: { ...session, sign_in_provider: "GITLAB", ...stamp },
+            };
           }
           const id = (ctx?.params as { id?: string } | undefined)?.id;
-          if (id !== "github" && id !== "gitlab") return;
-          return { data: { ...session, sign_in_provider: id.toUpperCase() } };
+          if (id !== "github" && id !== "gitlab") {
+            return stamp ? { data: { ...session, ...stamp } } : undefined;
+          }
+          return {
+            data: { ...session, sign_in_provider: id.toUpperCase(), ...stamp },
+          };
         },
         // A real sign-in (not "View as"): stamp first sign-in and last seen
         // right away, unthrottled. "View as": record that it started.
@@ -1983,11 +2358,26 @@ export const auth = betterAuth({
             ctx?.context as
               | {
                   session?: {
-                    session?: { impersonatedBy?: unknown; expiresAt?: unknown };
+                    session?: {
+                      impersonatedBy?: unknown;
+                      expiresAt?: unknown;
+                      token?: unknown;
+                      lti_classroom_id?: unknown;
+                    };
                   } | null;
                 }
               | undefined
           )?.session?.session;
+          // A confined launch session is never refreshed: a read that would
+          // refresh it (its `dont_remember` cookie gone) deletes its row and
+          // writes nothing, and better-auth then clears the cookies and
+          // answers UNAUTHORIZED (session.mjs:203-207): signed out.
+          if (current?.lti_classroom_id && typeof current.token === "string") {
+            await getPrisma().session.deleteMany({
+              where: { token: current.token },
+            });
+            return false;
+          }
           if (!current?.impersonatedBy || !current.expiresAt) return;
           // A Date from the row; a string if it ever came from the cookie
           // cache (its payload is JSON).
@@ -2000,6 +2390,13 @@ export const auth = betterAuth({
         },
       },
       delete: {
+        // A sign-out or a View as stopped (ENDS_OWN_SESSION_PATHS) ended this
+        // row: its user's session epoch moves, so the browser's cookie cache
+        // of it is read again and finds no row. (The revokes bump in
+        // `hooks.after`; better-auth's /sign-out reads no session into its
+        // context, so the deleted row is where its user is known.) A failed
+        // bump is reported and the sign-out stands: the row is already gone.
+        //
         // "View as" ended: stopped, signed out, ended by the viewed user, or
         // its expired row cleaned up (better-auth passes the deleted row; who
         // ended it: viewAsEndedBy). Never fails the deletion: a session must
@@ -2008,6 +2405,18 @@ export const auth = betterAuth({
         // already recorded the end (viewAsEndRowId).
         after: async (session, ctx) => {
           const row = session as ViewAsSessionRow | undefined;
+          if (
+            row?.userId &&
+            ctx?.path &&
+            ENDS_OWN_SESSION_PATHS.has(ctx.path)
+          ) {
+            try {
+              await bumpSessionEpoch(String(row.userId));
+            } catch (error) {
+              console.error("[auth] session epoch not bumped", error);
+              reportError(error, { surface: "auth.session_epoch_bump" });
+            }
+          }
           if (!row?.impersonatedBy) return;
           try {
             await recordViewAs(
@@ -2025,6 +2434,16 @@ export const auth = betterAuth({
     },
     account: {
       create: {
+        // A launch-only account takes no new Account through better-auth (its
+        // `lti` Account is written by the LTI helper through Prisma).
+        before: async (account) => {
+          const userId = (account as { userId?: unknown }).userId;
+          if (userId && (await isLaunchOnlyUser(String(userId)))) {
+            throw new APIError("FORBIDDEN", {
+              message: LAUNCH_ONLY_REFUSED_MESSAGE,
+            });
+          }
+        },
         // First sign-in or "Connect" in settings: record the provider profile
         // on the new account (see providerProfile.ts).
         after: async (account) => {
@@ -2033,6 +2452,34 @@ export const auth = betterAuth({
       },
     },
     user: {
+      create: {
+        // The LTI link screen links accounts that already exist: a sign-in
+        // there makes no new account (./lti/linkHooks.ts). The LTI helper's
+        // own accounts are written through Prisma, so no hook sees them.
+        before: async (_user, ctx) => {
+          if (
+            await refusesNewLinkUser(
+              ctx as Parameters<typeof refusesNewLinkUser>[0],
+            )
+          ) {
+            throw new APIError("FORBIDDEN", {
+              message: LINK_NO_SIGN_UP_MESSAGE,
+            });
+          }
+        },
+        // An email sign-up on the link screen records the account it made,
+        // the only one that screen may finish. Runs after the commit; a
+        // failure leaves nothing recorded (that account is then never
+        // finished there) and the sign-up answers as usual.
+        after: async (user, ctx) => {
+          await noteLinkSignUp(
+            user,
+            ctx as Parameters<typeof noteLinkSignUp>[1],
+          ).catch((error) =>
+            reportError(error, { surface: "lti.link_sign_up" }),
+          );
+        },
+      },
       update: {
         // A banned user's app connections end with their sessions. Nothing
         // in the app bans anyone today (the admin plugin's ban endpoint is
@@ -2042,6 +2489,7 @@ export const auth = betterAuth({
         after: async (user, ctx) => {
           const row = user as { id?: unknown; banned?: unknown };
           if (row.banned !== true || !row.id) return;
+          await bumpSessionEpoch(String(row.id));
           const actor = (
             ctx?.context as
               | { session?: { user?: { id?: unknown } } | null }
@@ -2075,18 +2523,45 @@ export const auth = betterAuth({
    *
    * One part: BEFORE_HOOK_RULES, in order, each rule on the paths it lists.
    *
-   * `after` (applyAfterHookRules) acts on two paths only: /change-password
-   * (ending app connections) and /oauth2/consent (the audit row of an
-   * approved connection).
+   * `after` (applyAfterHookRules) acts on a few paths only: /change-password
+   * (ending app connections), the three session revokes (the session epoch)
+   * and /oauth2/consent (the audit row of an approved connection). A refused
+   * provider callback from the LTI link screen is answered with a redirect
+   * back to that screen (linkCallbackRefusal, ./lti/linkHooks.ts).
    */
   hooks: {
     before: createAuthMiddleware(async (ctx) =>
       applyBeforeHookRules(ctx as unknown as BeforeHookContext),
     ),
     after: createAuthMiddleware(async (ctx) => {
+      // Every path: a confined session never leaves with a cookie cache or
+      // a lasting token cookie, and /get-session hands out its user redacted.
+      const confinedCtx = ctx as unknown as Parameters<
+        typeof fixConfinedCookies
+      >[0];
+      await fixConfinedCookies(confinedCtx);
       await applyAfterHookRules(
         ctx as unknown as Parameters<typeof applyAfterHookRules>[0],
       );
+      // A provider callback from the LTI link screen that was refused goes
+      // back to that screen with the refusal's code, not a bare error page.
+      // A Response, since a returned error keeps the refusal's status
+      // (better-auth 1.7.18 api/dispatch.mjs hands toResponse the endpoint's).
+      // toResponse copies the headers gathered so far onto it (better-call
+      // to-response.mjs), so their Set-Cookie entries go first, on purpose:
+      // no cookie goes out with a refused sign-in.
+      const linkCtx = ctx as unknown as Parameters<
+        typeof linkCallbackRefusal
+      >[0];
+      const linkRefused = await linkCallbackRefusal(linkCtx);
+      if (linkRefused) {
+        dropSetCookies(linkCtx);
+        return new Response(null, {
+          status: 302,
+          headers: { location: linkRefused },
+        }) as unknown as undefined;
+      }
+      return (await redactConfinedGetSession(confinedCtx)) as undefined;
     }),
   },
   /**
@@ -2176,14 +2651,16 @@ export const auth = betterAuth({
     },
   },
   plugins: [
-    // 6-digit codes for verifying a password account's email and for
+    // 8-digit codes for verifying a password account's email and for
     // resetting a password. Never a way to sign up (`disableSignUp`); a
-    // verified address signs its user in (see disabledPaths above).
+    // verified address signs its user in (see disabledPaths above). Stored
+    // as the same keyed HMAC as Classmoji's own address codes
+    // (@classmoji/services/address-code), five tries each.
     emailOTP({
-      otpLength: 6,
+      otpLength: 8,
       expiresIn: 10 * 60,
       allowedAttempts: 5,
-      storeOTP: "hashed",
+      storeOTP: { hash: betterAuthOtpHash },
       overrideDefaultEmailVerification: true,
       disableSignUp: true,
       sendVerificationOTP: async ({ email, otp, type }) => {
@@ -2226,6 +2703,8 @@ export const auth = betterAuth({
     jwt(JWT_PLUGIN_OPTIONS),
     mcp(MCP_PLUGIN_OPTIONS),
     cimd(CIMD_PLUGIN_OPTIONS),
+    // The LTI launch's continue, continue-as and bind (./lti/plugin.ts).
+    lti({ addressProof: linkAddressProof }),
   ],
 });
 
@@ -2269,13 +2748,244 @@ async function githubUsernameFor(userId: string): Promise<string> {
  * for this `Request` as who is viewing as the user, if anyone
  * (`requestImpersonator`, ./requestImpersonator.ts), so the audit rows written
  * for the request after a gate need no second read.
+ *
+ * A confined launch session (an LTI learner's) is returned only to callers
+ * that pass `allowConfined` (the classroom gates, which confine it to its
+ * classroom as STUDENT, and the allowlisted routes); every other caller gets
+ * null, "signed out", and so does a request another site started that is
+ * not a page or frame navigation (`crossSiteRefusesConfined`: its cookies are
+ * `SameSite=None`). Returned, it is checked live (`liveConfinedSession`:
+ * its link, install, platform and classroom on, its user holding no staff
+ * powers; a session that fails is deleted), with no Github token and its user
+ * redacted to id, name and image.
  */
 export async function getAuthSession(
   request: Request,
+  { allowConfined = false }: { allowConfined?: boolean } = {},
 ): Promise<AuthSessionResult | null> {
-  const authData = await readAuthSession(request);
+  const read = await readAuthSession(request);
+  const authData = read
+    ? await confineAuthSession(
+        read,
+        allowConfined && !crossSiteRefusesConfined(request),
+      )
+    : null;
   rememberSessionImpersonator(request, authData);
   return authData;
+}
+
+/**
+ * `/lti/embed`'s read (a Coursera plugin item's frame): the launch session of
+ * the course link `link` names, if the request holds one, and the frame cookie
+ * entries to set with the answer (`frameSessionSetCookies`).
+ *  - A request read as the frame's session (`readsFrameCookie`) that is this
+ *    link's launch session: that session, nothing set.
+ *  - Otherwise the request is read without its frame cookie, as one that
+ *    sent none. When that is this link's launch session and the request is
+ *    framed (`isFramedRequest`), a GET, over https: the frame cookie holding
+ *    its copy (`ltiLaunch.frameCopyOf`, made on first use), so the frame and
+ *    the frames of our hosts inside it read the session with no storage
+ *    access of their own. No copy at top level (it would sit beside the
+ *    first-party cookies) or over http (it would not be partitioned).
+ *  - A frame cookie that read no launch session of this link (its copy
+ *    ended, or another link's) is replaced by the copy, or else expired.
+ *  - Any other session (none, a full session, another link's) is none.
+ */
+export async function embedSession(
+  request: Request,
+  link: string | null,
+): Promise<{
+  confined: ltiLaunchService.ConfinedSessionInfo | null;
+  setCookies: string[];
+}> {
+  const { authCookies, secret } = await auth.$context;
+  const tokenName = authCookies.sessionToken.name;
+  const launchOf = async (read: Request) => {
+    const authData = await getAuthSession(read, { allowConfined: true }).catch(
+      () => null,
+    );
+    return link && authData?.confined?.courseLinkId === link
+      ? authData.confined
+      : null;
+  };
+  const fromFrame = readsFrameCookie(request.headers, tokenName);
+  if (fromFrame) {
+    const confined = await launchOf(request);
+    if (confined) return { confined, setCookies: [] };
+  }
+  const confined = await launchOf(
+    fromFrame ? withoutCookie(request, frameCookieName(tokenName)) : request,
+  );
+  const expired = fromFrame
+    ? frameSessionSetCookies(authCookies, secret, null)
+    : [];
+  if (
+    !confined ||
+    request.method !== "GET" ||
+    !isFramedRequest(request.headers) ||
+    !authCookies.sessionToken.attributes.secure
+  ) {
+    return { confined, setCookies: expired };
+  }
+  const token = await ltiLaunchService
+    .frameCopyOf(confined.sessionId)
+    .catch((error: unknown) => {
+      reportError(error, { surface: "lti.frame_copy" });
+      return null;
+    });
+  return {
+    confined,
+    setCookies: token
+      ? frameSessionSetCookies(authCookies, secret, token)
+      : expired,
+  };
+}
+
+/** `request` as one that sent no cookie named `name`, for a read only. */
+function withoutCookie(request: Request, name: string): Request {
+  const headers = new Headers(request.headers);
+  headers.set(
+    "cookie",
+    parseCookieHeader(request.headers.get("cookie"))
+      .filter(([key]) => key !== name)
+      .map(([key, value]) => `${key}=${value}`)
+      .join("; "),
+  );
+  return new Request(request.url, { method: request.method, headers });
+}
+
+/**
+ * The roots' middleware (webapp, pages, slides): every response expires the
+ * LMS frame's session cookie (`frameSessionSetCookies`, every variant) when
+ * the request carries it and it is not read:
+ *  - a top-level request (`carriesTopLevelFrameCookie`). A partitioned frame
+ *    cookie never reaches a top-level request to our hosts; a browser that
+ *    stored it outside the LMS's partition sends it to every one, where it
+ *    is never read;
+ *  - a request read as the frame's session whose cookie names no live launch
+ *    session (`liveFrameSession`: a full session, a link session, an ended
+ *    one), which reads as signed out.
+ * A response that sets or expires the frame cookie itself is left as it is.
+ */
+export async function frameCookieMiddleware(
+  { request }: { request: Request },
+  next: () => Promise<unknown>,
+): Promise<Response> {
+  const response = (await next()) as Response;
+  const { authCookies, secret } = await auth.$context;
+  const tokenName = authCookies.sessionToken.name;
+  const unread =
+    carriesTopLevelFrameCookie(request.headers, tokenName) ||
+    (readsFrameCookie(request.headers, tokenName) &&
+      !(await liveFrameSession(request.headers, tokenName, secret)));
+  if (
+    !unread ||
+    writesFrameCookie(response.headers.getSetCookie(), tokenName)
+  ) {
+    return response;
+  }
+  const expiry = frameSessionSetCookies(authCookies, secret, null);
+  try {
+    for (const entry of expiry) response.headers.append("Set-Cookie", entry);
+    return response;
+  } catch {
+    const copy = new Response(response.body, response);
+    for (const entry of expiry) copy.headers.append("Set-Cookie", entry);
+    return copy;
+  }
+}
+
+/**
+ * Whether a request comes from the LMS page's frame a launch opened
+ * (`readsFrameCookie`). When no session is read for it either, that launch
+ * session has ended; its response expires the cookie.
+ */
+export async function inLaunchFrame(request: Request): Promise<boolean> {
+  const { authCookies } = await auth.$context;
+  return readsFrameCookie(request.headers, authCookies.sessionToken.name);
+}
+
+/**
+ * The id of the live launch session a request's frame cookie names
+ * (`liveFrameSession`), or null: the frame check of a launch opened inside
+ * the LMS page's frame (`handleLtiFrameCheck`).
+ */
+export async function frameSessionIdOf(
+  request: Request,
+): Promise<string | null> {
+  const { authCookies, secret } = await auth.$context;
+  const live = await liveFrameSession(
+    request.headers,
+    authCookies.sessionToken.name,
+    secret,
+  );
+  return live?.id ?? null;
+}
+
+/** The confined-session marker of a session result (`lti_classroom_id`), or null. */
+export function confinedMarkerOf(
+  session: unknown,
+): { sessionId: string; classroomId: string } | null {
+  const row = (session as { session?: Record<string, unknown> } | null)
+    ?.session;
+  const classroomId = row?.lti_classroom_id;
+  const sessionId = row?.id;
+  return typeof classroomId === "string" &&
+    classroomId &&
+    typeof sessionId === "string"
+    ? { sessionId, classroomId }
+    : null;
+}
+
+/** A confined session's user as allowlisted responses hand it out. */
+export function redactedConfinedUser(user: unknown) {
+  const row = (user ?? {}) as Record<string, unknown>;
+  return {
+    id: row.id as string,
+    name: (row.name as string | null | undefined) ?? null,
+    image: (row.image as string | null | undefined) ?? null,
+  };
+}
+
+async function confineAuthSession(
+  read: AuthSessionResult,
+  allowConfined: boolean,
+): Promise<AuthSessionResult | null> {
+  const marker = confinedMarkerOf(read.session);
+  if (!marker) return { ...read, confined: null };
+  if (!allowConfined) return null;
+  const live = await ltiLaunchService.liveConfinedSession(marker.sessionId);
+  if (!live || live.userId !== read.userId) {
+    // A link session is no session to any reader, and only the link flow
+    // ends it (the link screen's own page loads read it here too).
+    if (
+      !live &&
+      (await ltiLinkService.isLinkSession({ id: marker.sessionId }))
+    ) {
+      return null;
+    }
+    await ltiLaunchService.endSessionRow(marker.sessionId);
+    return null;
+  }
+  const { session } = read as {
+    session: { session?: Record<string, unknown>; user?: unknown };
+  };
+  return {
+    userId: read.userId,
+    token: null,
+    userLogin: "",
+    session: {
+      session: {
+        id: live.sessionId,
+        userId: live.userId,
+        expiresAt: session.session?.expiresAt,
+        lti_classroom_id: live.classroomId,
+        lti_course_link_id: live.courseLinkId,
+      },
+      user: redactedConfinedUser(session.user),
+    },
+    confined: live,
+  };
 }
 
 async function readAuthSession(
@@ -2287,8 +2997,16 @@ async function readAuthSession(
     request.headers.get("cookie") || "",
   );
 
-  // Try BetterAuth's getSession first (validates session cookie, not OAuth token)
-  const session = await auth.api.getSession({ headers: request.headers });
+  // Try BetterAuth's getSession first (validates session cookie, not OAuth token).
+  // A refusal (a confined session whose refresh ended it answers
+  // UNAUTHORIZED) is signed out, never a 500.
+  let session: Awaited<ReturnType<typeof auth.api.getSession>>;
+  try {
+    session = await auth.api.getSession({ headers: request.headers });
+  } catch (error) {
+    if (isAPIError(error)) return null;
+    throw error;
+  }
 
   if (session?.user) {
     const userId = session.user.id;
@@ -2333,8 +3051,17 @@ async function readAuthSession(
     };
   }
 
-  // Fallback: Direct DB lookup for test-login sessions (dev only)
-  if (process.env.NODE_ENV === "development" && tokenFromCookie) {
+  // Fallback: Direct DB lookup for test-login sessions (dev only). A request
+  // read as the LMS frame's session reads that session only, never the
+  // first-party cookie beside it.
+  if (
+    process.env.NODE_ENV === "development" &&
+    tokenFromCookie &&
+    !readsFrameCookie(
+      request.headers,
+      (await auth.$context).authCookies.sessionToken.name,
+    )
+  ) {
     const tokenOnly = tokenFromCookie.split(".")[0];
 
     // Check in-memory cache first using session token as key
@@ -2546,7 +3273,9 @@ export const assertClassroomAccess = async ({
     );
   }
 
-  const authData = await getAuthSession(request);
+  // A confined launch session passes this gate only for its own classroom, as
+  // STUDENT (confinedRoles).
+  const authData = await getAuthSession(request, { allowConfined: true });
 
   if (!authData) {
     throw new Response("Unauthorized", {
@@ -2587,15 +3316,24 @@ export const assertClassroomAccess = async ({
   // return (the roster's owner-only fields, the slides list's drafts), so the
   // resolution has to be deterministic rather than whichever row Postgres
   // happened to return first.
-  let membership = await resolveHighestMembership(
+  const confinedLookup = confinedRoles(
+    authData.confined,
     classroom.id,
-    authData.userId,
-    rolesForLookup.length ? rolesForLookup : null,
+    rolesForLookup,
   );
+  let membership =
+    confinedLookup === "none"
+      ? null
+      : await resolveHighestMembership(
+          classroom.id,
+          authData.userId,
+          confinedLookup ?? (rolesForLookup.length ? rolesForLookup : null),
+        );
   // Student view: a class creator on a /student page is their test student
   // there, not the owner, so the page shows what students see (no drafts,
   // locked sections or staff extras). It only ever lowers the role.
   if (
+    !authData.confined &&
     membership &&
     membership.role !== "STUDENT" &&
     rolesForLookup.includes("STUDENT") &&
@@ -2657,9 +3395,16 @@ export const assertClassroomAccess = async ({
     // classroom" to someone who IS a member, just not in an admitted role
     // (#403). Re-resolve unfiltered, only for this denial's wording/audit
     // data; it decides nothing above, so no access decision changes.
+    const anyRole = confinedRoles(authData.confined, classroom.id, []);
     const actualMembership =
       membership ??
-      (await resolveHighestMembership(classroom.id, authData.userId, null));
+      (anyRole === "none"
+        ? null
+        : await resolveHighestMembership(
+            classroom.id,
+            authData.userId,
+            anyRole ?? null,
+          ));
 
     // Build detailed denial reasons
     const denialReasons = [];
@@ -2756,6 +3501,7 @@ export const assertClassroomAccess = async ({
     isResourceOwner,
     accessGrantedVia,
     impersonatedBy,
+    confined: authData.confined ?? null,
   };
 };
 
@@ -2803,6 +3549,23 @@ export async function assertAskMojiAccess(
     attemptedAction: options.action || "access",
     metadata: options.metadata,
   });
+  // A confined launch session (an LMS learner's) asks as STUDENT in its own
+  // classroom (the gate above admitted nothing else). Its conversations belong
+  // to that session alone, and each turn's MCP token is minted for it
+  // (`confinedSessionId`), so the lookups stop when the session does.
+  if (access.confined) {
+    return {
+      userId: access.userId,
+      actorUserId: access.userId,
+      impersonation: null,
+      confinedSessionId: access.confined.sessionId,
+      webSessionId: access.confined.sessionId,
+      classroom: access.classroom,
+      roles: ["STUDENT"],
+      highestRole: "STUDENT",
+      membership: access.membership,
+    };
+  }
   // Every bot role held, in one read of the role (and acceptance) columns
   // only. Today's rule: any membership row counts, accepted or not, as
   // `assertClassroomAccess` admits it.
@@ -2849,6 +3612,7 @@ export async function assertAskMojiAccess(
     impersonation: impersonatedBy
       ? { by: impersonatedBy, sessionId: webSessionId, expiresAt }
       : null,
+    confinedSessionId: null,
     webSessionId,
     classroom: access.classroom,
     roles: roles.length > 0 ? [...roles] : [highestRole],
@@ -2994,8 +3758,8 @@ export const assertProTier = async (classroomSlug: string) => {
 // with apps/mcp); this module keeps the webapp's Response-throwing wrappers.
 export * from "./predicates.ts";
 
+import { canEnterClassroom } from "@classmoji/utils/classroom-entry";
 import {
-  canEnterClassroom,
   canMutateClassroom,
   CLASSROOM_STATUS_MESSAGES,
   type ClassroomStatusError,
@@ -3141,8 +3905,14 @@ export async function assertSlideAccess({
     throw new Response("Slide not found", { status: 404 });
   }
 
-  // Get auth data (may be null for public access)
-  const authData = await getAuthSession(request);
+  // Get auth data (may be null for public access). A confined launch session
+  // counts only in its own classroom, as STUDENT. In another classroom it
+  // holds no role and no user (a public deck opens to it as to anyone), and a
+  // refusal is recorded as that person's non-member refusal.
+  const read = await getAuthSession(request, { allowConfined: true });
+  const confinedLookup = confinedRoles(read?.confined, slide.classroom_id, []);
+  const authData = confinedLookup === "none" ? null : read;
+  const refusedUserId = read?.userId || null;
   let membership: SlideAccessMembership | null = null;
   const userId = authData?.userId || null;
 
@@ -3153,7 +3923,7 @@ export async function assertSlideAccess({
     membership = await resolveHighestMembership(
       slide.classroom_id,
       userId,
-      null,
+      confinedLookup === "none" ? null : (confinedLookup ?? null),
     );
   }
 
@@ -3261,11 +4031,11 @@ export async function assertSlideAccess({
           sessionImpersonator(authData),
         ),
       });
-    } else if (recordRefusal && userId && recordNonMemberRefusal) {
-      const impersonatedBy = sessionImpersonator(authData);
+    } else if (recordRefusal && refusedUserId && recordNonMemberRefusal) {
+      const impersonatedBy = sessionImpersonator(read);
       try {
         await auditService.recordNonMemberRefusal({
-          userId,
+          userId: refusedUserId,
           classroomId: slide.classroom_id,
           ...(impersonatedBy ? { impersonatedBy } : {}),
         });
@@ -3315,5 +4085,22 @@ export async function assertSlideAccess({
     canPresent,
     canViewSpeakerNotes,
     impersonatedBy: sessionImpersonator(authData),
+    frameResizeOrigins: launchFrameResizeOrigins(
+      confinedLookup === "none" ? null : read?.confined,
+    ),
+    launchId:
+      confinedLookup !== "none" ? (read?.confined?.launchId ?? null) : null,
   };
+}
+
+/** A confined session's `frameResizeOrigins` when its course link frames Classmoji, else null. */
+function launchFrameResizeOrigins(
+  confined:
+    | { embedded: boolean; frameResizeOrigins: string[] }
+    | null
+    | undefined,
+): string[] | null {
+  return confined?.embedded && confined.frameResizeOrigins.length > 0
+    ? confined.frameResizeOrigins
+    : null;
 }

@@ -17,23 +17,27 @@ A Github organization is a Classmoji classroom, and a Github repository is a Cla
 
 Everything stays in Github where your code already lives.
 
+A classroom can run on Gitlab instead: gitlab.com or a school's own Gitlab. There the classroom is a subgroup of your Gitlab group, and each student's or team's repository lives in it. The rest of these docs say "repository", "issue" and "pull request" for both. See [Use Gitlab](/docs/instructors/gitlab) for what differs.
+
 ### Classrooms
 
-A classroom is scoped to a Github organization, but one org can hold multiple classrooms. For example, a teacher might use the same Github organization for the same course they teach in different semesters.
+A classroom is scoped to a Github organization (or a Gitlab group), but one org can hold multiple classrooms. For example, a teacher might use the same Github organization for the same course they teach in different semesters.
+
+A classroom can also be set so that students need no Github or Gitlab account: they join by email and submit their work in Classmoji. Such a classroom has no student repositories. See [Classrooms without git accounts](/docs/instructors/no-git-classrooms).
 
 ### Repositories
 
-A repository is storage backed by a Github repo. It points at a template that Classmoji copies to each student or team when you publish it. It carries no weight and no grades; several assignments can submit through the same repository.
+A repository is storage backed by a Github (or Gitlab) repo. It points at a template that Classmoji copies to each student or team when you publish it. It carries no weight and no grades; several assignments can submit through the same repository.
 
 ### Modules
 
-A module is a week or a unit: an ordered list of pages, slide decks, and assignments. Every assignment lives in a module, and students reach everything through their Modules view. A module isn't backed by a Github repo. Modules stay hidden until you publish them.
+A module is a week or a unit: an ordered list of pages, slide decks, and assignments. Every assignment lives in a module, and students reach everything through their Modules view. A module isn't backed by a repo. Modules stay hidden until you publish them.
 
 <ModulesDiagram />
 
 ### Assignments
 
-An assignment is one graded piece of work. It has a type, **repository**, **quiz**, or **form**, and carries the weight, release date, deadlines, and token rate. A repository assignment is submitted by pushing to the student's repo (push mode) or by closing a Github issue Classmoji opened there (issue mode). The course grade is the weighted mean of the graded repository and quiz assignments (weights are relative), plus extra credit.
+An assignment is one graded piece of work. It has a type, **repository**, **quiz**, **form**, or **file upload**, and carries the weight, release date, deadlines, and token rate. A repository assignment is submitted by pushing to the student's repo (push mode) or by closing an issue Classmoji opened there (issue mode). A file upload assignment is submitted in Classmoji, as files with optional notes. The course grade is the weighted mean of the graded repository, quiz and file upload assignments (weights are relative), plus extra credit. Forms carry no grade.
 
 ### Grading
 

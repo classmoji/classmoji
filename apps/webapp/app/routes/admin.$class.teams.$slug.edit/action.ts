@@ -7,7 +7,6 @@ import {
   teamServiceErrorText,
   type TeamFailureReason,
 } from '@classmoji/services';
-import { studentsWithoutGit } from '@classmoji/utils';
 import { ActionTypes } from '~/constants';
 import { requireClassroomAdmin, assertClassroomMutationAllowed } from '~/utils/routeAuth.server';
 import { auditActor } from '~/utils/auditActor.server';
@@ -15,6 +14,8 @@ import { GITLAB_UNSUPPORTED } from '~/utils/gitlabGuard.server';
 import { teamMembersSkippedNote, teamProviderSkippedNote } from '~/utils/gitWeb';
 import type { Route } from './+types/route';
 import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
+import { uuidString } from '@classmoji/utils/zod-formats';
+import getPrisma, { gitAccountFilter, type GitUsernameScope } from '@classmoji/database';
 
 /**
  * Every mutation here delegates to ClassmojiService.teamAdmin, which resolves
@@ -41,7 +42,7 @@ const errorMessage = (error: TeamServiceError, slug: string) => {
     case 'name_refused':
       return teamServiceErrorText(error);
     case 'user_not_found':
-      return 'No user with that login.';
+      return 'That person is not a member of this classroom.';
     case 'tag_not_found':
       return 'That tag is not on this team.';
     // Only removeTeamTag raises this here: a team keeps at least one tag.
@@ -60,6 +61,67 @@ const errorMessage = (error: TeamServiceError, slug: string) => {
  */
 const toDisplayFailures = <T extends { error: TeamFailureReason }>(failed: T[]) =>
   failed.map(f => ({ ...f, error: describeTeamFailureReason(f.error) }));
+
+/** At most this many people per request, as `team_members_add` allows. */
+const MAX_MEMBERS = 100;
+
+/**
+ * A JSON list of logins (1–100 characters each), or none: anything else is
+ * dropped, and a repeated login counts once.
+ */
+const loginList = (value: unknown): string[] =>
+  Array.isArray(value)
+    ? [
+        ...new Set(
+          value.filter((v): v is string => typeof v === 'string' && v.length > 0 && v.length <= 100)
+        ),
+      ]
+    : [];
+
+/** A login as the service looks it up: a leading @ and spaces dropped, case ignored. */
+const loginKey = (login: string) => login.replace('@', '').trim().toLowerCase();
+
+/**
+ * `logins` without those of the members of `classroomId` that `ids` names
+ * (their username on the classroom's git server, `scope`), so one person named
+ * both ways counts once toward MAX_MEMBERS.
+ */
+const loginsNotNamedById = async (
+  logins: string[],
+  ids: string[],
+  classroomId: string,
+  scope: GitUsernameScope
+) => {
+  const users = await getPrisma().user.findMany({
+    where: { id: { in: ids }, classroom_memberships: { some: { classroom_id: classroomId } } },
+    select: {
+      accounts: {
+        where: { ...gitAccountFilter(scope), username: { not: null } },
+        select: { username: true },
+      },
+    },
+  });
+  const named = new Set(users.flatMap(u => u.accounts.map(a => loginKey(a.username!))));
+  return logins.filter(login => !named.has(loginKey(login)));
+};
+
+const isUuid = (value: unknown): value is string => uuidString().safeParse(value).success;
+
+/**
+ * A JSON list of user ids, or none: anything not in uuid form is dropped, a
+ * repeated id counts once, and past MAX_MEMBERS people the rest are left out
+ * (`dropped` says how many, so the answer can say so).
+ */
+const userIdList = (value: unknown): { ids: string[]; dropped: number } => {
+  const ids = Array.isArray(value) ? [...new Set(value.filter(isUuid))] : [];
+  return { ids: ids.slice(0, MAX_MEMBERS), dropped: Math.max(0, ids.length - MAX_MEMBERS) };
+};
+
+/** The note for people left out past MAX_MEMBERS, or nothing. */
+const droppedNote = (dropped: number) =>
+  dropped > 0
+    ? ` ${dropped} more ${dropped === 1 ? 'was' : 'were'} not added: at most ${MAX_MEMBERS} people can be added at a time.`
+    : '';
 
 /** A success message, with the note when Github was left alone. */
 const withSkipNote = (message: string, skipped: 'not_own' | 'gone' | null) =>
@@ -107,34 +169,62 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
 
   return namedAction(request, {
     async addMembersToTeam() {
-      const { members } = data as { members?: string[] };
+      // The picker sends user ids (a learner an LMS launch enrolled has no
+      // login); `members` (logins) is still taken from a page loaded earlier.
+      const { members, userIds } = data as { members?: unknown; userIds?: unknown };
 
+      const picked = userIdList(userIds);
+      // One cap for both lists: logins take what the ids leave, and a login
+      // of someone an id names is not counted again (read only past the cap).
+      let logins = loginList(members);
+      if (picked.ids.length > 0 && picked.ids.length + logins.length > MAX_MEMBERS) {
+        logins = await loginsNotNamedById(
+          logins,
+          picked.ids,
+          classroom.id,
+          classroom.git_organization ?? null
+        );
+      }
+      const room = MAX_MEMBERS - picked.ids.length;
+      const named = { logins: logins.slice(0, room), dropped: Math.max(0, logins.length - room) };
+      const dropped = picked.dropped + named.dropped;
       const actor = await auditActor(request, gate, 'web:teams.add_members');
       const result = await run(ActionTypes.ADD_TEAM_MEMBER, async () =>
         ClassmojiService.teamAdmin.addTeamMembers({
           classroomId: classroom.id,
           slugOrId: await teamRef(),
-          logins: members ?? [],
+          logins: named.logins,
+          userIds: picked.ids,
           actor,
         })
       );
       if (!result.ok) return result.payload;
 
-      const { succeeded, failed, providerSkipped, providerAdded, providerSkippedLogins } =
-        result.value;
+      const {
+        succeeded,
+        failed,
+        providerSkipped,
+        providerAdded,
+        providerSkippedLogins,
+        noGitAccountUserIds,
+      } = result.value;
       const displayFailed = toDisplayFailures(failed);
       if (succeeded.length === 0 && failed.length > 0) {
         return {
-          error: `Could not add ${failed.length} student(s) to @${slug}.`,
+          error: `Could not add ${failed.length} student(s) to @${slug}.${droppedNote(dropped)}`,
           action: ActionTypes.ADD_TEAM_MEMBER,
           failed: displayFailed,
         };
       }
 
       const added =
-        failed.length === 0
+        (failed.length === 0
           ? `Added student(s) to @${slug}.`
-          : `Added ${succeeded.length} student(s) to @${slug}. ${failed.length} failed.`;
+          : `Added ${succeeded.length} student(s) to @${slug}. ${failed.length} failed.`) +
+        (noGitAccountUserIds.length > 0
+          ? ` ${noGitAccountUserIds.length} with no Github or Gitlab account joined the team in Classmoji only.`
+          : '') +
+        droppedNote(dropped);
       return {
         // Says which logins reached Github when its Github team went partway through.
         success: providerSkipped
@@ -146,24 +236,25 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
     },
 
     async removeMemberFromTeam() {
-      const { login } = data as { login: string };
+      const { login, userId } = data as { login?: unknown; userId?: unknown };
+      if (!isUuid(userId) && typeof login !== 'string') {
+        return { error: 'Invalid request.', action: ActionTypes.REMOVE_TEAM_MEMBER };
+      }
 
       const actor = await auditActor(request, gate, 'web:teams.remove_member');
       const result = await run(ActionTypes.REMOVE_TEAM_MEMBER, async () =>
         ClassmojiService.teamAdmin.removeTeamMember({
           classroomId: classroom.id,
           slugOrId: await teamRef(),
-          login,
+          ...(isUuid(userId) ? { userId } : { login: login as string }),
           actor,
         })
       );
       if (!result.ok) return result.payload;
 
+      const who = result.value.login ?? 'the student';
       return {
-        // Classmoji-only teams name people by user id: no handle to echo.
-        success: studentsWithoutGit(classroom)
-          ? `Removed the student from @${slug}.`
-          : withSkipNote(`Removed ${login} from @${slug}.`, result.value.providerSkipped),
+        success: withSkipNote(`Removed ${who} from @${slug}.`, result.value.providerSkipped),
         action: ActionTypes.REMOVE_TEAM_MEMBER,
       };
     },

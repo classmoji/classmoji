@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { redirect } from 'react-router';
-import { requireAuth } from '@classmoji/auth/server';
 import { ClassmojiService } from '@classmoji/services';
+import { requireAccountSession } from '~/utils/confinedSession.server';
 import {
   gitlabConnectCookie,
   gitlabConnectRedirectUri,
@@ -27,7 +27,7 @@ import type { Route } from './+types/route';
  * would be stored on their account (the callback refuses too).
  */
 export const loader = async ({ request }: Route.LoaderArgs) => {
-  const authData = await requireAuth(request);
+  const authData = await requireAccountSession(request);
   if (isImpersonatingSession(authData)) {
     throw new Response(GITLAB_CONNECT_IMPERSONATION_MESSAGE, { status: 403 });
   }

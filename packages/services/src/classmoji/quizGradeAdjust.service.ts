@@ -42,6 +42,7 @@ import * as audit from './audit.service.ts';
 import { TEACHING_TEAM_ROLES } from './classroomStudents.ts';
 import { findScaleByClassroomId, quizScaleForClassroom } from './emojiMapping.service.ts';
 import { quizzesVisibleOrThrow } from './entitlement.service.ts';
+import { queueAttemptSync } from './ltiGradeQueue.ts';
 
 /** The refusal every quiz surface gives in a classroom that does not show quizzes. */
 export const QUIZZES_UNAVAILABLE_MESSAGE = 'Quizzes are not available in this classroom';
@@ -520,7 +521,10 @@ export const adjust = async (input: AdjustQuizAttemptInput): Promise<QuizAdjustR
     return { ...result, txScale };
   }, TX_OPTIONS);
 
-  if (change) await auditAdjustment(change, input);
+  if (change) {
+    await queueAttemptSync(attemptId);
+    await auditAdjustment(change, input);
+  }
 
   return {
     attempt: projectAttempt(attempt),
@@ -572,7 +576,10 @@ export const revert = async (input: RevertQuizAttemptInput): Promise<QuizAdjustR
     return result;
   }, TX_OPTIONS);
 
-  if (change) await auditAdjustment(change, input);
+  if (change) {
+    await queueAttemptSync(attemptId);
+    await auditAdjustment(change, input);
+  }
 
   return {
     attempt: projectAttempt(attempt),

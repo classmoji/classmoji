@@ -1,5 +1,6 @@
 import getPrisma, { GIT_IDENTITY } from '@classmoji/database';
 import {
+  assignmentNeedsGitAccount,
   gitContextFor,
   gitWeb,
   localTimeParts,
@@ -13,6 +14,7 @@ import { Prisma } from '@classmoji/database/client';
 import type { AssignmentType, EventType } from '@classmoji/database/client';
 import { pagesUrl } from '../emails/escape.ts';
 import * as entitlementService from './entitlement.service.ts';
+import { isLaunchOnlyUser } from './launchOnly.ts';
 import {
   addToDescription,
   CalendarMeetingLinkError,
@@ -118,6 +120,8 @@ interface CalendarDisplayAssignment {
     title: string;
     slug: string | null;
     is_published: boolean;
+    /** A repository assignment, for a learner with no Github or Gitlab account: drawn with no link. */
+    needs_git_account?: true;
   };
   repository: {
     id: string;
@@ -278,6 +282,11 @@ interface CalendarDeadlineItem {
    */
   featured_resource: null;
   github_issue_url: string | null;
+  /**
+   * A repository assignment, for a learner with no Github or Gitlab account:
+   * the item says it needs one and carries no page, deck or issue link.
+   */
+  needs_git_account?: true;
 }
 
 /**
@@ -1042,6 +1051,15 @@ export const getClassroomCalendar = async (
     ? await classroomTimeZone(classroomId)
     : null;
 
+  // Whether the named viewer has no git account, asked at most once for this
+  // call and only when a repository assignment is linked or due in range. A
+  // failed lookup keeps the links, as on the other student screens.
+  let launchOnlyAnswer: Promise<boolean> | undefined;
+  const viewerIsLaunchOnly = () =>
+    userId === null
+      ? Promise.resolve(false)
+      : (launchOnlyAnswer ??= isLaunchOnlyUser(userId).catch(() => false));
+
   // Expand recurring events (pass includeRawLinks for admin UI editing)
   const expandedEvents = shownEvents.flatMap(event =>
     expandRecurringEvent(
@@ -1053,6 +1071,15 @@ export const getClassroomCalendar = async (
       timeZone
     )
   );
+  const linkedWork = expandedEvents.flatMap(event => event.assignments);
+  if (linkedWork.some(l => assignmentNeedsGitAccount(l.assignment.type, true))) {
+    const launchOnly = await viewerIsLaunchOnly();
+    for (const { assignment } of linkedWork) {
+      if (assignmentNeedsGitAccount(assignment.type, launchOnly)) {
+        assignment.needs_git_account = true;
+      }
+    }
+  }
 
   // Get deadlines from Assignments (pass userId to include GitHub issue links)
   const deadlines = await getDeadlinesForRange(
@@ -1061,7 +1088,7 @@ export const getClassroomCalendar = async (
     endDate,
     userId,
     includeUnpublished,
-    { canSeeDrafts, quizzesVisible }
+    { canSeeDrafts, quizzesVisible, viewerIsLaunchOnly }
   );
 
   // Get form close dates. Where the click-through goes is a role question, and
@@ -1221,6 +1248,8 @@ export const getFormCloseEventsForRange = async (
  * @param {Function} [options.quizzesVisible] - How to ask whether this classroom's quizzes are
  *   visible. `getClassroomCalendar` passes its own so one call asks once; defaults to asking
  *   `entitlement.quizzesVisible` directly.
+ * @param {Function} [options.viewerIsLaunchOnly] - Whether `userId` has no git account, shared the
+ *   same way; a repository deadline then says it needs one and carries no link.
  */
 export const getDeadlinesForRange = async (
   classroomId: string,
@@ -1231,7 +1260,13 @@ export const getDeadlinesForRange = async (
   {
     canSeeDrafts = false,
     quizzesVisible = () => entitlementService.quizzesVisible(classroomId),
-  }: { canSeeDrafts?: boolean; quizzesVisible?: () => Promise<boolean> } = {}
+    viewerIsLaunchOnly = () =>
+      userId === null ? Promise.resolve(false) : isLaunchOnlyUser(userId).catch(() => false),
+  }: {
+    canSeeDrafts?: boolean;
+    quizzesVisible?: () => Promise<boolean>;
+    viewerIsLaunchOnly?: () => Promise<boolean>;
+  } = {}
 ) => {
   const assignments = await getPrisma().assignment.findMany({
     where: {
@@ -1365,7 +1400,12 @@ export const getDeadlinesForRange = async (
       (includeUnpublished || openToStudents(assignment, now, { quizzesVisible: showQuizzes }))
   );
 
+  // Asked only when a repository deadline is in range.
+  const launchOnly =
+    shown.some(a => assignmentNeedsGitAccount(a.type, true)) && (await viewerIsLaunchOnly());
+
   return shown.map(assignment => {
+    const needsGitAccount = assignmentNeedsGitAccount(assignment.type, launchOnly);
     const repoAssignment = (
       'git_repo_assignments' in assignment ? (assignment.git_repo_assignments?.[0] ?? null) : null
     ) as DeadlineRepositoryAssignment | null;
@@ -1375,7 +1415,7 @@ export const getDeadlinesForRange = async (
     // The student's submission on GitHub: their issue (ISSUE mode) or their
     // repo (REPO mode, no issue exists).
     let github_issue_url = null;
-    if (repoAssignment && gitOrgLogin) {
+    if (repoAssignment && gitOrgLogin && !needsGitAccount) {
       // Github org or GitLab class subgroup, whichever the classroom is on.
       const web = gitWeb(gitContextFor(classroomRow as ClassroomLike));
       github_issue_url =
@@ -1401,16 +1441,17 @@ export const getDeadlinesForRange = async (
       repository_id: assignment.repository?.id ?? null,
       // Built entry by entry, like the event-link leg: the stored link row
       // carries columns (ids, ordering, timestamps) the calendar never renders.
-      pages: assignment.pages.flatMap(l =>
+      pages: (needsGitAccount ? [] : assignment.pages).flatMap(l =>
         l.page ? [{ page: { id: l.page.id, title: l.page.title, is_draft: l.page.is_draft } }] : []
       ),
-      slides: assignment.slides.flatMap(l =>
+      slides: (needsGitAccount ? [] : assignment.slides).flatMap(l =>
         l.slide
           ? [{ slide: { id: l.slide.id, title: l.slide.title, is_draft: l.slide.is_draft } }]
           : []
       ),
       featured_resource: null,
       github_issue_url,
+      ...(needsGitAccount ? { needs_git_account: true as const } : {}),
     };
 
     return deadline;

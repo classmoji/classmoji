@@ -588,7 +588,9 @@ export default function FormsAdmin({ loaderData }: Route.ComponentProps) {
               ) : (
                 <div className="text-center py-12 text-ink-3">
                   <div className="font-medium">No forms created yet</div>
-                  <div className="text-sm">Waitlists, surveys, and team reviews all start here.</div>
+                  <div className="text-sm">
+                    Waitlists, surveys, and team reviews all start here.
+                  </div>
                 </div>
               ),
             }}

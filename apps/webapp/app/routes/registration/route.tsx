@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import { GitlabLogo } from '~/components/ui/display/GitlabLogo';
 import WithAddon from '~/components/ui/inputs/WithAddon';
 import { Button, Form, Input, Spin, Card, Alert, Space } from 'antd';
-import { redirect, useFetcher, useNavigate } from 'react-router';
+import { data, redirect, useFetcher, useNavigate } from 'react-router';
 import { UserOutlined, MailOutlined, GithubOutlined, CheckCircleFilled } from '@ant-design/icons';
 import { IconId, IconInfoCircle } from '@tabler/icons-react';
 
@@ -15,11 +15,15 @@ import { equalsIgnoringCase } from '@classmoji/database/text-match';
 import { generateId, gitUsername } from '@classmoji/utils';
 import { safeReturnPath } from '@classmoji/utils/return-path';
 import { ClassmojiService } from '@classmoji/services';
+import { LAUNCH_ONLY_REFUSED_MESSAGE } from '@classmoji/services/launch-only';
 import {
-  sendEmailVerificationCode,
-  isEmailVerificationCodeValid,
-  consumeEmailVerificationCode,
-} from '~/utils/emailVerification.server';
+  addressCodeCheckMessage,
+  bindingForSend,
+  checkAddressCode,
+  readBrowserBinding,
+  requestIp,
+  sendAddressCode,
+} from '@classmoji/services/address-code';
 import {
   verifyInviteToken,
   verifyStaffInviteToken,
@@ -30,6 +34,9 @@ import { requestImpersonator } from '@classmoji/auth/request-impersonator';
 import { normalizeEmail, INVALID_EMAIL_MESSAGE } from '~/utils/email';
 import { ACCOUNT_DETAILS_IMPERSONATION_MESSAGE } from '~/utils/impersonationSession';
 
+/** The answer to an account that already has a verified address, to every intent but `set-name`. */
+export const ALREADY_VERIFIED_MESSAGE =
+  'Your account already has a verified address. Change it in account settings.';
 const NAME_MAX_LENGTH = 200;
 
 /** Another account has this address (however it is cased). */
@@ -497,8 +504,10 @@ const RegistrationForm = ({
                   help={verifyError}
                 >
                   <Input
-                    placeholder="6-digit code"
-                    maxLength={6}
+                    placeholder="8-digit code"
+                    maxLength={8}
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
                     className="text-center tracking-widest font-mono text-lg"
                   />
                 </Form.Item>
@@ -651,8 +660,30 @@ export const action = async ({ request }: Route.ActionArgs) => {
     return { error: ACCOUNT_DETAILS_IMPERSONATION_MESSAGE };
   }
 
+  // Registration sets a first address. An account that already has a
+  // verified one changes it only in settings (both addresses' codes), so
+  // every intent but the name's refuses it, with a code or an invite token
+  // for a new one.
+  const account = await getPrisma().user.findUnique({
+    where: { id: authData.userId },
+    select: { email: true, emailVerified: true, lti_created_at: true },
+  });
+  // An account an LMS launch made is never given an address (and so never
+  // claims an invite): refused before any code is sent or anything written.
+  if (account?.lti_created_at != null) return { error: LAUNCH_ONLY_REFUSED_MESSAGE };
+
   const formData = await request.json();
   const { intent } = formData;
+
+  // ── Give a name to an account whose address is confirmed ────────────────
+  if (intent === 'set-name') {
+    const name = typeof formData.name === 'string' ? formData.name.trim() : '';
+    if (!name || name.length > NAME_MAX_LENGTH) return { error: 'Enter your full name.' };
+    if (!account?.emailVerified) return { error: 'Confirm your email first.' };
+    await getPrisma().user.update({ where: { id: authData.userId }, data: { name } });
+    return redirect(safeNext(formData.next));
+  }
+  if (account?.emailVerified && account.email) return { error: ALREADY_VERIFIED_MESSAGE };
 
   // Normalized once (trimmed, lower-cased) and used for every step, so the
   // address a code is sent to is the one it is verified, consumed and stored
@@ -661,35 +692,39 @@ export const action = async ({ request }: Route.ActionArgs) => {
   // Always a string: an absent code must never reach the lookup as undefined.
   const code = typeof formData.code === 'string' ? formData.code.trim() : '';
 
-  // ── Send verification code ──────────────────────────────────────────────
+  // ── Send a sign-up code, bound to this browser ──────────────────────────
   if (intent === 'send-code') {
     if (!email) return { error: INVALID_EMAIL_MESSAGE };
-    const sent = await sendEmailVerificationCode(email, authData.userId);
-    // Throttled: say why, and keep the code step open while a code is live.
-    if (!sent.sent) return { error: sent.error, ...(sent.codePending && { codeSent: true }) };
-    return { codeSent: true };
+    const { binding, setCookie } = bindingForSend(request);
+    const sent = await sendAddressCode({
+      purpose: 'sign-up',
+      userId: authData.userId,
+      address: email,
+      binding,
+    });
+    // Over a send limit: say why. Three sends to this address already went
+    // out, so a code is live and the code step stays open.
+    if (!sent.sent) {
+      return { error: sent.error, ...(sent.reason === 'address_limit' && { codeSent: true }) };
+    }
+    return data({ codeSent: true }, { headers: { 'Set-Cookie': setCookie } });
   }
 
-  // ── Verify code inline ──────────────────────────────────────────────────
+  // ── Check the code inline (a wrong code is a try; a right one stays usable)
   if (intent === 'verify-code') {
-    if (!email || !(await isEmailVerificationCodeValid(email, code))) {
-      return { verifyError: 'Invalid or expired code. Try resending.' };
-    }
+    if (!email) return { verifyError: addressCodeCheckMessage({ ok: false, reason: 'wrong' }) };
+    const check = await checkAddressCode({
+      purpose: 'sign-up',
+      userId: authData.userId,
+      address: email,
+      binding: readBrowserBinding(request),
+      code,
+      ip: requestIp(request),
+      mode: 'peek',
+    });
+    if (!check.ok) return { verifyError: addressCodeCheckMessage(check) };
     if (await heldByAnotherAccount(email, authData.userId)) return { emailInUse: true };
     return { verified: true };
-  }
-
-  // ── Give a name to an account whose address is confirmed ────────────────
-  if (intent === 'set-name') {
-    const name = typeof formData.name === 'string' ? formData.name.trim() : '';
-    if (!name || name.length > NAME_MAX_LENGTH) return { error: 'Enter your full name.' };
-    const account = await getPrisma().user.findUnique({
-      where: { id: authData.userId },
-      select: { emailVerified: true },
-    });
-    if (!account?.emailVerified) return { error: 'Confirm your email first.' };
-    await getPrisma().user.update({ where: { id: authData.userId }, data: { name } });
-    return redirect(safeNext(formData.next));
   }
 
   // ── Register (re-validate + create user) ────────────────────────────────
@@ -697,8 +732,24 @@ export const action = async ({ request }: Route.ActionArgs) => {
   // Either a signed invite token for exactly this address, or a code.
   const invite = formData.invite_token ? verifyInviteToken(formData.invite_token) : null;
   const provenByInvite = invite !== null && inviteTokenMatchesEmail(invite, email);
-  if (!provenByInvite && !(await consumeEmailVerificationCode(email, code))) {
-    return { error: 'Verification code is invalid or expired. Please verify your email again.' };
+  if (!provenByInvite) {
+    const check = await checkAddressCode({
+      purpose: 'sign-up',
+      userId: authData.userId,
+      address: email,
+      binding: readBrowserBinding(request),
+      code,
+      ip: requestIp(request),
+      mode: 'consume',
+    });
+    if (!check.ok) {
+      return {
+        error:
+          check.reason === 'too_many_tries'
+            ? addressCodeCheckMessage(check)
+            : 'Verification code is invalid or expired. Please verify your email again.',
+      };
+    }
   }
 
   if (await heldByAnotherAccount(email, authData.userId)) return { emailInUse: true };

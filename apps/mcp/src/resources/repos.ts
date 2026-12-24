@@ -72,7 +72,9 @@
 import getPrisma from '@classmoji/database';
 import { reportError } from '@classmoji/utils/error-report';
 import { ClassmojiService } from '@classmoji/services';
+import { isLaunchOnlyUser } from '@classmoji/services/launch-only';
 import {
+  assignmentNeedsGitAccount,
   countingQuizScore,
   effectiveDeadline,
   effectiveTokensPerHour,
@@ -226,8 +228,9 @@ export const reposResource: ResourceDefinition = {
     'feedback_place; students see published-only ' +
     'containers they have a git repo for, with their own submission status per assignment ' +
     '(grades and feedback only after release) and its `availability` (OPEN, SCHEDULED with ' +
-    '`opens_at`, or PREPARING: released, not in their repository yet). Repos and assignments ' +
-    'carry `url`, where each opens in the app for your role (null for a scheduled assignment).',
+    '`opens_at`, PREPARING: released, not in their repository yet, or NEEDS_GIT_ACCOUNT: the ' +
+    'learner has no Github or Gitlab account). Repos and assignments carry `url`, where each ' +
+    'opens in the app for your role (null for a scheduled assignment, and with no git account).',
   scope: 'read',
   roles: MEMBER,
   handler: async (_vars, ctx) => {
@@ -310,11 +313,15 @@ export const reposResource: ResourceDefinition = {
     }
 
     // STUDENT: published containers/assignments only, narrowed to owned repos.
-    const [repos, submissions] = await Promise.all([
+    const [repos, submissions, launchOnly] = await Promise.all([
       ClassmojiService.repository.findPublished(classroomId) as Promise<RepositoryRow[]>,
       findMySubmissions(ctx),
+      isLaunchOnlyUser(ctx.viewer.userId),
     ]);
-    const git = orgGit(ctx);
+    // A learner with no git account can be on a team that has a repository:
+    // its work stays listed, with no address on the git host or in the app.
+    const needsGit = assignmentNeedsGitAccount('REPO', launchOnly);
+    const git = needsGit ? null : orgGit(ctx);
     const ownedRepositoryIds = new Set(
       submissions.map(s => s.git_repo?.repository_id).filter(Boolean)
     );
@@ -330,7 +337,7 @@ export const reposResource: ResourceDefinition = {
           id: r.id,
           title: r.title,
           slug: r.slug ?? null,
-          url: links.repository(r.title),
+          url: needsGit ? null : links.repository(r.title),
           description: r.description ?? null,
           type: r.type,
           assignments: r.assignments.map(a => {
@@ -341,19 +348,23 @@ export const reposResource: ResourceDefinition = {
               title: a.title,
               slug: a.slug ?? null,
               // Scheduled work shows its title and dates only, never a link.
-              url: scheduled ? null : links.assignment({ id: a.id, type: 'REPO' }),
+              // Nor work that needs an account the learner does not have.
+              url: scheduled || needsGit ? null : links.assignment({ id: a.id, type: 'REPO' }),
               weight: a.weight,
               is_extra_credit: a.is_extra_credit ?? false,
               student_deadline: a.student_deadline ?? null,
               // Where it stands for the caller, as list_modules reports it:
               // in their repository (OPEN), opening later (SCHEDULED, with
-              // opens_at), or released and not in their repository yet.
-              availability: mine
-                ? 'OPEN'
-                : isReleased(a.release_at, now)
-                  ? 'PREPARING'
-                  : 'SCHEDULED',
-              opens_at: !mine && !isReleased(a.release_at, now) ? (a.release_at ?? null) : null,
+              // opens_at), released and not in their repository yet, or for a
+              // learner with no git account NEEDS_GIT_ACCOUNT once released.
+              availability: scheduled
+                ? 'SCHEDULED'
+                : needsGit
+                  ? 'NEEDS_GIT_ACCOUNT'
+                  : mine
+                    ? 'OPEN'
+                    : 'PREPARING',
+              opens_at: scheduled ? (a.release_at ?? null) : null,
               grades_released: a.grades_released,
               ...price(a.tokens_per_hour),
               my_submission: mine
@@ -573,15 +584,17 @@ export const gradesMineResource: ResourceDefinition = {
   roles: STUDENT_ONLY,
   handler: async (_vars, ctx) => {
     const submissionsPromise = findMySubmissions(ctx);
-    const [submissions, quizGrades, gradeSummary] = await Promise.all([
+    const [submissions, launchOnly, quizGrades, gradeSummary] = await Promise.all([
       submissionsPromise,
+      isLaunchOnlyUser(ctx.viewer.userId),
       myQuizGrades(ctx),
       // Started as soon as the submissions arrive; nothing is read when off.
       showsGradeSummary(ctx)
         ? submissionsPromise.then(rows => myGradeSummary(ctx, rows))
         : Promise.resolve(undefined),
     ]);
-    const git = orgGit(ctx);
+    // No issue link for a learner with no git account, as in list_repos.
+    const git = assignmentNeedsGitAccount('REPO', launchOnly) ? null : orgGit(ctx);
     const feedback = await myFeedback(ctx, submissions, git);
 
     // Released, AND graded or carrying an in-app text the student may read

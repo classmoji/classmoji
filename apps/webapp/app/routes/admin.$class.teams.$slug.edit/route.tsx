@@ -1,15 +1,16 @@
 import { useNavigate, useParams } from 'react-router';
 import _ from 'lodash';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { Card, Button, Drawer, Input, Modal, Table, Select } from 'antd';
 import { Pill } from '@classmoji/ui-components';
 
 import { useRouteDrawer, useGlobalFetcher } from '~/hooks';
 import { ClassmojiService } from '@classmoji/services';
-import { memberPathKey, studentsWithoutGit } from '@classmoji/utils';
+import { studentsWithoutGit } from '@classmoji/utils';
 import { UserThumbnailView, TableActionButtons } from '~/components';
 import { action } from './action';
+import { memberPickerLabels } from '~/utils/memberPickerLabels';
 import { ActionTypes } from '~/constants';
 import { requireClassroomAdmin } from '~/utils/routeAuth.server';
 import { recordView } from '~/utils/viewAudit.server';
@@ -33,9 +34,14 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
       is_test_student: false,
     }
   );
-  // Keyed the way the team service names a member: the git username, else
-  // (a student with no git account) the user id.
-  const studentsObjects = _.keyBy(students, memberPathKey);
+  // Keyed by user id: a learner an LMS launch enrolled has no login. Only
+  // what the picker shows: each student's label (their name, with what tells
+  // same-named students apart), no contact fields of their own.
+  const labels = memberPickerLabels(students);
+  const studentsObjects = _.keyBy(
+    students.map(({ id }) => ({ id, label: labels.get(id) ?? 'Unnamed student' })),
+    'id'
+  );
 
   const team = await ClassmojiService.team.findBySlugAndClassroomId(slug, classroom.id);
   // The lookup is classroom-scoped, so a slug that resolves to nothing is a
@@ -111,6 +117,15 @@ const AdminSingleTeamView = ({ loaderData }: Route.ComponentProps) => {
     }
   }, [fetcher?.data, classSlug, navigate]);
 
+  // Every student not on the team yet, by user id. A Set, not a scan per
+  // option: a MOOC classroom lists thousands (the Select renders a virtual list).
+  const memberOptions = useMemo(() => {
+    const onTeam = new Set(teamMembers.map(m => m.id));
+    return Object.values(students)
+      .filter(student => student && !onTeam.has(student.id))
+      .map(student => ({ label: student!.label, value: student!.id }));
+  }, [students, teamMembers]);
+
   const trimmedRenameValue = renameValue.trim();
   const renameDisabled = !trimmedRenameValue || trimmedRenameValue === team.name;
 
@@ -137,7 +152,7 @@ const AdminSingleTeamView = ({ loaderData }: Route.ComponentProps) => {
     notify(ActionTypes.ADD_TEAM_MEMBER, 'Adding student(s) to team...');
 
     fetcher!.submit(
-      { members: membersToAdd },
+      { userIds: membersToAdd },
       {
         method: 'post',
         encType: 'application/json',
@@ -147,11 +162,11 @@ const AdminSingleTeamView = ({ loaderData }: Route.ComponentProps) => {
     setMembersToAdd([]);
   };
 
-  const onRemoveStudent = (login: string) => {
+  const onRemoveStudent = (userId: string) => {
     notify(ActionTypes.REMOVE_TEAM_MEMBER, 'Removing user from team...');
 
     fetcher!.submit(
-      { login },
+      { userId },
       {
         method: 'post',
         encType: 'application/json',
@@ -230,10 +245,10 @@ const AdminSingleTeamView = ({ loaderData }: Route.ComponentProps) => {
     {
       title: 'Actions',
 
-      render: (_: unknown, student: { id: string; login: string | null }) => {
+      render: (_: unknown, student: { id: string }) => {
         return (
           <TableActionButtons
-            onDelete={() => onRemoveStudent(memberPathKey(student))}
+            onDelete={() => onRemoveStudent(student.id)}
             deleteLabel="Remove"
             deleteConfirmTitle="Remove student"
             deleteConfirmDescription="Are you sure you want to remove this student from the team?"
@@ -357,28 +372,19 @@ const AdminSingleTeamView = ({ loaderData }: Route.ComponentProps) => {
           <div className="w-full">
             <Select
               mode="multiple"
+              // The most one add takes (the action leaves out the rest).
+              maxCount={100}
               className="w-full mt-2"
               placeholder="Search by student name"
               value={membersToAdd}
               onChange={setMembersToAdd}
               showSearch={{
-                filterOption: (input, option) => {
-                  const allMembers = membersToAdd.concat(teamMembers.map(memberPathKey));
-                  return (
-                    (option!.label as string).toLowerCase().includes(input.toLowerCase()) &&
-                    allMembers.includes(option!.value as string) == false
-                  );
-                },
+                filterOption: (input, option) =>
+                  (option!.label as string).toLowerCase().includes(input.toLowerCase()) &&
+                  !membersToAdd.includes(option!.value as string),
                 filterSort: (a, b) => (a.label as string).localeCompare(b.label as string),
               }}
-              options={Object.values(students)
-                .map(student => {
-                  return {
-                    label: student!.name ?? '',
-                    value: memberPathKey(student!),
-                  };
-                })
-                .filter(option => !teamMembers.map(memberPathKey).includes(option.value))}
+              options={memberOptions}
             />
           </div>
           <Button className="w-[10%]" onClick={onAddStudents}>
@@ -388,6 +394,7 @@ const AdminSingleTeamView = ({ loaderData }: Route.ComponentProps) => {
         <Table
           columns={studentColumns}
           dataSource={teamMembers}
+          rowKey="id"
           className="mt-8"
           rowHoverable={false}
           size="small"

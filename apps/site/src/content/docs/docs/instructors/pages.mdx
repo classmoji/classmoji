@@ -9,13 +9,13 @@ import PageBlockGallery from '~/components/PageBlockGallery.astro';
 
 A page is a piece of course content you write and host for your students. Think lecture notes, project specs, reference guides, or any structured material you want to share alongside assignments.
 
-Pages live in a Github repository that Classmoji creates automatically for your classroom (named `content-{org}-{namespace}`). Each page is stored as a structured JSON file in the editor's block format, and Classmoji reads it back through the Github content API to render it. Students access pages directly from the classroom.
+Pages live in a content repository that Classmoji creates for your classroom on Github or Gitlab. It is named `content-{namespace}` by default, where the namespace comes from the classroom's slug, and you can give it another name when you [create the classroom](/docs/instructors/create-classroom). **Settings > Content > Content Repository** links to it. Each page is stored as a structured JSON file in the editor's block format, and Classmoji reads it back from the repository to render it. Students access pages directly from the classroom.
 
 ### Creating a page
 
-Go to **Pages** and click **New Page**. There are three ways to create a page.
+Go to **Pages** and click **New page**. There are three ways to create a page; **Import** and **Batch Import** show only where the server can convert Markdown.
 
-**Create blank**
+**Create Blank**
 
 Creates an empty page you fill in with the editor. Good for writing content from scratch.
 
@@ -29,7 +29,7 @@ Convert an existing Markdown file into a hosted page.
 - **Markdown file**: upload a `.md` file and it gets converted into an editable page
 - **Images**: optionally upload image files alongside the markdown. Classmoji matches references in the markdown to the uploaded files and rewrites the paths automatically
 
-**Batch import**
+**Batch Import**
 
 Import multiple pages at once from a folder of Markdown files. Useful when migrating existing course notes.
 
@@ -37,7 +37,17 @@ Pages are uploaded sequentially with a progress bar. Failed pages are reported a
 
 ### Editing a page
 
-Click a page title (or the edit button) from the Pages list. This opens the pages editor where you can write and format content visually. Changes are saved back to Github automatically.
+Click a page title (or the edit button) from the Pages list. This opens the pages editor where you can write and format content visually. With [live editing](#live-editing) on, which is the default, your changes are saved to the content repository for you. With it off, click **Save** in the header (or press Cmd/Ctrl+S) to save; the button appears once you change something, and the header then shows **Saved**.
+
+### Live editing
+
+Live editing lets you edit pages and slides together with your teaching team and see each other's changes as they happen. It is on by default; owners switch it with **Enable live editing** under **Settings > Content > Live editing**. If the switch reads **Not available on this server**, the server has no live-editing service.
+
+With live editing on, your changes go to the shared live document first, and the header shows **Synced**, **Syncing** or **Offline**. Classmoji then commits them to the content repository shortly after, in one commit that covers every page and deck that changed, instead of one commit per save.
+
+### Comments, lexicon and media
+
+Page comments, the class lexicon and the media library are covered in [Page comments, lexicon and media](/docs/instructors/pages-extras).
 
 ### Blocks you can use
 
@@ -96,7 +106,7 @@ In the editor, each locked section shows **Unlocked by** and how many of your cu
 | **Owners, teachers, assistants** | The whole section, always. Nothing is recorded. |
 | **Students** | The title, until they unlock it |
 | **Signed-out visitors** (public pages) | The title, with **Sign in to unlock** |
-| **[Class website](/docs/instructors/class-sites) visitors**, staff included | The title, with **Open in Classmoji to unlock** (or **Sign in to unlock** when signed out) |
+| **[Class website](/docs/instructors/class-sites) visitors** | Signed in as a member of the class: the same as in the app, with their own ticks and unlocks. Signed out: the title, with **Sign in to unlock**. Signed in but not a member of the class: the title, with **Only class members can unlock this.** |
 
 A locked body is never sent to a student who hasn't unlocked it, so it can't be read from the page source. Search finds a locked section by its title only, for everyone. An AI tool working for a student, such as Ask Moji or their own [MCP](/docs/instructors/mcp-server) connection, sees only the sections that student has unlocked; staff's AI tools see every body, as staff do on the page. Students who use the MCP server can tick and unlock sections from there too, and their AI tool asks them to confirm before unlocking.
 

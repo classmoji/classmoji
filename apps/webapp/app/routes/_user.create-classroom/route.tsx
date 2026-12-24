@@ -8,7 +8,8 @@ import { useForm, FormProvider } from 'react-hook-form';
 import { App, Button, Card, Alert, Steps, Spin } from 'antd';
 import { Button as AppButton } from '@classmoji/ui-components';
 
-import { getAuthSession, clearRevokedToken } from '@classmoji/auth/server';
+import { clearRevokedToken } from '@classmoji/auth/server';
+import { accountSession } from '~/utils/confinedSession.server';
 import { useGlobalFetcher, useGitHubAppInstallPopup } from '~/hooks';
 import { ClassmojiService, GitHubProvider } from '@classmoji/services';
 import { isTriggerConfigured } from '@classmoji/services/trigger-config';
@@ -34,7 +35,7 @@ import GitLabClassroomForm from './GitLabClassroomForm';
 import type { Route } from './+types/route';
 
 export const loader = async ({ request }: Route.LoaderArgs) => {
-  const authData = await getAuthSession(request);
+  const authData = await accountSession(request);
 
   if (!authData) return redirect('/');
   // Which side to create on: `?provider=github|gitlab` (the switch at the top

@@ -12,16 +12,20 @@ export async function loadLexiconSidebarRow({
   userId,
   classroomId,
   roleCeiling,
+  confined,
 }: {
   userId: string;
   classroomId: string;
   roleCeiling: RoleCeiling | null;
+  /** An LMS learner's confined launch session, else null. */
+  confined: { classroomId: string } | null;
 }): Promise<LexiconSidebarRow | null> {
   try {
     const viewer = await ClassmojiService.lexicon.lexiconViewer({
       userId,
       classroomId,
       roleCeiling,
+      confined,
     });
     const termCount = await ClassmojiService.lexicon.countTerms({ classroomId });
     return lexiconSidebarRow({ viewer, termCount });

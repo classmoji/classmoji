@@ -174,6 +174,9 @@ async function gitlabServerPushTime(
 interface ClassroomRecord {
   id: string;
   slug: string;
+  /** Read by the release job's no-owner branch (absent in task payloads). */
+  status?: string;
+  is_archived?: boolean;
   git_organization: GitOrganizationLike;
 }
 
@@ -202,11 +205,8 @@ interface ReleaseAssignmentRecord extends IssueAssignmentRecord {
   repository: ReleaseModuleRecord;
 }
 
-interface StudentRecord {
-  login: string | null;
-}
-
 interface TeamRecord {
+  id: string;
   slug: string;
 }
 
@@ -235,39 +235,18 @@ const repoNameForLogin = (repositorySlug: string, login: string): string =>
   `${repositorySlug}-${login}`;
 
 /**
- * login -> the student repo's name, as `create_git_repos` named it. Github
- * repos use the login itself. GitLab projects use the student's GitLab
- * username, lowercased (`User.login` is the Github one when Github is
- * connected), so looking them up by login alone would never find them.
- * Team repos use the team slug on both.
+ * login -> the student repo's name, as `create_git_repos` named it. A
+ * student's login is their username on the classroom's provider (on a
+ * self-managed Gitlab, on that server); team repos use the team slug.
+ * GitLab project paths are lowercase.
  */
-const repoNamerFor = async (
+const repoNamerFor = (
   classroom: ClassroomRecord,
   repositorySlug: string
-): Promise<(login: string) => string> => {
-  if (classroom.git_organization.provider !== 'GITLAB') {
-    return login => repoNameForLogin(repositorySlug, login);
-  }
-  const students: Array<{ id: string; login: string | null }> =
-    await ClassmojiService.classroomMembership.findUsersByRole(classroom.id, 'STUDENT');
-  const usernames = await ClassmojiService.user.findProviderUsernames(
-    students.map(student => student.id),
-    'GITLAB'
-  );
-  const gitlabByLogin = new Map(
-    students.filter(s => s.login).map(s => [s.login as string, usernames.get(s.id)])
-  );
-  return login => {
-    const gitlabUsername = gitlabByLogin.get(login);
-    // A team slug (or a student without GitLab) falls through; GitLab
-    // project paths are lowercase either way.
-    return (
-      gitlabUsername
-        ? `${repositorySlug}-${gitlabUsername}`
-        : repoNameForLogin(repositorySlug, login)
-    ).toLowerCase();
-  };
-};
+): ((login: string) => string) =>
+  classroom.git_organization.provider === 'GITLAB'
+    ? login => repoNameForLogin(repositorySlug, login).toLowerCase()
+    : login => repoNameForLogin(repositorySlug, login);
 
 /**
  * login (a student's, or a team slug) -> their existing repo for this
@@ -287,15 +266,14 @@ export const repoFinderFor = async (
   repositorySlug: string,
   repos: ExistingGitRepoRecord[]
 ): Promise<(login: string) => ExistingGitRepoRecord | undefined> => {
-  const students: Array<{ id: string; login: string | null }> =
-    await ClassmojiService.classroomMembership.findUsersByRole(classroom.id, 'STUDENT');
-  const studentIdByLogin = new Map(
-    students.filter(s => s.login).map(s => [s.login as string, s.id])
+  const students = await ClassmojiService.classroomMembership.findStudentsWithGitLogin(
+    classroom.id
   );
+  const studentIdByLogin = new Map(students.map(s => [s.login, s.id]));
   const byStudent = new Map(repos.filter(r => r.student_id).map(r => [r.student_id, r]));
   const byTeam = new Map(repos.filter(r => r.team?.slug).map(r => [r.team?.slug, r]));
   const byName = new Map(repos.map(r => [r.name, r]));
-  const nameFor = await repoNamerFor(classroom, repositorySlug);
+  const nameFor = repoNamerFor(classroom, repositorySlug);
 
   return login => {
     const studentId = studentIdByLogin.get(login);
@@ -1056,23 +1034,63 @@ export const dailyRepositoryAssignmentsReleaseTask = schedules.task({
           if (!gitOrg) continue;
 
           let logins: string[] = [];
+          // Whether the repository has owners to come at all: students (an
+          // INDIVIDUAL repository) or teams of its tag (a GROUP one). With
+          // some, but none of them able to own a repo, nobody can own one.
+          let hasOwners = false;
 
           if (repository.type === 'INDIVIDUAL') {
-            const students: StudentRecord[] =
-              await ClassmojiService.classroomMembership.findUsersByRole(classroom.id, 'STUDENT');
-
-            logins = students
-              .map((user: StudentRecord) => user.login || '')
-              .filter(login => login !== '');
+            // Students with a git login on the classroom's provider, read as
+            // such: a learner an LMS launch enrolled is no row, so a MOOC's
+            // thousands of them cost this hourly run nothing.
+            const students = await ClassmojiService.classroomMembership.findStudentsWithGitLogin(
+              classroom.id
+            );
+            logins = students.map(student => student.login);
+            hasOwners = true;
           } else if (repository.tag_id) {
             const teams: TeamRecord[] = await ClassmojiService.team.findByTagId(
               classroom.id,
               repository.tag_id
             );
-            logins = teams.map((team: TeamRecord) => team.slug);
+            // A team of learners only can own no repository (none of them has
+            // a git account to share it with): passed over, as Sync and repo
+            // creation do. A tag with no teams yet keeps the repository
+            // parked below, waiting for its teams.
+            const withoutGitMember = await ClassmojiService.team.findTeamIdsWithoutGitMember(
+              classroom.id
+            );
+            logins = teams
+              .filter((team: TeamRecord) => !withoutGitMember.has(team.id))
+              .map((team: TeamRecord) => team.slug);
+            hasOwners = teams.length > 0;
           }
 
-          if (!repository.is_published) {
+          if (
+            !repository.is_published &&
+            hasOwners &&
+            uniqueLogins(logins).length === 0 &&
+            classroom.status === 'ACTIVE' &&
+            !classroom.is_archived
+          ) {
+            // Nobody here can own a repo: no student has a git account on the
+            // classroom's provider (an INDIVIDUAL repository in a class of LMS
+            // learners), or every team of the tag is learners only (a GROUP
+            // one). Publish the repository as the web's Publish does with no
+            // owners, then release its due assignments below like any
+            // published one, so they open for the class instead of waiting
+            // for a repo that no one can get (and this run selecting them
+            // again every hour). Only in an active classroom: a locked or
+            // archived one keeps its drafts parked, and its students get no
+            // notice. Listed on the row only when this write is the one that
+            // published it.
+            const { changed } = await ClassmojiService.repository.setPublished(
+              repository.id,
+              true,
+              classroom.id
+            );
+            if (changed) release.repository(classroom.id, repository.id, []);
+          } else if (!repository.is_published) {
             logger.info('Publishing Repository', {
               title: repository.title,
               org: classroom.slug,
@@ -1131,7 +1149,11 @@ export const dailyRepositoryAssignmentsReleaseTask = schedules.task({
             recipients,
             nanoid()
           );
-          const findRepo = await repoFinderFor(classroom, repositorySlug, repos);
+          // No recipients: no repo to find, so no read for one.
+          const findRepo =
+            recipients.length > 0
+              ? await repoFinderFor(classroom, repositorySlug, repos)
+              : () => undefined;
 
           for await (const assignment of moduleAssignments) {
             logger.info('Processing assignment', { title: assignment.title });

@@ -5,8 +5,10 @@
  *
  * What it pins: a code only ever joins the classroom it names (X's code never
  * lands anyone in Y), a link that is off, reset, locked, unpublished or
- * archived lets nobody in, staff are never given a student role by it, and an
- * unverified account is sent to registration rather than joined.
+ * archived lets nobody in, staff are never given a student role by it, an
+ * unverified account is sent to registration rather than joined, and a removed
+ * student (a removal block in that classroom) is refused until a roster
+ * invite sent after the removal lets them back.
  *
  * SAFETY: fixtures are namespaced with a fresh uuid and torn down in afterAll
  * by deleting the git organization (cascading classrooms → memberships,
@@ -19,6 +21,7 @@ import { randomUUID } from 'node:crypto';
 
 import getPrisma from '@classmoji/database';
 import * as joinLink from '../joinLink.service.ts';
+import * as ltiBlock from '../ltiBlock.service.ts';
 
 const DATABASE_URL = process.env.DATABASE_URL ?? '';
 const isLocal = /@(localhost|127\.0\.0\.1)[:/]/.test(DATABASE_URL);
@@ -146,6 +149,49 @@ describe.skipIf(!RUN)('class invite link (integration)', () => {
     expect(result.status === 'joined' && result.matchedRosterInvite).toBe(true);
     expect(await rolesIn(classY, rostered)).toEqual(['STUDENT:false']);
     expect(await prisma.classroomInvite.count({ where: { classroom_id: classY } })).toBe(0);
+  });
+
+  it('refuses a removed student in that classroom only, as it refuses everything else', async () => {
+    const { code: codeX } = await joinLink.getJoinLink(classX);
+    const { code: codeY } = await joinLink.getJoinLink(classY);
+    const removed = await makeUser('removed');
+    await ltiBlock.writeBlockForRemoval(prisma, {
+      classroomId: classX,
+      userId: removed,
+      writtenBy: null,
+    });
+
+    expect(await joinLink.joinByCode({ userId: removed, code: codeX!, inviteClaim: null })).toEqual(
+      { status: 'inactive' }
+    );
+    expect(await rolesIn(classX, removed)).toEqual([]);
+    // Classroom Y holds no block for them.
+    expect(
+      (await joinLink.joinByCode({ userId: removed, code: codeY!, inviteClaim: null })).status
+    ).toBe('joined');
+  });
+
+  it('lets a removed student join once a roster invite sent after the removal names them', async () => {
+    const { code } = await joinLink.getJoinLink(classX);
+    const back = await makeUser('back');
+    await ltiBlock.writeBlockForRemoval(prisma, {
+      classroomId: classX,
+      userId: back,
+      writtenBy: null,
+    });
+    await new Promise(resolve => setTimeout(resolve, 5));
+    await prisma.classroomInvite.create({
+      data: {
+        classroom_id: classX,
+        school_email: `joinlink-${suite}-back@example.test`,
+        student_name: 'Back',
+      },
+    });
+
+    const result = await joinLink.joinByCode({ userId: back, code: code!, inviteClaim: null });
+    expect(result.status === 'joined' && result.matchedRosterInvite).toBe(true);
+    expect(await rolesIn(classX, back)).toEqual(['STUDENT:false']);
+    expect(await ltiBlock.isBlocked(prisma, { classroomId: classX, userId: back })).toBe(false);
   });
 
   it('says whether the write changed anything, from the state it replaced', async () => {

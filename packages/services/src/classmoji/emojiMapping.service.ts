@@ -8,6 +8,7 @@ import {
   type ServiceAudit,
 } from './audit.service.ts';
 import { describeSettingsChange, settingsChangeData, settingsValues } from './settingsAudit.ts';
+import { queueGradeSync } from './ltiGradeQueue.ts';
 
 type EmojiMappingInput = Prisma.EmojiMappingUncheckedCreateWithoutClassroomInput;
 
@@ -47,7 +48,7 @@ export const saveEmojiMapping = async (
   const where = { classroom_id_emoji: { classroom_id: classroomId, emoji: values.emoji } };
   const { mapping, before } = await getPrisma().$transaction(async tx => {
     await lockScale(tx, classroomId);
-    const before = actor ? await tx.emojiMapping.findUnique({ where }) : null;
+    const before = await tx.emojiMapping.findUnique({ where });
     const mapping = await tx.emojiMapping.upsert({
       where,
       update: fields,
@@ -55,6 +56,10 @@ export const saveEmojiMapping = async (
     });
     return { mapping, before };
   });
+  // An emoji's value is what every grade with it counts as.
+  if (!before || Number(before.grade) !== Number(mapping.grade)) {
+    await queueGradeSync({ classroomId });
+  }
 
   let audit: ServiceAudit = NO_SERVICE_AUDIT;
   const change = actor
@@ -211,6 +216,7 @@ export const deleteEmojiMapping = async (
   const { count } = await prisma.emojiMapping.deleteMany({
     where: { classroom_id: classroomId, emoji },
   });
+  if (count > 0) await queueGradeSync({ classroomId });
   if (!actor || count === 0) return { count, audit: NO_SERVICE_AUDIT };
   const audit = await recordForActor(actor, {
     classroomId,
@@ -305,6 +311,7 @@ export const replaceScale = async (
     },
     { timeout: 15_000 }
   );
+  await queueGradeSync({ classroomId });
   let audit: ServiceAudit = NO_SERVICE_AUDIT;
   if (actor && previous && scaleKey(previous) !== scaleKey(mappings)) {
     audit = await recordForActor(actor, {

@@ -51,6 +51,8 @@ export const loader = async ({ request }: { request: Request }) => {
       acceptedOnly: true,
       // Answered as a missing file (404), not a refusal.
       recordRefusal: false,
+      // A reader surface: an LMS learner downloads in their own classroom.
+      allowConfined: true,
     });
   } catch (thrown) {
     if (thrown instanceof Response) return notFound();

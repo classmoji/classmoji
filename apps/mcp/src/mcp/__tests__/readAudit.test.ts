@@ -45,6 +45,7 @@ vi.mock('@classmoji/services', () => ({
     classroomMembership: {
       findByClassroomAndUser: (...args: unknown[]) => mocks.findByClassroomAndUser(...args),
       findUsersByRole: (...args: unknown[]) => mocks.findUsersByRole(...args),
+      countByRole: async () => 1,
     },
     audit: {
       create: (...args: unknown[]) => mocks.auditCreate(...args),

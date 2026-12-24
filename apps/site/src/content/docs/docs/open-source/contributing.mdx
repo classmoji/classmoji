@@ -1,0 +1,166 @@
+---
+title: Contributing
+description: How to send a change to Classmoji, from branch to pull request.
+---
+
+This page is the path a change takes from your machine to a merged pull request. Set up your machine first with the [local development guide](/docs/open-source/local-development).
+
+Two files in the repository go deeper:
+
+- [CONTRIBUTING.md](https://github.com/classmoji/classmoji/blob/main/CONTRIBUTING.md) is the short version of this page.
+- [AGENTS.md](https://github.com/classmoji/classmoji/blob/main/AGENTS.md) is the full rulebook: project structure, coding rules, and how authorization and audit logging work. It is written for AI coding agents, and it applies to people too. Read its "Ship Runbook" before a larger change.
+
+:::note
+Planning something big? Open an issue first. It saves you effort if the direction needs adjusting.
+:::
+
+## 1. Branch from staging
+
+All work starts from `staging` and comes back to `staging`. The `main` branch is production: it only takes the maintainers' promote pull request, and a pull request into `main` from any other branch is refused.
+
+```bash
+git fetch upstream staging
+git switch -c my-change upstream/staging
+```
+
+(`upstream` is the Classmoji repository; the local development guide adds it when you clone your fork.)
+
+If you use a [devport worktree](/docs/open-source/local-development#devport-worktrees), note that `npm run devport create` branches from whatever your current checkout has checked out. Move the new branch onto `upstream/staging` before you start.
+
+## 2. Leave the lockfile alone
+
+Classmoji has one private submodule, `apps/ai-agent`, which outside contributors cannot clone. When you run `npm install` without it, npm removes that submodule's dependencies from `package-lock.json`. If that lockfile were merged, the next deploy's install would fail.
+
+So, unless you have access to the submodule:
+
+- Do not commit `package-lock.json`. Discard local changes to it with `git checkout -- package-lock.json`.
+- If your change needs a new or updated dependency, edit the `package.json` and say so in the pull request. A maintainer regenerates the lockfile.
+
+The `pr-lockfile-check` workflow checks every pull request that touches a `package.json`, the lockfile or `.npmrc`.
+
+## 3. Make the change
+
+- Keep it small and focused. One pull request, one purpose.
+- Every UI change must work in light and dark mode.
+- A new feature has four obligations, spelled out in "Every new feature must" in AGENTS.md: each action checks who may do it, no data crosses users or classrooms, changes are audit-logged, and the MCP server offers the same thing under the same rules.
+- If you add an environment variable, add it to `.env.example` with a comment, to `turbo.json` (`globalEnv`), and to the [environment variables](/docs/self-hosting/environment-variables) page.
+
+## 4. Run the checks
+
+**No pull-request workflow runs lint, type checks or tests.** "No checks reported" on a pull request means nothing ran, not that everything passed. Run them yourself.
+
+```bash
+npm run typecheck
+npm run lint
+npm run format:check    # npm run format rewrites the files for you
+```
+
+`npm run lint:fix` also rewrites code, so read its diff before you commit.
+
+Then run the tests of every workspace you changed, and of the workspaces that import it.
+
+### Unit tests
+
+Most workspaces use Vitest, and their `test` script is their unit suite:
+
+```bash
+npm run test -- --filter=@classmoji/services
+```
+
+Use the package's name from its `package.json` (`@classmoji/services`, `@classmoji/utils`, `@classmoji/mcp`, …).
+
+Three apps are different, because their `test` script runs Playwright end to end. Their unit suites are:
+
+| App | Unit tests |
+|---|---|
+| webapp | `./scripts/devport.sh run npm run web:test:unit -w apps/webapp` |
+| pages | `npx playwright test --project=unit` in `apps/pages` |
+| slides | `npx playwright test tests/unit` in `apps/slides` |
+
+In a new worktree, run `npm run db:generate` first.
+
+### Tests that need a database
+
+Some suites write to Postgres. They skip themselves when they have no database of their own, and the run still passes, so a green run does not prove they ran.
+
+The reliable way is a [devport worktree](/docs/open-source/local-development#devport-worktrees): it has its own database, and the root `npm run test` scripts point the tests at it. Running a workspace's tests directly (`npm run test -w <workspace>`) or against the shared dev database skips those suites.
+
+### End-to-end tests
+
+The webapp, pages and slides have Playwright suites that drive a browser against a running dev stack:
+
+```bash
+npm run web:test      # webapp
+npm run pages:test    # pages
+npm run slides:test   # slides
+```
+
+They need `npm run dev` running, a seeded database, test users and `ENABLE_TEST_LOGIN="true"` in `.env`. The setup is in [apps/webapp/tests/README.md](https://github.com/classmoji/classmoji/blob/main/apps/webapp/tests/README.md). Run the specs that cover what you changed; the full suites are slow.
+
+### A failing test you did not cause
+
+A failure counts as pre-existing only if it fails the same way on `staging`. Say so in the pull request.
+
+## 5. Changing the database
+
+The schema is `packages/database/schema.prisma`. The rules, in short:
+
+1. **Never run `prisma db push`.** It changes your database without leaving a migration to deploy.
+2. Edit the schema, run `npm run db:generate`, then add a migration and apply it with `npm run db:deploy`.
+3. **Every new `migration.sql` starts with `BEGIN;` and ends with `COMMIT;`.** Prisma does not add them, and without them a migration that fails halfway stays half applied.
+4. A statement Postgres refuses inside a transaction (such as `CREATE INDEX CONCURRENTLY`) goes alone in its own migration, and a new enum value is added in one migration and used in the next.
+5. Run `npm run db:check-migrations` before you push. It also runs on every pull request that touches a migration.
+
+In a devport worktree, apply migrations with `./scripts/devport.sh run npm run db:deploy` so they reach the worktree's database.
+
+The full rules, including how to recover from a failed migration, are in [packages/database/README.md](https://github.com/classmoji/classmoji/blob/main/packages/database/README.md).
+
+## 6. Build what you changed
+
+Build every app whose routes or imported packages you changed:
+
+```bash
+npm run web:build
+npm run pages:build
+npm run slides:build
+npm run admin:build
+```
+
+Only the production build catches server-only code that ended up in a browser bundle.
+
+## 7. Try it
+
+Open each screen you changed in a browser, in light and dark mode, and do the thing the change is for. If you changed an MCP tool, call it from an MCP client.
+
+## 8. Commit
+
+Commit messages follow `type(scope): subject`:
+
+```
+fix(grading): keep the late penalty when a grade is edited
+```
+
+- Types: `feat`, `fix`, `docs`, `style`, `refactor`, `perf`, `chore`, `ci`, `test`.
+- The subject is imperative ("add", not "added"), with no period.
+- The first line is at most 72 characters.
+- Never commit `.env` or any secret.
+
+## 9. Open the pull request
+
+Open it **against `staging`** and fill in the template: what changed, why, how to test it, and screenshots in light and dark mode for UI changes.
+
+Update the documentation your change affects: these docs (`apps/site/src/content/docs`), `.env.example`, and AGENTS.md when a rule or surface it describes changes.
+
+A maintainer reviews, merges into `staging` (which deploys to the staging environment), and later promotes `staging` to production.
+
+## Contributor License Agreement
+
+By opening a pull request you agree to the [Contributor License Agreement](https://github.com/classmoji/classmoji/blob/main/CLA.md). It grants the maintainers a non-exclusive license to your contribution. Read it before your first pull request; a bot (CLA Assistant) asks you to accept it there.
+
+## Reporting a security issue
+
+The repository is public, so do not describe a vulnerability in an issue, a pull request or a commit message. Email it as [SECURITY.md](https://github.com/classmoji/classmoji/blob/main/SECURITY.md) says.
+
+## Getting help
+
+Open an [issue](https://github.com/classmoji/classmoji/issues) or ask in your pull request. First-time contributors are welcome, and so are questions.

@@ -377,13 +377,10 @@ async function decideMerge(
   input: { userId: string; githubAccountId: string; now: Date },
   rules: MergeRules
 ): Promise<MergeDecision> {
-  let otherUserId: string | undefined;
-  const refuse = (reason: MergeRefusal, content?: string[]): MergeDecision => ({
-    ok: false,
-    reason,
-    ...(content ? { content } : {}),
-    ...(otherUserId ? { otherUserId } : {}),
-  });
+  const refuse = (
+    reason: MergeRefusal,
+    extra: { content?: string[]; otherUserId?: string } = {}
+  ): MergeDecision => ({ ok: false, reason, ...extra });
 
   const account = await db.account.findUnique({
     where: {
@@ -393,24 +390,24 @@ async function decideMerge(
   });
   if (!account) return refuse('not_linked');
   if (account.user_id === input.userId) return refuse('same_account');
-  otherUserId = account.user_id;
+  const otherUserId = account.user_id;
 
   const ownGithub = await db.account.count({
     where: { user_id: input.userId, provider_id: 'github' },
   });
-  if (ownGithub > 0) return refuse('current_has_github');
+  if (ownGithub > 0) return refuse('current_has_github', { otherUserId });
 
   const oldUser = await db.user.findUnique({
     where: { id: account.user_id },
     select: { id: true, email: true, name: true, created_at: true, role: true, banned: true },
   });
-  if (!oldUser) return refuse('unavailable');
+  if (!oldUser) return refuse('unavailable', { otherUserId });
   if (oldUser.banned || rules.isAdminRole(oldUser.role) || rules.adminIds.includes(oldUser.id)) {
-    return refuse('unavailable');
+    return refuse('unavailable', { otherUserId });
   }
 
   const content = await accountContent(db, oldUser.id, account.id, input.now);
-  if (content.length > 0) return refuse('not_empty', content);
+  if (content.length > 0) return refuse('not_empty', { content, otherUserId });
 
   const signInsRemoved = await db.account.count({
     where: { user_id: oldUser.id, id: { not: account.id } },

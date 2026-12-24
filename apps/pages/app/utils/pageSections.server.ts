@@ -43,12 +43,13 @@ import {
   redactLockedSections,
 } from '@classmoji/page-schema/sections';
 
-import { canEnterClassroom } from '@classmoji/auth/predicates';
+import { canEnterClassroom } from '@classmoji/utils/classroom-entry';
 import type { ClassroomStatus, Role } from '@classmoji/database/client';
 
 import { reportError } from '@classmoji/utils/error-report';
 import { checkOrigin, readCappedBody } from './originCheck.server.ts';
 import { isRowId } from './rowId.ts';
+import type { ReaderConfinement } from './confined.ts';
 
 // ── Shared shapes ──────────────────────────────────────────────────────────
 
@@ -91,6 +92,8 @@ export interface SiteApiBinding {
   allows(args: {
     page: { id: string; classroom_id: string; is_draft: boolean; is_public?: boolean };
     userId: string;
+    /** The caller's confined launch session, if any (a STUDENT of its own classroom only). */
+    confined?: ReaderConfinement | null;
   }): Promise<boolean>;
 }
 
@@ -414,6 +417,22 @@ export interface SectionsSession {
   userId: string;
   impersonated: boolean;
   impersonatedBy: string | null;
+  /**
+   * Set for an LMS learner's confined session: a STUDENT of this classroom
+   * only. A page of any other classroom is the same 404 as a missing one.
+   */
+  confined?: ReaderConfinement | null;
+}
+
+/**
+ * Is this page outside the session's confinement (a confined session, a page
+ * of another classroom)? Then the session is not a member there at all.
+ */
+export function outsideConfinement(
+  session: Pick<SectionsSession, 'confined'>,
+  page: { classroom_id: string }
+): boolean {
+  return Boolean(session.confined && session.confined.classroomId !== page.classroom_id);
 }
 
 /** Which staff list: who unlocked a locked section, or who ticked a checkable heading. */
@@ -434,7 +453,11 @@ export interface PageSectionsDeps<P extends SectionsPage = SectionsPage> {
   /** The page by id (with its classroom's status), or null. */
   findPage(pageId: string): Promise<P | null>;
   /** The one reader rule (`ClassmojiService.pageSections.sectionViewer`). */
-  sectionViewer(args: { userId: string; classroomId: string }): Promise<SectionViewerAccess>;
+  sectionViewer(args: {
+    userId: string;
+    classroomId: string;
+    confined?: ReaderConfinement | null;
+  }): Promise<SectionViewerAccess>;
   readerState(args: { pageId: string; userId: string }): Promise<SectionReaderState>;
   /** The page's stored blocks, read the way the loader reads them for a reader. */
   loadReaderBlocks(page: P): Promise<unknown[]>;
@@ -592,13 +615,17 @@ async function sectionsPost<P extends SectionsPage>(
   if (!session) return fail(401, 'Sign in to continue');
 
   const page = await deps.findPage(body.pageId);
-  if (!page) return notFound();
-  if (deps.site && !(await deps.site.allows({ page, userId: session.userId }))) return notFound();
+  if (!page || outsideConfinement(session, page)) return notFound();
+  const confined = session.confined ?? null;
+  if (deps.site && !(await deps.site.allows({ page, userId: session.userId, confined }))) {
+    return notFound();
+  }
   const via = deps.site ? 'site' : 'web';
 
   const viewer = await deps.sectionViewer({
     userId: session.userId,
     classroomId: page.classroom_id,
+    confined,
   });
   // Accepted members only: a pending invite or a stranger to the classroom
   // (even on a public page) has no state to keep.
@@ -732,12 +759,16 @@ async function sectionsGet<P extends SectionsPage>(
 
   if (!isRowId(pageId)) return notFound();
   const page = await deps.findPage(pageId);
-  if (!page) return notFound();
-  if (deps.site && !(await deps.site.allows({ page, userId: session.userId }))) return notFound();
+  if (!page || outsideConfinement(session, page)) return notFound();
+  const confined = session.confined ?? null;
+  if (deps.site && !(await deps.site.allows({ page, userId: session.userId, confined }))) {
+    return notFound();
+  }
 
   const viewer = await deps.sectionViewer({
     userId: session.userId,
     classroomId: page.classroom_id,
+    confined,
   });
   const actingRole = viewer.acceptedRole;
   if (!viewer.canSeeActivity || actingRole === null) return notFound();

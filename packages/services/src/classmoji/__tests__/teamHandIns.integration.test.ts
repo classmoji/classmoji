@@ -767,6 +767,58 @@ describe.skipIf(!RUN)('team hand-ins, against the database', () => {
     expect(await open()).toMatchObject({ body: 'delta notes' });
   });
 
+  it('shows classmates to each other as the class shows learner names, and staff in full', async () => {
+    const settings = (learner_name_display: 'full' | 'first_initial') =>
+      prisma.classroomSettings.upsert({
+        where: { classroom_id: ids.x },
+        create: { classroom_id: ids.x, learner_name_display },
+        update: { learner_name_display },
+      });
+    // A team of its own, so the order of the tests above does not matter.
+    const [ann, ben] = [await makeUser('Ann Lovelace'), await makeUser('Ben Hopper')];
+    for (const id of [ann, ben]) await member(ids.x, id, 'STUDENT');
+    const team = await makeTeam(ids.x, 'Lambda', ids.tag, [ann, ben]);
+    expect(await submit(ann, ids.teamWork, 'our work')).toMatchObject({ ok: true });
+    const say = (authorId: string, body: string) =>
+      comments.addComment({
+        classroomId: ids.x,
+        assignmentId: ids.teamWork,
+        ownerId: authorId === ids.owner ? team : authorId,
+        authorId,
+        body,
+        actor: null,
+      });
+    const thread = async (viewerId: string) =>
+      (await comments.listThread({
+        classroomId: ids.x,
+        assignmentId: ids.teamWork,
+        ownerId: viewerId === ids.owner ? team : viewerId,
+        viewerId,
+      }))!.comments.map(c => c.author.name);
+    expect(await say(ann, 'Is this right?')).toMatchObject({
+      ok: true,
+      comment: { author: { name: 'Team Ann Lovelace' } },
+    });
+    await say(ids.owner, 'Yes.');
+
+    await settings('first_initial');
+    try {
+      const seen = await own(ben);
+      expect(seen!.team!.members.map(m => m.name).sort()).toEqual(['Team Ben Hopper', 'Team L.']);
+      expect(seen!.submission!.submittedBy).toEqual({ id: ann, name: 'Team L.' });
+      expect(await thread(ben)).toEqual(['Team L.', 'Team owner']);
+      // Themselves in full, and staff everyone.
+      expect(await thread(ann)).toEqual(['Team Ann Lovelace', 'Team owner']);
+      expect(await thread(ids.owner)).toEqual(['Team Ann Lovelace', 'Team owner']);
+    } finally {
+      await settings('full');
+    }
+    expect((await own(ben))!.submission!.submittedBy).toEqual({
+      id: ann,
+      name: 'Team Ann Lovelace',
+    });
+  });
+
   it("keeps classroom Y's team hand-ins to classroom Y", async () => {
     expect(await submit(ids.sy, ids.teamWorkY, 'y work', ids.y)).toMatchObject({ ok: true });
     const row = (await rowsOf(ids.teamWorkY))[0]!;

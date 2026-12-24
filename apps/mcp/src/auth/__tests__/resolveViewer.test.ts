@@ -24,7 +24,22 @@ import { Prisma } from '@classmoji/database/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TokenStoreUnavailableError, UnauthorizedError } from '../../mcp/errors.ts';
 
-const mocks = vi.hoisted(() => ({ getJwks: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  getJwks: vi.fn(),
+  liveConfinedSession: vi.fn(),
+  endSessionRow: vi.fn(),
+  isLinkSession: vi.fn(),
+}));
+
+// The confined session's live check is its own module's (packages/services
+// ltiLaunch.service.ts, with its own tests); here it answers what each test says.
+vi.mock('@classmoji/services/lti-launch', () => ({
+  liveConfinedSession: (...args: unknown[]) => mocks.liveConfinedSession(...args),
+  endSessionRow: (...args: unknown[]) => mocks.endSessionRow(...args),
+}));
+vi.mock('@classmoji/services/lti-link', () => ({
+  isLinkSession: (...args: unknown[]) => mocks.isLinkSession(...args),
+}));
 
 vi.mock('@classmoji/auth/server', async () => ({
   auth: { api: { getJwks: (...args: unknown[]) => mocks.getJwks(...args) } },
@@ -67,6 +82,12 @@ beforeEach(() => {
   vi.setSystemTime(clock);
   resetPrismaStub();
   mocks.getJwks.mockReset();
+  mocks.liveConfinedSession.mockReset();
+  mocks.liveConfinedSession.mockResolvedValue(null);
+  mocks.endSessionRow.mockReset();
+  mocks.endSessionRow.mockResolvedValue(undefined);
+  mocks.isLinkSession.mockReset();
+  mocks.isLinkSession.mockResolvedValue(false);
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -116,7 +137,9 @@ describe('an internal token', () => {
     expires_at: Date;
     impersonation_session_id: string | null;
     impersonated_by: string | null;
-    user: { banned: boolean; ban_expires_at: Date | null };
+    confined_session_id: string | null;
+    confined_classroom_id: string | null;
+    user: { banned: boolean; ban_expires_at: Date | null; lti_created_at: Date | null };
   }
 
   const rowOf = (overrides: Partial<Row> = {}): Row => ({
@@ -126,7 +149,9 @@ describe('an internal token', () => {
     expires_at: new Date(Date.now() + 30 * 60_000),
     impersonation_session_id: null,
     impersonated_by: null,
-    user: { banned: false, ban_expires_at: null },
+    confined_session_id: null,
+    confined_classroom_id: null,
+    user: { banned: false, ban_expires_at: null, lti_created_at: null },
     ...overrides,
   });
 
@@ -153,6 +178,7 @@ describe('an internal token', () => {
       clientId: ASK_MOJI_CLIENT_ID,
       scopes: new Set(['read']),
       impersonatedBy: null,
+      confined: null,
     });
     const [lookup] = prismaCallsFor('mcpInternalToken', 'findUnique');
     expect((lookup.args as { where: unknown }).where).toEqual({ token_hash: sha256(TOKEN) });
@@ -192,11 +218,14 @@ describe('an internal token', () => {
   });
 
   it('refuses a banned user until the ban ends', async () => {
-    tokenRow(rowOf({ user: { banned: true, ban_expires_at: null } }));
+    const banned = (ban_expires_at: Date | null) => ({
+      user: { banned: true, ban_expires_at, lti_created_at: null },
+    });
+    tokenRow(rowOf(banned(null)));
     expect(await failureOf(bearer(TOKEN))).toBeInstanceOf(UnauthorizedError);
-    tokenRow(rowOf({ user: { banned: true, ban_expires_at: new Date(Date.now() + 60_000) } }));
+    tokenRow(rowOf(banned(new Date(Date.now() + 60_000))));
     expect(await failureOf(bearer(TOKEN))).toBeInstanceOf(UnauthorizedError);
-    tokenRow(rowOf({ user: { banned: true, ban_expires_at: new Date(Date.now() - 60_000) } }));
+    tokenRow(rowOf(banned(new Date(Date.now() - 60_000))));
     await expect(resolveViewer(bearer(TOKEN))).resolves.toMatchObject({ userId: 'user-1' });
   });
 
@@ -268,6 +297,116 @@ describe('an internal token', () => {
     });
   });
 
+  describe('minted under a confined launch session', () => {
+    const confinedRow = (overrides: Partial<Row> = {}) =>
+      rowOf({
+        confined_session_id: 'conf-1',
+        confined_classroom_id: 'class-a',
+        user: { banned: false, ban_expires_at: null, lti_created_at: new Date(0) },
+        ...overrides,
+      });
+    const live = (overrides: Record<string, unknown> = {}) =>
+      mocks.liveConfinedSession.mockResolvedValue({
+        sessionId: 'conf-1',
+        userId: 'user-1',
+        classroomId: 'class-a',
+        classroomSlug: 'a',
+        courseLinkId: 'link-1',
+        userKey: 'key-1',
+        embedded: false,
+        ...overrides,
+      });
+
+    it('resolves confined to the session’s classroom while the session stands', async () => {
+      tokenRow(confinedRow());
+      live();
+      const viewer = await resolveViewer(bearer(TOKEN));
+      expect(viewer.confined).toEqual({ sessionId: 'conf-1', classroomId: 'class-a' });
+      expect(mocks.liveConfinedSession).toHaveBeenCalledWith('conf-1');
+    });
+
+    // MUTATION: skip the live check → a token outlives its session; fails.
+    it('refuses once the session no longer stands, and ends that session', async () => {
+      tokenRow(confinedRow());
+      expect(await failureOf(bearer(TOKEN))).toBeInstanceOf(UnauthorizedError);
+      expect(mocks.endSessionRow).toHaveBeenCalledWith('conf-1');
+    });
+
+    it('leaves a link session in place as it refuses the token', async () => {
+      tokenRow(confinedRow());
+      mocks.isLinkSession.mockResolvedValue(true);
+      expect(await failureOf(bearer(TOKEN))).toBeInstanceOf(UnauthorizedError);
+      expect(mocks.endSessionRow).not.toHaveBeenCalled();
+    });
+
+    it('ends nothing when the session stands but the row names another user', async () => {
+      tokenRow(confinedRow());
+      live({ userId: 'user-2' });
+      expect(await failureOf(bearer(TOKEN))).toBeInstanceOf(UnauthorizedError);
+      expect(mocks.endSessionRow).not.toHaveBeenCalled();
+    });
+
+    it('refuses a session of another user', async () => {
+      tokenRow(confinedRow());
+      live({ userId: 'user-2' });
+      expect(await failureOf(bearer(TOKEN))).toBeInstanceOf(UnauthorizedError);
+    });
+
+    it('refuses a session that is now in another classroom than the row names', async () => {
+      tokenRow(confinedRow());
+      live({ classroomId: 'class-b' });
+      expect(await failureOf(bearer(TOKEN))).toBeInstanceOf(UnauthorizedError);
+    });
+
+    it('refuses a row with a classroom but no session', async () => {
+      tokenRow(confinedRow({ confined_session_id: null }));
+      live();
+      expect(await failureOf(bearer(TOKEN))).toBeInstanceOf(UnauthorizedError);
+      expect(mocks.liveConfinedSession).not.toHaveBeenCalled();
+    });
+
+    it('refuses a row that is bound to View as and a confined session both', async () => {
+      tokenRow(confinedRow({ impersonation_session_id: 'sess-1', impersonated_by: 'admin-1' }));
+      sessionRow({
+        user_id: 'user-1',
+        impersonatedBy: 'admin-1',
+        expires_at: new Date(Date.now() + 30 * 60_000),
+      });
+      live();
+      expect(await failureOf(bearer(TOKEN))).toBeInstanceOf(UnauthorizedError);
+    });
+
+    it('answers 503 when the live check fails because the store is unavailable', async () => {
+      tokenRow(confinedRow());
+      mocks.liveConfinedSession.mockRejectedValue(storeDown());
+      expect(await failureOf(bearer(TOKEN))).toBeInstanceOf(TokenStoreUnavailableError);
+    });
+
+    // MUTATION: drop the launch-only check → an unconfined token for a learner; fails.
+    it('refuses a launch-only account’s token bound to no session', async () => {
+      tokenRow(confinedRow({ confined_session_id: null, confined_classroom_id: null }));
+      expect(await failureOf(bearer(TOKEN))).toBeInstanceOf(UnauthorizedError);
+    });
+
+    it('still resolves a launch-only account’s token under a platform admin’s View as', async () => {
+      tokenRow(
+        confinedRow({
+          confined_session_id: null,
+          confined_classroom_id: null,
+          impersonation_session_id: 'sess-1',
+          impersonated_by: 'admin-1',
+        })
+      );
+      sessionRow({
+        user_id: 'user-1',
+        impersonatedBy: 'admin-1',
+        expires_at: new Date(Date.now() + 30 * 60_000),
+      });
+      const viewer = await resolveViewer(bearer(TOKEN));
+      expect(viewer).toMatchObject({ impersonatedBy: 'admin-1', confined: null });
+    });
+  });
+
   it('answers 503 when the token read fails because the store is unavailable', async () => {
     const error = storeDown();
     tokenRow(() => {
@@ -335,8 +474,12 @@ describe('a JWT access token', () => {
 
   type Rows = {
     clients?: Record<string, { disabled: boolean | null }>;
-    users?: Record<string, { banned: boolean; ban_expires_at: Date | null }>;
+    users?: Record<
+      string,
+      { banned: boolean; ban_expires_at: Date | null; lti_created_at?: Date | null }
+    >;
     consents?: Array<{ clientId: string; userId: string; createdAt: Date }>;
+    sessions?: Record<string, { lti_classroom_id: string | null }>;
   };
   const live = (rows: Rows = {}) => {
     const clients = rows.clients ?? { 'client-1': { disabled: false } };
@@ -349,6 +492,9 @@ describe('a JWT access token', () => {
         findUnique: (a: { where: { clientId: string } }) => clients[a.where.clientId] ?? null,
       },
       user: { findUnique: (a: { where: { id: string } }) => users[a.where.id] ?? null },
+      session: {
+        findUnique: (a: { where: { id: string } }) => rows.sessions?.[a.where.id] ?? null,
+      },
       oauthConsent: {
         findFirst: (a: { where: { clientId: string; userId: string } }) =>
           consents
@@ -537,6 +683,27 @@ describe('a JWT access token', () => {
     await expect(resolveViewer(bearer(signed(claims())))).resolves.toMatchObject({
       userId: 'user-1',
     });
+  });
+
+  // MUTATION: drop the launch-only check → a learner's account resolves; fails.
+  it('refuses a token of a launch-only account (one an LMS launch made)', async () => {
+    live({
+      users: { 'user-1': { banned: false, ban_expires_at: null, lti_created_at: new Date() } },
+    });
+    await refused(signed(claims()));
+  });
+
+  // MUTATION: drop the `sid` session read → the first resolves; fails.
+  it('refuses a token naming a launch session, not one naming a full or ended session', async () => {
+    live({
+      sessions: { launch: { lti_classroom_id: 'class-1' }, own: { lti_classroom_id: null } },
+    });
+    await refused(signed(claims({ sid: 'launch' })));
+    for (const sid of ['own', 'ended']) {
+      expect(await resolveViewer(bearer(signed(claims({ sid }))))).toMatchObject({
+        userId: 'user-1',
+      });
+    }
   });
 
   it('refuses a token once the app is disconnected (no consent)', async () => {

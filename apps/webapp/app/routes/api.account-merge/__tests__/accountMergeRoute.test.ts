@@ -17,8 +17,8 @@ const mocks = vi.hoisted(() => ({
   allow: vi.fn(),
 }));
 
-vi.mock('@classmoji/auth/server', () => ({
-  requireAuth: (...a: unknown[]) => mocks.requireAuth(...a),
+vi.mock('~/utils/confinedSession.server', () => ({
+  requireAccountSession: (...a: unknown[]) => mocks.requireAuth(...a),
 }));
 vi.mock('@classmoji/auth/account-merge', () => ({
   startGithubMergeProof: (...a: unknown[]) => mocks.start(...a),

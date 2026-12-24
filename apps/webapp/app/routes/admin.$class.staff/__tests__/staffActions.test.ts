@@ -43,6 +43,7 @@ const mocks = vi.hoisted(() => ({
   recordStaffRemoval: vi.fn(),
   requestImpersonator: vi.fn(),
   auditRecord: vi.fn(),
+  staffRemovalAppliesBlock: vi.fn(),
 }));
 
 vi.mock('@classmoji/auth/request-impersonator', () => ({
@@ -67,6 +68,9 @@ vi.mock('@classmoji/services', () => ({
       recordStaffRemoval: (...a: unknown[]) => mocks.recordStaffRemoval(...a),
     },
     audit: { record: (...a: unknown[]) => mocks.auditRecord(...a) },
+    ltiBlock: {
+      staffRemovalAppliesBlock: (...a: unknown[]) => mocks.staffRemovalAppliesBlock(...a),
+    },
   },
   ungradedCountsBeforeSettling: () => ({}),
   ungradedOutcomeCounts: () => ({}),
@@ -149,6 +153,7 @@ beforeEach(() => {
   });
   mocks.recordStaffRemoval.mockResolvedValue({ written: 1, missed: 0 });
   mocks.requestImpersonator.mockResolvedValue(null);
+  mocks.staffRemovalAppliesBlock.mockResolvedValue(null);
 });
 
 // ─── The gate ───────────────────────────────────────────────────────────────
@@ -439,6 +444,43 @@ describe('staff action — role-scoped update and removal', () => {
     });
     // The removal's own row is still written.
     expect(mocks.recordStaffRemoval).toHaveBeenCalledTimes(1);
+  });
+
+  it('says when the role was the last one holding off their removal as a student', async () => {
+    mocks.waitForRunCompletion.mockResolvedValue({ status: 'COMPLETED' });
+    const plain = await run('removeStaff', { login: 'ada', role: 'ASSISTANT' }, 'DELETE');
+    expect(plain).toMatchObject({ success: 'Staff member removed' });
+
+    mocks.staffRemovalAppliesBlock.mockResolvedValue('applies');
+    const noted = await run('removeStaff', { login: 'ada', role: 'ASSISTANT' }, 'DELETE');
+    expect(noted).toMatchObject({
+      success:
+        "Staff member removed. They were removed as a student earlier, so they can't rejoin as " +
+        'a student until you let them back in from Students.',
+    });
+    // Their removal as a student never finished: said as such, not as "removed earlier".
+    mocks.staffRemovalAppliesBlock.mockResolvedValue('applies_enrolled');
+    const enrolled = await run('removeStaff', { login: 'ada', role: 'ASSISTANT' }, 'DELETE');
+    expect(enrolled).toMatchObject({
+      success:
+        "Staff member removed. They're still on the roster as a student, and their LMS launches " +
+        'are now blocked. Remove them as a student, or let them back in, from Students.',
+    });
+    // A run not known to have completed: the role may not be gone yet, so nothing is "now blocked".
+    mocks.waitForRunCompletion.mockResolvedValue(undefined);
+    const running = await run('removeStaff', { login: 'ada', role: 'ASSISTANT' }, 'DELETE');
+    expect(running).toMatchObject({
+      success:
+        "Staff member removed. They're still on the roster as a student, and once the role is " +
+        'gone, their LMS launches will be blocked. Remove them as a student, or let them back ' +
+        'in, from Students.',
+    });
+    // Read for the removed user and role in this classroom only.
+    expect(mocks.staffRemovalAppliesBlock).toHaveBeenCalledWith({
+      classroomId: 'class-1',
+      userId: 'user-1',
+      role: 'ASSISTANT',
+    });
   });
 
   it('refuses a made-up role on removal', async () => {

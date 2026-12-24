@@ -64,6 +64,13 @@ test.describe('cache policy', () => {
     expect(hasSessionCookie(request({ cookie: '__Secure-classmoji.session_token=x' }))).toBe(true);
   });
 
+  test('the LMS frame session cookie counts as a session', () => {
+    expect(hasSessionCookie(request({ cookie: '__Secure-classmoji.lti_frame_token=x' }))).toBe(
+      true
+    );
+    expect(hasSessionCookie(request({ cookie: 'not-classmoji.lti_frame_token=x' }))).toBe(false);
+  });
+
   test('an unrelated cookie is not a session', () => {
     expect(hasSessionCookie(request({ cookie: 'ab_test=1; theme=dark' }))).toBe(false);
     // Guards against a substring match on a lookalike cookie name.

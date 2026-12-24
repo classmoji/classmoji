@@ -45,7 +45,7 @@ vi.mock('@trigger.dev/sdk', () => ({ tasks: { batchTrigger: vi.fn(), trigger: vi
 vi.mock('../../git/index.ts', () => ({ getGitProvider: vi.fn() }));
 vi.mock('../notification.service.ts', () => ({
   runSafely: vi.fn(),
-  getStudentsInClassroom: vi.fn(async () => []),
+  getRepositoryNoticeRecipients: vi.fn(async () => []),
   createNotifications: vi.fn(),
 }));
 vi.mock('../classroom.service.ts', () => ({ findById: vi.fn() }));

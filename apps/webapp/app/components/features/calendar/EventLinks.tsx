@@ -1,6 +1,7 @@
 import { VideoCameraOutlined, GithubOutlined } from '@ant-design/icons';
 import { useGitContext } from '~/hooks/useGitWeb';
 import { gitWeb } from '~/utils/gitWeb';
+import { NEEDS_GIT_ACCOUNT_MESSAGE } from '~/utils/repoAccess';
 import { GitlabLogo } from '~/components/ui/display/GitlabLogo';
 import { IconExternalLink, IconClipboardList } from '@tabler/icons-react';
 import type { CalendarEventWithLinks } from './types';
@@ -54,12 +55,24 @@ const EventLinks = ({
   // for everyone else.
   const formUrl = event.is_form_close ? (event.form_url ?? null) : null;
 
-  if (!hasMeetingLink && resources.length === 0 && !hasGitHubIssue && !formUrl) {
+  if (
+    !hasMeetingLink &&
+    resources.length === 0 &&
+    !hasGitHubIssue &&
+    !formUrl &&
+    !event.needs_git_account
+  ) {
     return null;
   }
 
   return (
     <div className="mt-4 pt-4 border-t border-line space-y-3">
+      {event.needs_git_account && (
+        <p className="text-sm text-ink-2" data-testid="assignment-needs-git-account">
+          {NEEDS_GIT_ACCOUNT_MESSAGE}
+        </p>
+      )}
+
       {/* Meeting Link - opens in new tab */}
       {hasMeetingLink && (
         <a

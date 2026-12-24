@@ -6,6 +6,7 @@ import { requireClassroomAdmin, assertClassroomMutationAllowed } from '~/utils/r
 import { auditActor } from '~/utils/auditActor.server';
 import type { Route } from './+types/route';
 import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
+import { LaunchOnlyRefusal } from '@classmoji/services/launch-only';
 
 export const action = async ({ request, params }: Route.ActionArgs) => {
   const classSlug = params.class!;
@@ -30,14 +31,23 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
 
   // Shared with the MCP roster_add_student tool: the DB split + email
   // composition live in the service; the route triggers the returned emails.
-  const result = await ClassmojiService.roster.addStudents({
-    signInvite: email => signInviteToken({ email, classroomId: classroom.id }),
-    classroomId: classroom.id,
-    students: data.students,
-    // The service records the add for this owner once the rows are
-    // committed, before the emails below, as for the MCP tool.
-    actor: await auditActor(request, gate, 'web:students.add'),
-  });
+  let result: Awaited<ReturnType<typeof ClassmojiService.roster.addStudents>>;
+  try {
+    result = await ClassmojiService.roster.addStudents({
+      signInvite: email => signInviteToken({ email, classroomId: classroom.id }),
+      classroomId: classroom.id,
+      students: data.students,
+      // The service records the add for this owner once the rows are
+      // committed, before the emails below, as for the MCP tool.
+      actor: await auditActor(request, gate, 'web:students.add'),
+    });
+  } catch (error: unknown) {
+    // An account an LTI launch made is never added by address; nothing was written.
+    if (error instanceof LaunchOnlyRefusal) {
+      return { action: 'ADD_STUDENTS', error: error.message };
+    }
+    throw error;
+  }
 
   if (result.emails.length > 0) {
     await Tasks.sendBatchEmailTask.trigger({ emails: result.emails.map(e => e.payload) });

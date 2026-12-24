@@ -32,6 +32,7 @@ import { THUMBNAIL_READY_ATTRIBUTE } from '@classmoji/services/deck-thumbnail-co
 import { sanitizeDeckDocumentServer } from '@classmoji/services/slides/safe-markup/server';
 import * as entry from '../../app/entry.server.tsx';
 import { useNonce } from '../../app/utils/cspNonce.ts';
+import { frameAncestorsContext } from '../../app/utils/frameAncestors.server.ts';
 import {
   CSP_HEADER,
   CSP_REPORT_ONLY_HEADER,
@@ -102,7 +103,9 @@ function Shell({ children }: { children: ReactNode }) {
 }
 
 /** React Router's request handler over the real entry, without a database. */
-function handler() {
+function handler(
+  rootLoader?: (args: { context: { set: (key: unknown, value: unknown) => void } }) => null
+) {
   const routeAssets = (id: string, extra: Record<string, unknown> = {}) => ({
     id,
     module: `/assets/${id}.js`,
@@ -125,6 +128,7 @@ function handler() {
         module: {
           default: () => createElement(Shell, null, createElement(Outlet)),
           ErrorBoundary: () => createElement(Shell, null, 'Something went wrong'),
+          ...(rootLoader ? { loader: rootLoader } : {}),
         },
       },
       deck: {
@@ -133,12 +137,23 @@ function handler() {
         path: ':slideId/present',
         module: { default: () => createElement('p', null, 'deck') },
       },
+      viewer: {
+        id: 'viewer',
+        parentId: 'root',
+        path: ':slideId',
+        module: { default: () => createElement('p', null, 'viewer') },
+      },
     },
     assets: {
       entry: { module: '/assets/entry.client.js', imports: ['/assets/chunk.js'] },
       routes: {
-        root: routeAssets('root', { path: '', hasErrorBoundary: true }),
+        root: routeAssets('root', {
+          path: '',
+          hasErrorBoundary: true,
+          hasLoader: Boolean(rootLoader),
+        }),
         deck: routeAssets('deck', { parentId: 'root', path: ':slideId/present' }),
+        viewer: routeAssets('viewer', { parentId: 'root', path: ':slideId' }),
       },
       url: '/assets/manifest.js',
       version: 'test',
@@ -202,6 +217,19 @@ test.describe('app documents', () => {
     expect(Buffer.from(nonceA, 'base64')).toHaveLength(16);
   });
 
+  test("the entry writes the frame sources the root loader named on the request's context", async () => {
+    const sources = ["'self'", 'https://www.coursera.org'];
+    const named = await handler(({ context }) => {
+      context.set(frameAncestorsContext, sources);
+      return null;
+    })(new Request('https://slides.classmoji.test/abc'));
+    expect(named.headers.get(CSP_HEADER)).toContain(
+      "frame-ancestors 'self' https://www.coursera.org"
+    );
+    const unnamed = await handler(() => null)(new Request('https://slides.classmoji.test/abc'));
+    expect(unnamed.headers.get(CSP_HEADER)).not.toContain('frame-ancestors');
+  });
+
   test('outside production the same policy is Report-Only', async () => {
     process.env.NODE_ENV = 'development';
     const response = await handler()(new Request('http://localhost:6570/abc/present'));
@@ -240,6 +268,21 @@ test.describe('the app policy', () => {
     for (const path of ['/abc?mode=edit', '/abc/present', '/abc/present?saved=1', '/abc/speaker']) {
       expect(policyFor(path), path).toContain("frame-ancestors 'self'");
     }
+  });
+
+  test("a confined session's deck lists the sources its root loader named; the editor stays 'self'", () => {
+    const sources = ["'self'", 'https://www.coursera.org'];
+    const confined = (path: string, frameAncestors: string[] | null) =>
+      appContentSecurityPolicy({
+        nonce: 'N',
+        url: new URL(path, 'https://slides.classmoji.test'),
+        frameAncestors,
+      });
+    expect(confined('/abc', sources)).toContain("frame-ancestors 'self' https://www.coursera.org");
+    expect(confined('/abc', [])).toContain("frame-ancestors 'none'");
+    expect(confined('/abc', null)).not.toContain('frame-ancestors');
+    expect(confined('/abc?mode=edit', sources)).toContain("frame-ancestors 'self'");
+    expect(confined('/abc?mode=edit', sources)).not.toContain('coursera');
   });
 
   test('the viewer and follow documents stay embeddable', () => {

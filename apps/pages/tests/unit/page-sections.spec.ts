@@ -2708,3 +2708,89 @@ test.describe('student check lists: viewer, editor, slash menu', () => {
     expect(source).toContain('personal: true');
   });
 });
+
+/**
+ * A confined launch session (an LMS learner's): on a page of another
+ * classroom it is no member at all (404, the viewer never read); on its own
+ * classroom's page its confinement reaches the one reader rule, which holds
+ * it to STUDENT (`sectionViewer`, pinned in the services' tests).
+ */
+test.describe('a confined session', () => {
+  const confinedDeps = () => {
+    const made = makeDeps();
+    const getSession = made.deps.getSession;
+    made.deps.getSession = async request => {
+      const session = await getSession(request);
+      const confinedTo = request.headers.get('x-confined');
+      return session && confinedTo
+        ? { ...session, confined: { classroomId: confinedTo } }
+        : session;
+    };
+    // Every argument the reader rule is called with, confinement included.
+    const viewers: unknown[] = [];
+    const viewer = made.deps.sectionViewer;
+    made.deps.sectionViewer = async args => {
+      viewers.push(args);
+      return viewer(args);
+    };
+    return { ...made, viewers };
+  };
+  const confinedPost = (body: unknown, user: string, classroomId: string) => {
+    const req = post(body, { user });
+    req.headers.set('x-confined', classroomId);
+    return req;
+  };
+  const confinedGet = (query: string, user: string, classroomId: string) => {
+    const req = get(query, user);
+    req.headers.set('x-confined', classroomId);
+    return req;
+  };
+
+  test("a tick on another classroom's page is a 404, and nothing is read or written", async () => {
+    const { deps, calls, viewers } = confinedDeps();
+    const res = await call(
+      handleSectionsPost(
+        confinedPost({ pageId: 'page-a', blockId: 'h-top', intent: 'check' }, 'student-1', CLASS_B),
+        deps
+      )
+    );
+    expect(res.status).toBe(404);
+    expect(viewers).toEqual([]);
+    expect(calls.setChecked).toEqual([]);
+  });
+
+  test("the staff list of another classroom's page is a 404 for its own owner, confined elsewhere", async () => {
+    const { deps, calls, viewers } = confinedDeps();
+    const res = await call(
+      handleSectionsGet(confinedGet('pageId=page-a&blockId=solo', 'owner-1', CLASS_B), deps)
+    );
+    expect(res.status).toBe(404);
+    expect(viewers).toEqual([]);
+    expect(calls.sectionActivity).toEqual([]);
+  });
+
+  test('on its own classroom’s page the confinement reaches the reader rule', async () => {
+    const { deps, viewers } = confinedDeps();
+    const res = await call(
+      handleSectionsPost(
+        confinedPost({ pageId: 'page-a', blockId: 'h-top', intent: 'check' }, 'student-1', CLASS_A),
+        deps
+      )
+    );
+    expect(res.status).toBe(200);
+    expect(viewers).toEqual([
+      { userId: 'student-1', classroomId: CLASS_A, confined: { classroomId: CLASS_A } },
+    ]);
+  });
+
+  test('a full session passes no confinement', async () => {
+    const { deps, viewers } = confinedDeps();
+    await call(
+      handleSectionsPost(
+        post({ pageId: 'page-a', blockId: 'h-top', intent: 'check' }, { user: 'student-1' }),
+        deps
+      )
+    );
+    expect(viewers).toEqual([{ userId: 'student-1', classroomId: CLASS_A, confined: null }]);
+  });
+});

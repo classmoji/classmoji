@@ -23,22 +23,20 @@ import {
   stripRevealQueryConfig,
 } from '~/utils/revealHardening';
 import { isAskMojiTarget } from '~/components/askMoji/askMojiProtocol';
-import { hashForSlide, scrollToSlidePage, slideForHash } from '~/utils/scrollViewHash';
+import {
+  carrySlideIntoScrollView,
+  forgetRevealScrollPosition,
+  hashForSlide,
+  showSlideInScrollView,
+  slideForHash,
+} from '~/utils/scrollViewHash';
 import { Spinner } from '~/components/Spinner';
 
-/**
- * In reveal's scroll view (phones), scroll to the slide `hash` names (#763).
- * The fixed navbar's height comes off, so the slide starts below it.
- */
+/** In reveal's scroll view (phones), scroll to the slide `hash` names (#763). */
 function showHashSlideInScrollView(deck: RevealApi, hash: string): void {
   if (!deck.isScrollView?.() || !hash) return;
   const root = deck.getSlidesElement();
-  const viewport = deck.getViewportElement?.() ?? document.body;
-  const slide = root ? slideForHash(hash, root) : null;
-  if (!slide) return;
-  const container = viewport.querySelector('.reveal-container');
-  const navbar = container ? parseFloat(getComputedStyle(container).paddingTop) || 0 : 0;
-  scrollToSlidePage(viewport, slide, navbar);
+  showSlideInScrollView(deck, root ? slideForHash(hash, root) : null);
 }
 
 // Built-in Reveal.js themes (exported for use in SlideToolbar): the one list
@@ -439,6 +437,7 @@ const RevealSlides = forwardRef(function RevealSlides(
     let userScrolled = false;
     let onHashChange: (() => void) | null = null;
     let removeScrollListeners: (() => void) | null = null;
+    let stopScrollViewStart: (() => void) | null = null;
 
     // rAF-debounced re-layout: collapse a burst of geometry changes to a
     // single deck.layout() per frame. Guarded by revealRef.current, which the
@@ -493,6 +492,9 @@ const RevealSlides = forwardRef(function RevealSlides(
       // view reveal's first, early jump lands near the top, marks slide 1
       // current and rewrites the hash before the layout settles (#763).
       const openedHash = window.location.hash;
+      // A fresh deck starts at its start (or that hash), never where reveal
+      // last left its scroll view in this tab.
+      forgetRevealScrollPosition();
 
       const deck: RevealApi = new Reveal(deckRef.current, {
         hash: true,
@@ -666,6 +668,9 @@ const RevealSlides = forwardRef(function RevealSlides(
         window.removeEventListener('wheel', markScrolled);
         window.removeEventListener('touchmove', markScrolled);
       };
+      // A phone turned upright again: the scroll view shows the slide the
+      // slide view was on, not the position reveal stored.
+      stopScrollViewStart = carrySlideIntoScrollView(deck, () => revealRef.current === deck);
     };
 
     initReveal();
@@ -674,6 +679,7 @@ const RevealSlides = forwardRef(function RevealSlides(
       mounted = false;
       if (onHashChange) window.removeEventListener('hashchange', onHashChange);
       removeScrollListeners?.();
+      stopScrollViewStart?.();
       if (layoutRaf) cancelAnimationFrame(layoutRaf);
       if (resizeObserver) {
         resizeObserver.disconnect();

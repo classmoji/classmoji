@@ -2,9 +2,17 @@ import getPrisma, { GIT_IDENTITY } from '@classmoji/database';
 import { withLogin } from '@classmoji/utils';
 import { reportError } from '@classmoji/utils/error-report';
 import { sentryBrowserConfig } from '@classmoji/utils/sentry';
-import { getAuthSession } from '@classmoji/auth/server';
+import { frameCookieMiddleware, getAuthSession } from '@classmoji/auth/server';
 import type { Prisma } from '@classmoji/database/client';
-import { redirect } from 'react-router';
+import { redirect, type MiddlewareFunction, type RouterContextProvider } from 'react-router';
+import { ownHostOrigins } from '@classmoji/utils/lti-frame';
+import { allowConfinedFrame } from '~/utils/frameAncestors.server';
+
+/**
+ * Every response expires the LMS frame's session cookie when the request
+ * carries it and it is not read (`frameCookieMiddleware`).
+ */
+export const middleware: MiddlewareFunction<Response>[] = [frameCookieMiddleware];
 
 /**
  * The user the root loader returns: each membership as the client reads it,
@@ -28,6 +36,42 @@ type SlidesAppUser = ReturnType<
 >;
 
 /**
+ * An LMS learner's confined session as the browser gets it: id, name and
+ * image, no login, and only its STUDENT rows in its own classroom.
+ */
+async function findConfinedUser(userId: string, classroomId: string) {
+  const found = await getPrisma().user.findUnique({
+    where: { id: userId },
+    select: {
+      id: true,
+      name: true,
+      image: true,
+      classroom_memberships: {
+        where: { classroom_id: classroomId, role: 'STUDENT' },
+        select: ROOT_USER_INCLUDE.classroom_memberships.select,
+      },
+    },
+  });
+  return found ? { ...found, login: null } : null;
+}
+
+/** The classroom a confined session is held to, or null for a full session. */
+const confinedClassroomOf = (authData: { confined?: unknown }): string | null => {
+  const classroomId = (authData.confined as { classroomId?: unknown } | null | undefined)
+    ?.classroomId;
+  return typeof classroomId === 'string' && classroomId ? classroomId : null;
+};
+
+/**
+ * Whether a confined session's links to our hosts stay in the LMS's frame
+ * (`ConfinedSessionInfo.linksStayInFrame`: a Canvas one, whose partitioned
+ * session a new tab would lose).
+ */
+const linksStayInFrame = (authData: { confined?: unknown }): boolean =>
+  (authData.confined as { linksStayInFrame?: unknown } | null | undefined)?.linksStayInFrame ===
+  true;
+
+/**
  * Whether this session is a platform admin viewing as someone (better-auth's
  * admin plugin sets `session.impersonatedBy`): the browser then names no user.
  */
@@ -37,7 +81,9 @@ const isImpersonated = (authData: { session?: unknown }): boolean =>
       ?.impersonatedBy
   );
 
-const loadRoot = async ({ request, url }: { request: Request; url: URL }) => {
+type RootArgs = { request: Request; url: URL; context?: Readonly<RouterContextProvider> };
+
+const loadRoot = async ({ request, url, context }: RootArgs) => {
   // Allow public access to /follow routes with valid shareCode
   // These routes handle their own authorization via shareCode validation
   const isFollowRoute = url.pathname.match(/^\/[^/]+\/follow$/);
@@ -55,6 +101,7 @@ const loadRoot = async ({ request, url }: { request: Request; url: URL }) => {
     /^\/([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})(?:\/(?:follow|present|speaker))?$/i
   );
 
+  let slideClassroomId: string | null = null;
   if (slideIdMatch) {
     const potentialSlideId = slideIdMatch[1];
 
@@ -62,7 +109,7 @@ const loadRoot = async ({ request, url }: { request: Request; url: URL }) => {
     try {
       const slide = await getPrisma().slide.findUnique({
         where: { id: potentialSlideId },
-        select: { is_public: true, is_draft: true },
+        select: { is_public: true, is_draft: true, classroom_id: true },
       });
 
       // If slide is public (and not draft), allow unauthenticated access
@@ -70,13 +117,21 @@ const loadRoot = async ({ request, url }: { request: Request; url: URL }) => {
       if (slide && slide.is_public && !slide.is_draft) {
         return { user: null, isPublicAccess: true };
       }
+      slideClassroomId = slide?.classroom_id ?? null;
     } catch {
       // If lookup fails, continue with normal auth flow
     }
   }
 
-  // Use Better Auth for authentication
-  const authData = await getAuthSession(request);
+  // Use Better Auth for authentication. A deck is a reader surface: an LMS
+  // learner's confined session is admitted on a slide of its own classroom
+  // (as a STUDENT, which the slide route's gate decides again), and is no
+  // session at all anywhere else in this app.
+  let authData = await getAuthSession(request, { allowConfined: Boolean(slideIdMatch) });
+  const confinedTo = authData ? confinedClassroomOf(authData) : null;
+  if (confinedTo && confinedTo !== slideClassroomId) authData = null;
+  // Its own classroom's deck: its course link's platform may frame it.
+  if (confinedTo && authData) allowConfinedFrame(context, authData.confined);
 
   if (!authData) {
     // Redirect to main app login
@@ -85,13 +140,17 @@ const loadRoot = async ({ request, url }: { request: Request; url: URL }) => {
   }
 
   // Get full user with classroom memberships
-  let user: SlidesAppUser | null = null;
+  let user: SlidesAppUser | Awaited<ReturnType<typeof findConfinedUser>> = null;
   try {
-    const found = await getPrisma().user.findUnique({
-      where: { id: authData.userId },
-      include: ROOT_USER_INCLUDE,
-    });
-    user = found ? withLogin(found) : null;
+    if (confinedTo) {
+      user = await findConfinedUser(authData.userId, confinedTo);
+    } else {
+      const found = await getPrisma().user.findUnique({
+        where: { id: authData.userId },
+        include: ROOT_USER_INCLUDE,
+      });
+      user = found ? withLogin(found) : null;
+    }
   } catch (error: unknown) {
     console.error('User lookup failed:', error);
     // A database failure sends a signed-in user back to the web app: reported.
@@ -100,10 +159,16 @@ const loadRoot = async ({ request, url }: { request: Request; url: URL }) => {
     return redirect(webappUrl);
   }
 
-  return { user, impersonating: isImpersonated(authData) };
+  return {
+    user,
+    impersonating: isImpersonated(authData),
+    // A Canvas launch session inside the LMS page's frame: links to our own
+    // hosts open in it (a new tab would be signed out).
+    keepInFrame: confinedTo && linksStayInFrame(authData) ? ownHostOrigins() : null,
+  };
 };
 
-export const loader = async (args: { request: Request; url: URL }) => {
+export const loader = async (args: RootArgs) => {
   const result = await loadRoot(args);
   if (result instanceof Response) return result;
   // Browser error tracking (DSN + environment), read from the server's env at

@@ -7,8 +7,8 @@ import {
   previewGithubMerge,
   startGithubMergeProof,
 } from '@classmoji/auth/account-merge';
-import { requireAuth } from '@classmoji/auth/server';
 import { allowAccountMergeAttempt } from '~/utils/accountMergeRate.server';
+import { requireAccountSession } from '~/utils/confinedSession.server';
 import { checkOrigin } from '~/utils/originCheck.server';
 import type { Route } from './+types/route';
 
@@ -25,7 +25,7 @@ const NO_STORE = { 'Cache-Control': 'no-store' } as const;
  * GET: what a confirm would do, for the dialog. Nothing changes.
  */
 export const loader = async ({ request }: Route.LoaderArgs) => {
-  const { userId } = await requireAuth(request);
+  const { userId } = await requireAccountSession(request);
   if (!allowAccountMergeAttempt(userId, Date.now(), 'preview')) {
     return data(
       { status: 'refused' as const, reason: 'slow' as const },
@@ -46,7 +46,7 @@ export const action = async ({ request }: Route.ActionArgs) => {
   // Only this app's own pages post here: another site, a sibling classmoji.io
   // host included, cannot start or confirm a merge with the person's cookie.
   if (!checkOrigin(request).ok) return data({ error: 'Forbidden' }, { status: 403 });
-  const { userId } = await requireAuth(request);
+  const { userId } = await requireAccountSession(request);
   const form = await request.formData();
   const intent = form.get('intent');
 

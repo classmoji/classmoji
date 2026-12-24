@@ -1,5 +1,5 @@
 import { Tooltip } from 'antd';
-import { Avatar } from '@classmoji/ui-components';
+import { Avatar, avatarSeed } from '@classmoji/ui-components';
 
 export interface AvatarStackUser {
   id: string;
@@ -36,6 +36,9 @@ const AvatarStack = ({ users, overflow = 0, size = 28 }: AvatarStackProps) => (
           <Avatar
             login={user.login}
             name={user.name}
+            // A learner with no login is coloured by their id, so two of one
+            // name on a team differ.
+            seed={avatarSeed(user)}
             image={user.avatarUrl}
             size={size}
             className="shadow-sm"

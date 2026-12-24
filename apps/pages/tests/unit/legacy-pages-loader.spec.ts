@@ -37,6 +37,10 @@ interface Fakes {
   snapshotCalls: number;
   gitReads: number;
   writes: number;
+  /** A confined launch session's classroom (an LMS learner's), or null. */
+  confinedTo?: string | null;
+  sessionOptions?: unknown[];
+  viewerCalls?: unknown[];
 }
 
 const fakes: Fakes = {
@@ -62,7 +66,16 @@ const F = 'const f = () => globalThis.__legacyFakes;';
 const STUBS = {
   '/app/utils/db.server.ts': stubModule(`${F}
 const teaching = ['OWNER', 'TEACHER', 'ASSISTANT'];
-export const getAuthSession = async () => (f().userId ? { userId: f().userId, userLogin: 'u' } : null);
+export const getAuthSession = async (_request, options) => {
+  (f().sessionOptions ??= []).push(options ?? null);
+  if (!f().userId) return null;
+  if (f().confinedTo && !options?.allowConfined) return null;
+  return {
+    userId: f().userId,
+    userLogin: 'u',
+    confined: f().confinedTo ? { classroomId: f().confinedTo, embedded: false } : null,
+  };
+};
 export const ClassmojiService = {
   page: {
     findById: async () => ({
@@ -75,7 +88,8 @@ export const ClassmojiService = {
     }),
   },
   pageSections: {
-    sectionViewer: async () => {
+    sectionViewer: async args => {
+      (f().viewerCalls ??= []).push(args);
       const role = f().role;
       const editor = role === 'OWNER' || role === 'TEACHER';
       return { role, acceptedRole: null, teachingTeam: teaching.includes(role),
@@ -200,6 +214,9 @@ async function view(over: Partial<Fakes>): Promise<LoaderData> {
     snapshotCalls: 0,
     gitReads: 0,
     writes: 0,
+    confinedTo: null,
+    sessionOptions: [],
+    viewerCalls: [],
     ...over,
   });
   const data = await loader({
@@ -433,5 +450,47 @@ test.describe('class site, a page git holds as legacy HTML', () => {
     expect((await siteView('TEACHER')).legacyNotice).toBe(true);
     expect((await siteView('STUDENT')).legacyNotice).toBe(false);
     expect((await siteView(null)).legacyNotice).toBe(false);
+  });
+});
+
+/**
+ * A confined launch session (an LMS learner's) on the in-app page: read with
+ * `allowConfined`; on its own classroom's page its confinement reaches the
+ * reader rule (which holds it to STUDENT); on another classroom's page it is
+ * no session at all, so a public page reads as it does to anyone.
+ */
+test.describe('in-app page loader, a confined session', () => {
+  test('its own classroom: the confinement reaches the reader rule', async () => {
+    await view({ userId: 'u', role: 'STUDENT', confinedTo: 'class-1', gitFormat: 'json' });
+    expect(fakes.sessionOptions).toEqual([{ allowConfined: true }]);
+    expect(fakes.viewerCalls).toEqual([
+      expect.objectContaining({
+        userId: 'u',
+        classroomId: 'class-1',
+        confined: {
+          classroomId: 'class-1',
+          embedded: false,
+          frameOrigins: [],
+          linksStayInFrame: false,
+        },
+      }),
+    ]);
+  });
+
+  test('another classroom’s public page: anonymous, the viewer never read', async () => {
+    const data = await view({
+      userId: 'u',
+      role: 'OWNER',
+      confinedTo: 'class-2',
+      gitFormat: 'json',
+    });
+    expect(fakes.viewerCalls).toEqual([]);
+    expect(data.canEdit).toBe(false);
+    expect(data.shipped).toBe('reader');
+  });
+
+  test('a full session passes no confinement', async () => {
+    await view({ userId: 'u', role: 'STUDENT', gitFormat: 'json' });
+    expect(fakes.viewerCalls).toEqual([expect.objectContaining({ confined: null })]);
   });
 });

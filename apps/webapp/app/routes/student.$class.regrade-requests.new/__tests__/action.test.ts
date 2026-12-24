@@ -53,7 +53,6 @@ vi.mock('@classmoji/services', async () => ({
 // that importing route.tsx pulls in.
 vi.mock('~/hooks', () => ({
   useDisclosure: () => ({ show: vi.fn(), close: vi.fn(), visible: false }),
-  useGlobalFetcher: () => ({ fetcher: null }),
 }));
 
 const { action } = await import('../route.tsx');
@@ -99,6 +98,16 @@ describe('regrade-requests.new action — request_regrade payload contract', () 
     requestImpersonatorMock.mockResolvedValue(null);
     isTeamMemberMock.mockResolvedValue(false);
     refusalRecordMock.mockResolvedValue({ written: true });
+  });
+
+  it('answers a request after the session ended as data, so the form keeps the comment', async () => {
+    requireStudentAccessMock.mockRejectedValue(new Response('Unauthorized', { status: 401 }));
+    const result = await action(actionArgs({ git_repo_assignment_id: 'gra-1' }));
+    expect(result).toMatchObject({
+      data: { ok: false, error: expect.stringContaining('Your session has ended.') },
+      init: { status: 401 },
+    });
+    expect(triggerMock).not.toHaveBeenCalled();
   });
 
   it("sends the task's `gitRepoAssignment` key (not the stale repositoryAssignment)", async () => {

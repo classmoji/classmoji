@@ -85,8 +85,8 @@ WORKDIR /app
 
 RUN apk add --no-cache openssl libc6-compat
 
-# This stage runs npx too (the CMD below and the fly.toml release_command's
-# `npx prisma migrate deploy`), so it gets the same npm (10.9.9) as the build.
+# This stage runs npx too (the fly.toml release_command's `npx prisma migrate
+# deploy`), so it gets the same npm (10.9.9) as the build.
 RUN npm install -g npm@10.9.9 --no-audit --no-fund --cache=/tmp/npm-self-cache \
     && rm -rf /tmp/npm-self-cache
 
@@ -96,10 +96,15 @@ COPY --from=build /app/package-lock.json ./
 COPY --from=build /app/turbo.json ./
 COPY --from=build /app/packages ./packages
 COPY --from=build /app/apps/webapp/build ./build
+# The production server (run as TypeScript by Node's type stripping) and the
+# modules it imports, next to build/ as in apps/webapp. It stays at /app: the
+# fly.toml release_command starts from there (`cd packages/database`).
+COPY --from=build /app/apps/webapp/server.ts ./server.ts
+COPY --from=build /app/apps/webapp/server ./server
 
 ENV PORT=8080
 ENV HOST=0.0.0.0
 ENV NODE_ENV=production
 
-# ✅ Start server ONLY (no migrations here)
-CMD ["npx", "react-router-serve", "build/server/index.js"]
+# Start the server only (no migrations here).
+CMD ["node", "--experimental-strip-types", "server.ts"]

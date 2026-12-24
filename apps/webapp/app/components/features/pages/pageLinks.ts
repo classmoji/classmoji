@@ -28,6 +28,12 @@ export interface PageNavMessage {
 export const LEXICON_TITLE = 'Lexicon';
 
 /**
+ * The reader's page ref for the class's Lexicon page: `/{class}/lexicon` in
+ * the pages app, a route of its own that no page id or slug reaches.
+ */
+export const LEXICON_PAGE_REF = 'lexicon';
+
+/**
  * The embedded pages app is showing the class's Lexicon page, which is no
  * page: the host names it in its header and hides what belongs to a page (its
  * ↗ link, its status and settings) until the next `page-nav`.
@@ -83,9 +89,27 @@ export interface PageScrollMessage {
   top: number;
   align: 'start' | 'center';
   offset: number;
+  /**
+   * Sent by the Lexicon page (its jump to a term), which posts it before
+   * its `lexicon-nav`: the reader counts the Lexicon page as shown from this
+   * message on, so that nav does not undo the jump. Only such a jump is
+   * held for the frame's next height report (`useFrameJump`).
+   */
+  lexicon: boolean;
+}
+
+/**
+ * The embedded document read no session (the pages app's answer to a reader
+ * frame it would otherwise send to sign-in, which no frame shows): the host
+ * offers the page in a new tab instead of waiting for it.
+ */
+export interface PageNoSessionMessage {
+  type: 'classmoji:page-no-session';
+  classroomSlug: string;
 }
 
 export type PagesMessage =
+  | PageNoSessionMessage
   | PageNavMessage
   | LexiconNavMessage
   | PageEscMessage
@@ -186,6 +210,34 @@ export function lexiconPageUrl(
 }
 
 /**
+ * A page in the pages app, as a tab opens it (no embed params), e.g.
+ * `https://pages…/cs52/{id}`. `roleCeiling` clamps the viewer as
+ * `buildEmbedUrl`'s does.
+ */
+export function readerPageUrl({
+  pagesUrl,
+  classSlug,
+  pageRef,
+  roleCeiling,
+}: {
+  pagesUrl: string;
+  classSlug: string;
+  pageRef: string;
+  roleCeiling?: 'ASSISTANT' | 'STUDENT';
+}): string {
+  const base = String(pagesUrl ?? '').replace(/\/+$/, '');
+  const url = `${base}/${encodeURIComponent(classSlug)}/${encodeURIComponent(pageRef)}`;
+  return roleCeiling ? `${url}?${new URLSearchParams({ roleCeiling })}` : url;
+}
+
+/**
+ * How long a reader frame may show its placeholder before the panel adds
+ * "Open this page in a new tab" beside it. The reader still replaces the
+ * placeholder whenever it loads.
+ */
+export const READER_FALLBACK_MS = 15_000;
+
+/**
  * Where the ↗ button opens.
  *
  * Site URL when the page is actually servable there, otherwise the in-app full
@@ -278,6 +330,11 @@ function parseMessage(data: unknown): PagesMessage | null {
 
   if (raw.type === 'classmoji:page-esc') return { type: 'classmoji:page-esc' };
 
+  if (raw.type === 'classmoji:page-no-session') {
+    if (typeof raw.classroomSlug !== 'string' || !raw.classroomSlug) return null;
+    return { type: 'classmoji:page-no-session', classroomSlug: raw.classroomSlug };
+  }
+
   if (raw.type === 'classmoji:page-cover') {
     if (typeof raw.pageId !== 'string' || !raw.pageId) return null;
     if (typeof raw.classroomSlug !== 'string' || !raw.classroomSlug) return null;
@@ -325,6 +382,7 @@ function parseMessage(data: unknown): PagesMessage | null {
       top,
       align: raw.align === 'center' ? 'center' : 'start',
       offset: Number.isFinite(offset) ? offset : 0,
+      lexicon: raw.lexicon === true,
     };
   }
 
@@ -376,6 +434,7 @@ export function readPagesMessage(
   if (!message) return null;
   if (
     (message.type === 'classmoji:page-nav' ||
+      message.type === 'classmoji:page-no-session' ||
       message.type === 'classmoji:lexicon-nav' ||
       message.type === 'classmoji:page-cover' ||
       message.type === 'classmoji:page-height' ||
@@ -399,6 +458,12 @@ export interface PeekState {
   /** The page the iframe is CURRENTLY showing (moves as hub links are clicked). */
   currentPageId: string | null;
   title: string;
+  /** The deck the frame shows, opened from a page there (`deck-nav`); null on a page or the Lexicon. */
+  deckTitle: string | null;
+  /** The role the frame is clamped to (the Lexicon link's view's); none for a page link. */
+  roleCeiling: 'ASSISTANT' | 'STUDENT' | null;
+  /** The frame shows the class's Lexicon page (opened on it, or a `lexicon-nav` since). */
+  showsLexicon: boolean;
   /**
    * The nav section (`~/constants/routes.ts`) the drawer was opened from —
    * carried into the in-app fallback URL's `from` (`inAppPageUrl`) so "Open
@@ -412,17 +477,24 @@ export interface PeekState {
 
 export type PeekAction =
   | { type: 'open'; pageId: string; title: string; from?: string | null }
+  /** Opened on the class's Lexicon page, clamped to the view's role. */
+  | { type: 'open-lexicon'; roleCeiling: 'ASSISTANT' | 'STUDENT' | null }
   | { type: 'close' }
   /** The embedded document navigated itself; follow it in the header + ↗. */
   | { type: 'nav'; pageId: string; title: string }
   /** The embedded document shows the class's Lexicon page: the drawer is named after it. */
-  | { type: 'lexicon'; title: string };
+  | { type: 'lexicon'; title: string }
+  /** The embedded document is a deck opened from a page (its title), or a page again (null). */
+  | { type: 'deck'; title: string | null };
 
 export const INITIAL_PEEK_STATE: PeekState = {
   open: false,
   pageId: null,
   currentPageId: null,
   title: '',
+  deckTitle: null,
+  roleCeiling: null,
+  showsLexicon: false,
   from: null,
 };
 
@@ -434,7 +506,24 @@ export function peekReducer(state: PeekState, action: PeekAction): PeekState {
         pageId: action.pageId,
         currentPageId: action.pageId,
         title: action.title,
+        deckTitle: null,
+        roleCeiling: null,
+        showsLexicon: false,
         from: action.from ?? null,
+      };
+    case 'open-lexicon':
+      // No page is current: ↗ (a page's link) stays hidden until the frame
+      // reports one.
+      return {
+        open: true,
+        pageId: LEXICON_PAGE_REF,
+        currentPageId: null,
+        title: LEXICON_TITLE,
+        deckTitle: null,
+        roleCeiling: action.roleCeiling,
+        showsLexicon: true,
+        // The Lexicon's link names no section it was opened from.
+        from: null,
       };
     case 'close':
       // Keep nothing: a reopened drawer must not flash the previous page.
@@ -447,11 +536,22 @@ export function peekReducer(state: PeekState, action: PeekAction): PeekState {
         ...state,
         currentPageId: action.pageId,
         title: action.title || state.title,
+        deckTitle: null,
+        showsLexicon: false,
       };
     case 'lexicon':
       // Stale from a closed drawer, as a nav is.
       if (!state.open) return state;
-      return { ...state, title: action.title || LEXICON_TITLE };
+      return {
+        ...state,
+        title: action.title || LEXICON_TITLE,
+        deckTitle: null,
+        showsLexicon: true,
+      };
+    case 'deck':
+      // Stale from a closed drawer, as a nav is.
+      if (!state.open) return state;
+      return { ...state, deckTitle: action.title };
     default:
       return state;
   }

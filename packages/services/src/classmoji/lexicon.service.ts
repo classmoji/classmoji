@@ -36,6 +36,7 @@ import {
   type AuditActor,
   type ServiceAudit,
 } from './audit.service.ts';
+import { confinedMembershipWhere, type ConfinedScope } from './confinedScope.ts';
 import { parseBlocksStrict } from './pageContentJson.ts';
 import { clampToCeiling, sectionViewerFromMemberships } from './sectionViewerRule.ts';
 
@@ -122,19 +123,29 @@ function lexiconViewerFromMemberships(
   );
 }
 
-/** The calling user's `LexiconViewer` in one classroom (one membership read, every invite state). */
+/**
+ * The calling user's `LexiconViewer` in one classroom (one membership read,
+ * every invite state). `confined` is the caller's confined launch session (an
+ * LMS learner's), else null: in its own classroom only its STUDENT rows count,
+ * so it reads, and ticks "Know it" when accepted, like any student; in any
+ * other it is no member.
+ */
 export const lexiconViewer = async ({
   userId,
   classroomId,
   roleCeiling,
+  confined,
 }: {
   userId: string;
   classroomId: string;
   roleCeiling?: Role | null;
+  confined?: ConfinedScope | null;
 }): Promise<LexiconViewer> => {
   if (!isRowId(userId) || !isRowId(classroomId)) return { ...NO_LEXICON_VIEWER };
+  const scope = confinedMembershipWhere(confined, classroomId);
+  if (!scope) return { ...NO_LEXICON_VIEWER };
   const rows = await getPrisma().classroomMembership.findMany({
-    where: { user_id: userId, classroom_id: classroomId },
+    where: { user_id: userId, classroom_id: classroomId, ...scope },
     select: { role: true, has_accepted_invite: true },
   });
   return lexiconViewerFromMemberships(rows, roleCeiling);

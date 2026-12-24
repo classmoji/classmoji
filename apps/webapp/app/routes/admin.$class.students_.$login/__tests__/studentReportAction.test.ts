@@ -16,6 +16,11 @@ const mocks = vi.hoisted(() => ({
   addClassroomAuditLog: vi.fn(),
   findLetterGradeMappings: vi.fn(),
   recordRefusal: vi.fn(),
+  isLaunchOnlyUser: vi.fn(),
+}));
+
+vi.mock('@classmoji/services/launch-only', () => ({
+  isLaunchOnlyUser: (...a: unknown[]) => mocks.isLaunchOnlyUser(...a),
 }));
 
 vi.mock('@classmoji/auth/refusal-audit', () => ({
@@ -74,6 +79,7 @@ describe('student report action', () => {
       membership: { role: 'TEACHER' },
     });
     mocks.findStudentByLoginInClassroom.mockResolvedValue(enrollment);
+    mocks.isLaunchOnlyUser.mockResolvedValue(false);
     mocks.updateInClassroom.mockResolvedValue({ id: 'm-1' });
     mocks.findLetterGradeMappings.mockResolvedValue([
       { letter_grade: 'A', min_grade: 93 },
@@ -190,6 +196,40 @@ describe('student report action', () => {
         metadata: { tool: 'web:student.update_school_id', field: 'school_id' },
       })
     );
+  });
+
+  it('refuses the owner a school id for an account an LMS launch made, and writes nothing', async () => {
+    mocks.requireClassroomStaff.mockResolvedValue({
+      userId: 'owner-1',
+      classroom: { id: 'c-1', status: 'ACTIVE' },
+      membership: { role: 'OWNER' },
+    });
+    mocks.isLaunchOnlyUser.mockResolvedValue(true);
+
+    const result = await call({ intent: 'update-school-id', school_id: '12345' });
+
+    // Asked about the student the URL names.
+    expect(mocks.isLaunchOnlyUser).toHaveBeenCalledWith('u-1');
+    expect(result).toEqual({
+      error:
+        'This student opens the class from an LMS course, so their school ID can’t be set here.',
+    });
+    expect(mocks.userUpdate).not.toHaveBeenCalled();
+    expect(mocks.addAuditLog).not.toHaveBeenCalled();
+  });
+
+  it('asks about the URL’s student, whatever id the body carries', async () => {
+    mocks.requireClassroomStaff.mockResolvedValue({
+      userId: 'owner-1',
+      classroom: { id: 'c-1', status: 'ACTIVE' },
+      membership: { role: 'OWNER' },
+    });
+    mocks.isLaunchOnlyUser.mockImplementation(async (id: string) => id === 'u-1');
+
+    await call({ intent: 'update-school-id', school_id: '1', user_id: 'u-other' });
+
+    expect(mocks.isLaunchOnlyUser).toHaveBeenCalledWith('u-1');
+    expect(mocks.userUpdate).not.toHaveBeenCalled();
   });
 
   it('refuses a school id change from a teacher', async () => {

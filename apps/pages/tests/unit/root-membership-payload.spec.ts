@@ -8,13 +8,15 @@
  */
 import { test, expect } from '@playwright/test';
 
-import { importWithStubs, routerArgs, stubModule } from '../helpers/dataRequest.helpers.ts';
+import { importWithStubs, stubModule } from '../helpers/dataRequest.helpers.ts';
+import { rootLoaderArgs } from '../helpers/rootArgs.helpers.ts';
 
 type Captured = { args: unknown[] };
 const captured: Captured = { args: [] };
 (globalThis as unknown as { __rootUserQuery: Captured }).__rootUserQuery = captured;
 
 const DB_SERVER = stubModule(`
+export const frameCookieMiddleware = async (_args, next) => next();
 const c = () => globalThis.__rootUserQuery;
 export const GIT_IDENTITY = {};
 export const getAuthSession = async () => ({ userId: 'user-1' });
@@ -47,7 +49,7 @@ test('reads each membership classroom without its invite code, plan owner or cre
     ),
   });
 
-  await loader(routerArgs('http://localhost/c/forms.data?_routes=root')).catch(() => undefined);
+  await loader(rootLoaderArgs('http://localhost/c/forms.data?_routes=root')).catch(() => undefined);
 
   const query = captured.args[0] as {
     include: { classroom_memberships: { select: { classroom: { omit: Record<string, true> } } } };
@@ -68,6 +70,7 @@ test('says whether the session is "View as", so the browser names no user then',
       '.css': stubModule(''),
       '/app/utils/db.server.ts': stubModule(`
 export const GIT_IDENTITY = {};
+export const frameCookieMiddleware = async (_args, next) => next();
 export const getAuthSession = async () => ({ userId: 'user-1', session: globalThis.__rootSession });
 export const prisma = {
   page: { findUnique: async () => null },
@@ -78,7 +81,7 @@ export const prisma = {
         'export const captureRouteError = () => {}; export const setSentryUser = () => {};'
       ),
     });
-    return (await loader(routerArgs('http://localhost/'))) as { impersonating?: boolean };
+    return (await loader(rootLoaderArgs('http://localhost/'))) as { impersonating?: boolean };
   };
   const viewedAs = await load('viewAs', { session: { impersonatedBy: 'admin-1' } });
   expect(viewedAs.impersonating).toBe(true);

@@ -9,17 +9,16 @@ import assistantsImg from './img-assistants.png';
 
 ### Adding students
 
-Go to the **Students** tab and click **Add Students** in the top right.
+Go to **Students** and click **Add students** in the top right. Only owners see the button.
 
-Paste your student list into the textarea, one per line. Export it from your school's system and paste it straight in:
+Paste your student list into the textarea, one student per line, name then email. Export it from your school's system and paste it straight in:
 
 ```
-Name, Email
 John Doe, john@school.edu
 Jane Smith, jane@school.edu
 ```
 
-Before adding, you'll see a preview: valid entries in green, skipped ones in gray with a reason (invalid email, already enrolled, etc.). Confirm to add them all.
+Before adding, you'll see a preview: a **Ready to add** list, and a **Skipped** list with the reason each line was left out. Confirm to add them all.
 
 <Screenshot src={studentsImg} alt="The Students roster showing enrolled students with status and per-row actions" frame url="app.classmoji.io/admin/cs-101/students" size="lg" />
 
@@ -28,7 +27,15 @@ What happens next depends on whether they're already on Classmoji:
 - **Already on Classmoji**: automatically added to the classroom.
 - **New to Classmoji**: sent an email invite to join the platform. Once they sign up, they'll be added to the classroom. If the email got lost, **Resend** on their row sends it again.
 
-When a student accesses the classroom for the first time, they'll receive a Github organization invite. They need to accept it to access their classroom dashboard and get repo access. (Yes, there's an extra step here. Github's rules, not ours.)
+When a student accesses a Github classroom for the first time, they'll receive a Github organization invite. They need to accept it to access their classroom dashboard and get repo access. (Yes, there's an extra step here. Github's rules, not ours.) In a Gitlab classroom there is no invitation to accept: the student connects their Gitlab account and is given access to their own repositories (see [Use Gitlab](/docs/instructors/gitlab)). In a [classroom without git accounts](/docs/instructors/no-git-classrooms) there is no git step at all; the student clicks **Accept** on the class, or opens the invite link.
+
+### Sharing an invite link
+
+Instead of pasting a roster, or alongside it, you can share one link with the whole class. On **Students**, click **Invite link** (owners only) and turn on **Anyone with the link can join**. The link looks like `app.classmoji.io/join/<code>`; **Copy** puts it on your clipboard.
+
+A student who opens it signs in (with the class's Github or Gitlab, or with email in a classroom without git accounts) and joins as a student right away, with no email from Classmoji in between. Before signing in, the page shows only the class name and its platform. A student whose verified email is already on your roster is matched to that entry when they join.
+
+Turning the switch off stops the link; turning it back on brings the same link back. If the link ended up somewhere it shouldn't be, **Reset link** replaces it and the old one stops working right away.
 
 ### Adding teaching staff
 
@@ -50,16 +57,16 @@ Co-owner is a Classmoji role, not a Github organization admin. Anything that run
 
 Roles add up rather than replace: granting someone a second role in the same class leaves the first one alone, and they appear once per role they hold.
 
-<Screenshot src={assistantsImg} alt="A teaching staff list showing a TA with a grader-role toggle and status" frame caption="An earlier version of this screen, from when it listed assistants only." size="lg" />
+<Screenshot src={assistantsImg} alt="A teaching staff list showing a TA with a grader-role toggle and status" frame caption="Teachers and assistants are listed together on this page." size="lg" />
 
 ### Removing someone
 
-Find the person in the table and click **Remove** in the actions column. A pending student invite can be revoked the same way; a staff invitation has **Cancel**, and removing someone from the staff offers to cancel any open invitation that looks like theirs. This removes them from the classroom and its Github team. If they're in no other class in your Github organization, they leave the organization too, or their invitation to it is withdrawn if they haven't accepted it yet; owners of the organization stay. Any existing data they have stays intact.
+Find the person in the table and click **Remove** in the actions column. A pending student invite can be revoked the same way; a staff invitation has **Cancel**, and removing someone from the staff offers to cancel any open invitation that looks like theirs. This removes them from the classroom and, in a Github classroom, its Github team. If they're in no other class in your Github organization, they leave the organization too, or their invitation to it is withdrawn if they haven't accepted it yet; owners of the organization stay. Any existing data they have stays intact.
 
 On the Teaching Staff tab you're removing the role on that row, so someone who holds two roles keeps the other one. A classroom always needs at least one owner, so removing the last one is refused.
 
 ### Invited, Pending and Active
 
 - **Invited**: a staff member who hasn't accepted your invitation yet (**Expired** after two weeks, **Not sent** if the email couldn't be sent)
-- **Pending**: added to the classroom but hasn't joined the Github organization yet
-- **Active**: part of both the Classmoji classroom and the Github organization
+- **Pending**: added to the classroom but hasn't joined yet. In a Github classroom, that means they haven't accepted the Github organization invite.
+- **Active**: joined. In a Github classroom they are part of both the Classmoji classroom and the Github organization.

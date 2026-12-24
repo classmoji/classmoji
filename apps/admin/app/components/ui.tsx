@@ -430,3 +430,5 @@ export const BTN_XS =
   'inline-flex items-center gap-1.5 whitespace-nowrap rounded-md border border-line px-2.5 py-1 text-xs font-medium text-ink-1 hover:bg-nav-hover disabled:opacity-40 disabled:hover:bg-transparent';
 export const BTN_PRIMARY_XS =
   'inline-flex items-center gap-1.5 whitespace-nowrap rounded-md bg-accent px-2.5 py-1 text-xs font-medium text-white hover:bg-accent-hover disabled:opacity-40';
+export const BTN_DANGER_XS =
+  'inline-flex items-center gap-1.5 whitespace-nowrap rounded-md bg-(--danger) px-2.5 py-1 text-xs font-medium text-white hover:bg-(--danger-hover) disabled:opacity-40';

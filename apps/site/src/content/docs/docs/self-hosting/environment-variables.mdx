@@ -3,6 +3,18 @@ title: Environment variables
 description: All environment variables required to run Classmoji
 ---
 
+Every variable in [`.env.example`](https://github.com/classmoji/classmoji/blob/main/.env.example), grouped by feature. The comments in that file are the most detailed reference; this page says what each variable is for, when you need it, and what happens when it is unset.
+
+How to read the tables:
+
+- **Required** says when a variable is needed. "Yes" means every deployment; "For …" means only when you use that feature; "No" means optional.
+- Most variables are read by several services. Set a variable on every service that reads it: the web apps (webapp, pages, slides), the MCP server, collab, and the background jobs, which have their own environment in Trigger.dev. [Architecture](/docs/self-hosting/architecture) lists what each service needs.
+- A variable left empty counts as unset.
+
+:::danger
+Three flags are for local development only: `ENABLE_TEST_LOGIN`, `ENABLE_DEV_AUTO_REGISTER` and `SETUP_GITHUB_APP`. Never set them on a deployed environment. See [Development and test only](#development-and-test-only).
+:::
+
 ### Core
 
 | Name | Required | Default | Description |
@@ -14,6 +26,9 @@ description: All environment variables required to run Classmoji
 | `SLIDES_URL` | Yes | | Public base URL of the slides service. |
 | `PAGES_URL` | Yes | | Public base URL of the pages service. |
 | `ACTION_ORIGIN_HOSTS` | Behind a TLS proxy | the hosted service's host | A **build argument** of the webapp and slides images, not a runtime variable: the public host name the app is served from (the host in `WEBAPP_URL` or `SLIDES_URL`), exact names, comma-separated. Behind a proxy that terminates TLS, the app accepts form submissions only from these hosts. See [Building an image yourself](/docs/self-hosting/docker#building-an-image-yourself). |
+| `ADMIN_URL` | For the admin app | `http://localhost:7500` | Public base URL of the admin app (`apps/admin`). |
+| `PLATFORM_ADMIN_USER_IDS` | For the admin app | | Comma-separated user ids allowed to use the admin app and view the app as another user. Empty means nobody. Nothing in the app can grant this. |
+| `DB_ENSURE` | No | | Image builds only. `off` stops the build from regenerating the Prisma clients; the Dockerfiles set it themselves. Not read at runtime: leave it unset. |
 
 ### The database URL
 
@@ -21,16 +36,77 @@ description: All environment variables required to run Classmoji
 - **Pool.** `connection_limit` sets the pool size per process (default 10), `connect_timeout` how many seconds opening a connection may take (default 5) and `pool_timeout` how many seconds a query waits for a free pooled connection (default 10). `0` turns that wait off. A new connection also gives up after `pool_timeout`, so the shorter of the two bounds a connect.
 - **Time zone.** Keep the database session in UTC (Neon's default): raw timestamps are read correctly only there.
 
+### Sign-in cookies and class sites
+
+Class sites are public course websites at `{subdomain}.{SITE_BASE_DOMAIN}`, served by the pages app.
+
+| Name | Required | Default | Description |
+|------|----------|---------|-------------|
+| `SITE_BASE_DOMAIN` | For class sites | | Bare domain class sites hang off (`example.edu` gives `cs101.example.edu`): no scheme, no port, lowercase. Unset turns class sites off. It also sets the session cookie's domain to `.{SITE_BASE_DOMAIN}`, so the webapp must be served under it. |
+| `COOKIE_DOMAIN` | No | derived from `SITE_BASE_DOMAIN` | Override for the session cookie's domain (leading dot required). Normally leave unset. |
+| `COOKIE_PREFIX` | No | `classmoji` | Prefix of every auth cookie name. Give two environments under the same parent domain different prefixes, or their sessions displace each other. |
+| `FLY_CERTS_API_TOKEN` | For custom domains on Fly.io | | Fly API token, scoped to the pages app, used to issue certificates for instructors' own domains. Unset, domains can still be claimed and the UI shows manual DNS instructions. |
+| `FLY_PAGES_APP` | For custom domains on Fly.io | | Name of your pages app on Fly. No default: certificates are never requested without it. |
+| `FLY_API_HOSTNAME` | No | `https://api.machines.dev` | Fly Machines API base. Override only to point tests at a mock. |
+
 ### Github integration
 
 | Name | Required | Default | Description |
 |------|----------|---------|-------------|
+| `SETUP_GITHUB_APP` | No | `"true"` in `.env.example` | **Development only.** Opens the setup wizard at `/setup`, which creates a Github App and writes its values to `.env`. It only works with `NODE_ENV=development`. Leave it unset in production and create the App by hand. |
 | `GITHUB_APP_NAME` | No | | Slug of your Github App, used to build install and authorization links. |
 | `GITHUB_APP_ID` | No | | Numeric ID of your Github App. |
 | `GITHUB_CLIENT_ID` | No | | OAuth client ID for Github sign-in. |
 | `GITHUB_CLIENT_SECRET` | No | | OAuth client secret for Github sign-in. |
 | `GITHUB_WEBHOOK_SECRET` | No | | Secret used to verify incoming Github webhook signatures. Generate with `openssl rand -base64 32`. |
 | `GITHUB_PRIVATE_KEY_BASE64` | No | | Base64-encoded private key for your Github App, used to authenticate API requests. |
+
+### Autograding
+
+| Name | Required | Default | Description |
+|------|----------|---------|-------------|
+| `AUTOGRADE_CALLBACK_SECRET` | For autograding | | Signs the token the generated autograding workflow reports results with. Generate with `openssl rand -hex 32`. Unset, the autograde job fails before it commits a workflow to any repository. Read by the background jobs. |
+| `AUTOGRADE_CALLBACK_URL` | No | | Public URL student CI posts autograding results to. Unset, workflows report straight to Trigger.dev with a task-scoped token. Must be `https` in production. |
+| `AUTOGRADE_LEGACY_TOKENS_UNTIL` | No | | Rollout only: an ISO date until which results signed with the older per-classroom token are still accepted. |
+| `GITHUB_TOKEN` | No | | Build of the docs site only: raises the rate limit of its Github stars request. Not read by the app. |
+
+### Gitlab integration
+
+Optional. Sign in with Gitlab, and Gitlab classrooms. One install serves a default instance, configured by the variables below (gitlab.com unless you change it), plus any number of self-managed Gitlabs. A self-managed Gitlab is connected in the app at `/gitlab/setup` and needs none of these variables: its OAuth application id and secret are stored in the database, the secret encrypted with `BETTER_AUTH_SECRET`.
+
+:::note
+On your own install, **you** approve a self-managed Gitlab, not the Classmoji team. A request made at `<WEBAPP_URL>/gitlab/setup` stays pending, and nobody can sign in through that Gitlab, until a platform admin opens the admin app (`apps/admin`), goes to **Ops > Gitlab** and clicks **Approve** under **Waiting for approval**. **Decline** deletes the request. There is no other way to approve one, so this needs the admin app deployed and your user id in `PLATFORM_ADMIN_USER_IDS`. Each platform admin is emailed when a request arrives (with a link to the page when `ADMIN_URL` is set), and the requester is emailed the decision; both need email sending configured. The setup page and these emails name "the Classmoji team" and hello@classmoji.io: that text is fixed in the code.
+
+If neither gitlab.com sign-in nor an approved Gitlab exists yet, the sign-in page shows no Gitlab button: open `/gitlab/setup` directly. In production every Gitlab must use https and resolve to a public address. Rotating `BETTER_AUTH_SECRET` makes the stored secrets unreadable; enter each Gitlab's **Application ID** and **Secret** again on the same admin page.
+:::
+
+| Name | Required | Default | Description |
+|------|----------|---------|-------------|
+| `GITLAB_CLIENT_ID` | For gitlab.com sign-in | | OAuth application id of the default instance. Create the application with the scopes `read_user`, `api`, `read_repository` and `write_repository` and two redirect URIs: `<WEBAPP_URL>/api/auth/callback/gitlab` and `<WEBAPP_URL>/connect/gitlab/callback`. Unset: no gitlab.com sign-in; self-managed Gitlabs connected at `/gitlab/setup` still work. The background jobs need it too, to refresh connection tokens. |
+| `GITLAB_CLIENT_SECRET` | For gitlab.com sign-in | | That application's secret. |
+| `GITLAB_ISSUER` | No | `https://gitlab.com` | Origin of the default instance. Set it only when your default should be a self-managed Gitlab instead of gitlab.com: sign-in uses it as the OAuth issuer, and it is the address the rest of the app calls. That Gitlab then needs no request or approval; `GITLAB_CLIENT_ID` and `GITLAB_CLIENT_SECRET` are its OAuth application. |
+| `GITLAB_URL` | No | `https://gitlab.com` | Read as the default instance's address only when `GITLAB_ISSUER` is unset; sign-in does not read it. Set it to the same origin as `GITLAB_ISSUER`, or leave it unset. |
+| `GITLAB_WEBHOOK_URL` | For Gitlab submissions | | Public URL Gitlab sends project webhooks to. Classmoji adds it to each student project it creates. Unset, projects get no webhook and pushes and issue closes never count as submissions. |
+| `GITLAB_WEBHOOK_SECRET` | For Gitlab submissions | | Secret Gitlab sends back with each webhook. Generate with `openssl rand -hex 32`. |
+| `GITLAB_LEGACY_WEBHOOK_SECRET_UNTIL` | No | | Rollout only: an ISO date until which webhooks carrying the older shared secret are still accepted. |
+| `CLASSMOJI_EGRESS_IPS` | No | | Comma-separated addresses your servers call out from, shown to schools whose Gitlab only accepts known IPs. Unset, no allowlist guidance is shown. |
+| `GITLAB_ALLOW_PRIVATE_HOSTS` | No | `"true"` in `.env.example` | **Development only.** Lets Classmoji call a Gitlab on localhost or a private address over plain http (a Gitlab container). It is ignored when `NODE_ENV` is `production`, and not needed when `NODE_ENV` is `development` or `test`, which allow the same. Without it, every Gitlab must use https and resolve to a public address. |
+| `GITLAB_SMEE_URL` | No | | **Development only.** Relay channel for Gitlab webhooks on a local machine. |
+
+### MCP server and live editing
+
+`MCP_PUBLIC_URL` is described under [AI features](#ai-features); it is required in production.
+
+| Name | Required | Default | Description |
+|------|----------|---------|-------------|
+| `MCP_PORT` | No | `8100` | Port the MCP server listens on. |
+| `COLLAB_INTERNAL_SECRET` | Yes, in production, when collab runs | a fixed value in development | Shared secret for collab's internal API. Collab refuses to start in production without it. Generate with `openssl rand -base64 32` and set the same value on collab, the webapp, pages, slides, the MCP server and the background jobs. |
+| `COLLAB_URL` | For live editing | `http://localhost:7700` | Base URL other services call collab at. In production use its public `https://` address: the background jobs call it from outside your network. |
+| `COLLAB_WS_URL` | For live editing | `COLLAB_URL` with the `ws` scheme | WebSocket URL browsers connect to (`wss://` in production). |
+| `COLLAB_PORT` | No | `7700` | Port collab listens on. |
+| `COLLAB_ALLOWED_ORIGINS` | No | | Extra origins allowed to open a collab socket (comma-separated), on top of `WEBAPP_URL`, `PAGES_URL` and `SLIDES_URL`. |
+| `COLLAB_CHECKPOINT_DELAY` | No | `10s` in development, `1m` in production | How long after an edit the job that pushes content to git waits. Keep collab's and the background jobs' values equal. |
+| `COLLAB_CHECKPOINT_MAX_DELAY` | No | `30s` in development, `4m` in production | The longest that push is put off while edits keep arriving. |
 
 ### AI features
 
@@ -47,11 +123,14 @@ AI features (quizzes, Ask Moji) run on **Anthropic Claude**. They are optional. 
 | `MCP_PUBLIC_URL` | Yes, in production | | Public origin of the MCP server (`apps/mcp`), for example `https://mcp.example.org`: an origin only, with no path. The web app issues the MCP server's access tokens for `<origin>/mcp`, so every app that signs people in reads it and won't start in production without it: the web app, admin, slides, pages, collab and the MCP server. The quiz and Ask Moji agents read the course through it: set it on the background jobs too, or Ask Moji can't answer questions. Use the public HTTPS origin, not a private network hostname. |
 | `SYLLABUS_BOT_MODEL` | No | `LLM_MODEL`, then `claude-sonnet-5-5` | Claude model used for Ask Moji. It accepts only the models listed in `packages/utils/src/aiModels.ts` (any other value runs `claude-sonnet-5-5`), as `LLM_MODEL` does. Read by the background jobs, and by the web app to show the default. A classroom with its own API key can override it with an allow-listed model. |
 | `SYLLABUS_BOT_EFFORT` | No | `low` | Reasoning effort for Ask Moji. A classroom with its own API key can override it. |
+| `ASK_MOJI_COMPACT_AT_TOKENS` | No | `400000` | Ask Moji folds older turns into a summary once a model call's input passes this many tokens. Whole number from 20000 to 550000; anything else is ignored. |
+| `TRIGGER_AI_SDK_OTEL_AUTOREGISTER` | No | | Keep it `"0"` in every environment (set it on the background jobs). It stops model inputs and outputs from being recorded in run traces. |
 
 ### Payments
 
 | Name | Required | Default | Description |
 |------|----------|---------|-------------|
+| `STRIPE_PRO_PRICE_ID` | For billing | | The Stripe price that grants the paid plan. Unset, no subscription is ever recorded as paid. |
 | `STRIPE_SECRET_KEY` | No | | Stripe secret API key for subscription checkout and billing. |
 | `STRIPE_WEBHOOK_SECRET` | No | | Secret used to verify incoming Stripe webhook signatures. |
 
@@ -59,16 +138,37 @@ AI features (quizzes, Ask Moji) run on **Anthropic Claude**. They are optional. 
 
 | Name | Required | Default | Description |
 |------|----------|---------|-------------|
-| `EMAIL` | No | | Address used as the sender for outgoing email. |
-| `EMAIL_PASSWORD` | No | | Password (or app password) for the sending email account. |
+| `RESEND_API_KEY` | For email | | API key for [Resend](https://resend.com), which sends all transactional email (the `send_email` background job). Unset, sending fails and the rest of the app works. Read by the background jobs; the docs site's contact form and the backup monitor use one too. |
+| `EMAIL_FROM` | No | `Classmoji <hello@classmoji.io>` | Sender address. Set it: its domain must be verified in your Resend account, or sends fail with 403. |
+| `EMAIL_REPLY_TO` | No | | Where replies go. Point it at a mailbox someone reads. |
+| `RESEND_WEBHOOK_SECRET` | No | | Signing secret of Resend's delivery webhooks, which is how a form's verification email is known to have bounced. Unset, forms work and bounces are not reported. |
+| `RESEND_INSTRUCTORS_SEGMENT_ID` | No | | Resend segment the nightly instructor-newsletter sync writes to. Unset, the sync skips. Leave it unset. |
+
+Email goes through Resend only. `EMAIL` and `EMAIL_PASSWORD`, which this page once listed, are read by nothing.
+
+### Public forms
+
+Limits on the public form endpoint, per client. All optional.
+
+| Name | Required | Default | Description |
+|------|----------|---------|-------------|
+| `FORMS_PUBLIC_IP_LIMIT` | No | `20` | Requests one client may make to one form per window. |
+| `FORMS_PUBLIC_IP_WINDOW_MS` | No | 10 minutes | Length of that window, in milliseconds. |
+| `FORMS_PUBLIC_ADDRESS_LIMIT` | No | `50` | Distinct email addresses one client may learn a delivery outcome for, per window. |
+| `FORMS_PUBLIC_ADDRESS_WINDOW_MS` | No | 60 minutes | Length of that window, in milliseconds. |
 
 ### Background jobs
+
+Background jobs run on [Trigger.dev](https://trigger.dev). The worker has its own environment there: see [Deploying the background jobs](/docs/self-hosting/docker#deploying-the-background-jobs).
 
 | Name | Required | Default | Description |
 |------|----------|---------|-------------|
 | `TRIGGER_API_URL` | No | | Base URL of the Trigger.dev API. Leave unset to use Trigger.dev cloud. |
 | `TRIGGER_PUBLIC_API_URL` | No | | Public Trigger.dev API address that GitHub Actions can reach; the generated autograding workflow reports results to it. Leave unset for Trigger.dev cloud. Not the worker-internal `TRIGGER_API_URL`. The background jobs read it: set it in the Trigger.dev dashboard, because the deploy's environment sync (Infisical, through `syncEnvVars`) skips every `TRIGGER_*` name. |
 | `TRIGGER_SECRET_KEY` | No | | Trigger.dev secret key used to authenticate background job runs. Also required for quizzes and Ask Moji, which run as Trigger.dev chat agents (without it quizzes are hidden everywhere and Ask Moji is off). Set it on the web app, the MCP server, and the pages and slides apps, which check it (or `TRIGGER_ACCESS_TOKEN`) before offering quizzes or Ask Moji. |
+| `TRIGGER_PROJECT_ID` | Yes, to run or deploy the worker | Classmoji's own project | Project ref of your Trigger.dev project (`proj_…`). Read by `packages/tasks/trigger.config.js` when the worker starts or deploys. |
+| `TRIGGER_DEV_MACHINE` | No | | Local development only: a name for this computer, so two machines on one Trigger.dev login get separate dev branches. |
+| `TRIGGER_DEV_BRANCH` | No | | Local development only: the Trigger.dev dev branch the worker and the apps use. |
 
 ### Media
 
@@ -80,12 +180,94 @@ Large files (video, audio, big PDFs) go to a Cloudflare R2 bucket rather than in
 | `MEDIA_R2_ACCESS_KEY_ID` | No | | Access key of an R2 API token scoped to the media bucket (object read/write). |
 | `MEDIA_R2_SECRET_ACCESS_KEY` | No | | Secret of that R2 API token. It never leaves the server: uploads are presigned and the browser writes straight to R2. |
 | `MEDIA_R2_BUCKET` | No | | Name of the R2 bucket media objects are written to. |
-| `CLOUDINARY_CLOUD_NAME` | No | | Cloudinary cloud name for image and media uploads. |
-| `CLOUDINARY_API_KEY` | No | | Cloudinary API key for signed uploads. |
-| `CLOUDINARY_API_SECRET` | No | | Cloudinary API secret for signed uploads. |
+| `MEDIA_R2_ENDPOINT` | No | | **Development and tests only.** An S3-compatible endpoint such as MinIO. Unset in production, where the endpoint is the account's R2 host. |
+| `CLOUDINARY_CLOUD_NAME` | No | | Only for the one-off script that moves old slide images off Cloudinary (`packages/tasks/src/scripts`). The app does not upload to Cloudinary. |
+| `CLOUDINARY_API_KEY` | No | | As above. |
+| `CLOUDINARY_API_SECRET` | No | | As above. |
+
+### Content delivery
+
+Optional. Serves course images, files and slide themes through a Cloudflare Worker (`apps/content`) with an edge cache. Without `CONTENT_DELIVERY_ORIGIN` and `CONTENT_SIGNING_SECRET`, content is served through the apps as before.
+
+| Name | Required | Default | Description |
+|------|----------|---------|-------------|
+| `CONTENT_DELIVERY_ORIGIN` | For content delivery | | Origin of your content Worker. No default. `.env.example` sets `http://localhost:8787` for local work: clear it unless you run the Worker. |
+| `CONTENT_SIGNING_SECRET` | For content delivery | | Key the apps sign asset URLs with. It must match the Worker's copy exactly, or every asset answers 403. Generate with `openssl rand -hex 32`. |
+| `CONTENT_SIGNING_SECRET_PREVIOUS` | No | | The previous signing key, during a rotation only. Read by the Worker, never by the apps. |
+| `CONTENT_WORKER_SHARED_SECRET` | For content delivery | | Token the Worker presents to the webapp to fetch content from a private repository. Unset, cached assets keep serving and cache misses fail. Generate with `openssl rand -hex 32`. |
+
+### Cloudflare services
+
+Optional. Each token is narrowly scoped; the comments in `.env.example` say how to create it.
+
+| Name | Required | Default | Description |
+|------|----------|---------|-------------|
+| `CLOUDFLARE_ACCOUNT_ID` | For deck thumbnails | | The Cloudflare account the tokens below belong to. |
+| `CLOUDFLARE_BROWSER_RENDERING_TOKEN` | For deck thumbnails | | Token for Cloudflare Browser Run, which screenshots a deck's first slide. Unset, new decks show a placeholder. |
+| `CLOUDFLARE_WORKERS_AI_TOKEN` | For content search | | Token for Cloudflare Workers AI, which embeds course text for search. Unset, nothing is indexed and search reports that it is unavailable. |
+| `CLOUDFLARE_WORKERS_AI_EMBED_MAX_TOKENS` | No | `8192` | Per-document input ceiling of the embedding model. Change it only if Cloudflare's limit changes. |
+| `CLOUDFLARE_WORKERS_AI_BASE_URL` | No | Cloudflare | **Tests only.** Points the embedding client at a stub. Never set it on a deployed environment: course text would go wherever it points. |
+
+### Database backups
+
+Optional. The `db-backup` background job dumps the database daily to its own R2 bucket. It runs only in the production Trigger.dev environment, where a missing value fails the run. Runbook: [docs/db-backups.md](https://github.com/classmoji/classmoji/blob/main/docs/db-backups.md).
+
+| Name | Required | Default | Description |
+|------|----------|---------|-------------|
+| `DB_BACKUP_DATABASE_URL` | For backups | | Direct (non-pooled) connection string of a read-only database role used for the dump. Not the app's `DATABASE_URL`. |
+| `DB_BACKUP_R2_ACCOUNT_ID` | For backups | | Cloudflare account of the backup bucket. |
+| `DB_BACKUP_R2_ACCESS_KEY_ID` | For backups | | Access key of an R2 token scoped to the backup bucket only. |
+| `DB_BACKUP_R2_SECRET_ACCESS_KEY` | For backups | | Secret of that token. |
+| `DB_BACKUP_R2_BUCKET` | For backups | | Name of the backup bucket. |
+| `DB_BACKUP_MIN_BYTES` | No | `10485760` | A dump smaller than this many bytes is refused as incomplete. |
+
+### Error tracking
+
+Optional. Errors go to [Sentry](https://sentry.io) when a DSN is set.
+
+| Name | Required | Default | Description |
+|------|----------|---------|-------------|
+| `SENTRY_DSN` | No | | DSN of your Sentry project. Unset, Sentry is off. Do not set `SENTRY_TRACES_SAMPLE_RATE`: the servers would start tracing. |
+| `SENTRY_ENVIRONMENT` | No | derived from `FLY_APP_NAME`, else `development` | The environment name events carry. |
+| `SENTRY_TUNNEL_URL` | No | | URL of the errors relay (`apps/errors`) that browsers send error reports through, so ad blockers do not drop them. Must be `https`. Unset, browsers post to Sentry directly. |
+| `SENTRY_AUTH_TOKEN` | No | | Build time only: uploads source maps to Sentry and deletes them from the build. Never set it at runtime. |
 
 ### Other
 
 | Name | Required | Default | Description |
 |------|----------|---------|-------------|
 | `CALENDAR_SECRET` | No | | Secret used to sign calendar feed (iCal) URLs. Generate with `openssl rand -base64 32`. |
+
+### Development and test only
+
+:::danger
+Never set `ENABLE_TEST_LOGIN`, `ENABLE_DEV_AUTO_REGISTER` or `SETUP_GITHUB_APP` on a deployed environment. Each also checks for `NODE_ENV=development`, as a second guard, not as permission to set it.
+:::
+
+| Name | Required | Default | Description |
+|------|----------|---------|-------------|
+| `ENABLE_TEST_LOGIN` | No | `"false"` | Turns on the webapp's `/test-login` route and the MCP server's `/dev/mint-token`, which sign in as a user with no password. For the end-to-end tests. |
+| `ENABLE_DEV_AUTO_REGISTER` | No | `"false"` | On the first sign-in, skips the registration form and joins the seeded dev classroom as Owner, TA and Student. |
+| `CONTENT_INDEX_INTEGRATION` | No | | `1` runs the content-index test suites that write to a real database. Set it on the command line, not in `.env`. |
+| `DOCS_INDEX_INTEGRATION` | No | | `1` runs the docs-index and docs-search suites, the same way. |
+| `OAUTH_IT_DATABASE_URL` | No | | A throwaway local database for the OAuth server's test suite, which empties it. Its name must end in `_it`. |
+| `MCP_IT_TOKEN_KIND` | No | | `jwt` runs the MCP integration suites on real OAuth access tokens. |
+| `MCP_IT_TRIGGER_TASKS` | No | | `true` also runs the MCP tools that start background jobs. |
+| `MCP_IT_PORT` | No | `8104` | Port of the server those suites start. |
+
+`SETUP_GITHUB_APP`, `GITLAB_ALLOW_PRIVATE_HOSTS`, `GITLAB_SMEE_URL`, `MEDIA_R2_ENDPOINT`, `CLOUDFLARE_WORKERS_AI_BASE_URL`, `TRIGGER_DEV_MACHINE` and `TRIGGER_DEV_BRANCH`, listed in their sections above, are for local development or tests too.
+
+### Read by the code, not in `.env.example`
+
+| Name | Required | Default | Description |
+|------|----------|---------|-------------|
+| `TRIGGER_ACCESS_TOKEN` | No | | A Trigger.dev personal access token. The apps accept it in place of `TRIGGER_SECRET_KEY` when deciding whether background jobs are configured. |
+| `UNSPLASH_ACCESS_KEY` | No | | Unsplash API key for the photo search in the webapp. Unset, the search is unavailable. |
+| `INFISICAL_CLIENT_ID`, `INFISICAL_CLIENT_SECRET`, `INFISICAL_PROJECT_ID`, `INFISICAL_HOST` | No | | Deploy of the background jobs only: copies secrets from Infisical into the Trigger.dev environment. Without the first two, nothing is synced and you set the worker's variables in the Trigger.dev dashboard. |
+| `GITHUB_PROF_TOKEN`, `GITHUB_INSTRUCTOR_TOKEN`, `GITHUB_TA_TOKEN`, `GITHUB_STUDENT_TOKEN` | No | | **Tests only.** One token per role for `/test-login`. See [apps/webapp/tests/README.md](https://github.com/classmoji/classmoji/blob/main/apps/webapp/tests/README.md), which also lists the `TEST_*` overrides. |
+| `PYTHON_BIN_PATH` | No | | Python interpreter for the team solver. Deployed workers set it themselves; locally the worker finds `packages/tasks/python/.venv`. |
+| `FFMPEG_PATH`, `FFPROBE_PATH`, `PSQL_PATH`, `PG_RESTORE_PATH` | No | found on `PATH` | Paths to those tools for the video and backup jobs. Deployed workers set them themselves. |
+| `DEVPORT_PUBLIC_HOST` | No | `localhost` | Local development only: the host browsers use to reach a devport's services, for example to test from another device. |
+| `CLASSMOJI_ENV_OVERLAY` | No | | Local development only: path to a file of extra variables `npm run dev` loads after `.env`. |
+| `NODE_ENV` | Yes, in production | | Set to `production` on every deployed service. |
+| `PORT` | No | set per app | Port a web app listens on. |

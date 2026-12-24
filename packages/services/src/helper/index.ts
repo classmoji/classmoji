@@ -11,6 +11,7 @@ import {
 import { getGitProvider } from '../git/index.ts';
 import { deleteProviderRepoById } from '../git/deleteRepoById.ts';
 import ClassmojiService from '../classmoji/index.ts';
+import { queueSubmissionSync } from '../classmoji/ltiGradeQueue.ts';
 import {
   NO_SERVICE_AUDIT,
   addServiceAudit,
@@ -1510,6 +1511,7 @@ class HelperService {
         ...(change.removed.length > 0 ? { removed_grade_ids: change.removed.map(g => g.id) } : {}),
       },
     });
+    await queueSubmissionSync(gitRepoAssignment.id);
     return { ...change, audit };
   }
 
@@ -1643,6 +1645,7 @@ class HelperService {
       action: 'DELETE',
       data: { emoji: row.emoji, grade_id: row.id },
     });
+    await queueSubmissionSync(gitRepoAssignment.id);
     return { removed: true, audit };
   }
 }

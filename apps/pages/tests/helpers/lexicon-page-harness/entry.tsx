@@ -7,11 +7,13 @@
  * `hash` query parameter. The framed page's Escape forwarder
  * (`forwardPageEscape`) is installed as the page layout installs it in the
  * webapp's frame; each Escape it would send to the host is counted in
- * `window.__pageEsc`.
+ * `window.__pageEsc`. With `embed=1` (a frame in the harness's host page,
+ * `mountLexiconPage`'s `framed`) the page gets the embedded layout's context,
+ * its parent at the harness's own origin.
  */
 import { useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
-import { createMemoryRouter, RouterProvider, useLoaderData } from 'react-router';
+import { createMemoryRouter, Outlet, RouterProvider, useLoaderData } from 'react-router';
 import { ToastContainer } from 'react-toastify';
 
 import { LexiconPage } from '~/components/lexicon/page/LexiconPage.tsx';
@@ -35,12 +37,27 @@ function Screen() {
   return <LexiconPage data={data} />;
 }
 
+const embedContext =
+  params.get('embed') === '1'
+    ? { viewportTracking: true, embedParentOrigin: location.origin }
+    : undefined;
+
+function Layout() {
+  return <Outlet context={embedContext} />;
+}
+
 const router = createMemoryRouter(
   [
     {
-      path: '/:classroomSlug/lexicon',
-      loader: async () => (await fetch('/data.json')).json(),
-      Component: Screen,
+      path: '/:classroomSlug',
+      Component: Layout,
+      children: [
+        {
+          path: 'lexicon',
+          loader: async () => (await fetch('/data.json')).json(),
+          Component: Screen,
+        },
+      ],
     },
   ],
   { initialEntries: [`/cs/lexicon${params.get('hash') ?? ''}`] }

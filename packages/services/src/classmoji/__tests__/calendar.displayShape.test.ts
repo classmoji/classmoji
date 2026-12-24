@@ -23,6 +23,11 @@ const calendarEventFindMany = vi.fn();
 const assignmentFindMany = vi.fn();
 const formFindMany = vi.fn();
 const settingsFindUnique = vi.fn();
+const isLaunchOnlyUser = vi.fn();
+
+vi.mock('../launchOnly.ts', () => ({
+  isLaunchOnlyUser: (...a: unknown[]) => isLaunchOnlyUser(...a),
+}));
 
 vi.mock('@classmoji/database', async () => ({
   ...(await vi.importActual<typeof import('@classmoji/database/gitIdentity')>(
@@ -669,5 +674,56 @@ describe('getClassroomCalendar — the starred resource', () => {
     expect(await featuredOf(null, false, true, { canSeeDrafts: true })).toMatchObject({
       id: 'p-dated',
     });
+  });
+});
+
+describe('a linked repository assignment, for a learner with no git account', () => {
+  const linkedBy = async (userId: string | null, launchOnly: boolean) => {
+    isLaunchOnlyUser.mockReset().mockResolvedValue(launchOnly);
+    const quiz = assignmentLink('a-quiz', 'Quiz 1');
+    calendarEventFindMany.mockResolvedValue([
+      storedEvent({
+        is_recurring: false,
+        recurrence_rule: null,
+        overrides: [],
+        pageLinks: [],
+        slideLinks: [],
+        assignmentLinks: [
+          assignmentLink('a-lab', 'Lab 1'),
+          {
+            ...quiz,
+            assignment: {
+              ...quiz.assignment,
+              type: 'FORM',
+              repository: null,
+              form: { status: 'PUBLISHED' },
+            },
+          },
+        ],
+      }),
+    ]);
+    assignmentFindMany.mockResolvedValue([]);
+    formFindMany.mockResolvedValue([]);
+    const [event] = await getClassroomCalendar('class-1', START, END, userId);
+    return (
+      event as { assignments: Array<{ assignment: { id: string; needs_git_account?: true } }> }
+    ).assignments.map(l => [l.assignment.id, l.assignment.needs_git_account]);
+  };
+
+  it('is marked, and nothing else is', async () => {
+    expect(await linkedBy('learner', true)).toEqual([
+      ['a-lab', true],
+      ['a-quiz', undefined],
+    ]);
+    expect(isLaunchOnlyUser).toHaveBeenCalledTimes(1);
+  });
+
+  it('is not marked for anyone else, nor asked about with no viewer', async () => {
+    expect(await linkedBy('student', false)).toEqual([
+      ['a-lab', undefined],
+      ['a-quiz', undefined],
+    ]);
+    await linkedBy(null, true);
+    expect(isLaunchOnlyUser).not.toHaveBeenCalled();
   });
 });

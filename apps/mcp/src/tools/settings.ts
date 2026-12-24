@@ -81,6 +81,7 @@ interface SafeSettingsUpdate {
   theme?: string;
   timezone?: string | null;
   syllabus_bot_instructions?: string | null;
+  learner_name_display?: 'full' | 'first_initial' | null;
 }
 
 interface ClassroomSettingsUpdateArgs {
@@ -102,6 +103,7 @@ interface ClassroomSettingsUpdateArgs {
   theme?: (typeof THEME_KEYS)[number];
   timezone?: string | null;
   syllabus_bot_instructions?: string | null;
+  learner_name_display?: 'full' | 'first_initial';
 }
 
 export const classroomSettingsUpdateTool: ToolDefinition<ClassroomSettingsUpdateArgs> = {
@@ -111,7 +113,7 @@ export const classroomSettingsUpdateTool: ToolDefinition<ClassroomSettingsUpdate
   description:
     'Updates classroom settings: the display name, feature toggles (modules, pages, repos, ' +
     'slides, Ask Moji, quizzes, recent viewers, recently viewed), token and late-penalty defaults, the student ' +
-    'landing page, the theme, and the Ask Moji instructions. Owner only. Provide at least one ' +
+    'landing page, the theme, the Ask Moji instructions, and how learner names show. Owner only. Provide at least one ' +
     'field; omitted fields are left alone. Turning a feature off hides it from students but ' +
     'deletes nothing. show_grades_to_students shows each student an estimated grade from ' +
     'released grades on their dashboard and in my_grades. final_grades_released shows every ' +
@@ -120,7 +122,9 @@ export const classroomSettingsUpdateTool: ToolDefinition<ClassroomSettingsUpdate
     'published page in this classroom, or students fall back to the dashboard). timezone is the course IANA zone (e.g. "America/New_York"; null clears it) ' +
     'that deadlines are shown in. syllabus_bot_instructions is your guidance to Ask Moji (at ' +
     `most ${INSTRUCTIONS_MAX_CHARS} characters after trimming; null or blank clears it); only owners can read ` +
-    'it (ask_moji_settings_get). AI provider keys and the Ask Moji and quiz model and effort ' +
+    'it (ask_moji_settings_get). learner_name_display: how learner names show to other ' +
+    'learners, "full" or "first_initial" (first name and last initial; the default for a ' +
+    'Coursera course). AI provider keys and the Ask Moji and quiz model and effort ' +
     'settings are not editable here; those are managed in the web app.',
   scope: 'write',
   roles: OWNER_ONLY,
@@ -187,6 +191,10 @@ export const classroomSettingsUpdateTool: ToolDefinition<ClassroomSettingsUpdate
       .nullable()
       .optional()
       .describe('Owner instructions for Ask Moji; null or blank clears them'),
+    learner_name_display: z
+      .enum(['full', 'first_initial'])
+      .optional()
+      .describe("Learner names shown to other learners: 'full' or 'first_initial'"),
   },
   handler: async (args, ctx) => {
     const classroom = requireClassroomCtx(ctx);
@@ -235,6 +243,20 @@ export const classroomSettingsUpdateTool: ToolDefinition<ClassroomSettingsUpdate
       try {
         settings.syllabus_bot_instructions =
           ClassmojiService.classroom.normalizeInstructionsSetting(args.syllabus_bot_instructions);
+      } catch (error: unknown) {
+        if (error instanceof ClassroomSettingsValidationError) {
+          throw new ToolError('invalid_params', error.message, error.code);
+        }
+        throw error;
+      }
+    }
+
+    // How learners' names show to other learners, by the service's own rule,
+    // as the web Settings page saves it.
+    if (args.learner_name_display !== undefined) {
+      try {
+        settings.learner_name_display =
+          ClassmojiService.classroom.normalizeLearnerNameDisplaySetting(args.learner_name_display);
       } catch (error: unknown) {
         if (error instanceof ClassroomSettingsValidationError) {
           throw new ToolError('invalid_params', error.message, error.code);

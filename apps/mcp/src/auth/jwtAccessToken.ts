@@ -20,8 +20,12 @@
  * on every request; each makes revoking at the server take effect at once:
  *   - `azp` is not one of the two client ids only Classmoji mints for;
  *   - the client exists and is not disabled;
- *   - the user exists and is not banned (a ban with an end date counts until
- *     then);
+ *   - the user exists, is not banned (a ban with an end date counts until
+ *     then) and is not a launch-only account;
+ *   - the session the token names (`sid`, the one that authorized the app),
+ *     while its row exists, is not a confined launch session, which connects
+ *     no app. A token outlives an ordinary session on purpose, so one whose
+ *     session has ended is not refused for it;
  *   - a consent for (client, user) exists, and the token was issued no
  *     earlier than the second it was given (`iat >= floor(createdAt / 1 s)`):
  *     disconnecting an app deletes its consent, and a token from before a
@@ -149,7 +153,7 @@ async function verifiedClaims(bearer: string): Promise<Record<string, unknown>> 
 
 export async function resolveJwtAccessToken(bearer: string, now = Date.now()): Promise<Viewer> {
   const claims = await verifiedClaims(bearer);
-  const { sub, azp, iat, scope, cnf } = claims;
+  const { sub, azp, iat, scope, cnf, sid } = claims;
   if (typeof sub !== 'string' || !sub || typeof azp !== 'string' || !azp) {
     throw new UnauthorizedError('Invalid access token');
   }
@@ -167,18 +171,21 @@ export async function resolveJwtAccessToken(bearer: string, now = Date.now()): P
   }
 
   const prisma = getPrisma();
-  const [client, user, consent] = await read(() =>
+  const [client, user, consent, session] = await read(() =>
     Promise.all([
       prisma.oauthClient.findUnique({ where: { clientId: azp }, select: { disabled: true } }),
       prisma.user.findUnique({
         where: { id: sub },
-        select: { banned: true, ban_expires_at: true },
+        select: { banned: true, ban_expires_at: true, lti_created_at: true },
       }),
       prisma.oauthConsent.findFirst({
         where: { clientId: azp, userId: sub },
         orderBy: { createdAt: 'desc' },
         select: { createdAt: true },
       }),
+      typeof sid === 'string' && sid
+        ? prisma.session.findUnique({ where: { id: sid }, select: { lti_classroom_id: true } })
+        : null,
     ])
   );
   if (!client || client.disabled === true) {
@@ -186,6 +193,14 @@ export async function resolveJwtAccessToken(bearer: string, now = Date.now()): P
   }
   if (!user || isBanned(user, now)) {
     throw new UnauthorizedError('Access token user is banned or unknown');
+  }
+  // A launch-only account (one an LMS launch made) connects no app: its only
+  // sessions are confined to a classroom, and the consent page refuses them.
+  if (user.lti_created_at) {
+    throw new UnauthorizedError('Missing or invalid access token');
+  }
+  if (session?.lti_classroom_id) {
+    throw new UnauthorizedError('Missing or invalid access token');
   }
   if (!consent) {
     throw new UnauthorizedError('The app is no longer connected');

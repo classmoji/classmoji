@@ -17,7 +17,8 @@
  *                         intent calls the service and writes no row itself.
  *   route:<tool>        — the route writes the row itself, through the funnel
  *                         (`addClassroomAuditLog` / `addAuditLog`, or
- *                         `ClassmojiService.audit.record`).
+ *                         `ClassmojiService.audit.record`; `recordPlatformAudit`
+ *                         for a person's own row that names no classroom).
  *   task:<task id>      — a background run writes it, for the actor its
  *                         payload carries (`auditActor(…)`).
  *   exempt:<reason>     — writes no row, for the reason given.
@@ -86,8 +87,10 @@ const ACTIONS: Record<string, Entry> = {
   '_user.settings.general#set-password': OWN_ACCOUNT,
   '_user.settings.general#update-school-id': OWN_ACCOUNT,
   '_user.settings.general#send-code': OWN_ACCOUNT,
-  '_user.settings.general#change-email': OWN_ACCOUNT,
+  '_user.settings.general#change-email': 'route:web:settings.address_change',
   '_user.settings.general#*': REFUSES,
+  '_user.settings.connections#report-lti-identity': 'service:ltiPairing.reportEverywhere',
+  '_user.settings.connections#*': REFUSES,
   '_user.settings.notifications#*': 'exempt:own notification preferences',
   'registration#send-code': OWN_ACCOUNT,
   'registration#verify-code': OWN_ACCOUNT,
@@ -96,6 +99,12 @@ const ACTIONS: Record<string, Entry> = {
   // recorded by the invite claim.
   'registration#*': 'service:classroomInvite.claimPendingInvites',
   'join.$code#*': 'route:web:roster.join_link',
+  // The support confirmation link's page (public; the link is the proof).
+  // Describing it changes nothing; confirming writes the user's own platform
+  // row in the service, after the change.
+  'confirm-address#describe': 'exempt:reads the support link it is handed, changes nothing',
+  'confirm-address#confirm': 'service:addressCode.confirmSupportChange',
+  'confirm-address#*': REFUSES,
   'reset-fetcher#*': 'exempt:clears a form helper, stores nothing',
   'api.auth.$#*': 'exempt:the sign-in service (sessions, sign-out)',
   'api.auth.clear-cache#*': 'exempt:development-only token cache reset',
@@ -261,6 +270,12 @@ const ACTIONS: Record<string, Entry> = {
   'admin.$class.grades#set-final-grades-released': 'service:classroom.updateSettings',
   'admin.$class.grades#*': 'route:web:grades.update_letter_grade',
   'admin.$class.grades#update-comment': 'route:web:grades.update_comment',
+  // The LTI gradebook service writes the LTI_ROSTER row for the actor: a
+  // match that changed, a sync request Trigger took, a removed column made
+  // again.
+  'admin.$class.grades_.lms#match': 'service:ltiGradebook.matchRosterMember',
+  'admin.$class.grades_.lms#sync': 'service:ltiGradebook.requestCourseSync',
+  'admin.$class.grades_.lms#remake': 'service:ltiGradebook.remakeColumns',
   'admin.$class.students_.$login#update-comment': 'route:web:student.update_comment',
   'admin.$class.students_.$login#update-letter-grade': 'route:web:student.update_letter_grade',
   'admin.$class.students_.$login#update-school-id': 'route:web:student.update_school_id',
@@ -275,6 +290,12 @@ const ACTIONS: Record<string, Entry> = {
   'admin.$class.students#removeStudent': 'task:remove_user_from_organization',
   'admin.$class.students#updateJoinLink': 'route:web:roster.join_link',
   'admin.$class.students#revokeInvite': 'service:classroomInvite.deleteInviteInClassroom',
+  // The removal block's lift ("Let back in"): the service records it.
+  'admin.$class.students#liftBlock': 'service:ltiBlock.liftBlock',
+  // The OWNER's undo of a student's LMS link: the pairing service records it
+  // (with remove, also the removal block; the run it starts records the removal).
+  'admin.$class.students#undoLtiLink': 'service:ltiPairing.undoPairing',
+  'admin.$class.students#undoLtiLinkAndRemove': 'service:ltiPairing.undoPairing',
   'admin.$class.students.add#*': 'service:roster.addStudents',
   'admin.$class.tokens.new#assignTokens': 'task:assign_tokens_to_student',
   'api.$operation#cancelTokenTransaction': 'service:token.cancelPurchase',
@@ -300,6 +321,7 @@ const ACTIONS: Record<string, Entry> = {
   'admin.$class.settings.general#saveRecentViewers': 'service:classroom.updateSettings',
   'admin.$class.settings.general#saveRecentlyViewed': 'service:classroom.updateSettings',
   'admin.$class.settings.general#saveTimeZone': 'service:classroom.updateSettings',
+  'admin.$class.settings.general#saveLearnerNames': 'service:classroom.updateSettings',
   'admin.$class.settings.general#requireStudentGit': 'service:classroom.requireGitForStudents',
   'admin.$class.settings.general#saveDefaultPage': 'service:classroom.updateSettings',
   'admin.$class.settings.ai#saveQuizSettings': 'service:classroom.updateSettings',
@@ -337,6 +359,31 @@ const ACTIONS: Record<string, Entry> = {
     'exempt:checks the certificate at the host and may request it there again; writes nothing to the database',
   'admin.$class.settings.website#removeCustomDomain': 'service:site.clearCustomDomain',
   'admin.$class.settings.danger-zone#removeClassroom': 'service:classroom.deleteById',
+  // The LTI service writes the LTI_CONNECTION row for the actor: a created
+  // install, an unbind, an embedded or gradebook sync switch that changed.
+  'admin.$class.settings.lti#register': 'service:lti.registerInstall',
+  'admin.$class.settings.lti#withdraw': 'service:lti.withdrawInstall',
+  'admin.$class.settings.lti#unbind': 'service:lti.unbindCourseLink',
+  'admin.$class.settings.lti#setEmbedded': 'service:lti.setCourseLinkEmbedded',
+  'admin.$class.settings.lti#setGradebookSync': 'service:ltiGradebook.setCourseLinkGradebookSync',
+  // The LMS's own requests, before anyone is known: login sends the browser
+  // to the platform, launch verifies its id_token and stores a one-time
+  // ticket. What the launch then decides is recorded where it is decided.
+  'lti.login#*': 'exempt:starts an LMS launch, stores nothing',
+  'lti.launch#*': 'exempt:verifies an LMS launch and stores a one-time ticket',
+  'lti.resume#*': 'exempt:moves a verified launch from the LMS frame to a new tab (a new ticket)',
+  'lti.confirm#*':
+    'exempt:answers “Continue as …?” for a verified launch: a one-time ticket, or nothing opened',
+  'lti.frame-check#*':
+    'exempt:checks a framed launch step’s cookie came back; a session the frame did not keep is ended, and the launch offered in a new tab',
+  // Deep linking: the signed response posted to the LMS is the change, one
+  // row for whoever picked. Picks made in a tab for a request made in the
+  // LMS frame are recorded when the frame's "Finish" posts them.
+  'lti.deep-link-response#*': 'route:web:lti.deep_link',
+  'lti.deep-link-finish#*': 'route:web:lti.deep_link',
+  // The learner's "This isn't my account": the pairing service records it
+  // with the learner as their own actor (STUDENT, `lti:report`).
+  'lti.report#*': 'service:ltiPairing.reportPairing',
 
   // ── Ask Moji: the session service records its conversations and ratings ──
   'api.ask-moji.$class.start#*': 'service:askMojiSession.start',
@@ -354,6 +401,14 @@ const ACTIONS: Record<string, Entry> = {
  * builds no actor. As the MCP manifest's `actor: 'own'`.
  */
 const OWN_ACTOR = new Set([
+  // Writes the confirming user's own platform row (actor and target: the user).
+  'addressCode.confirmSupportChange',
+  // The learner reporting their own LMS link, from their launch session: the
+  // row's actor is the learner (STUDENT, `lti:report`).
+  'ltiPairing.reportPairing',
+  // The user reporting one of their own linked LMS identities, from their
+  // account page: each row's actor is the user.
+  'ltiPairing.reportEverywhere',
   'askMojiSession.start',
   'askMojiSession.newConversation',
   'askMojiSession.end',
@@ -385,6 +440,9 @@ const WRITER_IN: Record<string, string> = {
   'admin.$class.settings.content#saveLiveEditing':
     'apps/webapp/app/routes/admin.$class.settings.content/liveEditing.server.ts',
   '_user.select-organization#*': 'apps/webapp/app/utils/joinGitOrganization.server.ts',
+  // Both deep linking answers write their row in the shared response step.
+  'lti.deep-link-response#*': 'apps/webapp/app/routes/lti.deep-link/respond.server.ts',
+  'lti.deep-link-finish#*': 'apps/webapp/app/routes/lti.deep-link/respond.server.ts',
   'admin.$class.repos#calculateContributions': 'apps/webapp/app/utils/repoContributions.server.ts',
   'admin.$class.repos_.$title#calculateContributions':
     'apps/webapp/app/utils/repoContributions.server.ts',
@@ -428,7 +486,8 @@ const helperText = (key: string) =>
   WRITER_IN[key] ? stripComments(readFileSync(resolve(REPO_ROOT, WRITER_IN[key]), 'utf8')) : '';
 
 /** The audit funnels a route writes its own row through. */
-const FUNNEL = /(?<![\w$])(?:addClassroomAuditLog|addAuditLog)\s*\(|\baudit\.record\s*\(/;
+const FUNNEL =
+  /(?<![\w$])(?:addClassroomAuditLog|addAuditLog|recordPlatformAudit)\s*\(|\baudit\.record\s*\(/;
 const ACTOR = AUDIT_ACTOR;
 
 const { problemsFor } = createActionAuditChecker({

@@ -136,11 +136,22 @@ export const joinGitOrganization = async ({
   // `activation_queued: false`). A step that failed changed nothing and writes no row: it
   // is logged (and reported when the fault is ours), and the provider's error
   // text never goes into the audit log. A failed write must not fail the
-  // join: it is reported (`audit_miss`) and the join goes on.
+  // join: it is reported (`audit_miss`) and the join goes on. The step also
+  // ends a launch's claim to have put them in the class alone
+  // (`clearLaunchEnrolment`); a failure there is reported too, and the
+  // activation that follows ends it again.
   const auditJoin = async (
     outcome: 'joined' | 'added_to_team' | 'invited',
     detail: { activation_queued?: boolean } = {}
   ) => {
+    try {
+      await ClassmojiService.classroomMembership.clearLaunchEnrolment(org.id, userId);
+    } catch (error: unknown) {
+      reportError(error, {
+        surface: 'join.launch_flag',
+        tags: { classroom_id: classroom.id, tool },
+      });
+    }
     await ClassmojiService.audit.record({
       user_id: userId,
       classroom_id: classroom.id,

@@ -337,6 +337,29 @@ describe.skipIf(!RUN)('ask moji session module (integration)', () => {
         rows.map(r => (r.data as { impersonated_by?: string }).impersonated_by ?? null)
       ).toEqual([null, admin]);
     });
+
+    it('a confined launch session gets its own conversation, never another session’s', async () => {
+      const confined = (sessionId: string) =>
+        access(userA, X, { confinedSessionId: sessionId, webSessionId: sessionId });
+      const full = await started();
+      const one = await started(confined('conf-1'));
+      expect(one.conversationId).not.toBe(full.conversationId);
+      expect((await started(confined('conf-1'))).conversationId).toBe(one.conversationId);
+      const two = await started(confined('conf-2'));
+      expect([full.conversationId, one.conversationId]).not.toContain(two.conversationId);
+      expect((await started()).conversationId).toBe(full.conversationId);
+      for (const other of [access(userA), confined('conf-2')]) {
+        expect(await session.token(other, { conversationId: one.conversationId })).toBeNull();
+        expect(await session.state(other, { conversationId: one.conversationId })).toBeNull();
+      }
+      expect(
+        await session.token(confined('conf-1'), { conversationId: full.conversationId })
+      ).toBeNull();
+      const row = await prisma.aIConversation.findUniqueOrThrow({
+        where: { id: one.conversationId },
+      });
+      expect(row.context).toMatchObject({ grant: { confined_session_id: 'conf-1' } });
+    });
   });
 
   describe('end and New conversation', () => {

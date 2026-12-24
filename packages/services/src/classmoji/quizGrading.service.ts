@@ -51,6 +51,7 @@ import {
 } from '@classmoji/utils/quiz-agent';
 import { resolveAttemptQuestionCount } from './quizAttempt.service.ts';
 import type { AuditResourceType } from './auditResourceTypes.ts';
+import { queueAttemptSync } from './ltiGradeQueue.ts';
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -1140,13 +1141,19 @@ const readEvaluation = (json: Prisma.JsonValue): QuizEvaluationRecordV2 =>
  * skipped, the open one included, with no student confirmation: the server
  * ends the attempt, not the student.
  */
-export const completeWithEvaluation = (
+export const completeWithEvaluation = async (
   f: Omit<Fenced, 'toolCallId'> & { toolCallId?: string },
   o: CompletionInput
-): Promise<QuizEvaluationRecordV2> =>
-  inLockedTx(f.attemptId, f.toolCallId, ['evaluation_completed'], (tx, attempt) =>
-    completeLocked(tx, attempt, f, o)
+): Promise<QuizEvaluationRecordV2> => {
+  const record = await inLockedTx(
+    f.attemptId,
+    f.toolCallId,
+    ['evaluation_completed'],
+    (tx, attempt) => completeLocked(tx, attempt, f, o)
   );
+  await queueAttemptSync(f.attemptId);
+  return record;
+};
 
 /**
  * `completeWithEvaluation`'s body, for a caller that already holds the attempt
@@ -1384,56 +1391,62 @@ export const isExpiredOpenAttempt = (
  * signed-in caller whose request met it (the attempt's owner, or staff
  * reading it), and the attempt's owner. Returns the evaluation record.
  */
-export const closeExpiredAttempt = (
+export const closeExpiredAttempt = async (
   attemptId: string,
   actor: ExpiredCloseActor
-): Promise<QuizEvaluationRecordV2 | null> =>
-  getPrisma().$transaction(async (tx): Promise<QuizEvaluationRecordV2 | null> => {
-    const attempt = await lockAttempt(tx, attemptId);
-    if (!attempt || !isExpiredOpenAttempt(attempt)) return null;
-    if (attempt.quiz.classroom.status !== 'ACTIVE') return null;
+): Promise<QuizEvaluationRecordV2 | null> => {
+  const closed = await getPrisma().$transaction(
+    async (tx): Promise<QuizEvaluationRecordV2 | null> => {
+      const attempt = await lockAttempt(tx, attemptId);
+      if (!attempt || !isExpiredOpenAttempt(attempt)) return null;
+      if (attempt.quiz.classroom.status !== 'ACTIVE') return null;
 
-    const lastAdmitted = await tx.quizAttemptEvent.findFirst({
-      where: { attempt_id: attempt.id, type: 'input_admitted' },
-      orderBy: { seq: 'desc' },
-      select: { created_at: true },
-    });
-    const lastActiveAt = lastAdmitted?.created_at ?? attempt.started_at;
+      const lastAdmitted = await tx.quizAttemptEvent.findFirst({
+        where: { attempt_id: attempt.id, type: 'input_admitted' },
+        orderBy: { seq: 'desc' },
+        select: { created_at: true },
+      });
+      const lastActiveAt = lastAdmitted?.created_at ?? attempt.started_at;
 
-    const fence = newFence();
-    await tx.quizAttempt.update({ where: { id: attempt.id }, data: { turn_fence: fence } });
-    attempt.turn_fence = fence;
-    const record = await completeLocked(
-      tx,
-      attempt,
-      { attemptId: attempt.id, fence, inputMessageId: null, runId: null },
-      { source: 'server', endedBy: 'expired', completedAt: lastActiveAt }
-    );
-    await tx.auditLog.create({
-      data: {
-        user_id: actor.userId,
-        classroom_id: attempt.quiz.classroom_id,
-        role: actor.role,
-        action: 'UPDATE',
-        resource_type: 'QUIZ_ATTEMPT' satisfies AuditResourceType,
-        resource_id: attempt.id,
-        data: toJson({
-          tool: 'quiz_chat.expired_close',
-          surface: actor.surface,
-          quiz_id: attempt.quiz_id,
-          owner_user_id: attempt.user_id,
-          session_expires_at: attempt.session_expires_at!.toISOString(),
-          completed_at: lastActiveAt.toISOString(),
-          partial_credit_percentage: record.partial_credit_percentage,
-          skipped_by_end: record.question_results
-            .filter(r => r.skipped_by_end === true)
-            .map(r => r.question_num),
-          ...(actor.impersonatedBy ? { impersonated_by: actor.impersonatedBy } : {}),
-        }),
-      },
-    });
-    return record;
-  }, LOCKED_TX_OPTIONS);
+      const fence = newFence();
+      await tx.quizAttempt.update({ where: { id: attempt.id }, data: { turn_fence: fence } });
+      attempt.turn_fence = fence;
+      const record = await completeLocked(
+        tx,
+        attempt,
+        { attemptId: attempt.id, fence, inputMessageId: null, runId: null },
+        { source: 'server', endedBy: 'expired', completedAt: lastActiveAt }
+      );
+      await tx.auditLog.create({
+        data: {
+          user_id: actor.userId,
+          classroom_id: attempt.quiz.classroom_id,
+          role: actor.role,
+          action: 'UPDATE',
+          resource_type: 'QUIZ_ATTEMPT' satisfies AuditResourceType,
+          resource_id: attempt.id,
+          data: toJson({
+            tool: 'quiz_chat.expired_close',
+            surface: actor.surface,
+            quiz_id: attempt.quiz_id,
+            owner_user_id: attempt.user_id,
+            session_expires_at: attempt.session_expires_at!.toISOString(),
+            completed_at: lastActiveAt.toISOString(),
+            partial_credit_percentage: record.partial_credit_percentage,
+            skipped_by_end: record.question_results
+              .filter(r => r.skipped_by_end === true)
+              .map(r => r.question_num),
+            ...(actor.impersonatedBy ? { impersonated_by: actor.impersonatedBy } : {}),
+          }),
+        },
+      });
+      return record;
+    },
+    LOCKED_TX_OPTIONS
+  );
+  if (closed) await queueAttemptSync(attemptId);
+  return closed;
+};
 
 /**
  * Record each of `missing` as skipped because the quiz ended early (the

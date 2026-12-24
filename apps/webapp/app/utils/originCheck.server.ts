@@ -5,13 +5,12 @@
  * count as "this app".
  *
  * ── Why two expected origins ──────────────────────────────────────────────
- * The webapp runs under `react-router-serve` without `trust proxy`, so behind
- * Fly's TLS-terminating proxy `request.url` is built as `http://<host>/…`
- * while the browser sends `Origin: https://<host>`. Comparing against
- * `request.url` alone would refuse every production POST. So the expected set
- * is the configured `WEBAPP_URL` origin (trusted env, the address users load)
- * plus the request's own origin (development, where the two agree and
- * `WEBAPP_URL` may be unset). `X-Forwarded-*` headers are never consulted: a
+ * The expected set is the configured `WEBAPP_URL` origin (trusted env, the
+ * address users load) plus the request's own origin (development, where the
+ * two agree and `WEBAPP_URL` may be unset). The production server (server.ts)
+ * trusts exactly one proxy hop, Fly's, for the scheme only: it drops
+ * `X-Forwarded-Host`, so the request's origin is the browser's scheme with the
+ * Host header's host. This module reads no `X-Forwarded-*` header itself: a
  * client that can set them would name its own expected origin.
  *
  * ── The rule ───────────────────────────────────────────────────────────────

@@ -1,7 +1,8 @@
 import { data, redirect } from 'react-router';
 
 import { Alert } from 'antd';
-import { auth } from '@classmoji/auth/server';
+import { auth, confinedMarkerOf, getAuthSession } from '@classmoji/auth/server';
+import { readBetterAuthSession } from '~/utils/betterAuthSession.server';
 import getPrisma from '@classmoji/database';
 import { isSafeRelativePath } from '@classmoji/auth/site-return';
 import { authClient } from '@classmoji/auth/client';
@@ -22,6 +23,18 @@ import type { Route } from './+types/route';
  */
 const REDIRECT_PARAM_MAX_LENGTH = 1024;
 
+/**
+ * The sign-in page is never framed, so no other site (an LMS page among them)
+ * can show it inside its own. The loader's headers (a sign-out's cookies) are
+ * kept.
+ */
+export const headers: Route.HeadersFunction = ({ loaderHeaders }) => {
+  const out = new Headers(loaderHeaders);
+  out.set('X-Frame-Options', 'DENY');
+  out.set('Content-Security-Policy', "frame-ancestors 'none'");
+  return out;
+};
+
 export const loader = async ({ request }: Route.LoaderArgs) => {
   const url = new URL(request.url);
 
@@ -32,7 +45,17 @@ export const loader = async ({ request }: Route.LoaderArgs) => {
     ? requestedRedirect
     : null;
 
-  const session = await auth.api.getSession({ headers: request.headers });
+  const session = await readBetterAuthSession(request);
+
+  // A confined launch session (an LMS learner's) belongs to one classroom: it
+  // goes there, never to the picker of other classrooms. Its live state is
+  // read through the rule the gates use; one that no longer stands has been
+  // ended, and the visitor gets the sign-in page.
+  if (confinedMarkerOf(session)) {
+    const confined = (await getAuthSession(request, { allowConfined: true }))?.confined;
+    if (confined) return redirect(`/student/${confined.classroomSlug}`);
+    return signInPage(url, redirectPath);
+  }
 
   if (session?.user) {
     // A session can outlive its user: the cookie cache serves it for up to a
@@ -65,17 +88,19 @@ export const loader = async ({ request }: Route.LoaderArgs) => {
     return redirect(redirectPath ?? '/select-organization');
   }
 
-  return {
-    isDev: process.env.NODE_ENV === 'development',
-    multipleTokens: process.env.MULTIPLE_TOKENS === 'true',
-    // gitlab.com (when configured) and any self-managed instances.
-    gitlab: await loadGitLabSignIn(url, redirectPath),
-    setupComplete: url.searchParams.get('setup') === 'complete',
-    redirectPath,
-    // A failed sign-in comes back here with `?error=<code>` (SignInPage words it).
-    oauthError: url.searchParams.get('error'),
-  };
+  return signInPage(url, redirectPath);
 };
+
+const signInPage = async (url: URL, redirectPath: string | null) => ({
+  isDev: process.env.NODE_ENV === 'development',
+  multipleTokens: process.env.MULTIPLE_TOKENS === 'true',
+  // gitlab.com (when configured) and any self-managed instances.
+  gitlab: await loadGitLabSignIn(url, redirectPath),
+  setupComplete: url.searchParams.get('setup') === 'complete',
+  redirectPath,
+  // A failed sign-in comes back here with `?error=<code>` (SignInPage words it).
+  oauthError: url.searchParams.get('error'),
+});
 
 const Index = ({ loaderData }: Route.ComponentProps) => {
   const { isDev, setupComplete, multipleTokens, gitlab, redirectPath, oauthError } = loaderData;

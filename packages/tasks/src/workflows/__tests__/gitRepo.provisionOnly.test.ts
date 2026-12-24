@@ -27,8 +27,9 @@ const mocks = vi.hoisted(() => ({
   findBySlugAndTitle: vi.fn(),
   findRepositoryById: vi.fn(),
   findClassroomBySlug: vi.fn(),
-  findUsersByRole: vi.fn(),
+  findStudentsWithGitLogin: vi.fn(),
   findTeamsByClassroomId: vi.fn(),
+  findTeamIdsWithoutGitMember: vi.fn(),
   setPublished: vi.fn(),
   assignmentUpdate: vi.fn(),
   getAccessToken: vi.fn(),
@@ -75,8 +76,13 @@ vi.mock('@classmoji/services', () => ({
       checkTemplate: (...a: unknown[]) => mocks.checkTemplate(...a),
     },
     classroom: { findBySlug: (...a: unknown[]) => mocks.findClassroomBySlug(...a) },
-    classroomMembership: { findUsersByRole: (...a: unknown[]) => mocks.findUsersByRole(...a) },
-    team: { findByClassroomId: (...a: unknown[]) => mocks.findTeamsByClassroomId(...a) },
+    classroomMembership: {
+      findStudentsWithGitLogin: (...a: unknown[]) => mocks.findStudentsWithGitLogin(...a),
+    },
+    team: {
+      findByClassroomId: (...a: unknown[]) => mocks.findTeamsByClassroomId(...a),
+      findTeamIdsWithoutGitMember: (...a: unknown[]) => mocks.findTeamIdsWithoutGitMember(...a),
+    },
     assignment: { update: (...a: unknown[]) => mocks.assignmentUpdate(...a) },
     gitRepo: {
       claim: (...a: unknown[]) => mocks.gitRepoClaim(...a),
@@ -273,8 +279,9 @@ beforeEach(() => {
   mocks.findBySlugAndTitle.mockResolvedValue(repositoryRow());
   mocks.findRepositoryById.mockResolvedValue(repositoryRow());
   mocks.findClassroomBySlug.mockResolvedValue(classroomRow);
-  mocks.findUsersByRole.mockResolvedValue([{ id: 'u-1', login: 'student-a' }]);
+  mocks.findStudentsWithGitLogin.mockResolvedValue([{ id: 'u-1', login: 'student-a' }]);
   mocks.findTeamsByClassroomId.mockResolvedValue([]);
+  mocks.findTeamIdsWithoutGitMember.mockResolvedValue(new Set());
   mocks.setPublished.mockResolvedValue(undefined);
   mocks.assignmentUpdate.mockResolvedValue(undefined);
   mocks.getAccessToken.mockResolvedValue('tok');
@@ -308,7 +315,8 @@ describe('create_git_repos — repository publish side effect', () => {
   it('publishes the repository on an instructor-driven run (no regression)', async () => {
     await runCreateRepositories();
 
-    expect(mocks.setPublished).toHaveBeenCalledWith('repo-1', true, 'class-1');
+    // Who it notifies is the service's one rule, the same for every surface.
+    expect(mocks.setPublished.mock.calls).toEqual([['repo-1', true, 'class-1']]);
   });
 
   it('forwards provisionOnly to each per-repo payload', async () => {
@@ -379,14 +387,46 @@ describe('create_git_repos — the name each run is handed', () => {
     ]);
   });
 
+  it('passes over a team of learners only, and makes an empty team its repo', async () => {
+    mocks.findBySlugAndTitle.mockResolvedValue({ ...repositoryRow(), type: 'GROUP' });
+    mocks.findTeamsByClassroomId.mockResolvedValue([
+      { id: 'team-1', slug: 'learners' },
+      { id: 'team-2', slug: 'empty' },
+    ]);
+    mocks.findTeamIdsWithoutGitMember.mockResolvedValue(new Set(['team-1']));
+
+    await (
+      createRepositoriesTask as unknown as {
+        run: (p: Record<string, unknown>) => Promise<unknown>;
+      }
+    ).run({
+      logins: ['learners', 'empty'],
+      assignmentTitle: 'Lab 1',
+      org: 'cs52-26f',
+      sessionId: 's',
+    });
+
+    expect(mocks.findTeamIdsWithoutGitMember).toHaveBeenCalledWith('class-1');
+    expect(handedPayloads().map(p => p.repoName)).toEqual(['lab-1-empty']);
+  });
+
   it('the Gitlab username form, lowercased', async () => {
     mocks.findClassroomBySlug.mockResolvedValue({
       ...classroomRow,
       git_namespace: 'cs52/26f',
       git_organization: { login: 'cs52', provider: 'GITLAB', gitlab_instance_id: null },
     });
+    // On Gitlab a student's login is their username on the classroom's server.
+    mocks.findStudentsWithGitLogin.mockResolvedValue([{ id: 'u-1', login: 'Student-A-GL' }]);
 
-    await runCreateRepositories();
+    await (
+      createRepositoriesTask as unknown as { run: (p: Record<string, unknown>) => Promise<unknown> }
+    ).run({
+      logins: ['Student-A-GL'],
+      assignmentTitle: 'Lab 1',
+      org: 'cs52-26f',
+      sessionId: 'session-1',
+    });
 
     expect(handedPayloads()).toEqual([
       expect.objectContaining({
@@ -409,7 +449,7 @@ describe('create_git_repos: repos wait for the first released assignment', () =>
     expect(mocks.batchTriggerCreateRepo).not.toHaveBeenCalled();
     // Nothing on Github is touched for a deferred run.
     expect(mocks.getOrganization).not.toHaveBeenCalled();
-    expect(mocks.setPublished).toHaveBeenCalledWith('repo-1', true, 'class-1');
+    expect(mocks.setPublished.mock.calls).toEqual([['repo-1', true, 'class-1']]);
   });
 
   it('creates nothing for undated drafts', async () => {

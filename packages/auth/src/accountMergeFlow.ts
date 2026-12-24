@@ -89,7 +89,8 @@ async function ownSession(request: Request): Promise<OwnSession> {
   // Either read saying "View as" is enough to refuse.
   if (await isViewingAsAnotherUser(request.headers)) return { refused: 'viewing_as' };
   const open = await readOpenSession(request);
-  if (!open?.sessionId) return { refused: 'signed_out' };
+  // A session an LMS opened is held to one class: not the account's own.
+  if (!open?.sessionId || open.confined) return { refused: 'signed_out' };
   if (open.viewAs) return { refused: 'viewing_as' };
   return { sessionId: open.sessionId, userId: open.userId };
 }

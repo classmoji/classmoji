@@ -1086,6 +1086,39 @@ describe('lexicon_term_delete', () => {
 
 // ─── lexicon_know_set ───────────────────────────────────────────────────────
 
+describe("a confined launch session's token (Ask Moji for an LMS learner)", () => {
+  const confinedTo = (ctx: ToolContext, classroomId: string): ToolContext => {
+    ctx.viewer = { ...ctx.viewer, confined: { sessionId: 'sess-1', classroomId } };
+    return ctx;
+  };
+
+  it('lists its own class’s terms and ticks "Know it", as a student', async () => {
+    const out = termsOf(await list(confinedTo(ctxFor(STUDENT_A, 'STUDENT'), CLASS_A)));
+    expect(out.map(t => t.term)).toEqual(['Arity', 'Closure', 'Hoisting']);
+    expect(byId(out, TERM_DRAFTY).module).toBeNull();
+    const ticked = await call(
+      lexiconKnowSetTool,
+      { classroom: 'org/a', term_id: TERM_CLOSURE, known: true },
+      confinedTo(ctxFor(STUDENT_A, 'STUDENT'), CLASS_A)
+    );
+    expect(ticked).toMatchObject({ known: true, changed: true });
+    expect(knows).toEqual([
+      expect.objectContaining({ term_id: TERM_CLOSURE, user_id: STUDENT_A, classroom_id: CLASS_A }),
+    ]);
+  });
+
+  it('reads no member of another class, though the learner is a student there', async () => {
+    // The registry refuses the token in another classroom first; the lexicon
+    // rule, reached all the same, reads it as no member.
+    const ctx = confinedTo(ctxFor(STUDENT_A, 'STUDENT'), CLASS_B);
+    expect(termsOf(await list(ctx))).toEqual([]);
+    await refusalOf(() =>
+      call(lexiconKnowSetTool, { classroom: 'org/a', term_id: TERM_CLOSURE, known: true }, ctx)
+    );
+    expect(knows).toEqual([]);
+  });
+});
+
 describe('lexicon_know_set', () => {
   const know = (ctx: ToolContext, term_id: string, known: boolean) =>
     call(lexiconKnowSetTool, { classroom: 'org/a', term_id, known }, ctx);

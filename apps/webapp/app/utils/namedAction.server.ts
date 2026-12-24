@@ -53,7 +53,8 @@ export async function namedAction(
   throw new ReferenceError(`Action "${name}" not found`);
 }
 
-async function getActionName(
+/** The action `namedAction` runs for `input`, or null when it names none. */
+export async function getActionName(
   input: Request | URL | URLSearchParams | FormData
 ): Promise<string | null> {
   if (input instanceof Request) {

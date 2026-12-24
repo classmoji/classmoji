@@ -31,6 +31,7 @@
  */
 
 import {
+  assignmentNeedsGitAccount,
   gitWeb,
   isPastDeadlineIgnoringOverride,
   netExtensionHours,
@@ -42,6 +43,7 @@ import {
 import type { RegradeSummary, StaffFeedbackRead } from '@classmoji/services';
 import getPrisma, { GIT_IDENTITY_PUBLIC } from '@classmoji/database';
 import { ClassmojiService } from '@classmoji/services';
+import { isLaunchOnlyUser } from '@classmoji/services/launch-only';
 import { ToolError } from '../mcp/errors.ts';
 import type { ResourceDefinition, ToolContext } from '../mcp/registry.ts';
 import { attemptGrade, loadQuizEmojiScale, type EmojiScale } from '../tools/quizGradeEmoji.ts';
@@ -637,7 +639,14 @@ function regradeRow(
 async function regradeRows(
   ctx: ToolContext,
   requests: RegradeRow[],
-  { withLateness = false }: { withLateness?: boolean } = {}
+  {
+    withLateness = false,
+    learnerId = null,
+  }: {
+    withLateness?: boolean;
+    /** The student reading their own requests; null for staff. */
+    learnerId?: string | null;
+  } = {}
 ) {
   const { classroomId } = classroomCtx(ctx);
   const hasQuiz = requests.some(r => r.quiz_attempt);
@@ -656,11 +665,16 @@ async function regradeRows(
           string,
           { lateHours: number | null; countedEmoji: string | null; lateWaived?: boolean }
         >();
+  // No issue link for a learner with no git account, as in list_repos.
+  const needsGit =
+    learnerId !== null &&
+    requests.some(r => r.git_repo_assignment) &&
+    assignmentNeedsGitAccount('REPO', await isLaunchOnlyUser(learnerId));
   const feedbackIds = await feedbackSetIds(
     ctx,
     requests.flatMap(r => (r.git_repo_assignment ? [r.git_repo_assignment] : []))
   );
-  const git = orgGit(ctx);
+  const git = needsGit ? null : orgGit(ctx);
   return requests.map(r => regradeRow(r, git, scale, feedbackIds, lateness.get(r.id)));
 }
 
@@ -700,7 +714,7 @@ export const regradeMineResource: ResourceDefinition = {
     const requests = (await ClassmojiService.regradeRequest.findManyForDisplay(classroomId, {
       student_id: ctx.viewer.userId,
     })) as RegradeRow[];
-    const rows = await regradeRows(ctx, requests);
+    const rows = await regradeRows(ctx, requests, { learnerId: ctx.viewer.userId });
     return { count: rows.length, requests: rows };
   },
 };

@@ -19,13 +19,13 @@ import {
   applyRoleCeiling,
   assertEntryAllowed,
   assertMutationAllowed,
-  canEnterClassroom,
   canMutateClassroom,
   parseClassroomRef,
   parseRoleCeiling,
   requireRole,
   withinRoleCeiling,
 } from '../pure.ts';
+import { canEnterClassroom } from '@classmoji/utils/classroom-entry';
 import { ToolError } from '../../mcp/errors.ts';
 
 type Row = { role: Role; status: ClassroomStatus; enter: boolean; mutate: boolean };

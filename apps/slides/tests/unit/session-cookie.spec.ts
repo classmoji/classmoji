@@ -5,7 +5,8 @@
  * side effect — so this pins the two things that can actually drift:
  *
  *  1. the shared builder's behavior under a non-default `COOKIE_PREFIX`, and
- *  2. that `server.ts` still routes through it, by reading its source. That is
+ *  2. that `server.ts` reads the session through the shared reader
+ *     (`getAuthSession`, which uses that builder), by reading its source. That is
  *     the same trick `apps/pages/tests/unit/site-headers.spec.ts` uses to pin
  *     a constant it cannot import, and it is what stops someone reinstating a
  *     hardcoded `classmoji.session_token` here.
@@ -124,10 +125,15 @@ test.describe('server.ts routes through the shared builder', () => {
     expect(source()).not.toMatch(/classmoji\\?\.session_token/);
   });
 
-  test('the cookie header is read via @classmoji/auth/secret', () => {
+  test('the cookie header is read by the shared session reader', () => {
+    // `getAuthSession` reads the configured cookie name (its dev fallback
+    // through `sessionTokenFromCookieHeader`), so the socket keeps no reader
+    // of its own that could drift from it.
     const text = source();
-    expect(text).toContain("from '@classmoji/auth/secret'");
-    expect(text).toContain('sessionTokenFromCookieHeader(cookieHeader)');
+    expect(text).toContain("from '@classmoji/auth/server'");
+    expect(text).toContain('getAuthSession(request, { allowConfined: true })');
+    expect(text).not.toContain('auth.api.getSession');
+    expect(text).not.toContain('session.findUnique');
   });
 
   test('@classmoji/auth is a declared dependency, not an ambient hoist', () => {

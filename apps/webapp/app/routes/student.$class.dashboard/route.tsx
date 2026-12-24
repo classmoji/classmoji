@@ -35,6 +35,8 @@ import {
 import { eventFetchWindow, startOfWeek } from '~/components/features/dashboard/daybook/week';
 import FeedbackResubmitCard, { type FeedbackItem, type ResubmitItem } from './FeedbackResubmitCard';
 import { teamHref, type DashboardRepoRow, type SelfFormedNeedsTeam } from './ReposTeamCard';
+import { isLaunchOnlyUser } from '@classmoji/services/launch-only';
+import { withRepoAccess, type WithRepoAccess } from '~/utils/repoAccess';
 
 interface DashboardData {
   /** The server's "today", `YYYY-MM-DD`; only the first-render frame (see DaybookSpine/WeekSummaryCard). */
@@ -45,7 +47,7 @@ interface DashboardData {
   /** Forward-looking meeting/assessment events, with their linked materials, for the daybook spine. */
   daybookEvents: DaybookEvent[];
   /** Every assignment the student can see, retagged so its links return to the dashboard. */
-  coursework: StudentCourseworkRow[];
+  coursework: WithRepoAccess<StudentCourseworkRow>[];
   /** No published assignment exists at all — the class runs on repositories alone. */
   isRepoOnly: boolean;
   /** The student's own and self-formed repositories, for the daybook's repo-only row and the Repos tab. */
@@ -85,6 +87,10 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     // Started alongside the reads below. It never rejects: a failed lookup
     // answers false.
     const quizzesVisiblePromise = loadQuizzesVisible(classroom.id);
+    // An account an LMS launch made has no Github or Gitlab login: its
+    // repository assignments say only that they need one, and it gets no
+    // repository, issue or team link. A failed lookup answers false.
+    const launchOnlyPromise = isLaunchOnlyUser(userId).catch(() => false);
     const courseworkContext = { classroomId: classroom.id, userId };
     // Read once for `fetchWindow` here and, only when the coursework dates
     // put a daybook row past it, once more for the remainder below.
@@ -121,6 +127,7 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
       ]);
     const allRepoAssignments = repoAssignmentsRead ?? [];
     const quizzesVisible = await quizzesVisiblePromise;
+    const launchOnly = await launchOnlyPromise;
 
     // Every assignment the student can see, every type, the same rows the
     // Assignments page lists (the submission rows and the listing read above
@@ -150,7 +157,7 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     // `from=assignments` tag (forms: `fromLabel=Assignments&fromUrl=...`),
     // wrong here — retagged so each leads back to the dashboard instead.
     const dashboardUrl = `${process.env.WEBAPP_URL ?? new URL(request.url).origin}/student/${classSlug}/dashboard`;
-    const retagForDashboard = (row: StudentCourseworkRow): StudentCourseworkRow => {
+    const retagForDashboard = <T extends StudentCourseworkRow>(row: T): T => {
       if (row.type === 'FORM') {
         return {
           ...row,
@@ -173,12 +180,12 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
             : row.action,
       };
     };
-    const coursework = courseworkRaw.map(retagForDashboard);
+    const coursework = withRepoAccess(courseworkRaw, launchOnly).map(retagForDashboard);
     // The daybook and weekly summary never read a quiz's raw percentage or a
     // repo's graders/grades (E1 — grades reach the page as emoji, never the
     // number): stripped from what reaches the client, same as the old Up
     // next card's rows did.
-    const clientCoursework: StudentCourseworkRow[] = coursework.map(
+    const clientCoursework: WithRepoAccess<StudentCourseworkRow>[] = coursework.map(
       ({ score: _score, repo: _repo, ...row }) => ({
         ...row,
         score: null,
@@ -204,14 +211,17 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     // "no team" too — the same repository would otherwise show up twice,
     // once from `owned` and again from `selfFormed` asking them to join one.
     const ownedRepositoryIds = new Set(owned.map(repo => repo.repository.id));
-    const selfFormedNeedingTeam = selfFormed.filter(
-      s => !s.team && s.formationOpen && !ownedRepositoryIds.has(s.repository.id)
-    );
+    // A learner with no git account has no team to join for a repository.
+    const selfFormedNeedingTeam = launchOnly
+      ? []
+      : selfFormed.filter(
+          s => !s.team && s.formationOpen && !ownedRepositoryIds.has(s.repository.id)
+        );
     const repositories: DashboardRepoRow[] = [
       ...owned.map(repo => ({
         id: repo.id,
         title: repo.repository.title,
-        url: web.repo(repo.name),
+        url: launchOnly ? null : web.repo(repo.name),
         lastPushAt: repo.last_push_at?.toISOString() ?? null,
         joinHref: null,
         createdAt: repo.repository.created_at.toISOString(),
@@ -237,7 +247,7 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
       { provider_issue_number: number | null; git_repo: { name: string } }
     > = {};
     allRepoAssignments.forEach(ra => {
-      if (ra.git_repo?.name) {
+      if (!launchOnly && ra.git_repo?.name) {
         repoAssignmentsByAssignmentId[ra.assignment_id] = {
           provider_issue_number: ra.provider_issue_number,
           git_repo: { name: ra.git_repo.name },
@@ -390,9 +400,8 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     // Independent of recent_viewers_enabled (the "who else is viewing this"
     // presence feature, read by the /student layout loader): this dashboard
     // card has its own flag, so turning one off never silences the other.
-    const { recentlyViewed: recentlyViewedEnabled } = ClassmojiService.resourceView.resourceViewFlags(
-      classroom.settings
-    );
+    const { recentlyViewed: recentlyViewedEnabled } =
+      ClassmojiService.resourceView.resourceViewFlags(classroom.settings);
     const recentlyViewed = recentlyViewedEnabled
       ? await ClassmojiService.resourceView.getRecentlyViewedByUser({
           userId,
@@ -407,11 +416,15 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
         })
       : [];
     if (await requestImpersonator(request)) {
-      await recordView(request, { userId, classroom, membership }, {
-        resourceType: 'DASHBOARD',
-        tool: 'web:dashboard.recently_viewed',
-        data: { count: recentlyViewed.length },
-      });
+      await recordView(
+        request,
+        { userId, classroom, membership },
+        {
+          resourceType: 'DASHBOARD',
+          tool: 'web:dashboard.recently_viewed',
+          data: { count: recentlyViewed.length },
+        }
+      );
     }
 
     return {
@@ -455,7 +468,13 @@ const StudentDashboard = ({ loaderData }: Route.ComponentProps) => {
                 weekStart={d.weekStart}
                 serverToday={d.serverToday}
                 generateSummary={now =>
-                  generateWeekSummary(d.coursework, d.recentlyGraded, d.weekEvents, d.needsTeam, now)
+                  generateWeekSummary(
+                    d.coursework,
+                    d.recentlyGraded,
+                    d.weekEvents,
+                    d.needsTeam,
+                    now
+                  )
                 }
               />
               <DaybookSpine
