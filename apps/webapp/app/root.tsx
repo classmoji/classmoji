@@ -287,7 +287,7 @@ const loadConfinedRoot = async (
     impersonationCookieDomain: COOKIE_DOMAIN,
     // An LMS course link that frames Classmoji: no Classmoji chrome around it.
     embedded: confined.embedded,
-    // A launch session: no account tours (their endpoints refuse it).
+    // A launch session: `useLaunchAccount` reads the account it opened.
     confined: true as const,
     // Inside a partitioned frame, links to our own hosts open in it
     // (keepOwnLinksInFrame): a new tab would be signed out.
@@ -626,8 +626,6 @@ const App = ({ loaderData }: Route.ComponentProps) => {
   const { user, session, impersonationReturnUrl, impersonationCookieDomain, sentry } = loaderData;
   const askMoji = 'askMoji' in loaderData ? loaderData.askMoji : undefined;
   const embed = 'askMojiEmbed' in loaderData && loaderData.askMojiEmbed === true;
-  // A confined launch session (an LMS learner's): no tours, framed or not.
-  const launchSession = 'confined' in loaderData && loaderData.confined === true;
   // Inside the LMS page's frame a new tab of ours would be signed out (Canvas
   // partitions the launch session's cookies), so our links open in the frame.
   // A deck opened so is the top of that frame, and carries the mark that has

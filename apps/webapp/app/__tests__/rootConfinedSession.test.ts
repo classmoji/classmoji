@@ -16,7 +16,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
  *     its classroom's student side and the LTI screens answers "Open this
  *     class from your LMS, or sign in.";
  *   - Ask Moji follows its own classroom's switch, never another's;
- *     `embedded` follows the link, and `confined` turns the account tours off.
+ *     `embedded` follows the link, and `confined` names the session as a launch.
  *
  * The membership query is answered from rows filtered by the query's own
  * `where`, so the assertions hold for what the query would return.

@@ -754,20 +754,24 @@ describe.skipIf(!RUN)('every grade-changing path posts the new score (real datab
       await user('move-ben', 'STUDENT'),
       await user('move-cat', 'STUDENT'),
     ];
-    const { tagId, teamId } = await teamOf([ann, ben]);
+    const { tagId, teamId, slug } = await teamOf([ann, ben]);
     const assignmentId = await handInAssignment({ tagId });
     await grade(await handIn(ann, assignmentId), '👍');
     await targets(ben, assignmentId, 80);
     await targets(cat, assignmentId);
 
     trigger.calls.length = 0;
-    await teamMembers.removeMemberFromTeam({ id: teamId, classroom_id: classroomId }, ben, null);
+    await teamMembers.removeMemberFromTeam(
+      { id: teamId, slug, classroom_id: classroomId },
+      ben,
+      null
+    );
     let synced = await syncQueued();
     expect(synced.canvas.map(p => p.score)).toEqual([null]);
 
     trigger.calls.length = 0;
     post.mockClear();
-    await teamMembers.addMemberToTeam({ id: teamId, classroom_id: classroomId }, cat, null);
+    await teamMembers.addMemberToTeam({ id: teamId, slug, classroom_id: classroomId }, cat, null);
     synced = await syncQueued();
     expect(synced.pairs).toEqual([{ assignmentId, userId: cat }]);
     expect({ canvas: synced.canvas, coursera: synced.coursera }).toEqual(both(80));

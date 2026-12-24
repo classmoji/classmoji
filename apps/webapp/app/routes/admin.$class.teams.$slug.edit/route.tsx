@@ -7,7 +7,7 @@ import { Pill } from '@classmoji/ui-components';
 
 import { useRouteDrawer, useGlobalFetcher } from '~/hooks';
 import { ClassmojiService } from '@classmoji/services';
-import { memberPathKey, studentsWithoutGit } from '@classmoji/utils';
+import { studentsWithoutGit } from '@classmoji/utils';
 import { UserThumbnailView, TableActionButtons } from '~/components';
 import { action } from './action';
 import { memberPickerLabels } from '~/utils/memberPickerLabels';
