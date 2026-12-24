@@ -144,7 +144,7 @@ const LinkCard = ({ row }: { row: CourseLinkRow }) => {
           <LinkActions row={row} homeId={linkCardId(row.id)} />
         </div>
       </div>
-      <div className="grid gap-4 sm:grid-cols-2">
+      <div className="grid gap-4 md:grid-cols-2">
         <LaunchDetails title="Bind launch" fields={row.bind} />
         <LaunchDetails title="Install's first launch" fields={row.install.proof} />
       </div>
