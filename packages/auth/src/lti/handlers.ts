@@ -457,7 +457,7 @@ export async function handleLtiLaunch(request: Request): Promise<Response> {
       const read = await storageReadPage(params, stateId, await unverifiedPlatform(idToken));
       if (read) return read;
     }
-    raw = cookie ? decodeURIComponent(cookie) : null;
+    raw = cookie ? readCookie(request.headers, cookieName) : null;
   }
   const state = ltiLaunch.readSignedValue(raw);
   if (

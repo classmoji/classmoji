@@ -472,6 +472,13 @@ describe.skipIf(!RUN)('LTI login and launch checks (real database)', async () =>
       await refusedWith(options as Parameters<typeof h.idToken>[2], notice);
     });
 
+    it('refuses an audience that names another besides ours', async () => {
+      await refusedWith(
+        { aud: [install.clientId, 'someone-else'], azp: install.clientId },
+        'refused'
+      );
+    });
+
     it('refuses a token signed by another key', async () => {
       const other = (await generateKeyPair('RS256')).privateKey;
       await refusedWith({ key: other }, 'refused');
@@ -490,6 +497,10 @@ describe.skipIf(!RUN)('LTI login and launch checks (real database)', async () =>
       const forged = new Jar();
       forged.set(`classmoji.lti_state.${state}`, 'eyJzIjoiYSJ9.AAAA');
       expect(noticeOf(await h.post(forged, state, token))).toBe('/lti/notice?reason=expired');
+      // A cookie that does not decode.
+      const malformed = new Jar();
+      malformed.set(`classmoji.lti_state.${state}`, '%E0%A4%A');
+      expect(noticeOf(await h.post(malformed, state, token))).toBe('/lti/notice?reason=expired');
       // A correctly signed state that has expired.
       const stale = new Jar();
       const value = ltiLaunch.signValue({

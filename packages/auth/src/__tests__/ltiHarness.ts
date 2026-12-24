@@ -89,7 +89,7 @@ export interface FakeInstall {
 export interface LaunchOptions {
   sub?: string;
   roles?: string[];
-  aud?: string;
+  aud?: string | string[];
   azp?: string;
   key?: KeyLike;
   name?: string;
