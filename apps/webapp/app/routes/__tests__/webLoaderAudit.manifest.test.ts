@@ -152,6 +152,8 @@ const LOADERS: Record<string, Entry> = {
   // ── API ──
   'api.$operation#loader':
     'none:the classroom’s plan, or one user’s public identity (id, name, login)',
+  'api.account-merge#loader':
+    "own:what merging the caller's own old account would do (shown only after their Github sign-in)",
   'api.auth.$#loader': 'none:the auth handler',
   'api.calendar.$slug.$signature[.ics]#loader': 'none:the class calendar feed',
   'api.classrooms.availability#loader': 'none:whether a slug is free',

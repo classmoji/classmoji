@@ -11,6 +11,7 @@
     "./request-impersonator": "./src/requestImpersonator.ts",
     "./audit-actor": "./src/auditActor.ts",
     "./client": "./src/client.ts",
+    "./account-merge": "./src/accountMergeFlow.ts",
     "./predicates": "./src/predicates.ts",
     "./classroom-role": "./src/classroomRole.ts",
     "./oauth-redirect": "./src/oauthRedirect.ts",

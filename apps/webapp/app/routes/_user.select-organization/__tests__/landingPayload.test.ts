@@ -183,6 +183,8 @@ describe('select-organization payload', () => {
         'openInvite',
         'inviteClosed',
         'githubAppName',
+        // Connect Github answered that the account is on another Classmoji account.
+        'githubElsewhere',
         'inviteEmailMismatch',
         'linkError',
         'membershipRoles',
@@ -304,7 +306,12 @@ describe('select-organization before a Github or Gitlab account is connected', (
 
     const data = await runLoader();
 
-    expect(data).toEqual({ needsGithub: true, linkError: null, inviteClosed: null });
+    expect(data).toEqual({
+      needsGithub: true,
+      linkError: null,
+      githubElsewhere: false,
+      inviteClosed: null,
+    });
   });
 });
 
@@ -567,7 +574,12 @@ describe('select-organization with a staff invitation', () => {
     findByLink.mockResolvedValue(INVITE);
     expect(await run()).toMatchObject({ openInvite: { gitAccount: 'missing' } });
     findByLink.mockResolvedValue(null);
-    expect(await run()).toEqual({ needsGithub: true, linkError: null, inviteClosed: 'closed' });
+    expect(await run()).toEqual({
+      needsGithub: true,
+      linkError: null,
+      githubElsewhere: false,
+      inviteClosed: 'closed',
+    });
   });
 
   it('sends someone who has not registered to registration with the link, and back', async () => {

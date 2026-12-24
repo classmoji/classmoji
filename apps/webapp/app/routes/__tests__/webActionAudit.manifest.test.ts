@@ -99,6 +99,12 @@ const ACTIONS: Record<string, Entry> = {
   'reset-fetcher#*': 'exempt:clears a form helper, stores nothing',
   'api.auth.$#*': 'exempt:the sign-in service (sessions, sign-out)',
   'api.auth.clear-cache#*': 'exempt:development-only token cache reset',
+  // The person's own accounts; the merge writes its platform_audit_logs row
+  // (`account.merge`, `account.merge.refused`) in its own transaction
+  // (@classmoji/auth, accountMerge.ts).
+  'api.account-merge#start': OWN_ACCOUNT,
+  'api.account-merge#confirm': OWN_ACCOUNT,
+  'api.account-merge#*': REFUSES,
   'api.notifications.dismiss#*': 'exempt:own notification state',
   'api.notifications.read#*': 'exempt:own notification read state',
   'api.survey.answer#*': 'exempt:own survey answers',

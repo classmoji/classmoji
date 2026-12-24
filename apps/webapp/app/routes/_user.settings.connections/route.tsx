@@ -7,12 +7,20 @@ import TextLink from '~/components/ui/links/TextLink';
 import { GithubOutlined } from '@ant-design/icons';
 
 import { requireAuth } from '@classmoji/auth/server';
-import { authClient } from '@classmoji/auth/client';
 import getPrisma from '@classmoji/database';
 import { ClassmojiService } from '@classmoji/services';
 import { parseGitlabId } from '@classmoji/utils';
+import {
+  GITHUB_ON_ANOTHER_ACCOUNT,
+  GithubAccountMerge,
+} from '~/components/features/account/GithubAccountMerge';
 import { GitlabLogo } from '~/components/ui/display/GitlabLogo';
-import { connectDefaultGitlab, connectGitlabInstance } from '~/utils/connectGitAccount';
+import {
+  connectDefaultGitlab,
+  connectGithub as startGithubConnect,
+  connectGitlabInstance,
+  isGithubConnectError,
+} from '~/utils/connectGitAccount';
 import type { Route } from './+types/route';
 
 const CALLBACK_URL = '/settings/connections';
@@ -51,7 +59,11 @@ export const loader = async ({ request }: Route.LoaderArgs) => {
   };
 };
 
-/** better-auth's link errors (its callback appends `?error=`), in plain words. */
+/**
+ * better-auth's link errors (its callback appends `?error=`), in plain words.
+ * A Github account that is on another Classmoji account gets the merge offer
+ * instead (GithubAccountMerge); a Gitlab one this line.
+ */
 const LINK_ERRORS: Record<string, string> = {
   account_already_linked_to_different_user:
     'That account already belongs to another Classmoji account.',
@@ -190,17 +202,16 @@ const SettingsConnections = ({ loaderData }: Route.ComponentProps) => {
   const { github, gitlab, gitlabAvailable, gitlabDefaultHost } = loaderData;
   const [searchParams] = useSearchParams();
   const linkError = searchParams.get('error');
+  // Gitlab's refusal carries the same code: only a Github connect is marked.
+  const githubElsewhere = isGithubConnectError(searchParams, GITHUB_ON_ANOTHER_ACCOUNT);
   const [error, setError] = useState<string | null>(
-    linkError ? (LINK_ERRORS[linkError] ?? 'Connecting that account failed.') : null
+    linkError && !githubElsewhere
+      ? (LINK_ERRORS[linkError] ?? 'Connecting that account failed.')
+      : null
   );
   const [choosingGitLab, setChoosingGitLab] = useState(false);
 
-  const connectGithub = () =>
-    authClient.linkSocial({
-      provider: 'github',
-      callbackURL: CALLBACK_URL,
-      errorCallbackURL: CALLBACK_URL,
-    });
+  const connectGithub = () => startGithubConnect(CALLBACK_URL);
 
   const gitlabStatus = gitlab
     ? `Connected as @${gitlab.username ?? 'unknown'}${gitlab.host ? ` on ${gitlab.host}` : ''}`
@@ -224,6 +235,7 @@ const SettingsConnections = ({ loaderData }: Route.ComponentProps) => {
           title={error}
         />
       )}
+      <GithubAccountMerge from="settings" offer={githubElsewhere} className="mb-2" />
 
       <div className="divide-y divide-line">
         <ConnectionRow

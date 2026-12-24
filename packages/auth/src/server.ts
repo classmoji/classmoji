@@ -607,7 +607,7 @@ const isDuplicateKeyError = (error: unknown): boolean =>
  * create hook), so no View as runs unrecorded. An end's failure is caught and
  * logged by the session delete hook, which never stops a session ending.
  */
-async function recordViewAs(
+export async function recordViewAs(
   action: "impersonate.start" | "impersonate.end",
   session: ViewAsSessionRow,
   path: string | undefined,

@@ -282,6 +282,7 @@ model Session {
   impersonated_by_user  User?               @relation("ImpersonatedBy", fields: [impersonatedBy], references: [id])
   oauth2_refresh_tokens OauthRefreshToken[]
   oauth2_access_tokens  OauthAccessToken[]
+  account_merge_proof   AccountMergeProof?
 
   @@index([user_id])
   @@map("sessions")
@@ -521,6 +522,31 @@ model McpInternalToken {
   @@map("mcp_internal_tokens")
 }
 
+// A person signed in to one account proving that a Github account another
+// Classmoji account holds is theirs, so that an empty old account can be merged
+// into the one they are signed in to (@classmoji/auth, accountMerge.ts).
+// One row per session. While `state_hash` is set the Github sign-in is under
+// way (only the SHA-256 of the state is stored); once Github has answered,
+// `provider_account_id` names the Github account that signed in and the row
+// is the proof, used once (deleted) and good until `expires_at`.
+model AccountMergeProof {
+  id                  String   @id @default(uuid())
+  session_id          String   @unique
+  user_id             String
+  state_hash          String?  @unique
+  provider_account_id String?
+  // Where the person started, to send them back there: "settings" or "picker".
+  return_to           String
+  expires_at          DateTime
+  created_at          DateTime @default(now())
+
+  session Session @relation(fields: [session_id], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [user_id], references: [id], onDelete: Cascade)
+
+  @@index([user_id])
+  @@map("account_merge_proofs")
+}
+
 // ============================================================================
 // USER & SUBSCRIPTION
 // ============================================================================
@@ -606,6 +632,7 @@ model User {
   oauth2_access_tokens          OauthAccessToken[]
   oauth2_consents               OauthConsent[]
   mcp_internal_tokens           McpInternalToken[]
+  account_merge_proofs          AccountMergeProof[]
   forms_created                 Form[]
   form_responses                FormResponse[]                @relation("FormResponseRespondent")
   /// Rows this user typed in on somebody else's behalf — see FormResponse.added_by.
