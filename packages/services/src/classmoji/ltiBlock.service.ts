@@ -18,9 +18,7 @@
  * and is blocked once their last staff row there goes, whichever came first.
  * Nothing is written then: a launch, the link screen and the class invite
  * link ask `isBlocked`, which reads both, and enrol nobody a row in effect
- * names. A Github Classroom import asks `hasBlockRow` instead and enrols
- * nobody with a row, in effect or not: it would otherwise make a waiting
- * row's teaching-team member a student again.
+ * names.
  *
  * The write and a launch's enrolment take the same locks (`ltiLocks.ts`: the
  * classroom and user, then each classroom and key) and the launch reads the
@@ -343,10 +341,9 @@ export async function isBlocked(
 /**
  * True when the classroom holds a block row naming the user or written for
  * them, in effect or not (a teaching-team member's waits on their staff role).
- * The Github Classroom import skips such a user, and removing a staff role
- * says when it makes such a row apply.
+ * Removing a staff role says when it makes such a row apply.
  */
-export async function hasBlockRow(
+async function hasBlockRow(
   db: Db | Tx,
   { classroomId, userId }: { classroomId: string; userId: string }
 ): Promise<boolean> {

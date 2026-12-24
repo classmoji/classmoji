@@ -184,7 +184,10 @@ Referrer policy: Safari gives a new tab the policy of the page that opened it, a
 ### Step 2: `/lti/launch`
 
 - It verifies the id_token: RS256 against the platform's keys, `iss`, `aud` (our client ID and no other), `azp` (our client ID when present), `exp`, `iat`, nonce and deployment.
-- The keys are fetched only through `ltiFetch`. They are cached per keys URL, used by a platform only if fetched after its last edit, and fetched again after an hour or for an unknown key, at most once a minute per URL, whatever the stamp. While that hourly fetch fails, the cached keys are used until they are four hours old; then launches are refused (`keys_unreachable`) until the platform answers. A launch with no keys it may use joins the fetch under way.
+- The keys are fetched only through `ltiFetch`. They are cached per keys URL, used by a platform only if fetched after its last edit, and fetched again after an hour or for an unknown key or a failed signature, at most once a minute per URL, except for the one fetch a platform edit needs.
+  - A launch with no keys it may use joins the fetch under way. One whose key is not in its keys while no fetch is allowed waits for the last fetch and is checked once more with its keys, so a class launching as a key changes shares one fetch.
+  - In an outage (no address, no connection, a timeout, a 5xx or a 429) the cached keys are used until they are four hours old. Then every launch is refused (`keys_unreachable`) until the platform answers. A launch signed with a key they do not hold gets that answer from the start.
+  - Any other answer with no usable key (an empty set, a 404 or 410, a redirect, a page) withdraws the cached keys: they are dropped, and launches are refused (`keys_unreachable`) until it gives some.
 - It uses the nonce once, stores a two-minute ticket bound to a Lax cookie, and sends the browser to `/api/auth/lti/continue`.
 - A key claim over its column's length (`sub`, `context.id`, the deployment id, the platform guid, the resource link's id) refuses the launch. Nothing is cut.
 - The claims carry the platform stamp the token was verified under (`platformStamp`). The enrolment and an install's proof launch refuse (`expired`) a launch whose platform was edited since, whichever state carried its claims. A staff launch so verified refreshes no endpoint.
@@ -280,9 +283,10 @@ Staff screens name a learner with no git login by user id.
 
 ### Removing one
 
-- A launch marks its student as joined without any git step, so that mark alone does not count as having joined the Github organization (`enrolledByLaunchAlone`, which reads the membership's `enrolled_by_launch`).
-- The launch sets that flag on the STUDENT membership it makes or accepts, unless the person already joined a class of the same git organization some other way.
-- A git step that did something (`joinGitOrganization`) and `activateMembership` (Github's `member_added`, on Gitlab the activation), an accepted membership included, clear it in every class of that organization (`clearLaunchEnrolment`), so someone invited before their launch, or added to the organization by hand after it, leaves it like any other student. The launch and the clearing take one lock (`lockOrganizationUser`).
+- A launch accepts its student without any git step, so that alone does not count as having joined the Github organization (`enrolledByLaunchAlone`, which reads the membership's `enrolled_by_launch`).
+- The launch sets that flag only on a STUDENT membership it makes. One that was there, pending or not, is a roster add's or the invite link's, and its student leaves like any other.
+- It does not set it for someone with another unflagged membership in the same git organization, in any role, a pending one included: that class may have brought them into the organization. Two kinds do not count: a STUDENT membership of a class whose students need no git account (its staff take the git step), and any in a class they own, whose creator's rows are made with no git step.
+- A git step that did something (`joinGitOrganization`; not the accept of a student who needs no git account) and `activateMembership` (Github's `member_added`, on Gitlab the activation), an accepted membership included, clear it in every class of that organization (`clearLaunchEnrolment`). The second covers a launched student with no git step of their own: adding them to a team of the class invites them to the organization, and so may its owner by hand. The launch and the clearing take one lock (`lockOrganizationUser`).
 - A learner with no Github account has no Github step at removal, and no `provider_skipped` code.
 
 ## The confined session
@@ -449,13 +453,13 @@ Removing a student writes launch blocks first (`ClassmojiService.ltiBlock.writeB
 ### What it stops
 
 - It blocks that account and those logins, not the person, and the copy says so. Someone still in the LMS course could join with a new account, so they are removed there too. That is said only in a class with a course link (`hasCourseLink`). A class with none says a new account could join by the class invite link while it is on.
-- A launch by either enrols no one, the class invite link refuses them, and a Github Classroom import into the class skips them with a warning.
+- A launch by either enrols no one, and the class invite link refuses them.
 
 ### Who it covers
 
 - The owner's student view is never removed (`test_student`). The block write refuses it before any change, for the Students page, MCP `roster_remove_student` and the undo's "remove" (`not_removable`).
 - A member of the teaching team (any staff row, one whose git step is not done included: `staff_member`, `studentRemovalKind`) removed as a student loses only their STUDENT row and keeps their staff role. They get the block all the same, and "Removed students" lists them as on the teaching team.
-- A block has no effect while its user holds a staff row in that class, one whose git step is not done included. `isBlocked` is the read a launch, the link screen, the invite link and every read of a launch session make. A Github Classroom import skips anyone with a block row here, in effect or not (`hasBlockRow`).
+- A block has no effect while its user holds a staff row in that class, one whose git step is not done included. `isBlocked` is the read a launch, the link screen, the invite link and every read of a launch session make.
 - Once their last staff row there goes the block applies, whichever role was removed first, until the owner lets them back in. Removing a staff role writes nothing again.
 - When removing a staff role makes a waiting block apply (no staff row left beyond the ones that leave with it: an OWNER role takes its ASSISTANT row), the web Staff page and MCP `staff_remove` (`launch_block_applies`) say so. They also say when their STUDENT row is there because the removal as a student never finished (`still_enrolled`; `staffRemovalAppliesBlock`).
 
@@ -571,7 +575,7 @@ How it works:
 
 - A launch of an embedded course link that opened the whole class keeps the class's student navigation (the student layout's `launchNav`). It named no item (`launchNamesNoItem`), which is stored on the session as `lti_whole_class` at each launch and relaunch, Student View's included (`ConfinedSessionInfo.wholeClass`).
 - That is the sidebar, and on a phone the menu button, which sits in the launch account line so nothing scrolls under it. Each entry is under the role's own gate as top level, and the logo leads to the class's dashboard.
-- The class picker, the account row, Help & Feedback (its links leave the class), View as, recent viewers, the feedback banner and tours stay off. The launch account line stays.
+- The class picker, the account row, Help & Feedback (its links leave the class), View as, recent viewers and the feedback banner stay off. The launch account line stays.
 - On Canvas that is inside its frame or its new tab, per placement. On Coursera, whose LTI items open in a new tab, a course item naming nothing opens the class with its navigation there. Its plugin frames, each a single item's frame copy, never get it.
 - A launch naming an item (found or not), and a frame copy, shows the page alone.
 - One browser holds one launch session per course link, so a single item's relaunch in another tab turns a class tab's navigation off at its next load.
@@ -780,7 +784,7 @@ These serve every user, not only LMS learners.
   - The platform row comes first; then the link goes to the new address only.
 - In Settings, a new address another account holds is answered "This email is already in use by another account." before either code is used. So is one taken between that check and the write (the unique index).
 - Each change mails the old address, claims pending invites for the new one, and writes the person's own platform row: `address.change` from Settings, `address.support_change.confirm` in the confirm's transaction.
-- An emailed code may also take an address off an account it was never confirmed for, by the table in `packages/auth/src/addressProof.ts`. Its row is `address.proven`, and no `address.change` is written.
+- An emailed code may also take an address off an account that holds it unconfirmed, or off a Github or Gitlab account nobody has used, by the table in `packages/auth/src/addressProof.ts`. Its row is `address.proven`, and no `address.change` is written.
 - Registration refuses a user who has a verified address everything but a missing name. better-auth's `update-user` takes no address (`update-user-no-address`).
 
 ### The session epoch
