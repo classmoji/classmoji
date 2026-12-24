@@ -63,6 +63,7 @@ const LinkActions = ({ row, homeId }: { row: CourseLinkRow; homeId: string }) =>
               fields={{ intent: 'reject', linkId: row.id }}
               label="Reject"
               confirmLabel="Reject link"
+              danger
               question="The request goes. The owner is not told, and links the course again to retry."
               homeId={homeId}
             />
@@ -104,10 +105,10 @@ const LinkCard = ({ row }: { row: CourseLinkRow }) => {
             {row.courseTitle ? (
               <>
                 <span className="text-ink-1 break-words">{row.courseTitle}</span>{' '}
-                <span className="text-[11px] text-ink-3 break-all">{row.courseKey}</span>
+                <span className="text-[11px] text-ink-3 wrap-anywhere">{row.courseKey}</span>
               </>
             ) : (
-              <span className="break-all">{row.courseKey}</span>
+              <span className="wrap-anywhere">{row.courseKey}</span>
             )}
             {row.tenant ? ` · ${row.tenant}` : ''} · install {row.install.clientId}
           </div>

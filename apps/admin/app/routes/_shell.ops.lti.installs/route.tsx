@@ -29,7 +29,7 @@ type Result = { ok?: boolean; error?: string; intent?: string };
 const Detail = ({ label, value }: { label: string; value: string | null }) => (
   <div className="text-xs">
     <span className="text-ink-3">{label} </span>
-    <span className="text-ink-1 break-all">{value ?? '—'}</span>
+    <span className="text-ink-1 wrap-anywhere">{value ?? '—'}</span>
   </div>
 );
 
@@ -58,6 +58,7 @@ const InstallActions = ({ row, homeId }: { row: InstallRow; homeId: string }) =>
             fields={{ intent: 'delete', installId: row.id }}
             label="Delete"
             confirmLabel="Delete install"
+            danger
             question="Launches through it stop. The owner is not told, and registers it again to use it."
             homeId={homeId}
           />

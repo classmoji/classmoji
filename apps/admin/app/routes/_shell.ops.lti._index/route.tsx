@@ -208,8 +208,8 @@ const PlatformCard = ({ row }: { row: PlatformRow }) => {
             {row.multiTenant ? <Pill hue="indigo">Multi-tenant</Pill> : null}
             {row.disabled ? <Pill hue="rose">Turned off</Pill> : <Pill hue="mint">On</Pill>}
           </div>
-          <div className="text-ink-3 text-xs break-all">{row.issuer}</div>
-          <div className="text-ink-3 text-xs break-all">API {row.apiOrigin}</div>
+          <div className="text-ink-3 text-xs wrap-anywhere">{row.issuer}</div>
+          <div className="text-ink-3 text-xs wrap-anywhere">API {row.apiOrigin}</div>
           <div className="text-ink-3 text-xs">
             <Link to="/ops/lti/installs" className="text-ink-1 hover:underline">
               {row.installs} install{row.installs === 1 ? '' : 's'}

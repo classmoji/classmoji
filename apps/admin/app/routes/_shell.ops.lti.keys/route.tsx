@@ -32,7 +32,7 @@ const LtiToolKeys = () => {
       <div className="flex flex-wrap items-start justify-between gap-2 mb-3 px-1">
         <p className="text-xs text-ink-3 max-w-2xl">
           The keys LMSs check what Classmoji signs against, published at{' '}
-          <span className="text-ink-1 break-all">{jwksUrl}</span>.
+          <span className="text-ink-1 wrap-anywhere">{jwksUrl}</span>.
         </p>
         <div className="flex flex-col items-end gap-1">
           {rotation ? (
@@ -80,7 +80,9 @@ const LtiToolKeys = () => {
             <tbody>
               {rows.map(row => (
                 <tr key={row.id} className="border-t border-line row-hover">
-                  <td className="py-2.5 pr-4 font-mono text-xs text-ink-1 break-all">{row.kid}</td>
+                  <td className="py-2.5 pr-4 font-mono text-xs text-ink-1 wrap-anywhere">
+                    {row.kid}
+                  </td>
                   <td className="py-2.5 pr-4">
                     <KeyState row={row} now={now} />
                   </td>

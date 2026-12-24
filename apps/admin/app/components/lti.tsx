@@ -2,7 +2,7 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Link, useFetcher, type FetcherWithComponents } from 'react-router';
 import type { LtiLaunchStop, PlatformInput } from '@classmoji/services/lti';
 import { Pill, type PillHue } from '@classmoji/ui-components';
-import { BTN_PRIMARY_XS, BTN_XS } from '~/components/ui';
+import { BTN_DANGER_XS, BTN_PRIMARY_XS, BTN_XS } from '~/components/ui';
 
 /** Shared pieces of the Ops → LTI screens. */
 
@@ -171,6 +171,7 @@ export const ConfirmSubmit = <T,>({
   label,
   confirmLabel,
   question,
+  danger = false,
   disabled = false,
   homeId,
   align = 'end',
@@ -180,6 +181,8 @@ export const ConfirmSubmit = <T,>({
   label: string;
   confirmLabel: string;
   question: string;
+  /** The change deletes or turns something off. */
+  danger?: boolean;
   disabled?: boolean;
   /** The card this button is in (`useReturnFocus`). */
   homeId?: string;
@@ -231,7 +234,7 @@ export const ConfirmSubmit = <T,>({
         <span id={questionId} className="min-w-0 text-[11px] text-ink-2">
           {question}
         </span>
-        <button type="submit" className={BTN_PRIMARY_XS} disabled={busy}>
+        <button type="submit" className={danger ? BTN_DANGER_XS : BTN_PRIMARY_XS} disabled={busy}>
           {confirmLabel}
         </button>
         <button
@@ -290,6 +293,7 @@ export const LaunchSwitch = ({
           label="Turn off"
           confirmLabel="Turn off"
           question={TURN_OFF_QUESTION}
+          danger
           homeId={homeId}
         />
       )}
@@ -313,7 +317,7 @@ export const LaunchDetails = ({
         {fields.map(([label, value]) => (
           <div key={label} className="contents">
             <dt className="text-ink-3">{label}</dt>
-            <dd className="text-ink-1 break-all">{value}</dd>
+            <dd className="text-ink-1 wrap-anywhere">{value}</dd>
           </div>
         ))}
       </dl>
