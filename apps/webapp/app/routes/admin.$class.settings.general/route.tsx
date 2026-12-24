@@ -12,7 +12,7 @@ import DefaultPageSection from './DefaultPageSection';
 import TimeZoneSection from './TimeZoneSection';
 import LearnerNamesSection from './LearnerNamesSection';
 import { learnerNameMode } from '@classmoji/services/learner-name';
-import getPrisma from '@classmoji/database';
+import { ltiOpenTo } from '@classmoji/services/lti';
 import StudentGitSection from './StudentGitSection';
 import { assertClassroomAccess, assertClassroomMutationAllowed } from '~/utils/helpers';
 import { pickSettings } from '~/utils/pickSettings';
@@ -25,7 +25,7 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
   const classSlug = params.class!;
 
   // Authorize: only OWNER can access general settings
-  const { classroom } = await assertClassroomAccess({
+  const { classroom, userId } = await assertClassroomAccess({
     request,
     classroomSlug: classSlug,
     allowedRoles: ['OWNER'],
@@ -39,15 +39,13 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
   // The zone picker's options come from the SERVER's Intl, the same data the
   // save validates against (see timeZoneOptions.ts). The stored zone is read
   // directly rather than off the sanitized settings, so it is always current.
-  const [timeZone, learnerNames, lmsLinks] = await Promise.all([
+  const [timeZone, learnerNames, studentGitBlock] = await Promise.all([
     ClassmojiService.classroom.getTimeZone(classroom.id),
     // The mode learners see each other in now: the owner's choice, else the
     // default (first name and initial with a Coursera course link).
     learnerNameMode(classroom.id),
-    // A class linked to an LMS course keeps its students free of git accounts.
-    studentsWithoutGit(classroom)
-      ? getPrisma().ltiCourseLink.count({ where: { classroom_id: classroom.id } })
-      : 0,
+    // A class with LMS learners keeps its students free of git accounts.
+    studentsWithoutGit(classroom) ? ClassmojiService.classroom.studentGitBlock(classroom.id) : null,
   ]);
 
   // Return classroom for settings display (API keys stripped by assertClassroomAccess;
@@ -58,12 +56,14 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     timeZone,
     timeZones: listTimeZones(),
     learnerNames,
-    lmsLinked: lmsLinks > 0,
+    studentGitBlock,
+    ltiOpen: ltiOpenTo(userId),
   };
 };
 
 const SettingsGeneral = ({ loaderData }: Route.ComponentProps) => {
-  const { classroom, publishedPages, timeZone, timeZones, learnerNames, lmsLinked } = loaderData;
+  const { classroom, publishedPages, timeZone, timeZones, learnerNames, studentGitBlock, ltiOpen } =
+    loaderData;
   const { fetcher } = useGlobalFetcher();
 
   const handleRecentViewersToggle = (checked: boolean) => {
@@ -101,7 +101,8 @@ const SettingsGeneral = ({ loaderData }: Route.ComponentProps) => {
       {studentsWithoutGit(classroom) && (
         <StudentGitSection
           platform={classroom.git_organization?.provider === 'GITLAB' ? 'Gitlab' : 'Github'}
-          lmsLinked={lmsLinked}
+          block={studentGitBlock}
+          ltiOpen={ltiOpen}
         />
       )}
       <SettingSection
@@ -278,6 +279,12 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
         return {
           error:
             'This class is linked to an LMS course, whose students may have no git account. Unlink the course first.',
+        };
+      }
+      if (result.refused === 'launch_only_students') {
+        return {
+          error:
+            'Some students have only an LMS account, so they can’t connect a git account. Remove them on the Students page first.',
         };
       }
       if (!result.changed) return { error: 'Students of this class already need a git account.' };

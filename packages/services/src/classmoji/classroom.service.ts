@@ -1334,26 +1334,48 @@ export const updateClassroomSettings = async (
 };
 
 /**
+ * Why a class whose students need no git account can't start needing one, or
+ * null: a course link in any state (`lms_linked`), or students whose account
+ * an LMS launch made (`launch_only_students`), who have no email or git account
+ * to join an organization with. General settings and the switch both read it.
+ */
+export const studentGitBlock = async (
+  classroomId: string,
+  db: Prisma.TransactionClient = getPrisma()
+): Promise<'lms_linked' | 'launch_only_students' | null> => {
+  const link = await db.ltiCourseLink.findFirst({
+    where: { classroom_id: classroomId, classroom: { students_use_git: false } },
+    select: { id: true },
+  });
+  if (link) return 'lms_linked';
+  const launchOnly = await db.classroomMembership.findFirst({
+    where: {
+      classroom_id: classroomId,
+      classroom: { students_use_git: false },
+      role: 'STUDENT',
+      user: { lti_created_at: { not: null } },
+    },
+    select: { id: true },
+  });
+  return launchOnly ? 'launch_only_students' : null;
+};
+
+/**
  * Students of the classroom now need a git account (`students_use_git` false
  * to true), so the class can have repositories. One way: nothing turns it off
  * again. Students who joined with no git step go back to pending, and join
  * the organization as in every class; a person who also holds a staff role
  * there keeps their student row. Recorded for `actor` only when it changed.
  *
- * Refused (`refused: 'lms_linked'`, nothing written) while the class has a
- * course link in any state: a learner whose account an LMS launch made has no
- * email or git account to join an organization with.
+ * Refused (`refused`, nothing written) for `studentGitBlock`'s reasons.
  */
 export const requireGitForStudents = async (classroomId: string, actor: AuditActor | null) => {
   const result = await getPrisma().$transaction(async tx => {
     // FOR UPDATE, so a course being linked (its row references the class)
     // either is seen here or waits for this change.
     await tx.$queryRaw`SELECT id FROM classrooms WHERE id = ${classroomId} FOR UPDATE`;
-    const link = await tx.ltiCourseLink.findFirst({
-      where: { classroom_id: classroomId, classroom: { students_use_git: false } },
-      select: { id: true },
-    });
-    if (link) return 'lms_linked' as const;
+    const block = await studentGitBlock(classroomId, tx);
+    if (block) return block;
     const flipped = await tx.classroom.updateMany({
       where: { id: classroomId, students_use_git: false },
       data: { students_use_git: true },
@@ -1374,7 +1396,7 @@ export const requireGitForStudents = async (classroomId: string, actor: AuditAct
     });
     return { studentsReset: reset.count };
   });
-  if (result === 'lms_linked') {
+  if (typeof result === 'string') {
     return { changed: false, refused: result, studentsReset: 0, audit: null };
   }
   if (!result) return { changed: false, refused: null, studentsReset: 0, audit: null };

@@ -141,6 +141,24 @@ describe.skipIf(!RUN)('requireGitForStudents (real database)', async () => {
     expect(await stateOf(c)).toEqual({ git: false, accepted: true, audits: 0 });
   });
 
+  it('refuses, once its course is unlinked, while a student has only an LMS account', async () => {
+    const c = await classroom('unlinked');
+    const learner = await user('launch-only');
+    await db.user.update({ where: { id: learner }, data: { lti_created_at: new Date() } });
+    await db.classroomMembership.create({
+      data: { classroom_id: c.id, user_id: learner, role: 'STUDENT', has_accepted_invite: true },
+    });
+
+    expect(await requireGitForStudents(c.id, actor())).toMatchObject({
+      changed: false,
+      refused: 'launch_only_students',
+    });
+    expect(await stateOf(c)).toEqual({ git: false, accepted: true, audits: 0 });
+
+    await db.classroomMembership.deleteMany({ where: { user_id: learner } });
+    expect(await requireGitForStudents(c.id, actor())).toMatchObject({ changed: true });
+  });
+
   it('changes a class with no course link of its own, once', async () => {
     const other = await classroom('other');
     await link(other.id, { approved_at: new Date() });

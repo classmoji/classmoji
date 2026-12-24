@@ -5,15 +5,19 @@ import { SettingSection } from '~/components';
 
 /**
  * Shown only while the class's students need no git account: the one-way
- * switch to a class with student repositories. A class linked to an LMS
- * course can't switch (`requireGitForStudents` refuses it), so it says why.
+ * switch to a class with student repositories. A class with an LMS course or
+ * LMS learners can't switch (`studentGitBlock`), so it says why, and who can
+ * unlink the course: the owner where LTI setup is open to them (`ltiOpen`),
+ * else Classmoji support.
  */
 const StudentGitSection = ({
   platform,
-  lmsLinked,
+  block,
+  ltiOpen,
 }: {
   platform: 'Github' | 'Gitlab';
-  lmsLinked: boolean;
+  block: 'lms_linked' | 'launch_only_students' | null;
+  ltiOpen: boolean;
 }) => {
   const { fetcher } = useGlobalFetcher();
   const submit = () =>
@@ -22,15 +26,20 @@ const StudentGitSection = ({
       { action: '?/requireStudentGit', method: 'POST', encType: 'application/json' }
     );
 
-  if (lmsLinked) {
+  if (block) {
     return (
       <SettingSection
         title="Student accounts"
         description={`Students need no ${platform} account, so the class has no student repositories.`}
       >
         <p className="text-sm text-ink-3">
-          This class is linked to an LMS course, whose students may have no {platform} account. To
-          give repository assignments, unlink the course on LMS settings first.
+          {block === 'lms_linked'
+            ? `This class is linked to an LMS course, whose students may have no ${platform} account. To give repository assignments, ${
+                ltiOpen
+                  ? 'unlink the course on the LTI tab first.'
+                  : 'ask Classmoji support to unlink the course first.'
+              }`
+            : `Some students have only an LMS account, so they can’t connect ${platform}. To give repository assignments, remove them on the Students page first.`}
         </p>
       </SettingSection>
     );
