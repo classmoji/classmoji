@@ -21,6 +21,7 @@ import useLocalStorageState from 'use-local-storage-state';
 import {
   PAGE_ESC_MESSAGE,
   buildHeightMessage,
+  contentHeight,
   LEXICON_SEGMENT,
   buildLexiconNavMessage,
   buildNavMessage,
@@ -628,18 +629,11 @@ const ClassroomLayout = () => {
   // layout change the body goes through — content loading, an image arriving,
   // a save that adds or removes blocks — never only once at mount.
   //
-  // A `ResizeObserver` on `document.body` alone misses one case: a toast
-  // (`react-toastify`'s container is `position: fixed`/`absolute` here, see
-  // tailwind.css) extends `documentElement.scrollHeight` — the value this
-  // posts — without changing `document.body`'s own box, since out-of-flow
-  // content doesn't enlarge its ancestor's rendered size. The observer never
-  // fires for it either arriving or (more visibly) leaving, so once a toast
-  // has shown, the host is left holding its taller height forever, shown as
-  // dead space below the real content once the toast is gone. A
-  // `MutationObserver` on the same subtree (coarser, but it does not depend
-  // on which CSS position a future overlay happens to use) catches a toast's
-  // insertion and removal as the DOM changes they are, alongside the
-  // `ResizeObserver` for ordinary in-flow layout changes.
+  // The `ResizeObserver` sees the page itself change height. The
+  // `MutationObserver` sees what hangs over it come and go (a menu, the Define
+  // form), which leaves the body's own box alone, and it reports again when the
+  // Lexicon page replaces a page as tall: the host holds a jump until the next
+  // report, whatever its value (`useFrameJump`).
   useEffect(() => {
     const parentOrigin = parentOriginRef.current;
     if (!autoHeight || !parentOrigin || typeof window === 'undefined') return;
@@ -648,11 +642,10 @@ const ClassroomLayout = () => {
     const post = () => {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
+        const height = contentHeight(document);
+        if (height === null) return;
         window.parent.postMessage(
-          buildHeightMessage({
-            classroomSlug: classroom.slug,
-            height: document.documentElement.scrollHeight,
-          }),
+          buildHeightMessage({ classroomSlug: classroom.slug, height }),
           parentOrigin
         );
       });

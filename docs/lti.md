@@ -734,7 +734,7 @@ A rate limit's notice (`busy`) names neither a launch nor items: one sentence an
 
 ## Coursera plugin items
 
-`/lti/embed?link=&page=|deck=&item=`. Coursera frames no LTI launch, so a course author makes each page or deck, item by item, either an LTI App Item (a new tab; the only kind that sends a grade) or a plugin item, which frames `/lti/embed` through the Classmoji plugin (Settings → LTI).
+`/lti/embed?link=&page=|deck=&item=`. Coursera frames no LTI launch, so a course author makes each page or deck, item by item, either an LTI App Item (a new tab; the only kind that sends a grade, with "Grade to save" on "Latest score": docs/lti-grades.md) or a plugin item, which frames `/lti/embed` through the Classmoji plugin (Settings → LTI).
 
 - A launch session of the course link the URL names goes to the page or deck its slug names in that session's classroom (`resolveEmbedItem`: published, else the class home).
 - Anyone else gets one card: Continue (asks the browser for storage access as the tap's first act, then loads it again) and "Open <class> once", the course's LTI item (`item`, a `https://www.coursera.org/` URL only) in a new tab.
