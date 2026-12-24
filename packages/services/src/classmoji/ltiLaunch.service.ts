@@ -1176,8 +1176,24 @@ export function lmsCallOrigin(
 }
 
 /**
- * A staff launch refreshes the course link's grade and roster endpoints, kept
- * only where `lmsCallOrigin` would call them. A change is written only over the values
+ * The grade and roster addresses a verified launch carries, each kept only
+ * where `lmsCallOrigin` would call it: what a course link stores.
+ */
+const linkEndpoints = (
+  claims: Pick<LaunchClaims, 'agsLineitems' | 'nrpsMemberships'>,
+  install: { api_origin: string | null },
+  platform: { api_origin: string; kind: string }
+) => {
+  const kept = (url: string | null) => (lmsCallOrigin(url, install, platform) ? url : null);
+  return {
+    ags_lineitems_url: kept(claims.agsLineitems),
+    nrps_memberships_url: kept(claims.nrpsMemberships),
+  };
+};
+
+/**
+ * A staff launch refreshes the course link's grade and roster endpoints
+ * (`linkEndpoints`). A change is written only over the values
  * it read, and only while the platform still has the stamp the launch was
  * verified under, read FOR SHARE in the write's transaction: an edit in
  * progress is waited for, and a launch verified before a platform edit
@@ -1196,12 +1212,11 @@ async function refreshEndpoints(
   platform: LaunchPlatform,
   db: Db
 ) {
-  const lineitems = lmsCallOrigin(claims.agsLineitems, install, platform)
-    ? claims.agsLineitems
-    : null;
-  const memberships = lmsCallOrigin(claims.nrpsMemberships, install, platform)
-    ? claims.nrpsMemberships
-    : null;
+  const { ags_lineitems_url: lineitems, nrps_memberships_url: memberships } = linkEndpoints(
+    claims,
+    install,
+    platform
+  );
   if (lineitems === link.ags_lineitems_url && memberships === link.nrps_memberships_url) return;
   const changed = await db.$transaction(async tx => {
     // The platform row as it stands once any edit holding it has finished.
@@ -1314,7 +1329,12 @@ export async function bindOffers(
  * Refused while the owner has registration left to do (no confirmed address or
  * no name), when the mode in force is not one the screen offered (the screen is
  * shown again), when the course already has an approved link, when the
- * classroom is not open. Audited for the owner.
+ * classroom is not open. The link stores the launch's grade and roster
+ * addresses (`linkEndpoints`), so its first sync needs no other launch.
+ * A link of the course to this classroom that waits for approval is kept and
+ * takes this launch's install, proof and addresses, and its binder: what an
+ * admin approves is the launch made last. An approved link never moves (the
+ * course is `course_bound`). Audited for the owner.
  */
 export async function bindCourse(
   {
@@ -1385,6 +1405,14 @@ export async function bindCourse(
     }
     if (await approvedLinkFor(claims, state.tenant, tx))
       return { refused: 'course_bound' as const };
+    const fromLaunch = {
+      install_id: install.id,
+      bound_by: userId,
+      bind_launch: { ...proofRecord(claims), course_title: claims.contextTitle },
+      ...linkEndpoints(claims, install, platform),
+    };
+    // Waiting for approval, since the course has no approved link; an approval
+    // of it holds the classroom's row, as this does.
     const existing = await tx.ltiCourseLink.findFirst({
       where: {
         platform_id: claims.platformId,
@@ -1394,34 +1422,38 @@ export async function bindCourse(
       },
       select: { id: true },
     });
-    if (existing) return { linkId: existing.id, created: false };
+    if (existing) {
+      await tx.ltiCourseLink.update({ where: { id: existing.id }, data: fromLaunch });
+      return { linkId: existing.id, installId: install.id, created: false };
+    }
     const link = await tx.ltiCourseLink.create({
       data: {
-        install_id: install.id,
+        ...fromLaunch,
         platform_id: claims.platformId,
         tenant: state.tenant,
         course_key: claims.courseKey,
         classroom_id: classroomId,
-        bound_by: userId,
         learner_accounts: mode,
-        bind_launch: { ...proofRecord(claims), course_title: claims.contextTitle },
       },
     });
-    return { linkId: link.id, created: true };
+    return { linkId: link.id, installId: install.id, created: true };
   });
   if ('refused' in result) return result;
-  if (result.created) {
-    await recordForActor(
-      { userId, role: 'OWNER', tool: 'lti:bind' },
-      {
-        classroomId,
-        resourceType: 'LTI_CONNECTION',
-        resourceId: result.linkId,
-        action: 'CREATE',
-        data: { kind: 'course_link', platform_id: claims.platformId, learner_accounts: mode },
-      }
-    );
-  }
+  await recordForActor(
+    { userId, role: 'OWNER', tool: 'lti:bind' },
+    {
+      classroomId,
+      resourceType: 'LTI_CONNECTION',
+      resourceId: result.linkId,
+      action: result.created ? 'CREATE' : 'UPDATE',
+      data: {
+        kind: 'course_link',
+        platform_id: claims.platformId,
+        install_id: result.installId,
+        learner_accounts: mode,
+      },
+    }
+  );
   return { linkId: result.linkId };
 }
 

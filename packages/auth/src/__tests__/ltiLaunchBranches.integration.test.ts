@@ -198,6 +198,108 @@ describe.skipIf(!RUN)('LTI launch branches (real database)', async () => {
     });
   });
 
+  describe('what a pending link holds', () => {
+    /** Launches the course as the owner and binds it to `classroomId`. */
+    async function bind(
+      install: FakeInstall,
+      classroomId: string,
+      options: Parameters<typeof h.idToken>[2]
+    ) {
+      const jar = new Jar();
+      await h.signIn(jar, owner.id);
+      const screen = await h.launch(jar, install, { roles: instructor, ...options });
+      expect(where(screen)).toMatch(/^\/lti\/bind\?state=/);
+      const posted = await h.postJson(jar, '/lti/bind', {
+        state: stateOf(where(screen)),
+        classroomId,
+        mode: 'lms_only',
+      });
+      expect(await posted.json()).toEqual({ ok: true });
+    }
+    const linksOf = (classroomId: string) =>
+      db.ltiCourseLink.findMany({ where: { classroom_id: classroomId } });
+
+    it("the launch's grade and roster addresses, only where Classmoji would call them", async () => {
+      const p = await h.createPlatform();
+      const i = await h.createInstall(p, { registeredBy: owner.id });
+      const own = await h.createClassroom(owner.id, { mode: null });
+      await bind(i, own.id, {
+        contextId: 'endpoints-own',
+        ags: { lineitems: `${p.issuer}/api/lti/courses/1/line_items` },
+        nrps: `${p.issuer}/api/lti/courses/1/names_and_roles`,
+      });
+      expect(await linksOf(own.id)).toMatchObject([
+        {
+          ags_lineitems_url: `${p.issuer}/api/lti/courses/1/line_items`,
+          nrps_memberships_url: `${p.issuer}/api/lti/courses/1/names_and_roles`,
+        },
+      ]);
+
+      const other = await h.createClassroom(owner.id, { mode: null });
+      await bind(i, other.id, {
+        contextId: 'endpoints-other',
+        ags: { lineitems: 'https://elsewhere.example/line_items' },
+        nrps: 'https://elsewhere.example/names_and_roles',
+      });
+      expect(await linksOf(other.id)).toMatchObject([
+        { ags_lineitems_url: null, nrps_memberships_url: null },
+      ]);
+    });
+
+    it('linked again through another install, a waiting link moves to it; an approved one stays', async () => {
+      const p = await h.createPlatform();
+      const first = await h.createInstall(p, { registeredBy: owner.id });
+      const second = await h.createInstall(p, { registeredBy: owner.id });
+      const room = await h.createClassroom(owner.id, { mode: null });
+      const course = { contextId: 'rebind-course' };
+      await bind(first, room.id, { ...course, name: 'First Teacher' });
+      const [before] = await linksOf(room.id);
+      expect(before!.install_id).toBe(first.id);
+
+      await bind(second, room.id, {
+        ...course,
+        name: 'Second Teacher',
+        ags: { lineitems: `${p.issuer}/api/lti/courses/2/line_items` },
+      });
+      const after = await linksOf(room.id);
+      expect(after).toHaveLength(1);
+      expect(after[0]).toMatchObject({
+        id: before!.id,
+        install_id: second.id,
+        approved_at: null,
+        ags_lineitems_url: `${p.issuer}/api/lti/courses/2/line_items`,
+      });
+      expect(after[0]!.bind_launch).not.toEqual(before!.bind_launch);
+      expect(
+        await db.auditLog.findMany({
+          where: { resource_id: before!.id, action: 'UPDATE' },
+          select: { user_id: true, data: true },
+        })
+      ).toEqual([
+        {
+          user_id: owner.id,
+          data: expect.objectContaining({
+            tool: 'lti:bind',
+            kind: 'course_link',
+            install_id: second.id,
+          }),
+        },
+      ]);
+
+      // Approved: a launch through the first install binds and moves nothing.
+      await db.ltiCourseLink.update({
+        where: { id: before!.id },
+        data: { approved_at: new Date() },
+      });
+      const jar = new Jar();
+      await h.signIn(jar, owner.id);
+      expect(where(await h.launch(jar, first, { roles: instructor, ...course }))).toMatch(
+        /^\/lti\/notice/
+      );
+      expect((await linksOf(room.id))[0]!.install_id).toBe(second.id);
+    });
+  });
+
   describe("a Canvas install's registered address", () => {
     const hosted = () =>
       h.createPlatform({
