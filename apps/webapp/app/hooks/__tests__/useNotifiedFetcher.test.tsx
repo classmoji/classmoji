@@ -19,9 +19,13 @@ let currentFetcher = vi.hoisted(() => ({
   data: undefined as unknown,
   submit: vi.fn(),
 }));
-vi.mock('react-router', () => ({ useFetcher: () => currentFetcher }));
+vi.mock('react-router', async importOriginal => ({
+  ...(await importOriginal<typeof import('react-router')>()),
+  useFetcher: () => currentFetcher,
+}));
 
 const { useNotifiedFetcher } = await import('../useNotifiedFetcher');
+const { SESSION_ENDED, signedOutAnswer } = await import('~/utils/sessionEnded');
 
 let container: HTMLDivElement;
 let root: Root;
@@ -79,5 +83,30 @@ describe('useNotifiedFetcher', () => {
 
     expect(callout.show).toHaveBeenCalledTimes(1);
     expect(callout.update).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports an ended session and sends nothing after it, so the page keeps what was typed', async () => {
+    await rerender();
+    currentFetcher = {
+      ...currentFetcher,
+      data: signedOutAnswer().data,
+    };
+    await rerender();
+
+    expect(callout.show).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ variant: 'error', title: SESSION_ENDED })
+    );
+    expect(currentFetcher.submit).not.toHaveBeenCalled();
+  });
+
+  it('clears itself after any other error', async () => {
+    await rerender();
+    currentFetcher = { ...currentFetcher, data: { error: 'Try again.' } };
+    await rerender();
+
+    expect(currentFetcher.submit).toHaveBeenCalledExactlyOnceWith(null, {
+      method: 'post',
+      action: '/reset-fetcher',
+    });
   });
 });

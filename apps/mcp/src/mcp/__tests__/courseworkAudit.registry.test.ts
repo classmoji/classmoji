@@ -264,13 +264,15 @@ beforeEach(() => {
     audit: WRITTEN,
   });
   mocks.addTeamMembers.mockResolvedValue({
-    succeeded: [{ login: 'ada' }],
+    succeeded: [{ login: 'ada', user_id: 'u-ada' }],
     failed: [],
+    noGitAccountUserIds: [],
     audit: WRITTEN,
   });
   mocks.removeTeamMember.mockResolvedValue({
     teamId: 'team-1',
     login: 'ada',
+    userId: 'u-ada',
     removed: true,
     audit: WRITTEN,
   });
@@ -454,14 +456,19 @@ const CASES: Case[] = [
     args: { classroom: C, team: 'red', logins: ['ada'] },
     mock: mocks.addTeamMembers,
     actorAt: { arg: 0, key: 'actor' },
-    answer: audit => ({ succeeded: [{ login: 'ada' }], failed: [], audit }),
+    answer: audit => ({
+      succeeded: [{ login: 'ada', user_id: 'u-ada' }],
+      failed: [],
+      noGitAccountUserIds: [],
+      audit,
+    }),
   },
   {
     tool: 'team_member_remove',
     args: { classroom: C, team: 'red', login: 'ada' },
     mock: mocks.removeTeamMember,
     actorAt: { arg: 0, key: 'actor' },
-    answer: audit => ({ teamId: 'team-1', login: 'ada', removed: true, audit }),
+    answer: audit => ({ teamId: 'team-1', login: 'ada', userId: 'u-ada', removed: true, audit }),
   },
   {
     tool: 'team_tag_add',

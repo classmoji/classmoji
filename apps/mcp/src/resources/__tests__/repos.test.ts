@@ -13,6 +13,11 @@ import type { ToolContext } from '../../mcp/registry.ts';
 const findByClassroomId = vi.fn();
 const findPublished = vi.fn();
 const findForUser = vi.fn();
+const isLaunchOnlyUser = vi.fn();
+
+vi.mock('@classmoji/services/launch-only', () => ({
+  isLaunchOnlyUser: (...a: unknown[]) => isLaunchOnlyUser(...a),
+}));
 
 vi.mock('@classmoji/database', async () =>
   (await import('../../__tests__/prismaSchemaStub.ts')).databaseModuleMock()
@@ -28,10 +33,13 @@ vi.mock('@classmoji/services', async () => ({
       findPublished: (...a: unknown[]) => findPublished(...a),
     },
     gitRepoAssignment: { findForUser: (...a: unknown[]) => findForUser(...a) },
+    // my_grades: no quizzes and no grade line here.
+    entitlement: { quizzesVisibleOrThrow: async () => false },
+    helper: { showsGradeSummary: () => false },
   },
 }));
 
-const { reposResource } = await import('../repos.ts');
+const { gradesMineResource, reposResource } = await import('../repos.ts');
 
 const VARS = { org: 'test-org', slug: 'winter-2025' };
 const URI = new URL('classmoji://test-org/winter-2025/repos');
@@ -87,6 +95,7 @@ beforeEach(() => {
   findByClassroomId.mockReset();
   findPublished.mockReset();
   findForUser.mockReset();
+  isLaunchOnlyUser.mockReset().mockResolvedValue(false);
 });
 
 describe('repos resource', () => {
@@ -374,5 +383,94 @@ describe('repos resource', () => {
       ['scheduled', 'SCHEDULED', LATER],
       ['released', 'PREPARING', null],
     ]);
+  });
+});
+
+describe('a learner with no git account, on a team', () => {
+  const LATER = new Date('2100-01-01T00:00:00.000Z');
+  const assignment = (id: string, release_at: Date | null = null) => ({
+    id,
+    title: id,
+    slug: id,
+    weight: 1,
+    is_published: true,
+    grades_released: true,
+    feedback_place: 'ISSUE',
+    release_at,
+  });
+  const submission = {
+    id: 'gra-1',
+    status: 'OPEN',
+    provider_issue_number: 7,
+    assignment: { ...assignment('a-mine'), feedback_place: 'ISSUE' },
+    git_repo: {
+      repository_id: 'repo-1',
+      name: 'workshop-pair',
+      repository: { title: 'workshop' },
+      team: { id: 't-1', name: 'pair' },
+    },
+    grades: [{ id: 'g-1', emoji: 'tada' }],
+    graders: [],
+  };
+
+  beforeEach(() => {
+    findForUser.mockResolvedValue([submission]);
+    findPublished.mockResolvedValue([
+      {
+        ...REPO_ROW,
+        assignments: [assignment('a-mine'), assignment('a-released'), assignment('a-later', LATER)],
+      },
+    ]);
+  });
+  const student = () =>
+    reposResource.handler(VARS, ctxFor('STUDENT'), URI) as Promise<ReposPayload>;
+
+  it('list_repos: each assignment says it needs one, with no address anywhere', async () => {
+    isLaunchOnlyUser.mockResolvedValue(true);
+    const payload = await student();
+
+    expect(isLaunchOnlyUser).toHaveBeenCalledWith('user-1');
+    const [repo] = payload.repositories;
+    const rows = repo.assignments as Array<Record<string, unknown>>;
+    expect(repo.url).toBeNull();
+    expect(rows.map(a => [a.id, a.availability, a.url])).toEqual([
+      ['a-mine', 'NEEDS_GIT_ACCOUNT', null],
+      ['a-released', 'NEEDS_GIT_ACCOUNT', null],
+      ['a-later', 'SCHEDULED', null],
+    ]);
+    // The team's own submission is still theirs to read, without its links.
+    expect(rows[0].my_submission).toMatchObject({ id: 'gra-1', issue_url: null, feedback: null });
+    expect(JSON.stringify(payload)).not.toContain('http');
+  });
+
+  it('list_repos: a teammate with a git account keeps every link', async () => {
+    const [repo] = (await student()).repositories;
+    const [mine] = repo.assignments as Array<Record<string, unknown>>;
+    expect(repo.url).toContain('/student/');
+    expect(mine).toMatchObject({ availability: 'OPEN' });
+    expect(mine.url).toContain('/assignments/a-mine');
+    expect((mine.my_submission as { issue_url: string }).issue_url).toContain('/issues/7');
+  });
+
+  it('list_repos: staff are never asked about', async () => {
+    findByClassroomId.mockResolvedValue([REPO_ROW]);
+    await reposResource.handler(VARS, ctxFor('OWNER'), URI);
+    expect(isLaunchOnlyUser).not.toHaveBeenCalled();
+  });
+
+  it('my_grades: the grade stays, the issue link goes', async () => {
+    const read = async () =>
+      (await gradesMineResource.handler(VARS, ctxFor('STUDENT'), URI)) as {
+        grades: Array<Record<string, unknown>>;
+      };
+    expect((await read()).grades[0].issue_url).toContain('/issues/7');
+
+    isLaunchOnlyUser.mockResolvedValue(true);
+    const [grade] = (await read()).grades;
+    expect(grade).toMatchObject({
+      grades: [{ id: 'g-1', emoji: 'tada' }],
+      issue_url: null,
+      feedback: null,
+    });
   });
 });

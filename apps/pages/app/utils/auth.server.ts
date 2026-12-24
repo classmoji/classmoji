@@ -3,6 +3,7 @@ import { assertClassroomMutationAllowed, type ClassroomStatusInput } from '@clas
 import { getAuthSession } from '~/utils/db.server.ts';
 import { sessionReadFailed } from '~/utils/sessionRead.server.ts';
 import { findClassroomRole } from '~/utils/classroomRole.server.ts';
+import { confinementOf, sessionInClassroom, type ReaderConfinement } from '~/utils/confined.ts';
 import type { PageForContent } from '~/types/pages.ts';
 
 /**
@@ -48,6 +49,13 @@ interface AssertPageAccessOptions {
    * caller that answers the refusal as a missing record (a 404).
    */
   recordRefusal?: boolean;
+  /**
+   * Admit an LMS learner's confined session (off by default: editing and every
+   * other caller treat it as signed out). Admitted, it is a STUDENT of its own
+   * classroom and no session at all on another classroom's page. Only for a
+   * reader surface (the media download).
+   */
+  allowConfined?: boolean;
 }
 
 interface PageAccessResult {
@@ -77,14 +85,17 @@ async function recordPageRefusal(
   page: PageForContent,
   result: PageAccessResult,
   acceptedOnly: boolean,
-  accessType: 'view' | 'edit'
+  accessType: 'view' | 'edit',
+  confined: ReaderConfinement | null
 ): Promise<void> {
   if (!result.userId) return;
   let role = result.membership?.role ?? null;
   if (!role && acceptedOnly) {
-    role = await findClassroomRole({ userId: result.userId, classroomId: page.classroom_id }).catch(
-      () => null
-    );
+    role = await findClassroomRole({
+      userId: result.userId,
+      classroomId: page.classroom_id,
+      confined,
+    }).catch(() => null);
     if (role && accessType === 'view') return;
   }
   await recordMemberOrNonMemberRefusal(
@@ -100,6 +111,7 @@ export async function assertPageAccess({
   accessType = 'view',
   acceptedOnly = false,
   recordRefusal = true,
+  allowConfined = false,
 }: AssertPageAccessOptions): Promise<PageAccessResult> {
   const result: PageAccessResult = {
     canView: false,
@@ -110,7 +122,10 @@ export async function assertPageAccess({
 
   // Try to get auth (may be null for public pages)
   // A failed read leaves only public pages accessible.
-  const authData = await getAuthSession(request).catch(sessionReadFailed);
+  const authData = sessionInClassroom(
+    await getAuthSession(request, { allowConfined }).catch(sessionReadFailed),
+    page.classroom_id
+  );
 
   if (authData) {
     result.userId = authData.userId;
@@ -120,6 +135,7 @@ export async function assertPageAccess({
       userId: authData.userId,
       classroomId: page.classroom_id,
       acceptedOnly,
+      confined: confinementOf(authData),
     });
 
     result.membership = role ? { role } : null;
@@ -153,7 +169,14 @@ export async function assertPageAccess({
   const refused = accessType === 'edit' ? !result.canEdit : !result.canView;
   if (refused) {
     if (recordRefusal && (accessType === 'edit' || !result.membership)) {
-      await recordPageRefusal(request, page, result, acceptedOnly, accessType);
+      await recordPageRefusal(
+        request,
+        page,
+        result,
+        acceptedOnly,
+        accessType,
+        confinementOf(authData)
+      );
     }
     throw new Response(
       accessType === 'edit'

@@ -11,7 +11,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ClassroomStatus, Role } from '@classmoji/database/client';
 
-import { canEnterClassroom, canMutateClassroom } from '@classmoji/auth/predicates';
+import { canMutateClassroom } from '@classmoji/auth/predicates';
 
 const db = vi.hoisted(() => ({ touched: vi.fn() }));
 
@@ -114,9 +114,6 @@ describe('classroom status predicates', () => {
   it('mirror @classmoji/auth/predicates exactly', () => {
     for (const status of STATUSES) {
       for (const role of ROLES) {
-        expect(comments.canEnterClassroomStatus({ status, role })).toBe(
-          canEnterClassroom({ status, role })
-        );
         expect(comments.canMutateClassroomStatus({ status, role })).toBe(
           canMutateClassroom({ status, role })
         );

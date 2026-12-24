@@ -47,7 +47,10 @@ test.beforeAll(async () => {
   ({ loader } = await importWithStubs<{ loader: Loader }>(
     new URL('../../app/root.server.ts', import.meta.url),
     {
-      '@classmoji/auth/server': stubModule('export const getAuthSession = async () => null;'),
+      '@classmoji/auth/server': stubModule(
+        'export const getAuthSession = async () => null;\n' +
+          'export const frameCookieMiddleware = async (_args, next) => next();'
+      ),
       '@classmoji/database': stubModule(`
 export const GIT_IDENTITY = {};
 const prisma = {

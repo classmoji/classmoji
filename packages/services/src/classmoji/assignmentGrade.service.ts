@@ -6,6 +6,7 @@
 import getPrisma, { GIT_IDENTITY } from '@classmoji/database';
 import { withLogins } from '@classmoji/utils';
 import type { Prisma } from '@classmoji/database/client';
+import { queueGradeSync, queueSubmissionSync } from './ltiGradeQueue.ts';
 
 /**
  * The functions that take an optional `tx` run inside the caller's transaction
@@ -27,13 +28,16 @@ export const addGrade = async (
   emoji: string,
   tx?: Db
 ) => {
-  return (tx ?? getPrisma()).assignmentGrade.create({
+  const grade = await (tx ?? getPrisma()).assignmentGrade.create({
     data: {
       git_repo_assignment_id: repositoryAssignmentId,
       grader_id: graderId,
       emoji: emoji,
     },
   });
+  // Inside a caller's transaction the caller queues the LMS sync once it commits.
+  if (!tx) await queueSubmissionSync(repositoryAssignmentId);
+  return grade;
 };
 
 /**
@@ -42,9 +46,11 @@ export const addGrade = async (
  * @returns {Promise<Object>}
  */
 export const removeGrade = async (id: string) => {
-  return getPrisma().assignmentGrade.delete({
+  const grade = await getPrisma().assignmentGrade.delete({
     where: { id },
   });
+  await queueSubmissionSync(grade.git_repo_assignment_id);
+  return grade;
 };
 
 /**
@@ -86,11 +92,13 @@ export const update = async (
  * @returns {Promise<{count: number}>}
  */
 export const removeAllGrades = async (repositoryAssignmentId: string) => {
-  return getPrisma().assignmentGrade.deleteMany({
+  const removed = await getPrisma().assignmentGrade.deleteMany({
     where: {
       git_repo_assignment_id: repositoryAssignmentId,
     },
   });
+  if (removed.count > 0) await queueSubmissionSync(repositoryAssignmentId);
+  return removed;
 };
 
 /**
@@ -233,8 +241,8 @@ export interface RemapGradeEmojisResult {
 export const remapGradeEmojis = async (
   classroomId: string,
   mappings: ReadonlyArray<{ oldEmoji: string; newEmoji: string }>
-): Promise<RemapGradeEmojisResult> =>
-  getPrisma().$transaction(async tx => {
+): Promise<RemapGradeEmojisResult> => {
+  const remapped = await getPrisma().$transaction(async tx => {
     const scale = new Set(
       (
         await tx.emojiMapping.findMany({
@@ -312,3 +320,6 @@ export const remapGradeEmojis = async (
     result.totalRemapped = result.repoGrades + result.quizAdjustments;
     return result;
   }, REMAP_TX_OPTIONS);
+  if (remapped.totalRemapped > 0) await queueGradeSync({ classroomId });
+  return remapped;
+};

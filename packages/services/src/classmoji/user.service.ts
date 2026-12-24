@@ -2,12 +2,14 @@ import _ from 'lodash';
 import { reportError } from '@classmoji/utils/error-report';
 import getPrisma, {
   GIT_IDENTITY,
+  USER_STAFF_VIEW_SELECT,
   gitScopeProvider,
   whereGitUsername,
   type GitUsernameScope,
 } from '@classmoji/database';
 import { equalsIgnoringCase } from '@classmoji/database/text-match';
 import { claimPendingInvites, type InviteClaimAudit } from './classroomInvite.service.ts';
+import { refuseLaunchOnly } from './launchOnly.ts';
 import { findClassroomGitProvider } from './classroomGitProvider.ts';
 import type { GitProvider, Prisma, GitRepo } from '@classmoji/database/client';
 import {
@@ -53,7 +55,8 @@ interface TeamMembershipWithRepositories {
 }
 
 /**
- * A row of `findRepositoriesPerStudent`, which selects whole `User` rows.
+ * A row of `findRepositoriesPerStudent`, which selects the staff view of each
+ * user (`USER_STAFF_VIEW_SELECT`).
  *
  * The identity and contact columns are named here rather than left to the index
  * signature so a caller projecting this down to a payload can be type-checked
@@ -131,6 +134,15 @@ export const update = async (
    */
   { inviteClaim = null }: { inviteClaim?: InviteClaimAudit | null } = {}
 ) => {
+  // An account an LMS launch made is never given an address
+  // (`LaunchOnlyRefusal`), so it never claims an invite either; nor a school
+  // id, which is the account's and every course that launches it shares.
+  // Refused before anything is written.
+  const setsEmail = updates.email !== undefined && updates.email !== null;
+  const setsSchoolId = updates.school_id !== undefined && updates.school_id !== null;
+  if (setsEmail || setsSchoolId) {
+    await refuseLaunchOnly(userId);
+  }
   const user = await getPrisma().user.update({
     where: { id: userId },
     data: updates,
@@ -199,7 +211,9 @@ export const findRepositoriesPerStudent = async (
         },
       },
     },
-    include: { ...includeRepos, ...GIT_IDENTITY },
+    // The staff view of each student (identity and contact columns), never the
+    // whole User row: a MOOC classroom holds thousands of them.
+    select: { ...USER_STAFF_VIEW_SELECT, ...includeRepos },
   });
 
   // 2. find team repos that students belong to
@@ -213,12 +227,14 @@ export const findRepositoriesPerStudent = async (
         },
       },
     },
-    include: {
-      ...GIT_IDENTITY,
+    select: {
+      ...USER_STAFF_VIEW_SELECT,
+      // This classroom's teams only: another classroom's team brings no repo here.
       team_memberships: {
-        include: {
+        where: { team: { classroom_id: classroom.id } },
+        select: {
           team: {
-            include: includeRepos,
+            select: includeRepos,
           },
         },
       },

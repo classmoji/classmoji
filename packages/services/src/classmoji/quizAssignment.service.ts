@@ -18,6 +18,7 @@ import { mirroredQuizStatus, mirroredQuizWeight, openToStudents } from '@classmo
 import type { Prisma } from '@classmoji/database/client';
 import * as entitlementService from './entitlement.service.ts';
 import * as notificationService from './notification.service.ts';
+import { queueGradeSync } from './ltiGradeQueue.ts';
 
 type Db = Prisma.TransactionClient;
 
@@ -194,6 +195,7 @@ export const setQuizAssignmentPublished = async (
     return { wasPublished: previous.is_published, assignment: updated };
   });
 
+  if (wasPublished !== assignment.is_published) await queueGradeSync({ assignmentId });
   const notified =
     !wasPublished && assignment.is_published ? await notifyQuizPublished(assignment, now) : false;
   const sourceMaterialAllDraft =

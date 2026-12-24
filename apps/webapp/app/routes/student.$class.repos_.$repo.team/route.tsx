@@ -26,6 +26,9 @@ import { FetcherContext } from '~/contexts';
 import { useClassroomStatusModals } from '~/utils/classroomStatusModals';
 import { gitTerms, teamProviderSkipReason } from '~/utils/gitWeb';
 import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
+import { learnerNamerFor, nameTeamMembers } from '@classmoji/services/learner-name';
+import { isLaunchOnlyUser } from '@classmoji/services/launch-only';
+import { NEEDS_GIT_ACCOUNT_MESSAGE } from '~/utils/repoAccess';
 
 /**
  * A student reaches a repository's team page only once the repository is
@@ -65,14 +68,42 @@ export const loader = async ({ request, params }: Route.LoaderArgs) => {
     throw new Response(`Team formation not available for this ${terms.repo}`, { status: 400 });
   }
 
-  // Get the tag for this repository (if it exists)
-  const tag = await ClassmojiService.organizationTag.findByClassroomIdAndName(
-    classroom.id,
-    repository.slug!
-  );
+  // A learner with no git account (one an LMS launch made) cannot be on a
+  // team's repository: the page says only that, and lists no teams.
+  const needsGitAccount =
+    membership?.role === 'STUDENT' && (await isLaunchOnlyUser(userId).catch(() => false));
 
-  // Get all teams for this repository (by tag)
-  const teams = tag ? await ClassmojiService.team.findByTagId(classroom.id, tag.id) : [];
+  // Get the tag for this repository (if it exists)
+  const tag = needsGitAccount
+    ? null
+    : await ClassmojiService.organizationTag.findByClassroomIdAndName(
+        classroom.id,
+        repository.slug!
+      );
+
+  // Get all teams for this repository (by tag), each member's name as this
+  // viewer gets it: a learner sees other learners in the classroom's
+  // learner-name mode; staff see full names.
+  const [tagTeams, namer] = await Promise.all([
+    tag ? ClassmojiService.team.findByTagId(classroom.id, tag.id) : [],
+    learnerNamerFor({ classroomId: classroom.id, viewerId: userId }),
+  ]);
+  // Logins follow the names: withheld wherever a name is shortened, except
+  // among the viewer's own teammates, who see each other's.
+  const teams = tagTeams.map(team => {
+    const named = nameTeamMembers(team, namer);
+    const teammate = team.memberships.some(m => m.user_id === userId);
+    return {
+      ...named,
+      memberships: named.memberships.map(membership => ({
+        ...membership,
+        user: {
+          ...membership.user,
+          login: namer.login(membership.user.id, membership.user.login, { teammate }),
+        },
+      })),
+    };
+  });
 
   // Find user's current team
   const userTeam = teams.find(team => team.memberships.some(m => m.user_id === userId));
@@ -85,6 +116,7 @@ export const loader = async ({ request, params }: Route.LoaderArgs) => {
   return {
     // What the page shows of the repository: its title.
     repository: { title: repository.title },
+    needsGitAccount,
     teams,
     userTeam,
     userId,
@@ -136,6 +168,12 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
     new Date() > new Date(repository.team_formation_deadline)
   ) {
     return { error: 'Team formation deadline has passed' };
+  }
+
+  // A learner with no git account (one an LMS launch made) forms no team,
+  // refused before anything is written.
+  if (membership?.role === 'STUDENT' && (await isLaunchOnlyUser(userId))) {
+    return { error: NEEDS_GIT_ACCOUNT_MESSAGE };
   }
 
   // Get or create tag for this repository (the tag service records one it creates)
@@ -502,6 +540,22 @@ const StudentTeamPage = ({ loaderData }: Route.ComponentProps) => {
   const availableTeams = teams.filter(team => !(userTeam && team.id === userTeam.id));
   const isFull = (team: { memberships: unknown[] }) =>
     Boolean(maxTeamSize && team.memberships.length >= maxTeamSize);
+
+  if (loaderData.needsGitAccount) {
+    return (
+      <div className="max-w-4xl mx-auto">
+        <BackNavLink to={`/student/${classSlug}/dashboard`} className="mb-4">
+          Back to dashboard
+        </BackNavLink>
+        <div className="flex items-center justify-between gap-3 mt-2 mb-4">
+          <PageTitle className="truncate">Team Formation: {repository.title}</PageTitle>
+        </div>
+        <p className="text-sm text-ink-2" data-testid="team-needs-git-account">
+          {NEEDS_GIT_ACCOUNT_MESSAGE}
+        </p>
+      </div>
+    );
+  }
 
   return (
     <div className="max-w-4xl mx-auto">

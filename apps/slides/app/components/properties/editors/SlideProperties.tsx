@@ -4,6 +4,7 @@ import { PropertyLabel } from '../PropertySection';
 import { useElementSelection } from '../ElementSelectionContext';
 import { BUILTIN_THEMES } from '../../RevealSlides';
 import { CODE_THEMES } from '@classmoji/services/slides/reveal-assets';
+import { spendMenuKey, useKeyboardOpenFocus } from '@classmoji/ui-components/menu-key';
 
 const { TextArea } = Input;
 
@@ -60,6 +61,13 @@ const builtInThemeOptions = BUILTIN_THEMES.map(t => ({
   value: t,
 }));
 
+/**
+ * Choosing a saved snippet or theme only closes its menu (Edit and Delete are
+ * buttons of its own), but the key that chose it is spent all the same: it
+ * would press the menu's button, focused again by then, and reopen the menu.
+ */
+const closeMenu = spendMenuKey(() => {});
+
 export default function SlideProperties({ element }: { element: HTMLElement }) {
   const {
     onContentChange,
@@ -110,6 +118,9 @@ export default function SlideProperties({ element }: { element: HTMLElement }) {
   const [themeName, setThemeName] = useState('');
   const [themeType, setThemeType] = useState<'light' | 'dark'>('light');
   const [themeCss, setThemeCss] = useState('');
+  // Opened from the keyboard, focus moves into the menu (not on a mouse open).
+  const snippetMenuFocus = useKeyboardOpenFocus();
+  const themeMenuFocus = useKeyboardOpenFocus();
   // When editing, store the original theme id
   const [editingThemeId, setEditingThemeId] = useState<string | null>(null);
 
@@ -501,11 +512,12 @@ export default function SlideProperties({ element }: { element: HTMLElement }) {
                         Create New...
                       </span>
                     ),
-                    onClick: handleCreateSnippet,
+                    onClick: spendMenuKey(handleCreateSnippet),
                   },
                   ...(snippets && snippets.length > 0 ? [{ type: 'divider' as const }] : []),
                   ...(snippets || []).map(s => ({
                     key: s.id,
+                    onClick: closeMenu,
                     label: (
                       <div className="flex items-center justify-between w-full min-w-[180px]">
                         <span className="truncate">{s.name}</span>
@@ -573,6 +585,7 @@ export default function SlideProperties({ element }: { element: HTMLElement }) {
               }}
               trigger={['click']}
               placement="bottomLeft"
+              {...snippetMenuFocus}
             >
               <button className="w-full px-3 py-2 text-sm bg-blue-600 hover:bg-blue-700 text-white rounded-sm transition-colors flex items-center justify-center gap-2">
                 <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -626,11 +639,12 @@ export default function SlideProperties({ element }: { element: HTMLElement }) {
                         Create New...
                       </span>
                     ),
-                    onClick: handleCreateTheme,
+                    onClick: spendMenuKey(handleCreateTheme),
                   },
                   ...(cssThemes && cssThemes.length > 0 ? [{ type: 'divider' as const }] : []),
                   ...(cssThemes || []).map(t => ({
                     key: t.id,
+                    onClick: closeMenu,
                     label: (
                       <div className="flex items-center justify-between w-full min-w-[180px]">
                         <span className="truncate">
@@ -701,6 +715,7 @@ export default function SlideProperties({ element }: { element: HTMLElement }) {
               }}
               trigger={['click']}
               placement="bottomLeft"
+              {...themeMenuFocus}
             >
               <button className="w-full px-3 py-2 text-sm bg-purple-600 hover:bg-purple-700 text-white rounded-sm transition-colors flex items-center justify-center gap-2">
                 <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">

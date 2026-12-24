@@ -1,11 +1,12 @@
 import { Modal, Alert, Input, Form, Select } from 'antd';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router';
 
 import { tasks } from '@trigger.dev/sdk';
 
 import type { Route } from './+types/route';
 import { useDisclosure, useGlobalFetcher } from '~/hooks';
+import { signedOutAnswer, unlessSignedOut } from '~/utils/sessionEnded';
 import { ClassmojiService } from '@classmoji/services';
 import {
   requireStudentAccess,
@@ -35,14 +36,25 @@ const NewRegradeRequest = ({ loaderData }: Route.ComponentProps) => {
   const { show, close, visible } = useDisclosure();
   const [assignment, setAssignment] = useState(null);
   const [comment, setComment] = useState('');
+  const [form] = Form.useForm();
   const { fetcher } = useGlobalFetcher();
+  const answer = fetcher?.data as { success?: string; error?: string } | null | undefined;
+  // While the request sent waits for its answer: the answer before it.
+  const sent = useRef<{ before: unknown; reopened?: boolean } | null>(null);
   const navigate = useNavigate();
   const { class: classSlug } = useParams();
-  const { state } = useLocation();
+  const { state, key } = useLocation();
+  const formAction = `/student/${classSlug}/regrade-requests/new`;
+  // A request waits for its answer: the form may be open again, but sends no other.
+  const sending = fetcher?.state !== 'idle' && fetcher?.formAction === formAction;
 
+  // On arrival, and on coming back to this address while a request is sent.
   useEffect(() => {
+    if (sending && sent.current) sent.current.reopened = true;
+    else sent.current = null;
     show();
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
 
   useEffect(() => {
     if (state?.assignment) {
@@ -50,7 +62,26 @@ const NewRegradeRequest = ({ loaderData }: Route.ComponentProps) => {
     }
   }, [state]);
 
+  // The form closes as the request is sent, over the list it opened from, and
+  // the global fetcher reports the answer. A refused one opens it again, with
+  // what was typed; one that went through clears it.
+  useEffect(() => {
+    if (!sent.current || answer === sent.current.before) return;
+    if (answer?.success) {
+      const { reopened } = sent.current;
+      sent.current = null;
+      setComment('');
+      form.resetFields(['comment']);
+      if (!reopened) navigate(`/student/${classSlug}/regrade-requests`);
+    } else if (answer?.error) {
+      sent.current = null;
+      show();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [answer]);
+
   const handleSubmit = () => {
+    sent.current = { before: answer };
     fetcher!.submit(
       {
         student_comment: comment,
@@ -58,13 +89,11 @@ const NewRegradeRequest = ({ loaderData }: Route.ComponentProps) => {
       },
       {
         method: 'POST',
-        action: `/student/${classSlug}/regrade-requests/new`,
+        action: formAction,
         encType: 'application/json',
       }
     );
-
     close();
-    navigate(`/student/${classSlug}/regrade-requests`);
   };
 
   return (
@@ -77,9 +106,8 @@ const NewRegradeRequest = ({ loaderData }: Route.ComponentProps) => {
       onOk={handleSubmit}
       okText="Request regrade/resubmit"
       title="Request regrade/resubmit"
-      destroyOnHidden
       okButtonProps={{
-        disabled: !comment || !assignment,
+        disabled: !comment || !assignment || sending,
       }}
     >
       <Alert title="Explain your regrade/resubmit request below." type="info" showIcon banner />
@@ -89,7 +117,7 @@ const NewRegradeRequest = ({ loaderData }: Route.ComponentProps) => {
         TA responsible. Make sure to review your course regrade/resubmit policy before submitting.
       </p>
 
-      <Form layout="vertical">
+      <Form form={form} layout="vertical">
         <Form.Item label="Assignment" name="assignment" required>
           {/* Starting focus: antd 6's modal would otherwise focus its Close button. */}
           <Select
@@ -113,10 +141,14 @@ const NewRegradeRequest = ({ loaderData }: Route.ComponentProps) => {
 };
 
 export const action = async ({ request, params }: Route.ActionArgs) => {
-  const gate = await requireStudentAccess(request, params.class!, {
-    resourceType: 'REGRADE_REQUEST',
-    action: 'submit_regrade_request',
-  });
+  const gate = await unlessSignedOut(
+    requireStudentAccess(request, params.class!, {
+      resourceType: 'REGRADE_REQUEST',
+      action: 'submit_regrade_request',
+    })
+  );
+  // Answered as data, so the form keeps the comment.
+  if (!gate) return signedOutAnswer();
   const { userId, classroom, membership } = gate;
   await recordMutationRefusal(
     request,

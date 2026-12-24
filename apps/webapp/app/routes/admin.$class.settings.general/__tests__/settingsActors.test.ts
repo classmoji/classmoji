@@ -95,6 +95,32 @@ describe('general settings: the service records each save', () => {
     expect(result).toEqual({ success: 'Default page updated', action: 'save-default-page' });
   });
 
+  it('saveLearnerNames passes the mode alone, with its actor', async () => {
+    const result = await save('saveLearnerNames', {
+      learner_name_display: 'first_initial',
+      anthropic_api_key: 'sk-x',
+    });
+    expect(mocks.updateSettings).toHaveBeenCalledExactlyOnceWith(
+      'c1',
+      { learner_name_display: 'first_initial' },
+      actor('web:settings.general.learner_names')
+    );
+    expect(result).toEqual({ success: 'Learner names updated', action: 'save-learner-names' });
+  });
+
+  it('saveLearnerNames refuses anything but a mode, and a body without one', async () => {
+    expect(await save('saveLearnerNames', { learner_name_display: 'initials' })).toEqual({
+      error: 'Choose how learner names are shown.',
+    });
+    expect(await save('saveLearnerNames', { learner_name_display: null })).toEqual({
+      error: 'Choose how learner names are shown.',
+    });
+    expect(await save('saveLearnerNames', { theme: 'stone' })).toEqual({
+      error: 'Nothing to update',
+    });
+    expect(mocks.updateSettings).not.toHaveBeenCalled();
+  });
+
   it('passes the admin viewing as the owner', async () => {
     mocks.requestImpersonator.mockResolvedValue('admin-7');
     await save('saveTimeZone', { timezone: 'UTC' });

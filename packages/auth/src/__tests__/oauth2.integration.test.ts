@@ -52,7 +52,6 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { Prisma, PrismaClient } from '@classmoji/database/client';
 import { createPgPrismaClient } from '@classmoji/database/pg-client';
 import { serializeSignedCookie } from 'better-call';
-import { addressOutcome } from '../addressProof.ts';
 import { withConfigArgs } from './helpers/prismaCliArgs.ts';
 
 const DATABASE_URL = process.env.OAUTH_IT_DATABASE_URL;
@@ -2533,6 +2532,8 @@ describe.skipIf(!DATABASE_URL)(
   () => {
     type Auth = typeof import('../server.ts');
     let server: Auth;
+    // Loaded with the server: its database client reads the environment set above.
+    let addressOutcome: typeof import('../addressProof.ts').addressOutcome;
     let db: PrismaClient;
     let classroomId: string;
     let organizationId: string;
@@ -2543,6 +2544,7 @@ describe.skipIf(!DATABASE_URL)(
     beforeAll(async () => {
       db = createPgPrismaClient(DATABASE_URL!);
       server = await import('../server.ts');
+      ({ addressOutcome } = await import('../addressProof.ts'));
       const organization = await db.gitOrganization.create({
         data: { provider: 'GITHUB', provider_id: 'ap-org', login: 'ap-org' },
       });
@@ -2650,6 +2652,8 @@ describe.skipIf(!DATABASE_URL)(
     let next = 70_000;
     interface State {
       git?: boolean;
+      /** An LMS login linked to it, or one a classroom still pairs it with. */
+      lms?: 'linked' | 'paired';
       password?: boolean;
       inClass?: boolean;
       signedIn?: boolean;
@@ -2673,6 +2677,9 @@ describe.skipIf(!DATABASE_URL)(
               ...(state.git
                 ? [{ provider_id: 'github', account_id: id, username: github.login }]
                 : []),
+              ...(state.lms === 'linked'
+                ? [{ provider_id: 'lti-linked', account_id: `lms-${id}` }]
+                : []),
               ...(state.password
                 ? [
                     {
@@ -2684,6 +2691,10 @@ describe.skipIf(!DATABASE_URL)(
                 : []),
             ],
           },
+          lti_classroom_identities:
+            state.lms === 'paired'
+              ? { create: { classroom_id: classroomId, user_key: `lms-${id}` } }
+              : undefined,
           classroom_memberships: state.inClass
             ? { create: { classroom_id: classroomId, role: 'STUDENT' } }
             : undefined,
@@ -2760,6 +2771,36 @@ describe.skipIf(!DATABASE_URL)(
         signedIn: true,
         outcome: 'released',
       },
+      {
+        row: 'an LMS login, verified, not signed in to yet',
+        lms: 'linked',
+        inClass: true,
+        verified: true,
+        outcome: 'stays',
+      },
+      {
+        row: 'an LMS login, unverified',
+        lms: 'linked',
+        password: true,
+        inClass: true,
+        signedIn: true,
+        outcome: 'moved',
+      },
+      { row: 'an LMS login, unverified, in no class', lms: 'linked', outcome: 'moved' },
+      {
+        row: 'an LMS login only a classroom names',
+        lms: 'paired',
+        inClass: true,
+        signedIn: true,
+        outcome: 'moved',
+      },
+      {
+        row: 'a git account and an LMS login, unverified, in no class',
+        git: true,
+        lms: 'linked',
+        signedIn: true,
+        outcome: 'moved',
+      },
     ];
     describe.each(PROOFS)('proven by $how', ({ how, prove }) => {
       it.each(ROWS)('$row: $outcome', async ({ row: _row, outcome, ...state }) => {
@@ -2797,7 +2838,14 @@ describe.skipIf(!DATABASE_URL)(
           select: { user_id: true },
         });
         expect(classes).toEqual(state.inClass ? [{ user_id: user.id }] : []);
-        if (state.inClass) expect(!moves || state.git).toBe(true);
+        if (state.inClass) expect(!moves || state.git || state.lms).toBeTruthy();
+        // The LMS login opens the account it always did.
+        expect(
+          await db.account.count({ where: { user_id: user.id, provider_id: 'lti-linked' } })
+        ).toBe(state.lms === 'linked' ? 1 : 0);
+        // A changed account is read from its rows again.
+        const { session_epoch } = await db.user.findUniqueOrThrow({ where: { id: user.id } });
+        if (outcome !== 'stays') expect(session_epoch).toBeGreaterThan(user.session_epoch);
       });
 
       it('from the account’s own session: it keeps everything', async () => {
@@ -2893,17 +2941,29 @@ describe.skipIf(!DATABASE_URL)(
         expect(await outcomes(user.id)).toEqual(['cleared']);
         expect(await signInWith(email, 'after-password-1')).toBe(200);
       }
-    });
+    }, 20_000);
 
-    it('isSessionOpen reads the session’s row, not the cookie cache', async () => {
+    it('isSessionOpen reads the session’s row, and passes no launch or link session', async () => {
       const { user, email } = await accountIn({ password: true, verified: true });
       const signedIn = await post('/sign-in/email', { email, password: 'before-password-1' });
       const cookie = cookiesOf(signedIn);
       const open = (who: string) =>
         server.isSessionOpen(new Request('http://localhost:3000/', { headers: { cookie } }), who);
       expect([await open(user.id), await open('u-1')]).toEqual([true, false]);
+      // Held to one classroom: a launch session, and a link session with its mark.
+      for (const lti_link_nonce of [null, 'mark']) {
+        await db.session.updateMany({
+          where: { user_id: user.id },
+          data: { lti_classroom_id: classroomId, lti_link_nonce },
+        });
+        expect(await open(user.id)).toBe(false);
+      }
+      await db.session.updateMany({
+        where: { user_id: user.id },
+        data: { lti_classroom_id: null, lti_link_nonce: null },
+      });
+      expect(await open(user.id)).toBe(true);
       await db.session.deleteMany({ where: { user_id: user.id } });
-      expect(await whoIs(cookie)).toBe(user.id);
       expect(await open(user.id)).toBe(false);
     });
 

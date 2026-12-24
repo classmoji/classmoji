@@ -398,8 +398,8 @@ export const staffRemoveTool: StaffRemoveTool = {
   title: 'Remove a teaching-staff member from the classroom',
   description:
     'Removes one role (login), or cancels an open invitation (email). Owner only, requires ' +
-    'confirm:true. Roles are additive: only the membership at the given role is deleted; any ' +
-    'other role they hold here survives with its access. A background workflow removes them ' +
+    'confirm:true. Any other role they hold here survives with its access. A background ' +
+    'workflow removes them ' +
     'from the classroom GitHub staff team unless another staff role keeps them on it, and, if no ' +
     'other class of theirs is there, from the GitHub organization (an unaccepted invitation is ' +
     'withdrawn; org owners stay). The last owner cannot be removed. open_invitations in ' +
@@ -413,7 +413,9 @@ export const staffRemoveTool: StaffRemoveTool = {
     'still running (removal_pending) or the slots newly need a decision (needs_decision), ' +
     'nothing changes: call again with the same login, role and ungraded_submissions once ' +
     'list_teaching_team no longer shows the role. The response reports ungraded_submissions: ' +
-    'reassigned_to (count per grader login), unassigned, kept, failed.',
+    'reassigned_to (count per grader login), unassigned, kept, failed; and ' +
+    'launch_block_applies when this was the last staff role holding off their removal as a ' +
+    'student.',
   scope: 'write',
   roles: OWNER_ONLY,
   // Same tight bucket as staff_add: every call can revoke GitHub organization
@@ -487,6 +489,28 @@ export const staffRemoveTool: StaffRemoveTool = {
       }
       throw mapStaffError(error);
     }
+    // Whether this role was the last staff row holding off a removal block
+    // (a failed read leaves the note out: the removal is queued).
+    const blockApplies = await ClassmojiService.ltiBlock
+      .staffRemovalAppliesBlock({ classroomId, userId: started.userId, role: started.role })
+      .catch(() => null);
+    const blockNote =
+      blockApplies === 'applies'
+        ? ' They were removed as a student earlier, so once this role goes they cannot join ' +
+          'again as a student (LMS launches, the class invite link) until you lift the block ' +
+          'with roster_block_lift.'
+        : blockApplies === 'applies_enrolled'
+          ? // Their removal as a student never finished: the STUDENT row is still there.
+            " They're still on the roster as a student, and once this role goes their LMS " +
+            'launches are blocked. Remove them as a student with roster_remove_student, or ' +
+            'lift the block with roster_block_lift.'
+          : '';
+    const blockField = blockApplies
+      ? {
+          launch_block_applies: true,
+          ...(blockApplies === 'applies_enrolled' ? { still_enrolled: true } : {}),
+        }
+      : {};
 
     // Slots move only once the removal has SUCCEEDED. Wait (bounded) whenever
     // they hold ungraded slots at all — not only when these are at stake — so
@@ -595,11 +619,14 @@ export const staffRemoveTool: StaffRemoveTool = {
         role: started.role,
         ...(ungraded ? { ungraded_submissions: ungraded } : {}),
         ...openInvitations,
-        message: started.choice
-          ? `Removal of the ${started.role} role is still running, so their ${started.ungradedCount} ` +
-            'ungraded submissions were NOT changed. Once list_teaching_team no longer shows the ' +
-            'role, call staff_remove again with the same login, role and ungraded_submissions.'
-          : `Removal of the ${started.role} role is still running in the background.`,
+        ...blockField,
+        message:
+          (started.choice
+            ? `Removal of the ${started.role} role is still running, so their ${started.ungradedCount} ` +
+              'ungraded submissions were NOT changed. Once list_teaching_team no longer shows the ' +
+              'role, call staff_remove again with the same login, role and ungraded_submissions.'
+            : `Removal of the ${started.role} role is still running in the background.`) +
+          blockNote,
       });
     }
 
@@ -614,9 +641,10 @@ export const staffRemoveTool: StaffRemoveTool = {
       user_id: started.userId,
       role: started.role,
       ...(ungraded ? { ungraded_submissions: ungraded } : {}),
+      ...blockField,
       ...openInvitations,
       message:
-        followup === 'needs_decision'
+        (followup === 'needs_decision'
           ? `Removed the ${started.role} role. Another removal finished at the same time, so they ` +
             `are no longer a grader here and are assigned ${strandedCount} ungraded ` +
             `submission${strandedCount === 1 ? '' : 's'}. Nothing was changed; ${again}`
@@ -627,7 +655,8 @@ export const staffRemoveTool: StaffRemoveTool = {
               ? `Removed the ${started.role} role.`
               : gitTermsFor(ctx).platform === 'Gitlab'
                 ? `Removal of the ${started.role} role queued — updating their class subgroup access on Gitlab in the background.`
-                : `Removal of the ${started.role} role queued — removing the Github staff team membership (and org access if they hold no other role there) in the background.`,
+                : `Removal of the ${started.role} role queued — removing the Github staff team membership (and org access if they hold no other role there) in the background.`) +
+        blockNote,
     });
   },
 };

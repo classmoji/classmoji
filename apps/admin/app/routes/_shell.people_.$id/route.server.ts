@@ -1,7 +1,20 @@
-import type { LoaderFunctionArgs } from 'react-router';
+import type { ActionFunctionArgs, LoaderFunctionArgs } from 'react-router';
+import {
+  SupportChangeError,
+  issueSupportChange,
+  supportChangeRefusal,
+  type SupportChangeRefusal,
+} from '@classmoji/services/address-code';
+import { userHoldsStaffPowers } from '@classmoji/services/staff-powers';
+import {
+  LtiPairingRefusal,
+  pairingsForAdmin,
+  undoPairingEverywhere,
+} from '@classmoji/services/lti-pairing';
 import { equalsIgnoringCase } from '@classmoji/database/text-match';
 import { prisma, requirePlatformAdmin } from '~/utils/db.server';
-import { auditView } from '~/utils/audit.server';
+import { auditView, platformAudit } from '~/utils/audit.server';
+import { CHANGE_ADDRESS_REFUSALS } from '~/utils/changeAddress';
 import { auditTool, personHistoryText } from '~/utils/auditRows';
 import { adminReason, describeAdminAction } from '~/utils/metrics.server';
 import { distinctClassrooms, emailDomain, highestRole } from '~/utils/people';
@@ -27,6 +40,7 @@ export async function loadPerson({ request, params }: LoaderFunctionArgs) {
       first_sign_in_at: true,
       last_seen_at: true,
       banned: true,
+      lti_created_at: true,
       accounts: {
         select: {
           provider_id: true,
@@ -180,6 +194,21 @@ export async function loadPerson({ request, params }: LoaderFunctionArgs) {
     .sort((a, b) => b.at.localeCompare(a.at))
     .slice(0, HISTORY);
 
+  // Change address (a lost inbox) is refused for a launch-only account and for
+  // anyone with staff powers anywhere: the screen says so instead of offering it.
+  const changeAddressBlock: SupportChangeRefusal | null = user.lti_created_at
+    ? 'launch_only'
+    : (await userHoldsStaffPowers(user.id))
+      ? 'staff_powers'
+      : null;
+
+  // Their Classmoji-accounts LMS links: the classroom and the platform's
+  // name, never the LMS user key or anything the LMS sent. A launch-only
+  // account's are never undone (it has no other way in).
+  const lmsLinks = user.lti_created_at
+    ? { pairings: [], linkedAccounts: 0 }
+    : await pairingsForAdmin(user.id);
+
   const sub = user.subscriptions[0];
   const isPro = sub?.tier === 'PRO' && (!sub.ends_at || sub.ends_at > now);
   const url = new URL(request.url);
@@ -223,5 +252,81 @@ export async function loadPerson({ request, params }: LoaderFunctionArgs) {
     askMojiConversations: askMoji,
     activeDays30: activityDays,
     history,
+    changeAddressBlock,
+    lmsLinks: {
+      pairings: lmsLinks.pairings.map(p => ({
+        classroomSlug: p.classroomSlug,
+        classroomName: p.classroomName,
+        platformName: p.platformName,
+        since: p.since.toISOString(),
+      })),
+      linkedAccounts: lmsLinks.linkedAccounts,
+    },
   };
+}
+
+const UNDO_LTI_REFUSALS: Record<string, string> = {
+  launch_only: 'An account an LMS launch made keeps its LMS link: it has no other way in.',
+  not_paired: 'This person has no LMS links to undo.',
+};
+
+/**
+ * "Undo all LMS links": a platform admin ends the person's Classmoji-accounts
+ * pairings in every classroom and deletes their linked LMS identities. The
+ * platform row (`lti.pairing.undo`, ids and counts) is saved in the same
+ * transaction as the change: no row, no undo.
+ */
+async function undoLtiLinks(adminId: string, userId: string) {
+  try {
+    const result = await undoPairingEverywhere({ userId, adminId });
+    return { ok: true as const, undone: result.classrooms };
+  } catch (error) {
+    if (error instanceof LtiPairingRefusal) {
+      return { error: UNDO_LTI_REFUSALS[error.code] ?? error.message };
+    }
+    console.error('[admin] undoing LMS links failed:', error);
+    return { error: 'Could not undo the LMS links. Try again.' };
+  }
+}
+
+/**
+ * Change address (a lost inbox): a platform admin sends the support
+ * confirmation link to a new address the person asked support for. Refused
+ * for a launch-only account, a platform admin or anyone with staff powers
+ * anywhere, and an address another account holds. The platform row comes
+ * first (the admin and the person's id, nothing typed); when it cannot be
+ * written, no link is sent. A new link replaces the person's pending one.
+ * The address changes only when the person confirms from the new inbox.
+ */
+export async function personAction({ request, params }: ActionFunctionArgs) {
+  const { user: admin } = await requirePlatformAdmin(request);
+  const userId = params.id as string;
+  const form = await request.formData();
+  const intent = String(form.get('intent') ?? '');
+  if (intent === 'undo-lti-links') return undoLtiLinks(admin.id, userId);
+  if (intent !== 'change-address') return { error: 'Unknown action.' };
+  const newAddress = String(form.get('newAddress') ?? '').trim();
+
+  const refusal = await supportChangeRefusal({ userId, newAddress });
+  if (refusal) return { error: CHANGE_ADDRESS_REFUSALS[refusal] };
+
+  await platformAudit({
+    actorId: admin.id,
+    action: 'address.support_change.issue',
+    targetType: 'user',
+    targetId: userId,
+    data: {},
+  });
+  try {
+    const sent = await issueSupportChange({ userId, newAddress });
+    return {
+      ok: true as const,
+      sentTo: sent.newAddress,
+      expiresAt: sent.expiresAt.toISOString(),
+    };
+  } catch (error) {
+    if (error instanceof SupportChangeError) return { error: CHANGE_ADDRESS_REFUSALS[error.code] };
+    console.error('[admin] change address failed:', error);
+    return { error: 'Could not send the link. Try again.' };
+  }
 }

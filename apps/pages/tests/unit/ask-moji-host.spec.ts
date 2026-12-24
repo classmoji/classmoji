@@ -236,7 +236,7 @@ test.describe('where the host is mounted', () => {
   const SERVER = source('../../app/utils/askMoji.server.ts');
 
   test('the classroom layout, outside its embedded branch', () => {
-    const embeddedBranch = LAYOUT.indexOf('if (isEmbedded || framed) {');
+    const embeddedBranch = LAYOUT.indexOf('if (isEmbedded || framed || chromeless) {');
     const embeddedReturnEnd = LAYOUT.indexOf('return (\n    <PagesLayout', embeddedBranch);
     const host = LAYOUT.indexOf('<AskMojiHost');
     expect(embeddedBranch).toBeGreaterThan(0);
@@ -251,7 +251,8 @@ test.describe('where the host is mounted', () => {
 
   test('the loader decides from the session and the classroom row, embedded included', () => {
     expect(LAYOUT).toContain('userId: authData?.userId,');
-    expect(LAYOUT).toContain('embedded: isEmbedded,');
+    // A chromeless course link (an LMS embed) mounts no host, as an embed does.
+    expect(LAYOUT).toContain('embedded: isEmbedded || chromeless,');
     expect(SERVER).toContain('acceptedOnly: true,');
     // No runtime switch: Trigger is Ask Moji's only runtime.
     expect(SERVER).not.toContain('ASK_MOJI_RUNTIME');

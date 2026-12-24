@@ -27,6 +27,8 @@ import {
   type AuditActor,
   type ServiceAudit,
 } from './audit.service.ts';
+import { refuseLaunchOnly } from './launchOnly.ts';
+import { inviteIsStale } from './ltiBlock.service.ts';
 import { assertStaffRole, StaffServiceError, type StaffRole } from './staff.service.ts';
 
 /** How long an invitation and its link last, from the last email. */
@@ -266,13 +268,16 @@ const FOR_THE_PERSON = {
   classroom: { include: { git_organization: true } },
 } satisfies Prisma.StaffInviteSelect;
 
-/** The invitations sent to a person's confirmed address, expired ones too, but for roles they hold. */
+/**
+ * The invitations sent to a person's confirmed address, expired ones too, but
+ * for roles they hold. None for an account an LMS launch made.
+ */
 export const findForAddress = async (userId: string) => {
   const user = await getPrisma().user.findUnique({
     where: { id: userId },
-    select: { email: true, emailVerified: true },
+    select: { email: true, emailVerified: true, lti_created_at: true },
   });
-  if (!user?.email || !user.emailVerified) return [];
+  if (!user?.email || !user.emailVerified || user.lti_created_at) return [];
   const rows = await getPrisma().staffInvite.findMany({
     where: { email: user.email.trim().toLowerCase(), classroom: TAKES_STAFF },
     orderBy: { created_at: 'desc' },
@@ -303,7 +308,11 @@ export const findByLink = (link: StaffInviteLink) =>
  * Accept the invitation a link is for: the membership is made and the
  * invitation used up, together, or neither. Null when it is not open any more;
  * `already_held`, with the invitation left as it is, for someone who has the
- * role in that class.
+ * role in that class. An account an LMS launch made is refused
+ * (`LaunchOnlyRefusal`), and an invitation last sent before the person was
+ * removed there as a student is answered as not open (`inviteIsStale`, under
+ * the lock a removal and a launch take); both leave the invitation. The
+ * removal's block stays, and waits while they hold the role.
  * Holding the link is the right to accept (the class picker gives one to a
  * person whose confirmed address was invited). The caller refuses View as.
  *
@@ -315,9 +324,14 @@ export const acceptInvite = async (userId: string, link: StaffInviteLink, tool: 
   const accepted = await getPrisma().$transaction(async tx => {
     const invite = await tx.staffInvite.findFirst({ where: openAt(link) });
     if (!invite) return null;
+    await refuseLaunchOnly(userId, tx);
+    // Every send sets the expiry; `sent_at` is empty when the email did not go out.
+    const sentAt = invite.sent_at ?? new Date(+invite.expires_at - STAFF_INVITE_TTL_MS);
+    const stale = await inviteIsStale(tx, invite.classroom_id, userId, sentAt);
     const key = { classroom_id: invite.classroom_id, user_id: userId, role: invite.role };
     const held = await tx.classroomMembership.count({ where: key });
     if (held > 0) return 'already_held' as const;
+    if (stale) return null;
     // The delete takes the row: of two people, or an accept and a cancel, one gets it.
     const { count } = await tx.staffInvite.deleteMany({ where: openAt(link) });
     if (count === 0) return null;

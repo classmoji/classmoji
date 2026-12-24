@@ -4,7 +4,13 @@ import dayjs from 'dayjs';
 import { Link, useFetcher, useLocation, useNavigate } from 'react-router';
 import { useEffect, useMemo, useState } from 'react';
 
-import { Avatar, Button as ClassmojiButton, Panel, Pill } from '@classmoji/ui-components';
+import {
+  Avatar,
+  avatarSeed,
+  Button as ClassmojiButton,
+  Panel,
+  Pill,
+} from '@classmoji/ui-components';
 import { ClassmojiService } from '@classmoji/services';
 import {
   gitUsername,
@@ -20,6 +26,7 @@ import {
   quizItemEmoji,
   quizPercentageEmoji,
   quizStanding,
+  studentsWithoutGit,
   type GradedItem,
   type LetterGradeMappingEntry,
   type OrganizationSettings,
@@ -39,6 +46,7 @@ import { addAuditLog, addClassroomAuditLog, type AuditMetadata } from '~/utils/h
 import { requireClassroomStaff, assertClassroomMutationAllowed } from '~/utils/routeAuth.server';
 import { canMutate } from '~/utils/mutationRefusal.server';
 import { normalizeSchoolId } from '~/utils/schoolId';
+import { isLaunchOnlyUser } from '@classmoji/services/launch-only';
 import { useGitWeb } from '~/hooks/useGitWeb';
 import { lateTileSummary, latePillText, quizScoreNote, repoPointsLost } from './reportLateness';
 import type { Route } from './+types/route';
@@ -53,7 +61,6 @@ import { recordMutationRefusal, recordRefusal } from '@classmoji/auth/refusal-au
  */
 export const loader = async ({ request, params }: Route.LoaderArgs) => {
   const classSlug = params.class!;
-  const login = params.login!;
 
   const {
     userId: viewerId,
@@ -64,13 +71,17 @@ export const loader = async ({ request, params }: Route.LoaderArgs) => {
     action: 'view_student_report',
   });
 
-  // Classroom-scoped, role-pinned, projected: never the global user graph.
+  // Classroom-scoped, role-pinned, projected: never the global user graph. The
+  // segment is a git username or, for a student with none, their user id
+  // (`memberPathKey`).
   const enrollment = await ClassmojiService.classroomMembership.findStudentByLoginInClassroom(
     classroom.id,
-    login
+    params.login!
   );
   if (!enrollment) throw new Response('Student not found', { status: 404 });
   const studentId = enrollment.user.id;
+  // A learner an LMS launch enrolled: no git login, and no school id set here.
+  const launchOnly = enrollment.user.launch_only;
 
   const [
     publishedAssignments,
@@ -261,6 +272,9 @@ export const loader = async ({ request, params }: Route.LoaderArgs) => {
       login: enrollment.user.login,
       school_id: enrollment.user.school_id,
       image: enrollment.user.image,
+      launchOnly,
+      // Said only where a student needs a git account.
+      missingGitAccount: !enrollment.user.login && !launchOnly && !studentsWithoutGit(classroom),
     },
     // Staff who are also enrolled, on their own report: the note about them
     // and their override (staff-only until release) are not theirs to read or
@@ -323,7 +337,6 @@ export const loader = async ({ request, params }: Route.LoaderArgs) => {
  */
 export const action = async ({ request, params }: Route.ActionArgs) => {
   const classSlug = params.class!;
-  const login = params.login!;
 
   const { userId, classroom, membership } = await requireClassroomStaff(request, classSlug, {
     resourceType: 'STUDENT_GRADES_SCREEN',
@@ -345,7 +358,7 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
 
   const enrollment = await ClassmojiService.classroomMembership.findStudentByLoginInClassroom(
     classroom.id,
-    login
+    params.login!
   );
   if (!enrollment) throw new Response('Student not found', { status: 404 });
 
@@ -436,6 +449,15 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
       }
       const schoolId = normalizeSchoolId(body.school_id);
       if (schoolId === undefined) return { error: 'School ID must be 64 characters or fewer.' };
+      // A school id belongs to the account, not to this classroom, and an
+      // account an LMS launch made is shared by every course that launches
+      // it: no one classroom's owner sets it.
+      if (await isLaunchOnlyUser(enrollment.user.id)) {
+        return {
+          error:
+            'This student opens the class from an LMS course, so their school ID can’t be set here.',
+        };
+      }
       await ClassmojiService.user.update(enrollment.user.id, { school_id: schoolId });
       await addAuditLog({
         request,
@@ -556,6 +578,13 @@ const StudentReport = ({ loaderData }: Route.ComponentProps) => {
     tokenBalance,
     teams,
   } = loaderData;
+  const identity = student.login
+    ? `@${student.login}`
+    : student.launchOnly
+      ? 'Joins from an LMS course'
+      : student.missingGitAccount
+        ? 'No git account'
+        : null;
   const repoAssignments = repoAssignmentRows as RepoAssignment[];
   const navigate = useNavigate();
   const { pathname } = useLocation();
@@ -684,7 +713,12 @@ const StudentReport = ({ loaderData }: Route.ComponentProps) => {
     if (a.type === 'REPO') {
       const ra = byAssignment[a.id];
       if (!ra) {
-        status = <Pill hue="neutral">No {web.terms.repo} yet</Pill>;
+        // A student with no git login on this classroom's provider can't get one.
+        status = student.login ? (
+          <Pill hue="neutral">No {web.terms.repo} yet</Pill>
+        ) : (
+          <Pill hue="neutral">Needs a Github or Gitlab account</Pill>
+        );
       } else {
         const submitted = ra.status === 'CLOSED';
         const graded = (ra.grades?.length ?? 0) > 0;
@@ -918,7 +952,7 @@ const StudentReport = ({ loaderData }: Route.ComponentProps) => {
         backLabel="Back"
         items={[
           { key: 'grades', label: 'Grades', to: `${base}/grades` },
-          { key: 'current', label: student.name ?? student.login },
+          { key: 'current', label: student.name ?? student.login ?? 'Student' },
         ]}
       />
 
@@ -927,21 +961,25 @@ const StudentReport = ({ loaderData }: Route.ComponentProps) => {
           image={student.image}
           name={student.name}
           login={student.login}
+          seed={avatarSeed(student)}
           size={48}
           ringClassName="ring-1 ring-line"
         />
         <div className="min-w-0">
           <h1 className="text-2xl font-bold text-ink-1 truncate">
-            {student.name ?? student.login}
+            {student.name ?? student.login ?? 'Unnamed student'}
           </h1>
           <div className="flex items-center gap-2 text-sm text-ink-3 flex-wrap">
-            {student.login && (
+            {identity && (
               <>
-                <span>@{student.login}</span>
+                <span>{identity}</span>
                 <span>·</span>
               </>
             )}
-            <SchoolIdField value={student.school_id ?? null} editable={isOwner} />
+            <SchoolIdField
+              value={student.school_id ?? null}
+              editable={isOwner && !student.launchOnly}
+            />
             <span>·</span>
             <span>
               {tokenBalance} Extension Tokens

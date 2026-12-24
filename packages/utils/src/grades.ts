@@ -147,6 +147,32 @@ export const calculateAssignmentGrade = (
 };
 
 /**
+ * The number one gradebook cell computes with, for one student and one
+ * published assignment: a REPO submission through `calculateAssignmentGrade`
+ * (the classroom's scale, the late penalty on), a QUIZ or a SUBMISSION (hand-in)
+ * through its grade item (`gradedItemValue`), and nothing for a FORM (forms carry no grade). Null when
+ * there is nothing graded yet. The gradebook export and the LMS grade
+ * passback read it, so the two never disagree.
+ */
+export const gradebookCellValue = ({
+  type,
+  submission,
+  item,
+  emojiMappings,
+  settings,
+}: {
+  type: string;
+  submission?: GitRepoAssignment | null;
+  item?: GradedItem | null;
+  emojiMappings: Record<string, number>;
+  settings: OrganizationSettings;
+}): number | null => {
+  if (type === 'QUIZ' || type === 'SUBMISSION') return item ? gradedItemValue(item) : null;
+  if (type !== 'REPO') return null;
+  return submission ? calculateAssignmentGrade(submission, emojiMappings, settings) : null;
+};
+
+/**
  * Course grade: Σ g·w / Σ w over graded non-extra-credit submissions
  * (rounded to 0.1), plus Σ g·w/100 over graded extra-credit submissions.
  * Ungraded submissions are left out of the denominator entirely.

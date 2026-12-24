@@ -91,3 +91,19 @@ describe('a being-set-up REPO row in Modules', () => {
     expect(leaf.href).toBeUndefined();
   });
 });
+
+describe('a REPO row for a learner with no git account', () => {
+  it('says only that it needs one: no link, no action, no children', () => {
+    const needsGit = {
+      ...module_,
+      assignments: [{ ...module_.assignments[0], preparing: false, needs_git_account: true }],
+    };
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const [leaf] = buildModuleLeaves(needsGit as any, {}, CTX as any);
+    expect(leaf.href).toBeUndefined();
+    expect(leaf.actionNode).toBeUndefined();
+    expect(leaf.children).toBeUndefined();
+    const node = leaf.submissionNode as { props: { children: unknown } };
+    expect(node.props.children).toBe('This assignment needs a Github or Gitlab account');
+  });
+});

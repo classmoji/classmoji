@@ -14,6 +14,39 @@
  */
 import type { AuditActor } from './audit.service.ts';
 
+/**
+ * How long a caller waits for Trigger.dev to accept a removal run before
+ * answering that it was not started. One attempt, no retries: an outage
+ * answers within this budget, not after the SDK's backoff.
+ */
+export const REMOVAL_TRIGGER_TIMEOUT_MS = 5_000;
+
+/**
+ * How long a removal's idempotency key holds. It only has to cover a retry of
+ * a trigger that timed out but reached Trigger.dev after all, so it is short:
+ * Trigger.dev clears the key of a run that failed but keeps it for one that
+ * completed or was cancelled, and a long key would hand a later retry that old
+ * run instead of a new one. The key names the membership, which a completed
+ * removal deletes, so a removal of the same person after they join again is a
+ * new run.
+ */
+export const REMOVAL_IDEMPOTENCY_TTL = '2m';
+
+/** Thrown when the removal trigger did not answer within its budget. */
+export class RemovalTriggerTimeout extends Error {}
+
+/** Answers `promise`, or throws RemovalTriggerTimeout after `ms`. */
+export const withinRemovalBudget = <T>(
+  promise: Promise<T>,
+  ms: number = REMOVAL_TRIGGER_TIMEOUT_MS
+): Promise<T> => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new RemovalTriggerTimeout(`no answer in ${ms} ms`)), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+};
+
 /** The classroom fields the removal task reads. */
 export interface RemoveUserClassroom {
   id: string;

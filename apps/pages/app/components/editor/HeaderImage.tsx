@@ -5,7 +5,7 @@ import type { UploadCapability } from '@classmoji/services/media/router';
 import useHeaderImageDrag from '~/hooks/useHeaderImageDrag.ts';
 import { usePageMedia } from './media/PageMedia.tsx';
 import { useCoverUpload, type LiveCoverTarget } from './media/useCoverUpload.ts';
-import { buildCoverMessage } from '~/routes/$classroomSlug/embedBridge.ts';
+import { bridgeTarget, buildCoverMessage } from '~/routes/$classroomSlug/embedBridge.ts';
 
 /**
  * Header/banner image with Notion-style drag-to-reposition.
@@ -111,6 +111,8 @@ const HeaderImage = ({
   useEffect(() => {
     if (!hosted || !isRepositioning || typeof window === 'undefined') return;
     if (window.parent === window) return;
+    const target = bridgeTarget(hosted.parentOrigin);
+    if (!target) return;
     window.parent.postMessage(
       buildCoverMessage({
         classroomSlug: hosted.classroomSlug,
@@ -118,7 +120,7 @@ const HeaderImage = ({
         url: imageUrl,
         position: localPosition,
       }),
-      hosted.parentOrigin
+      target
     );
   }, [hosted, isRepositioning, localPosition, imageUrl, _pageId]);
 
@@ -155,7 +157,8 @@ const HeaderImage = ({
     setLocalPosition(positionBeforeReposition.current);
     setIsRepositioning(false);
     // The host's copy followed the drag: put it back.
-    if (hosted && typeof window !== 'undefined' && window.parent !== window) {
+    const target = hosted ? bridgeTarget(hosted.parentOrigin) : null;
+    if (hosted && target && window.parent !== window) {
       window.parent.postMessage(
         buildCoverMessage({
           classroomSlug: hosted.classroomSlug,
@@ -163,7 +166,7 @@ const HeaderImage = ({
           url: imageUrl,
           position: positionBeforeReposition.current,
         }),
-        hosted.parentOrigin
+        target
       );
     }
   }, [hosted, imageUrl, _pageId]);

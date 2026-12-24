@@ -32,6 +32,7 @@ import SearchInput from '~/components/ui/inputs/SearchInput';
 import SegmentedControl from '~/components/ui/SegmentedControl';
 import FileTypeIcon from '~/components/features/handins/FileTypeIcon';
 import SubmissionComments from '~/components/features/handins/SubmissionComments';
+import { readLimitedJson } from '~/utils/limitedJson.server';
 import type { Route } from './+types/route';
 
 /**
@@ -121,6 +122,9 @@ const OWNER_TEACHER_INTENTS = new Set(['release']);
 
 type ActionResult = { ok: true; message: string } | { ok: false; error: string };
 
+/** A body holds feedback at its cap (6 bytes a character at most, escaped) and a few fields. */
+const REQUEST_MAX_BYTES = 64 * 1024;
+
 const fail = (error: string, status = 400) =>
   Response.json({ ok: false, error } satisfies ActionResult, { status });
 
@@ -167,7 +171,11 @@ export const action = async ({ params, request, url }: Route.ActionArgs) => {
     return fail("Grading isn't available while viewing as another user.", 403);
   }
 
-  const data = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+  const data = await readLimitedJson(request, REQUEST_MAX_BYTES);
+  // Only feedback text can grow a request past the cap.
+  if (data === 'too_large') {
+    return fail(`Feedback can be at most ${SUBMISSION_FEEDBACK_MAX_LABEL} characters.`, 413);
+  }
   if (!data) return fail('Invalid request.');
 
   const refused = async (reason: string): Promise<Response> => {

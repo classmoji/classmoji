@@ -30,6 +30,7 @@ import {
   sourceMaterialOf,
   type SourceMaterialRef,
 } from './quizSourceMaterial.service.ts';
+import { queueGradeSync } from './ltiGradeQueue.ts';
 
 export { QuizAssignmentError } from './quizAssignment.service.ts';
 
@@ -728,6 +729,16 @@ export const update = async (quizId: string, data: QuizUpdateInput) => {
       { ...previous, grades_released: false },
       { ...assignment, grades_released: false }
     );
+  }
+  // Which attempt counts, the due date, and whether the quiz counts at all.
+  if (
+    data.gradingStrategy !== undefined ||
+    data.status !== undefined ||
+    changes.student_deadline !== undefined ||
+    changes.release_at !== undefined ||
+    changes.is_published !== undefined
+  ) {
+    await queueGradeSync({ quizId });
   }
   return result.saved;
 };

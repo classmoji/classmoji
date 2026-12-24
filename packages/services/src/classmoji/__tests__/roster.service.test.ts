@@ -26,7 +26,11 @@ const tx = {
   classroomMembership: {
     createManyAndReturn: (...a: unknown[]) => membershipCreateMany(...a),
   },
-  classroomInvite: { createMany: (...a: unknown[]) => inviteCreateMany(...a) },
+  classroomInvite: {
+    createMany: (...a: unknown[]) => inviteCreateMany(...a),
+    // An address invited already is sent again (its time moves to now).
+    updateMany: async () => ({ count: 0 }),
+  },
 };
 vi.mock('@classmoji/database', () => ({
   default: () => ({
@@ -39,6 +43,13 @@ vi.mock('@classmoji/database', () => ({
 const classroomFindById = vi.fn();
 vi.mock('../classroom.service.ts', () => ({
   findById: (...a: unknown[]) => classroomFindById(...a),
+}));
+
+// The removal block's lift runs in the same transaction; its own rules are
+// pinned by ltiBlock.integration.test.ts.
+vi.mock('../ltiBlock.service.ts', () => ({
+  liftBlockInTx: async () => 0,
+  recordLift: async () => ({ written: 0, missed: 0 }),
 }));
 
 const roster = await import('../roster.service.ts');

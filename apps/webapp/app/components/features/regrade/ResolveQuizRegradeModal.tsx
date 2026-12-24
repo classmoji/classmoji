@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Button, Modal } from 'antd';
 import { useFetcher, useLocation } from 'react-router';
-import { Avatar, useCallout } from '@classmoji/ui-components';
+import { Avatar, avatarSeed, useCallout } from '@classmoji/ui-components';
 import { countedQuizEmoji } from '@classmoji/utils';
 
 import { quizRequestLabel, type RegradeRequestRowData } from './types';
@@ -100,6 +100,7 @@ const ResolveQuizRegradeModal = ({
               image={request.student.image}
               name={request.student.name}
               login={request.student.login}
+              seed={avatarSeed({ id: request.student_id, login: request.student.login })}
               size={32}
             />
             <div className="min-w-0">

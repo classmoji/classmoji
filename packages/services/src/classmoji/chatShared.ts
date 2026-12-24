@@ -7,6 +7,7 @@
  */
 import type { Prisma } from '@classmoji/database/client';
 import { MIN_TURN_INTERVAL_MS } from '@classmoji/utils/agents/limits';
+import { liveConfinedSession } from './ltiLaunch.service.ts';
 
 export type Tx = Prisma.TransactionClient;
 
@@ -93,8 +94,16 @@ export const writeContextKey = async (
  * Who a chat session was issued to, written by the webapp before the session
  * starts (the quiz's on `quiz_attempts.chat_grant`, Ask Moji's on
  * `ai_conversations.context.grant`). The task re-checks the conversation, the
- * membership and the classroom every turn; this record is what those checks
- * and the audit trail read. `web_session_id` is kept for the audit trail only.
+ * membership, the classroom and the launch session behind it every turn; this
+ * record is what those checks and the audit trail read. `web_session_id` is
+ * kept for the audit trail only.
+ *
+ * `confined_session_id`: the confined launch session (an LMS learner's) the
+ * grant was issued under, else null; absent on grants written before it
+ * existed, which reads as null. Each turn's MCP token is minted for that
+ * session (`mintMcpAccessToken`'s `confinedSessionId`), and so stops when the
+ * session does; an Ask Moji conversation belongs to that session alone
+ * (`scopeMatches`).
  *
  * The webapp's quiz session route declares the same shape
  * (apps/webapp/app/routes/api.quiz-chat.session/session.server.ts).
@@ -106,14 +115,22 @@ export interface ChatGrant {
   role: string;
   web_session_id: string | null;
   impersonation: { by: string; session_id: string | null; expires_at: string | null } | null;
+  confined_session_id?: string | null;
   issued_at: string;
 }
+
+/** A grant's confined launch session, or null (none, or a grant from before the field). */
+export const grantConfinedSessionId = (grant: unknown): string | null => {
+  const id = isObject(grant) ? grant.confined_session_id : undefined;
+  return typeof id === 'string' && id !== '' ? id : null;
+};
 
 /**
  * Whether a chat grant still holds for the conversation's owner in its
  * classroom: it names that user and that classroom, and an impersonation
  * behind it has not expired (a grant that names one with no expiry does not
- * hold). The web sign-in session itself is not re-checked per turn.
+ * hold). The web sign-in session itself is not re-checked per turn; a
+ * confined launch session behind the grant is (`grantSessionStands`).
  */
 export const grantHolds = (
   grant: unknown,
@@ -128,6 +145,23 @@ export const grantHolds = (
   if (!isObject(impersonation) || typeof impersonation.expires_at !== 'string') return false;
   const expiresAt = Date.parse(impersonation.expires_at);
   return Number.isFinite(expiresAt) && expiresAt > now;
+};
+
+/**
+ * Whether the confined launch session a grant was issued under still stands
+ * (`liveConfinedSession`: not ended, undone, unbound or switched off) and is
+ * the conversation owner's in its classroom. True for a grant issued under
+ * none. Both chat agents ask it as they admit a turn.
+ */
+export const grantSessionStands = async (
+  tx: Tx,
+  grant: unknown,
+  owner: { userId: string; classroomId: string }
+): Promise<boolean> => {
+  const sessionId = grantConfinedSessionId(grant);
+  if (!sessionId) return true;
+  const live = await liveConfinedSession(sessionId, tx);
+  return live !== null && live.userId === owner.userId && live.classroomId === owner.classroomId;
 };
 
 // ─── Re-delivery ────────────────────────────────────────────────────────────

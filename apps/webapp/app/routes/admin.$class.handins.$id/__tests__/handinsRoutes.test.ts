@@ -294,6 +294,30 @@ describe("the student's hand-in page", () => {
     );
   });
 
+  it('answers a submit after the session ended as data, so the page keeps what it holds', async () => {
+    const submit = () =>
+      student.action({
+        request: new Request('http://localhost/student/intro/handins/a-1', {
+          method: 'POST',
+          body: new FormData(),
+        }),
+        params: { class: 'intro', id: 'a-1' },
+        url: new URL('http://localhost/student/intro/handins/a-1'),
+        context: {},
+      } as never);
+
+    mocks.requireStudentAccess.mockRejectedValue(new Response('Unauthorized', { status: 401 }));
+    expect(await submit()).toMatchObject({
+      data: { ok: false, error: expect.stringMatching(/Copy your notes, .* in another tab\.$/) },
+      init: { status: 401 },
+    });
+
+    // Any other refusal is the gate's own.
+    mocks.requireStudentAccess.mockRejectedValue(new Response('Forbidden', { status: 403 }));
+    await expect(submit()).rejects.toMatchObject({ status: 403 });
+    expect(mocks.submitOwn).not.toHaveBeenCalled();
+  });
+
   it('answers an upload that did not finish as a conflict', async () => {
     asStudent();
     mocks.submitOwn.mockResolvedValue({ ok: false, reason: 'upload_missing' });
@@ -312,6 +336,18 @@ describe("the student's hand-in page", () => {
 
     expect(res.status).toBe(409);
     expect(await res.json()).toMatchObject({ ok: false, error: expect.stringMatching(/upload/i) });
+  });
+});
+
+describe('the size of a grading request', () => {
+  it('is refused past its cap', async () => {
+    const long = 'a'.repeat(65 * 1024);
+    const feedback = (await gradeAction('feedback', { submissionId: 's-1', feedback: long })) as {
+      status?: number;
+    } & Response;
+    expect(feedback.status).toBe(413);
+    expect(JSON.stringify(await feedback.json())).toMatch(/at most 10,000 characters/);
+    expect(mocks.setFeedback).not.toHaveBeenCalled();
   });
 });
 
@@ -378,6 +414,7 @@ describe('starting an upload', () => {
     asStudent();
     expect((await start(null, 'DELETE')).status).toBe(405);
     expect((await start('not json')).status).toBe(400);
+    expect((await start({ filename: 'a'.repeat(17 * 1024), sizeBytes: 1 })).status).toBe(413);
     expect(mocks.startUpload).not.toHaveBeenCalled();
   });
 

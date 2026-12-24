@@ -7,6 +7,7 @@ import {
 import type { Role } from '@classmoji/database/client';
 
 import { pageMutationBlocked } from './auth.server.ts';
+import { confinementOf } from './confined.ts';
 import { ClassmojiService, getAuthSession } from './db.server.ts';
 import type {
   LexiconApiDeps,
@@ -26,12 +27,15 @@ type ServiceViewer = Parameters<typeof ClassmojiService.lexicon.listCards>[0]['v
 export function lexiconApiDeps(): LexiconApiDeps {
   return {
     async getSession(request) {
-      const authData = await getAuthSession(request);
+      // A confined launch session is read too; the lexicon rule confines it.
+      const authData = await getAuthSession(request, { allowConfined: true });
       if (!authData?.userId) return null;
+      const confined = confinementOf(authData);
       return {
         userId: authData.userId,
         impersonated: isImpersonatedSession(authData),
         impersonatedBy: impersonatorOf(authData),
+        confined: confined ? { classroomId: confined.classroomId } : null,
       };
     },
 

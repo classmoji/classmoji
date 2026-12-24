@@ -46,6 +46,7 @@ import {
   notifyQuizPublished,
   setQuizAssignmentPublished,
 } from './quizAssignment.service.ts';
+import { queueGradeSync, queueScopes, touchesAssignmentScore } from './ltiGradeQueue.ts';
 
 /** The Prisma client, or an interactive transaction's client. */
 type Db = Prisma.TransactionClient;
@@ -361,7 +362,7 @@ export const findPublishedReleasedSince = async (since: Date, until: Date) => {
  * @param {string[]} [assignmentIds] - Restrict to these assignment ids
  */
 export const setReleaseNow = async (repositoryId: string, assignmentIds?: string[]) => {
-  return getPrisma().assignment.updateMany({
+  const rows = await getPrisma().assignment.updateManyAndReturn({
     where: {
       type: 'REPO',
       repository_id: repositoryId,
@@ -369,7 +370,10 @@ export const setReleaseNow = async (repositoryId: string, assignmentIds?: string
       ...(assignmentIds && assignmentIds.length > 0 ? { id: { in: assignmentIds } } : {}),
     },
     data: { release_at: new Date() },
+    select: { id: true },
   });
+  await queueScopes(rows.map(row => ({ assignmentId: row.id })));
+  return { count: rows.length };
 };
 
 /**
@@ -379,7 +383,7 @@ export const setReleaseNow = async (repositoryId: string, assignmentIds?: string
  * yet), so this is what releases them.
  */
 export const publishReleased = async (repositoryId: string) => {
-  return getPrisma().assignment.updateMany({
+  const rows = await getPrisma().assignment.updateManyAndReturn({
     where: {
       type: 'REPO',
       repository_id: repositoryId,
@@ -387,7 +391,10 @@ export const publishReleased = async (repositoryId: string) => {
       release_at: { lte: new Date() },
     },
     data: { is_published: true },
+    select: { id: true },
   });
+  await queueScopes(rows.map(row => ({ assignmentId: row.id })));
+  return { count: rows.length };
 };
 
 /**
@@ -612,6 +619,7 @@ export const updateWithPrevious = async (
 
   // Notifications only once the write has committed.
   await notifyAfterUpdate(id, updates, previous, updated, options);
+  if (touchesAssignmentScore(updates)) await queueGradeSync({ assignmentId: id });
 
   return { previous, updated };
 };
@@ -1203,6 +1211,7 @@ export const updateInClassroom = async (
   });
 
   await notifyAfterUpdate(id, data, before ?? previous, updated);
+  if (touchesAssignmentScore(data)) await queueGradeSync({ assignmentId: id });
 
   return Object.assign(updated, { feedbackPlaceReset });
 };
@@ -1667,10 +1676,12 @@ export const publish = async (id: string) => {
     await setQuizAssignmentPublished(id, true);
     return getPrisma().assignment.findUniqueOrThrow({ where: { id } });
   }
-  return getPrisma().assignment.update({
+  const published = await getPrisma().assignment.update({
     where: { id },
     data: { is_published: true },
   });
+  await queueGradeSync({ assignmentId: id });
+  return published;
 };
 
 /**
@@ -1679,10 +1690,12 @@ export const publish = async (id: string) => {
  * @returns {Promise<Object>}
  */
 export const releaseGrades = async (id: string) => {
-  return getPrisma().assignment.update({
+  const released = await getPrisma().assignment.update({
     where: { id },
     data: { grades_released: true },
   });
+  await queueGradeSync({ assignmentId: id });
+  return released;
 };
 
 /**

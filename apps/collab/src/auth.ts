@@ -19,6 +19,7 @@ import { reportError } from '@classmoji/utils/error-report';
 
 import type { AdapterRegistry } from './adapters/registry.ts';
 import { recordAudit, recordNonMemberRefusal, type AuditSink } from './audit.ts';
+import type { CollabConfinement } from './confined.ts';
 import type { CollabConfig } from './config.ts';
 import { roomTags } from './report.ts';
 import { currentEpoch, type CollabDocStore } from './store/types.ts';
@@ -29,6 +30,8 @@ export interface CollabSession {
   sessionToken: string;
   /** The platform admin viewing as the user ("View as"); null on their own session. */
   impersonatedBy?: string | null;
+  /** A confined launch session's classroom (an LMS learner's); null for a full session. */
+  confined?: CollabConfinement | null;
 }
 
 /** Reads the session behind a Cookie header (null = signed out / expired / revoked). */
@@ -152,7 +155,18 @@ async function authenticateOrRefuse(
   const session = await deps.sessions.resolve(requestHeaders.get('cookie') ?? '');
   if (!session) throw new CollabAuthError('forbidden', 'no session');
 
-  const access = await adapter.authorize({ userId: session.userId, docId: room.id });
+  // A confined session (an LMS learner's) is no session at all in a room of
+  // another classroom: refused as signed out, with nothing recorded. In its
+  // own classroom it is a STUDENT (`confinedRole`, in the adapter).
+  const confined = session.confined ?? null;
+  if (confined) {
+    const located = await adapter.locate(room.id);
+    if (!located || located.classroomId !== confined.classroomId) {
+      throw new CollabAuthError('forbidden', 'no session for this classroom');
+    }
+  }
+
+  const access = await adapter.authorize({ userId: session.userId, docId: room.id, confined });
   const impersonatedBy = session.impersonatedBy || null;
   // A refusal for a doc that exists is recorded in its classroom: a member's
   // with their role, a non-member's as the classroom's one row for the day. A
@@ -291,7 +305,11 @@ export class AccessRechecker {
       if (!session || session.userId !== ctx.userId) return false;
       const adapter = await this.deps.adapters.get(ctx.kind);
       if (!adapter) return false;
-      const access = await adapter.authorize({ userId: ctx.userId, docId: ctx.docId });
+      const access = await adapter.authorize({
+        userId: ctx.userId,
+        docId: ctx.docId,
+        confined: session.confined ?? null,
+      });
       return access.ok;
     } catch (err) {
       // A failed lookup (DB blip) is not a revocation: keep the socket and

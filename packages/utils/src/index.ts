@@ -16,6 +16,7 @@ export const titleToIdentifier = (title: string): string => {
     .replace(/^-|-$/g, '');
 };
 
+export * from './classroomEntry.ts';
 export * from './csv.ts';
 export * from './grades.ts';
 export * from './graders.ts';
@@ -27,6 +28,7 @@ export * from './importTemplates.ts';
 export * from './content.ts';
 export * from './docs.ts';
 export * from './repoNames.ts';
+export * from './gitAccount.ts';
 export * from './subdomains.ts';
 export * from './debounce.ts';
 export * from './processSafety.ts';
@@ -41,6 +43,7 @@ export * from './gitlabInstance.ts';
 export * from './repoLimits.ts';
 export * from './gitIdentity.ts';
 export * from './studentsWithoutGit.ts';
+export * from './accountSetup.ts';
 export * from './hiddenRows.ts';
 export * from './assignmentVisibility.ts';
 export * from './repoAssignmentHref.ts';

@@ -19,7 +19,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
   findReadyForRelease: vi.fn(),
   findPublishedReleasedSince: vi.fn(),
-  findUsersByRole: vi.fn(),
+  findStudentsWithGitLogin: vi.fn(),
   updateWithPrevious: vi.fn(),
   findPublishedAssignments: vi.fn(),
   findGitReposByRepository: vi.fn(),
@@ -43,7 +43,9 @@ vi.mock('@classmoji/services', () => ({
       findPublishedReleasedSince: (...a: unknown[]) => mocks.findPublishedReleasedSince(...a),
       updateWithPrevious: (...a: unknown[]) => mocks.updateWithPrevious(...a),
     },
-    classroomMembership: { findUsersByRole: (...a: unknown[]) => mocks.findUsersByRole(...a) },
+    classroomMembership: {
+      findStudentsWithGitLogin: (...a: unknown[]) => mocks.findStudentsWithGitLogin(...a),
+    },
     team: { findByTagId: vi.fn() },
     gitRepo: { findByRepository: (...a: unknown[]) => mocks.findGitReposByRepository(...a) },
     gitRepoAssignment: { findFirst: vi.fn() },
@@ -137,7 +139,7 @@ beforeEach(() => {
   mocks.findReadyForRelease.mockResolvedValue([]);
   mocks.findPublishedReleasedSince.mockResolvedValue([]);
   // An empty roster: the drafts path publishes without any fanout.
-  mocks.findUsersByRole.mockResolvedValue([]);
+  mocks.findStudentsWithGitLogin.mockResolvedValue([]);
   mocks.findGitReposByRepository.mockResolvedValue([]);
   // The draft was unpublished just before this run's write.
   mocks.updateWithPrevious.mockResolvedValue({ previous: { is_published: false }, updated: {} });
@@ -158,7 +160,7 @@ describe('release job system rows', () => {
     mocks.findPublishedReleasedSince.mockResolvedValue([
       assignmentRow('p1', { classroomId: 'class-x', published: true }),
     ]);
-    mocks.findUsersByRole.mockImplementation(async (classroomId: string) =>
+    mocks.findStudentsWithGitLogin.mockImplementation(async (classroomId: string) =>
       classroomId === 'class-y' ? [{ login: 'student-1' }] : []
     );
     // The first release of Y's repository published its due draft inside the creation run.
@@ -238,7 +240,7 @@ describe('release job system rows', () => {
     mocks.findReadyForRelease.mockResolvedValue([
       assignmentRow('a2', { classroomId: 'class-y', repoPublished: false }),
     ]);
-    mocks.findUsersByRole.mockResolvedValue([{ login: 'student-1' }]);
+    mocks.findStudentsWithGitLogin.mockResolvedValue([{ login: 'student-1' }]);
     mocks.createRepositoriesTriggerAndWait.mockResolvedValue({ ok: true, output: { created: 0 } });
     await runCron();
     expect(mocks.recordSystem).not.toHaveBeenCalled();
@@ -259,7 +261,7 @@ describe('release job system rows', () => {
     mocks.findReadyForRelease.mockResolvedValue([
       assignmentRow('a2', { classroomId: 'class-y', repoPublished: false }),
     ]);
-    mocks.findUsersByRole.mockResolvedValue([{ login: 'student-1' }]);
+    mocks.findStudentsWithGitLogin.mockResolvedValue([{ login: 'student-1' }]);
     mocks.findPublishedAssignments.mockRejectedValue(new Error('database blip'));
     await expect(runCron()).resolves.toBeUndefined();
     expect(rowFor('class-y')?.data).toMatchObject({
@@ -336,7 +338,7 @@ describe('release: a repo still being set up', () => {
 
   beforeEach(() => {
     mocks.findReadyForRelease.mockResolvedValue([assignmentRow('a1', { classroomId: 'class-x' })]);
-    mocks.findUsersByRole.mockResolvedValue([{ id: 'u-stuck', login: 'stuck' }]);
+    mocks.findStudentsWithGitLogin.mockResolvedValue([{ id: 'u-stuck', login: 'stuck' }]);
   });
 
   it('creates it again, then opens the assignment once it is set up', async () => {

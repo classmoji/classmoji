@@ -567,3 +567,44 @@ describe('buildWeekAndDaybookEvents', () => {
     expect(january.assignments).toHaveLength(1);
   });
 });
+
+describe('buildDaybook — a learner with no git account', () => {
+  it('carries the mark onto the card of work with no due date', () => {
+    // No repository is ever made for them, so the row stays PREPARING.
+    const { rows } = buildDaybook(
+      [{ ...row({ status: 'PREPARING' }), needsGitAccount: true }],
+      [],
+      [],
+      false,
+      NOW
+    );
+    expect(findRow(rows, NOW.format('YYYY-MM-DD')).assignments).toEqual([
+      expect.objectContaining({ kind: 'open', needsGitAccount: true }),
+    ]);
+  });
+
+  it('carries the mark onto the due and out cards, and onto no other row', () => {
+    const { rows } = buildDaybook(
+      [
+        { ...row({ assignmentId: 'due', deadline: '2026-12-02T23:59:00' }), needsGitAccount: true },
+        {
+          ...row({ assignmentId: 'out', status: 'SCHEDULED', opensAt: '2026-12-02T09:00:00' }),
+          needsGitAccount: true,
+        },
+        row({ assignmentId: 'quiz', type: 'QUIZ', deadline: '2026-12-02T23:59:00' }),
+      ],
+      [],
+      [],
+      false,
+      NOW
+    );
+    const cards = findRow(rows, '2026-12-02').assignments;
+    expect(
+      cards.map(c => [c.kind, 'assignmentId' in c && c.assignmentId, 'needsGitAccount' in c])
+    ).toEqual([
+      ['due', 'due', true],
+      ['out', 'out', true],
+      ['due', 'quiz', false],
+    ]);
+  });
+});

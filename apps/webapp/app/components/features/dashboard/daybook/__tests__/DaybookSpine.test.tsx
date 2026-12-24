@@ -10,6 +10,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import type { StudentCourseworkRow } from '@classmoji/services';
+import { NEEDS_GIT_ACCOUNT_MESSAGE } from '~/utils/repoAccess';
 import DaybookSpine from '../DaybookSpine';
 import type { DaybookEvent, DaybookRepository } from '../daybook';
 
@@ -95,7 +96,9 @@ describe('DaybookSpine — rendering', () => {
 
   it('shows a Submitted pill on a done due card', () => {
     const html = render({
-      coursework: [row({ title: 'Lab 6', deadline: '2026-12-01T23:59:00', done: true })],
+      coursework: [
+        row({ title: 'Lab 6', deadline: '2026-12-01T23:59:00', status: 'SUBMITTED', done: true }),
+      ],
     });
     expect(html).toContain('Submitted');
   });
@@ -156,5 +159,58 @@ describe('DaybookSpine — rendering', () => {
     });
     expect(html).toContain('Opens');
     expect(html).not.toContain('>Due');
+  });
+});
+
+describe('DaybookSpine — a learner with no git account', () => {
+  it('says a repository assignment needs one, with no link and no completion pill', () => {
+    const html = render({
+      coursework: [
+        {
+          ...row({ title: 'Problem Set 4', deadline: '2026-12-02T23:59:00' }),
+          needsGitAccount: true,
+        },
+      ],
+    });
+    expect(html).toContain('Problem Set 4');
+    expect(html).toContain(NEEDS_GIT_ACCOUNT_MESSAGE);
+    expect(html).not.toContain('<a ');
+    expect(html).not.toContain('Not submitted');
+  });
+
+  it('says so on work with no due date too', () => {
+    const html = render({
+      coursework: [{ ...row({ title: 'Problem Set 5' }), needsGitAccount: true }],
+    });
+    expect(html).toContain('No due date');
+    expect(html).toContain(NEEDS_GIT_ACCOUNT_MESSAGE);
+    expect(html).not.toContain('Not submitted');
+  });
+
+  it('says nothing of the kind to anyone else', () => {
+    const html = render({
+      coursework: [
+        row({
+          title: 'Problem Set 4',
+          deadline: '2026-12-02T23:59:00',
+          status: 'NOT_SUBMITTED',
+          href: '/a',
+        }),
+      ],
+    });
+    expect(html).not.toContain(NEEDS_GIT_ACCOUNT_MESSAGE);
+    expect(html).toContain('Not submitted');
+  });
+});
+
+describe('DaybookSpine — repository cards', () => {
+  it('opens the git host in a new tab, never in this window (an LMS may be framing it)', () => {
+    const html = render({
+      isRepoOnly: true,
+      repositories: [{ id: 'r1', title: 'Lab repo', url: 'https://github.com/org/lab-ada' }],
+    });
+    const anchor = html.match(/<a [^>]*github\.com[^>]*>/)?.[0];
+    expect(anchor).toContain('target="_blank"');
+    expect(anchor).toContain('rel="noopener noreferrer"');
   });
 });

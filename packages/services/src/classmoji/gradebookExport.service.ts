@@ -1,8 +1,7 @@
 import {
-  calculateAssignmentGrade,
   calculateStudentFinalGrade,
   finalStudentGrade,
-  gradedItemValue,
+  gradebookCellValue,
 } from '@classmoji/utils';
 import type { GitRepo, GitRepoAssignment, OrganizationSettings } from '@classmoji/utils';
 
@@ -27,7 +26,12 @@ import { loadGradeItems } from './assignmentSubmission.service.ts';
  * classroom id the caller's gate resolved.
  */
 
-const BASE_HEADERS = ['Name', 'Git Username', 'Email', 'School ID'] as const;
+/**
+ * `User ID` is the student's Classmoji id: the one key every row has (a learner
+ * an LMS launch enrolled has no git username, email or school id), and the id
+ * the student report opens by for one with no username (`memberPathKey`).
+ */
+const BASE_HEADERS = ['Name', 'Git Username', 'Email', 'School ID', 'User ID'] as const;
 
 export interface GradebookExport {
   headers: string[];
@@ -127,15 +131,16 @@ export const buildGradebookExport = async (
     const items = quizItems.get(student.id) ?? [];
 
     const grades = columns.map(assignment => {
-      if (assignment.type === 'QUIZ' || assignment.type === 'SUBMISSION') {
-        const item = items.find(i => i.assignment_id === assignment.id);
-        const value = item ? gradedItemValue(item) : null;
-        return value === null ? null : round1(value);
-      }
-      const submission = submissionFor(repos, assignment.id);
-      const value = submission
-        ? calculateAssignmentGrade(submission as GitRepoAssignment, emojiMappings, settings)
-        : null;
+      const value = gradebookCellValue({
+        type: assignment.type,
+        item: items.find(i => i.assignment_id === assignment.id),
+        submission:
+          assignment.type === 'REPO'
+            ? (submissionFor(repos, assignment.id) as GitRepoAssignment | undefined)
+            : null,
+        emojiMappings,
+        settings,
+      });
       return value === null ? null : round1(value);
     });
 
@@ -154,6 +159,7 @@ export const buildGradebookExport = async (
       student.login ?? null,
       student.email ?? null,
       student.school_id ?? null,
+      student.id,
       ...grades,
       course >= 0 ? round1(course) : null,
       letter ?? null,

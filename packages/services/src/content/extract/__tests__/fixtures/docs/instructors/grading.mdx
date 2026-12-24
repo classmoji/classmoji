@@ -99,6 +99,6 @@ If you changed the breakpoints in the gradebook without saving them, the button 
 
 ### Student report
 
-Click a student's name in the gradebook (or **View** on the Students list) to open a student's report at `/admin/:class/students/:login` (also under `/teacher`).
+Click a student's name in the gradebook (or **View** on the Students list) to open a student's report at `/admin/:class/students/:student` (also under `/teacher`). A student who joins from an LMS course and has no Github or Gitlab account gets a report too.
 
 It shows the student's name, login, school ID (owner-editable), and tokens; tiles for **Total** with letter, **Graded so far** (quizzes that have not opened yet are not counted), **Late** (hours, and the points the penalty took), and **Final letter override**, each counting repository and quiz assignments; then their assignments grouped by module, each with its status, grade, **View** (the repo on Github or Gitlab), **Waive late**, and **Grade now**. A quiz row shows the score the total counts (hover it for the score before the late penalty), its late hours, **Missing** with a 0 once the due date has passed with no finished attempt, **Late waived** with the shield to restore it, or **Opens** with the date before it opens. A **Private note** at the bottom is visible to staff only.

@@ -799,10 +799,12 @@ const SET_PUBLISHED_TX = {
 
 /**
  * Publish or unpublish a repository of the classroom, and notify its students
- * when the flag flipped. Answers the repository row with `changed`: whether
- * this write flipped the flag, from the value it replaced, read under the
- * row's lock in the write's own transaction. A repository not in this
- * classroom throws.
+ * when the flag flipped: the accepted students with a git account
+ * (`notification.getRepositoryNoticeRecipients`, one rule for every surface
+ * that publishes: the web, the MCP and the release job). Answers the
+ * repository row with `changed`: whether this write flipped the flag, from
+ * the value it replaced, read under the row's lock in the write's own
+ * transaction. A repository not in this classroom throws.
  *
  * `classroomId` is REQUIRED and scopes the write — see `deleteById` above.
  */
@@ -833,7 +835,7 @@ export const setPublished = async (id: string, isPublished: boolean, classroomId
 
   if (changed) {
     await notificationService.runSafely('repository publish notification', async () => {
-      const studentIds = await notificationService.getStudentsInClassroom(mod.classroom_id);
+      const studentIds = await notificationService.getRepositoryNoticeRecipients(mod.classroom_id);
       // "Project" on Gitlab, "Repository" on Github (also the email subject).
       const org = await getPrisma().gitOrganization.findFirst({
         where: { classrooms: { some: { id: mod.classroom_id } } },

@@ -6,6 +6,7 @@ import { IconPlus, IconSearch } from '@tabler/icons-react';
 import { ConfirmDialog } from '~/components/forms/ConfirmDialog.tsx';
 import { toastNotify } from '~/components/reader/notify.ts';
 import {
+  bridgeTarget,
   buildEmbeddedLexiconHref,
   buildEmbeddedPageHref,
   buildScrollMessage,
@@ -155,16 +156,22 @@ export function LexiconPage({ data }: { data: LexiconPageData }) {
     const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
     element.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
     element.focus({ preventScroll: true });
-    // Inside the webapp's auto-height frame the host does the scrolling.
-    if (embed.viewportTracking && embed.embedParentOrigin && window.parent !== window) {
+    // Inside the webapp's auto-height frame the host does the scrolling. The
+    // entry's place in the document, not in the frame's view: a frame still
+    // sized to the page it left scrolls this document itself, and that
+    // scroll is gone once the frame takes this document's height. Its first
+    // run comes before the layout has read the frame's parent (`bridgeTarget`).
+    const target = embed.viewportTracking ? bridgeTarget(embed.embedParentOrigin) : null;
+    if (target && window.parent !== window) {
       window.parent.postMessage(
         buildScrollMessage({
           classroomSlug: classroom.slug,
-          top: element.getBoundingClientRect().top,
+          top: element.getBoundingClientRect().top + window.scrollY,
           align: 'start',
           offset: JUMP_OFFSET,
+          lexicon: true,
         }),
-        embed.embedParentOrigin
+        target
       );
     }
   });

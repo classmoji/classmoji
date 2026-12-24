@@ -16,6 +16,20 @@ import { whoamiTool } from './whoami.ts';
 import { billingStatusTool } from './billing.ts';
 import { classroomCreateOptionsTool, classroomCreateTool } from './classroomCreate.ts';
 import { importJobGetTool, importJobRetryTool } from './importJobs.ts';
+import {
+  ltiConnectionsListTool,
+  ltiCourseLinkUpdateTool,
+  ltiCourseUnbindTool,
+  ltiInstallRegisterTool,
+  ltiInstallWithdrawTool,
+  ltiPairingUndoTool,
+} from './lti.ts';
+import {
+  ltiCourseSyncTool,
+  ltiGradeSyncStatusTool,
+  ltiRosterListTool,
+  ltiRosterMatchTool,
+} from './ltiGradebook.ts';
 import { feedbackReadTool, feedbackWriteTool, feedbackDeleteTool } from './feedback.ts';
 import { readTools } from './reads.ts';
 import { gradeAddTool, gradeRemoveTool, gradeRemoveAllTool } from './grades.ts';
@@ -113,7 +127,7 @@ import {
   repoContributionsCommitsTool,
   repoContributionsTool,
 } from './repoContributions.ts';
-import { rosterAddStudentTool, rosterRemoveStudentTool } from './roster.ts';
+import { rosterAddStudentTool, rosterBlockLiftTool, rosterRemoveStudentTool } from './roster.ts';
 import { staffAddTool, staffUpdateTool, staffRemoveTool } from './staff.ts';
 import { quizCreateTool, quizUpdateTool, quizPublishTool, quizDeleteTool } from './quizzes.ts';
 import { listQuizAttemptsTool } from './quizAttempts.ts';
@@ -180,6 +194,19 @@ export function registerAllTools(): void {
   // retry of a failed one (rows written by the import service).
   registerToolDefinition(importJobGetTool);
   registerToolDefinition(importJobRetryTool);
+  // LTI setup (OWNER; platform admins only while `LTI_ADMINS_ONLY`), as Settings → LTI:
+  // hidden from Ask Moji and refused under View as; the LTI service writes
+  // the rows for the caller (serviceActor).
+  registerToolDefinition(ltiConnectionsListTool);
+  registerToolDefinition(ltiInstallRegisterTool);
+  registerToolDefinition(ltiInstallWithdrawTool);
+  registerToolDefinition(ltiCourseUnbindTool);
+  registerToolDefinition(ltiCourseLinkUpdateTool);
+  registerToolDefinition(ltiPairingUndoTool);
+  registerToolDefinition(ltiRosterListTool);
+  registerToolDefinition(ltiGradeSyncStatusTool);
+  registerToolDefinition(ltiRosterMatchTool);
+  registerToolDefinition(ltiCourseSyncTool);
 
   // The platform-wide feedback board (/feedback): any signed-in user, no
   // classroom (roles: null). No audit rows, by decision: the webapp writes
@@ -380,6 +407,7 @@ export function registerAllTools(): void {
   // Roster (OWNER — add sends real emails; remove is destructive, confirm-gated)
   registerToolDefinition(rosterAddStudentTool);
   registerToolDefinition(rosterRemoveStudentTool);
+  registerToolDefinition(rosterBlockLiftTool);
 
   // Teaching staff — assistants/TAs, teachers and co-owners (OWNER — add sends
   // a real GitHub org invite and needs confirm for OWNER; remove is

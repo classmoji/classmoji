@@ -1,4 +1,8 @@
-import { COOKIE_PREFIX, sessionCookieRegexFor } from '@classmoji/auth/secret';
+import {
+  COOKIE_PREFIX,
+  frameSessionCookieRegexFor,
+  sessionCookieRegexFor,
+} from '@classmoji/auth/secret';
 
 import { frameAncestorOrigins } from './env.server.ts';
 
@@ -56,10 +60,13 @@ export { sessionCookieRegexFor };
 
 /** Session cookie name(s) better-auth sets, for THIS deployment's prefix. */
 const SESSION_COOKIE = sessionCookieRegexFor(COOKIE_PREFIX);
+/** The frame session cookie (an LTI launch session inside the LMS page's frame). */
+const FRAME_SESSION_COOKIE = frameSessionCookieRegexFor(COOKIE_PREFIX);
 
-/** Does this request carry a Classmoji session? */
+/** Does this request carry a Classmoji session (first-party, or the LMS frame's)? */
 export function hasSessionCookie(request: Request): boolean {
-  return SESSION_COOKIE.test(request.headers.get('cookie') || '');
+  const cookie = request.headers.get('cookie') || '';
+  return SESSION_COOKIE.test(cookie) || FRAME_SESSION_COOKIE.test(cookie);
 }
 
 /**

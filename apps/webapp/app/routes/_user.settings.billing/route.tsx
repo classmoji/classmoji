@@ -9,7 +9,8 @@ import { useCallout } from '@classmoji/ui-components';
 import FreePlans from './FreePlans';
 import ProBilling from './ProBilling';
 import type { PortalFlow } from './ProBilling';
-import { getAuthSession, isViewingAsAnotherUser } from '@classmoji/auth/server';
+import { isViewingAsAnotherUser } from '@classmoji/auth/server';
+import { accountSession } from '~/utils/confinedSession.server';
 import { BILLING_IMPERSONATION_MESSAGE } from '~/utils/impersonationSession';
 import type { Route } from './+types/route';
 
@@ -20,7 +21,7 @@ const SOURCE = 'web:billing';
 const PRICE_NOT_SET = /* @__PURE__ */ new Error('STRIPE_PRO_PRICE_ID is not set');
 
 export const loader = async ({ request }: Route.LoaderArgs) => {
-  const authData = await getAuthSession(request);
+  const authData = await accountSession(request);
   const { billing: billingService } = ClassmojiService;
 
   // The caller's own plan only: a normal page load of one's own state, so no
@@ -132,7 +133,7 @@ export const action = async ({ request }: Route.ActionArgs) => {
     return { error: BILLING_IMPERSONATION_MESSAGE };
   }
   const body = ((await request.json().catch(() => ({}))) ?? {}) as { flow?: unknown };
-  const authData = await getAuthSession(request);
+  const authData = await accountSession(request);
   const userId = authData!.userId;
   const classmojiUser = await ClassmojiService.user.findById(userId);
 

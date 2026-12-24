@@ -135,7 +135,7 @@ describe('files delivery', () => {
     }
   );
 
-  it('boxes HTML: sandbox with scripts and no same-origin, no referrer, shim after the doctype', async () => {
+  it('boxes HTML: sandbox with scripts and no same-origin, the host alone as referrer, shim after the doctype', async () => {
     const { response } = await fetchFile('games/snake/index.html');
     expect(response.status).toBe(200);
     expect(response.headers.get('Content-Type')).toBe('text/html; charset=utf-8');
@@ -147,7 +147,7 @@ describe('files delivery', () => {
     );
     expect(csp).not.toContain('allow-same-origin');
     expect(csp).not.toContain('allow-top-navigation');
-    expect(response.headers.get('Referrer-Policy')).toBe('no-referrer');
+    expect(response.headers.get('Referrer-Policy')).toBe('strict-origin');
     // Still a content response in every other respect.
     expect(response.headers.get('X-Content-Type-Options')).toBe('nosniff');
     expect(response.headers.get('Access-Control-Allow-Origin')).toBe('*');
@@ -169,7 +169,7 @@ describe('files delivery', () => {
     expect(response.status).toBe(200);
     expect(response.headers.get('Content-Type')).toBe('application/xhtml+xml; charset=utf-8');
     expect(response.headers.get('Content-Security-Policy')).toBe(BOX_CONTENT_SECURITY_POLICY);
-    expect(response.headers.get('Referrer-Policy')).toBe('no-referrer');
+    expect(response.headers.get('Referrer-Policy')).toBe('strict-origin');
     const body = await response.text();
     expect(body).toBe(FILES['page.xhtml'].body);
     expect(body).not.toContain('data-cm-storage-shim');
@@ -210,7 +210,7 @@ describe('files delivery', () => {
     expect(response.status).toBe(200);
     expect(response.body).toBeNull();
     expect(response.headers.get('Content-Security-Policy')).toBe(BOX_CONTENT_SECURITY_POLICY);
-    expect(response.headers.get('Referrer-Policy')).toBe('no-referrer');
+    expect(response.headers.get('Referrer-Policy')).toBe('strict-origin');
     expect(response.headers.get('Content-Length')).toBeNull();
   });
 
@@ -607,7 +607,7 @@ describe('preview frame', () => {
     expect(response.status).toBe(200);
     expect(response.headers.get('Content-Type')).toBe('text/html; charset=utf-8');
     expect(response.headers.get('Content-Security-Policy')).toBe(BOX_CONTENT_SECURITY_POLICY);
-    expect(response.headers.get('Referrer-Policy')).toBe('no-referrer');
+    expect(response.headers.get('Referrer-Policy')).toBe('strict-origin');
     expect(response.headers.get('Cache-Control')).toBe('public, max-age=3600');
     expect(response.headers.get('X-Content-Type-Options')).toBe('nosniff');
     expect(await response.text()).toBe(PREVIEW_FRAME_HTML);

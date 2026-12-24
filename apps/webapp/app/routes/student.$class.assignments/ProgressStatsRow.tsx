@@ -1,11 +1,12 @@
 import { AnimatedNumber, RingChart, StatItem } from '~/components/features/dashboard';
+import { NEEDS_GIT_ACCOUNT_MESSAGE } from '~/utils/repoAccess';
 import { formatDeadline } from '~/components/features/assignments/formatDeadline';
 import { Panel } from '@classmoji/ui-components';
 import tokenImage from '~/assets/images/token.png';
 
 /**
  * The student Assignments tab's header row. The left tile is a spotlight on
- * what's due soonest (mirroring the dashboard's "Up next"); the other three
+ * what's due soonest; the other three
  * are plain counts. The classroom's own name already shows in the sidebar's
  * classroom switcher, so it isn't repeated here.
  */
@@ -17,10 +18,12 @@ export interface BucketCounts {
   dueThisWeek: number;
 }
 
-/** The student's own soonest-due, not-yet-done assignment (studentCoursework.upNext), or none. */
+/** The student's own soonest-due, not-yet-done assignment, or none. */
 export interface NextDue {
   title: string;
   deadline: string | null;
+  /** A repository assignment for a learner with no Github or Gitlab account: the tile says so. */
+  needsGitAccount?: boolean;
 }
 
 interface ProgressStatsRowProps {
@@ -37,9 +40,12 @@ const NextDueTile = ({ next }: { next: NextDue | null }) => (
         <div className="text-base sm:text-lg font-semibold tracking-tight leading-tight text-ink-0 line-clamp-2">
           {next.title}
         </div>
-        <div className="mt-0.5 text-xs text-ink-3 truncate">
+        <div className="mt-0.5 text-xs text-ink-3">
           {next.deadline ? formatDeadline(next.deadline, 'current') : 'No deadline'}
         </div>
+        {next.needsGitAccount && (
+          <div className="mt-0.5 text-xs text-ink-2">{NEEDS_GIT_ACCOUNT_MESSAGE}</div>
+        )}
       </div>
     ) : (
       <div className="mt-1 text-base sm:text-lg font-semibold text-ink-0">All caught up</div>

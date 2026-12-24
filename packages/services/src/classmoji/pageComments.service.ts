@@ -41,6 +41,8 @@ import {
   redactLockedSections,
 } from '@classmoji/page-schema/sections';
 import type { AuditLogAction, ClassroomStatus, Prisma, Role } from '@classmoji/database/client';
+import { canEnterClassroom } from '@classmoji/utils/classroom-entry';
+import { learnerNamerFor } from './learnerName.ts';
 
 import {
   isBlockId,
@@ -49,6 +51,7 @@ import {
   sectionViewer,
   type SectionViewer,
 } from './pageSections.service.ts';
+import type { ConfinedScope } from './confinedScope.ts';
 
 // ── Limits ─────────────────────────────────────────────────────────────────
 
@@ -121,21 +124,6 @@ function requireId(value: unknown, label: string): asserts value is string {
 const CLASSROOM_STATUSES: ReadonlySet<string> = new Set(['ACTIVE', 'LOCKED', 'UNPUBLISHED']);
 
 /**
- * `canEnterClassroom` from `@classmoji/auth/predicates`, mirrored (that
- * package depends on this one). UNPUBLISHED admits only its owner; LOCKED
- * admits everyone. A unit test pins the two together.
- */
-export function canEnterClassroomStatus({
-  status,
-  role,
-}: {
-  status: ClassroomStatus;
-  role: Role;
-}): boolean {
-  return !(status === 'UNPUBLISHED' && role !== 'OWNER');
-}
-
-/**
  * `canMutateClassroom` from `@classmoji/auth/predicates`, mirrored: owners
  * may always write; everyone else only while ACTIVE. The pages app's
  * `pageMutationBlocked` and the MCP's `assertMutationAllowed` read the same
@@ -204,7 +192,7 @@ export function commentAccess({
   }
   if (page?.is_draft !== false && !viewer.canViewDrafts) return { ...NO_COMMENT_ACCESS };
   const gate = { status: status as ClassroomStatus, role };
-  if (!canEnterClassroomStatus(gate)) return { ...NO_COMMENT_ACCESS };
+  if (!canEnterClassroom(gate)) return { ...NO_COMMENT_ACCESS };
 
   const frozen = !canMutateClassroomStatus(gate);
   const canWrite = !frozen;
@@ -341,19 +329,23 @@ export function commentContext({
 
 /**
  * `commentContext` with the viewer and their unlocks read from the database.
- * `page.classroom.status` is the page's own classroom's status.
+ * `page.classroom.status` is the page's own classroom's status. `confined` is
+ * the caller's confined launch session, if any (`sectionViewer`'s rule: its
+ * own classroom as STUDENT, no other).
  */
 export async function loadCommentContext({
   userId,
   page,
   blocks,
+  confined,
 }: {
   userId: string;
   page: CommentPage & { classroom: { status: ClassroomStatus | string } };
   blocks: unknown;
+  confined?: ConfinedScope | null;
 }): Promise<CommentContext> {
   const [viewer, state] = await Promise.all([
-    sectionViewer({ userId, classroomId: page.classroom_id }),
+    sectionViewer({ userId, classroomId: page.classroom_id, confined }),
     readerState({ pageId: page.id, userId }),
   ]);
   return commentContext({
@@ -591,10 +583,17 @@ export type ThreadRow = Prisma.PageCommentThreadGetPayload<{ include: typeof THR
 
 type AuthorRow = { id: string; name: string | null; image: string | null } | null;
 
-function toAuthor(user: AuthorRow, badges: ReadonlyMap<string, AuthorBadge | null>): Author | null {
+/** An author's name as one viewer gets it (`learnerName`); null = no name. */
+export type AuthorNamer = (user: { id: string; name: string | null }) => string | null;
+
+function toAuthor(
+  user: AuthorRow,
+  badges: ReadonlyMap<string, AuthorBadge | null>,
+  nameOf?: AuthorNamer
+): Author | null {
   if (!user) return null;
   return {
-    name: user.name?.trim() || UNNAMED_AUTHOR,
+    name: (nameOf ? nameOf(user) : user.name)?.trim() || UNNAMED_AUTHOR,
     image: user.image ?? null,
     badge: badges.get(user.id) ?? null,
   };
@@ -604,7 +603,9 @@ function toAuthor(user: AuthorRow, badges: ReadonlyMap<string, AuthorBadge | nul
  * A thread row → the wire `Thread` for one viewer: author name/image/badge
  * only, reactions grouped with the viewer's own marked, and per comment what
  * the viewer may do (edit: own and may write; delete: own and may write, or
- * moderator).
+ * moderator). `nameOf` gives each author's name as this viewer gets it
+ * (a learner's name in the classroom's learner-name mode); without it the
+ * stored name.
  */
 export function toThreadDto(
   row: ThreadRow,
@@ -612,10 +613,12 @@ export function toThreadDto(
     viewerUserId,
     access,
     badges,
+    nameOf,
   }: {
     viewerUserId: string;
     access: Pick<CommentAccess, 'canWrite' | 'canModerate'>;
     badges: ReadonlyMap<string, AuthorBadge | null>;
+    nameOf?: AuthorNamer;
   }
 ): Thread {
   return {
@@ -624,13 +627,13 @@ export function toThreadDto(
     quote: row.quote,
     quoteOccurrence: row.quote_occurrence,
     resolvedAt: row.resolved_at ? row.resolved_at.toISOString() : null,
-    resolvedBy: toAuthor(row.resolved_by, badges),
+    resolvedBy: toAuthor(row.resolved_by, badges, nameOf),
     createdAt: row.created_at.toISOString(),
     comments: row.comments.map(comment => {
       const own = comment.author_id !== null && comment.author_id === viewerUserId;
       return {
         id: comment.id,
-        author: toAuthor(comment.author, badges),
+        author: toAuthor(comment.author, badges, nameOf),
         body: comment.body,
         createdAt: comment.created_at.toISOString(),
         editedAt: comment.edited_at ? comment.edited_at.toISOString() : null,
@@ -731,9 +734,20 @@ function userIdsOf(rows: readonly ThreadRow[]): string[] {
 }
 
 async function toDtos(ctx: CommentContext, rows: readonly ThreadRow[]): Promise<Thread[]> {
-  const badges = await authorBadges(ctx.page.classroom_id, userIdsOf(rows));
+  if (rows.length === 0) return [];
+  const [badges, namer] = await Promise.all([
+    authorBadges(ctx.page.classroom_id, userIdsOf(rows)),
+    // Learners' names as this viewer gets them: shortened for a learner when
+    // the classroom shows first names and initials; staff see them in full.
+    learnerNamerFor({
+      classroomId: ctx.page.classroom_id,
+      viewerId: ctx.userId,
+      viewerRole: ctx.access.role,
+    }),
+  ]);
+  const nameOf: AuthorNamer = user => namer.name(user);
   return rows.map(row =>
-    toThreadDto(row, { viewerUserId: ctx.userId, access: ctx.access, badges })
+    toThreadDto(row, { viewerUserId: ctx.userId, access: ctx.access, badges, nameOf })
   );
 }
 

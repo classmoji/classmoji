@@ -1,6 +1,7 @@
 import { redirect } from 'react-router';
-import { isSessionOpen, requireAuth } from '@classmoji/auth/server';
+import { isSessionOpen } from '@classmoji/auth/server';
 import { ClassmojiService } from '@classmoji/services';
+import { requireAccountSession } from '~/utils/confinedSession.server';
 import {
   gitlabConnectCookie,
   gitlabConnectRedirectUri,
@@ -36,7 +37,7 @@ async function finish(returnTo: string, outcome: string) {
  * account. Refused before the code is exchanged, so nothing is stored.
  */
 export const loader = async ({ request }: Route.LoaderArgs) => {
-  const authData = await requireAuth(request);
+  const authData = await requireAccountSession(request);
   if (isImpersonatingSession(authData)) {
     throw new Response(GITLAB_CONNECT_IMPERSONATION_MESSAGE, { status: 403 });
   }

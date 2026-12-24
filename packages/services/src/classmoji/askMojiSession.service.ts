@@ -66,12 +66,15 @@ export const ASK_MOJI_AUDIT = {
 /**
  * Who is asking, as `@classmoji/auth/server`'s `assertAskMojiAccess` resolved
  * it from the request. `roles` are all the bot roles held in the classroom;
- * `highestRole` the strongest of them.
+ * `highestRole` the strongest of them. `confinedSessionId`: the confined
+ * launch session (an LMS learner's) the request comes from, else null or
+ * absent.
  */
 export interface AskMojiAccess {
   userId: string;
   actorUserId: string;
   impersonation: { by: string; sessionId: string | null; expiresAt: string | null } | null;
+  confinedSessionId?: string | null;
   webSessionId: string | null;
   classroom: { id: string; slug: string; status: string; name?: string };
   roles: Role[];
@@ -157,6 +160,7 @@ const scopeOf = (a: AskMojiAccess): askMojiChat.AskMojiScope => ({
   userId: a.userId,
   actorUserId: a.actorUserId,
   impersonation: a.impersonation ? { sessionId: a.impersonation.sessionId } : null,
+  confinedSessionId: a.confinedSessionId ?? null,
 });
 
 const writeAudit = async (
@@ -237,6 +241,7 @@ const grantFor = (
         expires_at: a.impersonation.expiresAt,
       }
     : null,
+  confined_session_id: a.confinedSessionId ?? null,
   issued_at: new Date().toISOString(),
   view_as: isAskMojiRole(viewAs) ? viewAs : (a.highestRole as AskMojiRole),
   // Re-derived from current memberships by findOrCreate.

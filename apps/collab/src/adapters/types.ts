@@ -28,6 +28,7 @@ import type {
 import type { ItemView } from '@classmoji/collab/hash';
 
 import type { CollabDocRow } from '../store/types.ts';
+import type { CollabConfinement } from '../confined.ts';
 
 // ─── Errors ────────────────────────────────────────────────────────────────
 
@@ -197,9 +198,15 @@ export interface CollabAdapter<K extends CollabKind = CollabKind, Op = unknown> 
   /**
    * Today's EDIT rule for this user on this doc, plus the classroom lock
    * (`assertClassroomMutationAllowed`) and `classroom.collab_enabled`.
-   * Called on connect and on every 60-s re-check.
+   * Called on connect and on every 60-s re-check. For a confined session
+   * (`confined`, an LMS learner's) the role read is cut by `confinedRole`
+   * (../confined.ts) first: STUDENT in its own classroom, none elsewhere.
    */
-  authorize(args: { userId: string; docId: string }): Promise<AuthorizeResult>;
+  authorize(args: {
+    userId: string;
+    docId: string;
+    confined?: CollabConfinement | null;
+  }): Promise<AuthorizeResult>;
 
   /**
    * The doc's classroom, with no user check (internal API callers are

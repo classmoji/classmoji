@@ -265,7 +265,12 @@ describe('team pages', () => {
   });
 
   it('remove member, add tags, rename: each hands its actor to the team service', async () => {
-    mocks.removeTeamMember.mockResolvedValue({ removed: true, audit: AUDIT });
+    mocks.removeTeamMember.mockResolvedValue({
+      removed: true,
+      login: 'ada',
+      userId: 'u-ada',
+      audit: AUDIT,
+    });
     mocks.addTeamTags.mockResolvedValue({ added: ['tag-1'], failed: [], audit: AUDIT });
     mocks.renameTeam.mockResolvedValue({
       teamId: 't-1',

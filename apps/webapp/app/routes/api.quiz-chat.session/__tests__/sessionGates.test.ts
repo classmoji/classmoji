@@ -196,6 +196,35 @@ describe('api.quiz-chat.session — the happy path', () => {
     );
   });
 
+  it('binds the grant to a confined launch session, which the agent mints its token for', async () => {
+    assertAccessMock.mockResolvedValue({
+      userId: STUDENT,
+      classroom: { id: 'class-1', status: 'ACTIVE', slug: 'test-class' },
+      membership: { role: 'STUDENT' },
+      confined: { sessionId: 'conf-1', userId: STUDENT, classroomId: 'class-1' },
+    });
+    // A plain session read refuses a confined session.
+    getAuthSessionMock.mockResolvedValue(null);
+
+    const response = await post({ attemptId: ATTEMPT_ID });
+
+    expect(response.status).toBe(200);
+    expect(writeChatGrantMock).toHaveBeenCalledWith(
+      ATTEMPT_ID,
+      expect.objectContaining({
+        effective_user_id: STUDENT,
+        web_session_id: 'conf-1',
+        confined_session_id: 'conf-1',
+        impersonation: null,
+      })
+    );
+  });
+
+  it('a full session writes no confined session id', async () => {
+    await post({ attemptId: ATTEMPT_ID });
+    expect(writeChatGrantMock.mock.calls[0][1]).toMatchObject({ confined_session_id: null });
+  });
+
   it('answers the same way for a repeat call (the token refresh)', async () => {
     await post({ attemptId: ATTEMPT_ID });
     const again = await post({ attemptId: ATTEMPT_ID });

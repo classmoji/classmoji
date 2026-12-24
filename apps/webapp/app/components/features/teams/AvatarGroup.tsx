@@ -1,6 +1,7 @@
 import AvatarStack from '~/components/ui/display/AvatarStack';
 
 interface AvatarGroupUser {
+  id?: string;
   login: string | null;
   name?: string | null;
   avatar_url?: string | null;
@@ -21,12 +22,12 @@ const AvatarGroup = ({ users }: AvatarGroupProps) => {
       size={40}
       overflow={overflow}
       users={slicedUsers.map((user, index) => ({
-        id: String(user.id ?? user.login ?? index),
+        // By user id: a learner an LMS launch enrolled has no login.
+        id: user.id ?? user.login ?? String(index),
         login: user.login,
         name: user.name,
         avatarUrl: user.avatar_url || user.avatarUrl,
-        // A student who needs no git account may have no username: show their name.
-        tooltip: user.login ? `@${user.login}` : String(user.name ?? ''),
+        tooltip: user.login ? `@${user.login}` : (user.name ?? 'Unnamed student'),
       }))}
     />
   );

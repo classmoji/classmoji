@@ -59,6 +59,15 @@ export interface Viewer {
    * and nothing else.
    */
   impersonatedBy?: string | null;
+  /**
+   * The confined launch session an internal token was minted under (an LMS
+   * learner's turn), checked live on this request: the one classroom this
+   * request may resolve, as STUDENT only (authz/classroomContext.ts), the one
+   * classroom the identity surface lists (memberships.ts), and no tool or
+   * resource that names no classroom except those (mcp/registry.ts). Null or
+   * absent for every other token.
+   */
+  confined?: { sessionId: string; classroomId: string } | null;
 }
 
 /** Whether a user row is banned now: `banned`, with no end date or one still ahead. */

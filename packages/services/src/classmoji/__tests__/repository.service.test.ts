@@ -54,7 +54,7 @@ vi.mock('@classmoji/utils', async importOriginal => ({
 
 vi.mock('../notification.service.ts', () => ({
   runSafely: vi.fn(),
-  getStudentsInClassroom: vi.fn(async () => []),
+  getRepositoryNoticeRecipients: vi.fn(async () => []),
   createNotifications: vi.fn(),
 }));
 

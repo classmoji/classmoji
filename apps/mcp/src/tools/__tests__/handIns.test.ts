@@ -790,6 +790,7 @@ describe('the comment thread', () => {
       assignmentId: ASSIGNMENT_X,
       ownerId: STUDENT_A,
       viewerId: STUDENT_A,
+      viewerRole: 'STUDENT',
     });
     expect(rows('VIEW')).toEqual([]);
   });
@@ -838,6 +839,7 @@ describe('the comment thread', () => {
       assignmentId: ASSIGNMENT_X,
       ownerId: STUDENT_A,
       authorId: STUDENT_A,
+      viewerRole: 'STUDENT',
       body: 'Is a zip fine?',
       actor: actor(STUDENT_A, 'STUDENT', 'handin_comment_add'),
     });
@@ -854,6 +856,7 @@ describe('the comment thread', () => {
     expect(mocks.deleteComment.mock.calls[0]![0]).toMatchObject({
       classroomId: 'class-x',
       callerId: STUDENT_A,
+      viewerRole: 'STUDENT',
     });
 
     mocks.addComment.mockResolvedValue({ ok: false, reason: 'pending', audit: NO_AUDIT });

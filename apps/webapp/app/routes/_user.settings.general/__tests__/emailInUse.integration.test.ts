@@ -25,15 +25,27 @@ vi.mock('@classmoji/auth/client', () => ({ authClient: {} }));
 vi.mock('@classmoji/auth/request-impersonator', () => ({
   requestImpersonator: async () => null,
 }));
-vi.mock('~/utils/emailVerification.server', () => ({
-  sendEmailVerificationCode: sendCode,
-  consumeEmailVerificationCode: async () => false,
+vi.mock('@classmoji/services/address-code', () => ({
+  sendAddressCode: sendCode,
+  checkAddressCode: async () => ({ ok: false, reason: 'wrong' }),
+  burnPendingAddressCodes: async () => 0,
+  sendAddressChangedNotice: async () => undefined,
+  bindingForSend: () => ({ binding: 'b'.repeat(43), setCookie: 'classmoji.address_code=b' }),
+  readBrowserBinding: () => null,
+  requestIp: () => null,
+  addressCodeCheckMessage: () => 'Too many tries. Try again later.',
 }));
 
 const DATABASE_URL = process.env.DATABASE_URL ?? '';
 const isLocal = /@(localhost|127\.0\.0\.1)[:/]/.test(DATABASE_URL);
 const isSharedDevDb = /\/classmoji(\?|$)/.test(DATABASE_URL);
 const RUN = Boolean(DATABASE_URL) && isLocal && !isSharedDevDb;
+
+/** A send answers through `data()` (it sets the browser-binding cookie): its value. */
+const valueOf = (answer: unknown) => {
+  const a = answer as { type?: string; data?: unknown };
+  return a?.type === 'DataWithResponseInit' ? a.data : answer;
+};
 
 describe.skipIf(!RUN)('settings: an email held by another account', () => {
   const suite = randomUUID().slice(0, 8);
@@ -87,10 +99,10 @@ describe.skipIf(!RUN)('settings: an email held by another account', () => {
 
   it('sends a code to an address that only resembles a held one', async () => {
     sendCode.mockClear();
-    expect(await post({ intent: 'send-code', email: `h_ld@${domain}` })).toEqual({
-      codeSent: true,
-    });
-    expect(await post({ intent: 'send-code', email: `%@${domain}` })).toEqual({ codeSent: true });
+    // The account's own address is unverified, so only the new one gets a code.
+    const SENT = { codeSent: true, currentCodeSentTo: null };
+    expect(valueOf(await post({ intent: 'send-code', email: `h_ld@${domain}` }))).toEqual(SENT);
+    expect(valueOf(await post({ intent: 'send-code', email: `%@${domain}` }))).toEqual(SENT);
     expect(sendCode).toHaveBeenCalledTimes(2);
   });
 
