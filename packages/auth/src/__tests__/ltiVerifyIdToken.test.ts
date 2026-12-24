@@ -7,6 +7,7 @@
 
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { exportJWK, generateKeyPair, SignJWT, UnsecuredJWT, type JWK, type KeyLike } from 'jose';
+import { LtiFetchError } from '@classmoji/services/lti-fetch';
 import {
   forgetPlatformKeys,
   IdTokenError,
@@ -386,7 +387,7 @@ describe('the keys cache', () => {
     vi.setSystemTime(new Date('2026-12-14T14:00:00Z'));
     const keysUrl = freshKeysUrl();
     const fetchKeys = vi.fn(async () => {
-      throw new Error('down');
+      throw new LtiFetchError('TIMEOUT');
     });
     const input = {
       issuer: ISS,
@@ -416,9 +417,18 @@ describe('the keys cache', () => {
       vi.useFakeTimers({ toFake: ['Date'] });
       vi.setSystemTime(new Date('2026-12-14T15:00:00Z'));
       const keysUrl = freshKeysUrl();
-      const state = { up: true, served: [keyA.jwk] as JWK[], stamp: STAMP };
+      const state = {
+        up: true,
+        /** What the address answers with while it is not up. */
+        failure: new LtiFetchError('FETCH_FAILED') as Error,
+        served: [keyA.jwk] as unknown,
+        stamp: STAMP,
+        /** While set, a fetch waits for it before it answers. */
+        gate: null as Promise<void> | null,
+      };
       const fetchKeys = vi.fn(async () => {
-        if (!state.up) throw new Error('down');
+        await state.gate;
+        if (!state.up) throw state.failure;
         return { keys: state.served };
       });
       const launch = async (options: TokenOptions = {}) =>
@@ -434,8 +444,115 @@ describe('the keys cache', () => {
           })
         );
       const wait = (ms: number) => vi.setSystemTime(Date.now() + ms);
-      return { state, fetchKeys, launch, wait };
+      /** Launches arriving while one fetch is open, which then answers. */
+      const together = async (launches: TokenOptions[]) => {
+        let answer!: () => void;
+        state.gate = new Promise<void>(resolve => (answer = resolve));
+        const all = Promise.all(launches.map(launch));
+        await vi.waitFor(() => expect(fetchKeys).toHaveBeenCalled());
+        await new Promise(resolve => setTimeout(resolve, 50));
+        answer();
+        state.gate = null;
+        return all;
+      };
+      return { state, fetchKeys, launch, wait, together };
     }
+    const rotated = () => ({ kid: 'kid-b', key: keyB.privateKey });
+    const many = (n: number, options: TokenOptions = {}) =>
+      Array.from({ length: n }, () => options);
+
+    it.each([
+      ['no address found', new LtiFetchError('DNS_FAILED')],
+      ['no connection', new LtiFetchError('FETCH_FAILED')],
+      ['a timeout', new LtiFetchError('TIMEOUT')],
+      ['a 500', new LtiFetchError('HTTP_ERROR', 500)],
+      ['a 503', new LtiFetchError('HTTP_ERROR', 503)],
+      ['a 429', new LtiFetchError('HTTP_ERROR', 429)],
+    ])('an outage (%s) leaves the cached keys in use', async (_label, failure) => {
+      const { state, launch, wait } = platform();
+      expect(await launch()).toBe('passed');
+      Object.assign(state, { up: false, failure });
+      wait(KEYS_TTL_MS + 1);
+      expect(await launch()).toBe('passed');
+      expect(await launch()).toBe('passed');
+    });
+
+    it.each<[string, { up: boolean; failure?: Error; served?: unknown }]>([
+      ['no keys', { up: true, served: [] }],
+      ['no key set', { up: true, served: undefined }],
+      ['no key a launch may use', { up: true, served: [{ kty: 'EC', kid: 'kid-a' }] }],
+      ['a 404', { up: false, failure: new LtiFetchError('HTTP_ERROR', 404) }],
+      ['a 410', { up: false, failure: new LtiFetchError('HTTP_ERROR', 410) }],
+      ['a 403', { up: false, failure: new LtiFetchError('HTTP_ERROR', 403) }],
+      ['a redirect', { up: false, failure: new LtiFetchError('REDIRECT_REFUSED', 302) }],
+      ['a page', { up: false, failure: new LtiFetchError('BAD_RESPONSE') }],
+    ])('any other answer (%s) withdraws the cached keys', async (_label, answer) => {
+      const { state, fetchKeys, launch, wait } = platform();
+      expect(await launch()).toBe('passed');
+      Object.assign(state, answer);
+      wait(KEYS_TTL_MS + 1);
+      expect(await launch()).toBe('keys_unreachable');
+      expect(await launch()).toBe('keys_unreachable');
+      expect(fetchKeys).toHaveBeenCalledTimes(2);
+      // An outage after it brings nothing back.
+      Object.assign(state, { up: false, failure: new LtiFetchError('TIMEOUT') });
+      wait(KEYS_REFETCH_MIN_MS);
+      expect(await launch()).toBe('keys_unreachable');
+      Object.assign(state, { up: true, served: [keyA.jwk] });
+      wait(KEYS_REFETCH_MIN_MS);
+      expect(await launch()).toBe('passed');
+    });
+
+    it('keys withdrawn within their hour are dropped by the refetch an unknown key causes', async () => {
+      const { state, launch, wait } = platform();
+      expect(await launch()).toBe('passed');
+      state.served = [];
+      wait(KEYS_REFETCH_MIN_MS);
+      expect(await launch(rotated())).toBe('keys_unreachable');
+      expect(await launch()).toBe('keys_unreachable');
+    });
+
+    it('a class launching as the key changes shares one fetch, and passes', async () => {
+      const { state, fetchKeys, launch, wait, together } = platform();
+      expect(await launch()).toBe('passed');
+      state.served = [keyB.jwk];
+      fetchKeys.mockClear();
+      wait(KEYS_REFETCH_MIN_MS);
+      expect(await together(many(20, rotated()))).toEqual(many(20).map(() => 'passed'));
+      expect(fetchKeys).toHaveBeenCalledTimes(1);
+      // A key of neither set waits for nothing.
+      expect(await launch({ kid: 'kid-c', key: keyB.privateKey })).toBe('no_key');
+      expect(await launch({ kid: 'kid-b' })).toBe('bad_signature');
+      expect(fetchKeys).toHaveBeenCalledTimes(1);
+    });
+
+    it('a key changed under the same id is picked up by everyone launching', async () => {
+      const { state, fetchKeys, launch, wait, together } = platform();
+      expect(await launch()).toBe('passed');
+      state.served = [{ ...keyB.jwk, kid: 'kid-a' }];
+      fetchKeys.mockClear();
+      wait(KEYS_REFETCH_MIN_MS);
+      expect(await together(many(10, { key: keyB.privateKey }))).toEqual(
+        many(10).map(() => 'passed')
+      );
+      expect(fetchKeys).toHaveBeenCalledTimes(1);
+    });
+
+    it('while the new key cannot be fetched, everyone holding it reads the outage', async () => {
+      const { state, fetchKeys, launch, wait, together } = platform();
+      expect(await launch()).toBe('passed');
+      state.up = false;
+      fetchKeys.mockClear();
+      wait(KEYS_REFETCH_MIN_MS);
+      expect(await together([...many(10, rotated()), {}])).toEqual([
+        ...many(10).map(() => 'keys_unreachable'),
+        'passed',
+      ]);
+      // The fetch done, for the rest of its minute too.
+      expect(await launch(rotated())).toBe('keys_unreachable');
+      expect(await launch()).toBe('passed');
+      expect(fetchKeys).toHaveBeenCalledTimes(1);
+    });
 
     it('every launch passes on the cached keys up to the limit, trying the address once a minute', async () => {
       const { state, fetchKeys, launch, wait } = platform();
@@ -485,20 +602,19 @@ describe('the keys cache', () => {
       const { state, fetchKeys, launch, wait } = platform();
       expect(await launch()).toBe('passed');
       state.up = false;
-      const rotated = { kid: 'kid-b', key: keyB.privateKey };
       // Keys within their hour, then past it: one fetch each.
       wait(KEYS_REFETCH_MIN_MS);
-      expect(await launch(rotated)).toBe('keys_unreachable');
+      expect(await launch(rotated())).toBe('keys_unreachable');
       expect(fetchKeys).toHaveBeenCalledTimes(2);
       wait(KEYS_TTL_MS);
-      expect(await launch(rotated)).toBe('keys_unreachable');
+      expect(await launch(rotated())).toBe('keys_unreachable');
       expect(fetchKeys).toHaveBeenCalledTimes(3);
       expect(await launch()).toBe('passed');
       // Answering again, the address gives the new key.
       state.up = true;
       state.served = [keyB.jwk];
       wait(KEYS_REFETCH_MIN_MS);
-      expect(await launch(rotated)).toBe('passed');
+      expect(await launch(rotated())).toBe('passed');
       expect(await launch()).toBe('no_key');
       expect(fetchKeys).toHaveBeenCalledTimes(4);
     });

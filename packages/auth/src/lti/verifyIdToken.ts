@@ -8,11 +8,16 @@
  * platforms sharing a keys URL share its fetch. An unknown `kid` or a
  * signature that fails refetches the keys once, then not again for a minute
  * (per keys URL, whatever the stamp), so a platform's key rotation is picked
- * up while a forged token cannot make us fetch on every request.
+ * up while a forged token cannot make us fetch on every request. Within that
+ * minute such a launch waits for the last fetch and is checked once with its
+ * keys, so a whole class launching as a key changes shares one fetch.
  *
- * Keys over an hour old are refetched. While that fails, the cached ones are
- * used until they are four hours old, then every launch is refused until the
- * platform answers. A launch with no keys it may use joins the fetch under way.
+ * Keys over an hour old are refetched. In an outage (no address, no
+ * connection, a timeout, a 5xx or a 429) the cached ones are used until they
+ * are four hours old, then every launch is refused until the platform answers.
+ * Any other answer without a usable key withdraws them: they are dropped, and
+ * launches are refused until it gives some. A launch with no keys it may use
+ * joins the fetch under way.
  *
  * Checks here: the signature, `iss`, `aud` naming the client ID and no one
  * else, `azp` (equal to it when present), `exp`, `iat` within ten minutes, and
@@ -111,17 +116,26 @@ function fetchKeys(keysUrl: string, stamp: number, fetcher: FetchKeys): Promise<
   return entry;
 }
 
+/** Whether a failed fetch says nothing about the keys: the platform could not be asked, or could not answer. */
+const isOutage = (error: unknown) =>
+  error instanceof LtiFetchError &&
+  (['DNS_FAILED', 'FETCH_FAILED', 'TIMEOUT'].includes(error.code) ||
+    (error.code === 'HTTP_ERROR' && (error.status! >= 500 || error.status === 429)));
+
 async function readKeys(keysUrl: string, freshFor: number, fetcher: FetchKeys): Promise<KeysEntry> {
-  let body: unknown;
+  let keys: ReturnType<typeof ltiSigningKeys> = null;
+  let outage = false;
   try {
-    body = await fetcher(keysUrl);
+    keys = ltiSigningKeys(await fetcher(keysUrl));
   } catch (error) {
-    if (error instanceof LtiFetchError || error instanceof Error)
-      throw new IdTokenError('keys_unreachable');
-    throw error;
+    outage = isOutage(error);
   }
-  const keys = ltiSigningKeys(body);
-  if (!keys) throw new IdTokenError('keys_unreachable');
+  if (!keys) {
+    // Withdrawn, unless a later fetch stored newer ones.
+    const stored = keysCache.get(keysUrl);
+    if (!outage && stored && stored.freshFor <= freshFor) keysCache.delete(keysUrl);
+    throw new IdTokenError('keys_unreachable');
+  }
   const entry: KeysEntry = {
     keys: createLocalJWKSet({ keys } as JSONWebKeySet),
     fetchedAt: Date.now(),
@@ -145,33 +159,36 @@ const mayFetch = (keysUrl: string, stamp: number) => {
 };
 
 /**
- * The keys a launch is checked with: the cached ones for an hour after their
- * fetch, then a refetch's. `refetchFailed` says this launch's refetch failed
- * and these are the cached ones.
+ * The keys a launch is checked with first: the cached ones for an hour after
+ * their fetch, then a refetch's, or the cached ones again in an outage.
  */
-async function keysFor(
-  keysUrl: string,
-  stamp: number,
-  fetcher: FetchKeys
-): Promise<{ entry: KeysEntry; refetchFailed: boolean }> {
-  const stored = keysCache.get(keysUrl);
-  // Fetched before the platform's last edit: never used.
-  const cached = stored && stored.freshFor >= stamp ? stored : null;
-  const younger = (limit: number) => !!cached && Date.now() - cached.fetchedAt <= limit;
-  if (cached && younger(KEYS_TTL_MS)) return { entry: cached, refetchFailed: false };
+async function keysFor(keysUrl: string, stamp: number, fetcher: FetchKeys): Promise<KeysEntry> {
+  const cached = (limit: number) => {
+    const stored = keysCache.get(keysUrl);
+    // Fetched before the platform's last edit: never used.
+    if (!stored || stored.freshFor < stamp) return null;
+    return Date.now() - stored.fetchedAt <= limit ? stored : null;
+  };
+  const current = cached(KEYS_TTL_MS);
+  if (current) return current;
   if (mayFetch(keysUrl, stamp)) {
     try {
-      return { entry: await fetchKeys(keysUrl, stamp, fetcher), refetchFailed: false };
+      return await fetchKeys(keysUrl, stamp, fetcher);
     } catch (error) {
-      if (cached && younger(KEYS_STALE_MAX_MS)) return { entry: cached, refetchFailed: true };
+      const stale = cached(KEYS_STALE_MAX_MS);
+      if (stale) return stale;
       throw error;
     }
   }
-  if (cached && younger(KEYS_STALE_MAX_MS)) return { entry: cached, refetchFailed: false };
-  // The last fetch started less than a minute ago, after the platform's last
-  // edit: its keys, or its failure, are this launch's too.
-  return { entry: await lastFetch.get(keysUrl)!.entry, refetchFailed: false };
+  return cached(KEYS_STALE_MAX_MS) ?? lastFetched(keysUrl);
 }
+
+/**
+ * The last fetch's keys, waited for when it is under way, or its failure.
+ * Only when `mayFetch` refuses one: that fetch then started less than a minute
+ * ago, after the platform's last edit.
+ */
+const lastFetched = (keysUrl: string) => lastFetch.get(keysUrl)!.entry;
 
 export interface VerifyIdTokenInput {
   idToken: string;
@@ -218,7 +235,7 @@ export async function verifyIdToken(input: VerifyIdTokenInput): Promise<JWTPaylo
       currentDate: new Date(nowSeconds * 1000),
     });
 
-  const { entry, refetchFailed } = await keysFor(keysUrl, stamp, fetcher);
+  const entry = await keysFor(keysUrl, stamp, fetcher);
 
   let payload: JWTPayload;
   try {
@@ -229,15 +246,12 @@ export async function verifyIdToken(input: VerifyIdTokenInput): Promise<JWTPaylo
       error instanceof errors.JWSSignatureVerificationFailed ||
       error instanceof errors.JWKSMultipleMatchingKeys;
     if (!keyProblem) throw refusalFor(error);
-    if (refetchFailed) throw new IdTokenError('keys_unreachable');
-    if (!mayFetch(keysUrl, stamp)) {
-      throw new IdTokenError(
-        error instanceof errors.JWKSNoMatchingKey ? 'no_key' : 'bad_signature'
-      );
-    }
-    const refetched = await fetchKeys(keysUrl, stamp, fetcher);
+    const latest = mayFetch(keysUrl, stamp)
+      ? await fetchKeys(keysUrl, stamp, fetcher)
+      : await lastFetched(keysUrl);
+    if (latest === entry) throw refusalFor(error);
     try {
-      ({ payload } = await verifyWith(refetched));
+      ({ payload } = await verifyWith(latest));
     } catch (retryError) {
       throw refusalFor(retryError);
     }
