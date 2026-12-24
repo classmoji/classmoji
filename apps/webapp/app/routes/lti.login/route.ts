@@ -1,6 +1,7 @@
 /**
- * GET|POST /lti/login — an LMS's OIDC login initiation for an LTI 1.3 launch
- * (@classmoji/auth/lti `handleLtiLogin`). A resource route: React Router's
+ * POST /lti/login — an LMS's OIDC login initiation for an LTI 1.3 launch (a
+ * GET is refused with the generic notice).
+ * `handleLtiLogin` in @classmoji/auth/lti. A resource route: React Router's
  * origin check does not run here (the platform posts cross-site).
  *
  * INTENTIONALLY PUBLIC — the platform's own request starts a launch; it writes

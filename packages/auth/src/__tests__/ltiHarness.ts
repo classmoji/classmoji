@@ -316,17 +316,16 @@ export function makeHarness(keysByUrl: Map<string, unknown>) {
    * The `Origin` a platform's own page sends with its login initiation:
    * Coursera's site; for Canvas, the origin a proven install pinned (its API
    * origin, else its tenant's), or the address a pending one was registered
-   * with. Null for the other kinds, which initiate with a GET here. Throws for
-   * a Canvas install with neither: such a test names `headers.origin` itself.
+   * with. Throws for a Canvas install with neither: such a test names
+   * `headers.origin` itself.
    */
-  async function initiationOrigin(install: FakeInstall): Promise<string | null> {
+  async function initiationOrigin(install: FakeInstall): Promise<string> {
     const { db } = await m();
     const row = await db.ltiInstall.findUniqueOrThrow({
       where: { id: install.id },
       include: { platform: true },
     });
     if (row.platform.kind === 'coursera') return 'https://www.coursera.org';
-    if (row.platform.kind !== 'canvas') return null;
     const origin = row.proven_at
       ? (row.api_origin ?? (row.tenant ? `https://${row.tenant}` : null))
       : row.canvas_host && `https://${row.canvas_host}`;
@@ -338,8 +337,8 @@ export function makeHarness(keysByUrl: Map<string, unknown>) {
 
   /**
    * The platform's login initiation; answers the auth redirect, its state and
-   * nonce. Canvas and Coursera send a form POST from their own page
-   * (`initiationOrigin`, or `headers.origin`); the other kinds a GET.
+   * nonce. An LMS sends a form POST from its own page (`initiationOrigin`, or
+   * `headers.origin`).
    */
   async function login(
     jar: Jar,
@@ -356,22 +355,16 @@ export function makeHarness(keysByUrl: Map<string, unknown>) {
       ...extra,
     });
     const origin = headers.origin ?? (await initiationOrigin(install));
-    let request: Request;
-    if (origin) {
-      request = new Request(url, {
-        method: 'POST',
-        headers: {
-          cookie: jar.header(),
-          'content-type': 'application/x-www-form-urlencoded',
-          ...headers,
-          origin,
-        },
-        body: params.toString(),
-      });
-    } else {
-      url.search = params.toString();
-      request = new Request(url, { headers: { cookie: jar.header(), ...headers } });
-    }
+    const request = new Request(url, {
+      method: 'POST',
+      headers: {
+        cookie: jar.header(),
+        'content-type': 'application/x-www-form-urlencoded',
+        ...headers,
+        origin,
+      },
+      body: params.toString(),
+    });
     const response = jar.take(await handlers.handleLtiLogin(request));
     const location = response.headers.get('location') ?? '';
     if (response.status !== 302) return { response, location: null, state: '', nonce: '' };
