@@ -235,8 +235,6 @@ describe.skipIf(!RUN)('two launches at once in one browser (real database)', asy
       await toContinue(thief, mode, learner());
       const renamed = new Jar();
       renamed.set(jar.ticketNames().at(-1)!, thief.get(thief.ticketNames().at(-1)!)!);
-      const unmarked = new Jar();
-      unmarked.set('classmoji.lti_ticket', thief.binding()!);
       for (const browser of [new Jar(), thief, renamed]) {
         const refused = browser.take(await get(browser, next, mode));
         expect(refused.headers.get('location')).toBe('/lti/notice?reason=expired');
@@ -248,12 +246,6 @@ describe.skipIf(!RUN)('two launches at once in one browser (real database)', asy
       const again = await get(spent, next, mode);
       expect(again.headers.get('location')).toBe('/lti/notice?reason=expired');
       expect(ticket.startsWith(ltiLaunch.bindingMark(spent.binding()!))).toBe(true);
-
-      // A binding of its own under the unmarked name does not open one either.
-      const other = await toContinue(jar, mode, ada);
-      const guessed = unmarked.take(await get(unmarked, other, mode));
-      expect(guessed.headers.get('location')).toBe('/lti/notice?reason=expired');
-      expect(tokenIn(unmarked, mode)).toBeNull();
     });
 
     it('a launch post sent twice at once opens one launch; the other is refused as replayed', async () => {
@@ -294,28 +286,6 @@ describe.skipIf(!RUN)('two launches at once in one browser (real database)', asy
       const ada = learner();
       for (let n = 0; n < 13; n++) expect(isHome(await open(jar, mode, ada))).toBe(true);
       expect(jar.ticketNames()).toHaveLength(10);
-    });
-
-    it('a browser still holding the single unmarked cookie finishes that launch', async () => {
-      const jar = new Jar();
-      const ada = learner();
-      const binding = ltiLaunch.randomToken(32);
-      const claims = await h.claimsFor(install, ada);
-      // As it was stored: a random id, and the binding alone in the cookie.
-      const id = ltiLaunch.randomToken(24);
-      const marked = await ltiLaunch.storeState('ticket', { claims }, binding, 60_000);
-      await db.verification.updateMany({
-        where: {
-          identifier: `lti:ticket:${ltiLaunch.ltiHmac('ticket', marked)}`,
-        },
-        data: { identifier: `lti:ticket:${ltiLaunch.ltiHmac('ticket', id)}` },
-      });
-      jar.set('classmoji.lti_ticket', binding);
-      const next = `/api/auth/lti/continue?ticket=${id}`;
-      expect(isHome(await leadsTo(jar, jar.take(await get(jar, next, mode))))).toBe(true);
-      // The next launch ends that cookie.
-      expect(isHome(await open(jar, mode, ada))).toBe(true);
-      expect(jar.get('classmoji.lti_ticket')).toBeUndefined();
     });
 
     it('a session that got its token past the two minutes gets a new one on a relaunch', async () => {
@@ -454,6 +424,57 @@ describe.skipIf(!RUN)('two launches at once in one browser (real database)', asy
       expect(await db.session.count({ where: { id: launched.session.id } })).toBe(0);
     });
 
+    it("a Student View's: the same person acting only", async () => {
+      const view = (acting: string): LaunchOptions => ({
+        sub: 'test-student',
+        contextId: 'one',
+        roles: [ROLE('Learner'), TEST_USER],
+        custom: { masquerading_user: acting },
+      });
+      const same = await atCheck(view('teacher-1'));
+      expect(goesOn(await answered(same, (await sibling(view('teacher-1'))).token))).toBe(true);
+
+      const launched = await atCheck(view('teacher-1'));
+      const theirs = await sibling(view('teacher-2'));
+      expect(theirs.user_id).toBe(launched.session.user_id);
+      // MUTATION: leave out who acts → another teacher's session answers; this fails.
+      const answer = await answered(launched, theirs.token);
+      expect(answer.headers.get('location')).toBeNull();
+      expect(await answer.text()).toContain('action="/lti/resume"');
+    });
+
+    // Two that name nobody may be two people.
+    // MUTATION: match a check and a session that both name no one → this fails.
+    it("a Student View's that names no one: its own session alone", async () => {
+      const { frameCheck } = await import('../lti/handoff.ts');
+      const view: LaunchOptions = {
+        sub: 'test-student',
+        contextId: 'one',
+        roles: [ROLE('Learner'), TEST_USER],
+        custom: { masquerading_user: 'teacher-1' },
+      };
+      const launched = await atCheck(view);
+      const other = await sibling(view);
+      await db.session.updateMany({
+        where: { id: { in: [launched.session.id, other.id] } },
+        data: { lti_acting_id: null },
+      });
+      const claims = { ...(await h.claimsFor(install, view)), actingId: null };
+      const check = () =>
+        frameCheck({
+          kind: 'session',
+          sessionId: launched.session.id,
+          userId: launched.session.user_id,
+          classroomId,
+          next: `/student/${slug}`,
+          claims,
+        });
+      const own = { ...launched, page: await check() };
+      expect(goesOn(await answered(own, launched.session.token))).toBe(true);
+      const another = { ...launched, page: await check() };
+      expect((await answered(another, other.token)).headers.get('location')).toBeNull();
+    });
+
     it('a check that says no person or class takes the session it names alone', async () => {
       const ada = learner();
       const { frameCheck } = await import('../lti/handoff.ts');
@@ -524,9 +545,45 @@ describe.skipIf(!RUN)('two launches at once in one browser (real database)', asy
     });
   });
 
+  // MUTATION: keep no person at /lti/resume → the learner's own ticket goes, or
+  // the other person's stays; this fails.
+  it("the new tab a framed launch leaves for keeps that person's tickets and ends another's", async () => {
+    const { ticketPerson } = await import('../lti/cookies.ts');
+    const ada = learner();
+    const frame = new Jar();
+    const post = await begin(frame, 'framed', ada);
+    // The frame keeps no cookie: the check offers the launch in a new tab.
+    const page = await handlers.handleLtiLaunch(post());
+    const check = (await checkRequest(new Jar(), page))!;
+    const offered = await handlers.handleLtiFrameCheck(check, server.frameSessionOf);
+    const handoff = /name="handoff" value="([^"]+)"/.exec(await offered.text())![1]!;
+
+    const tab = new Jar();
+    const person = ticketPerson({ platformId: install.platform.id, sub: ada.sub! });
+    const own = await tab.addTicket(person);
+    const others = await tab.addTicket(ticketPerson({ platformId: install.platform.id, sub: 'x' }));
+    tab.take(
+      await handlers.handleLtiResume(
+        new Request(`${WEBAPP}/lti/resume`, {
+          method: 'POST',
+          headers: {
+            cookie: tab.header(),
+            'content-type': 'application/x-www-form-urlencoded',
+            'sec-fetch-site': 'same-origin',
+          },
+          body: new URLSearchParams({ handoff }).toString(),
+        })
+      )
+    );
+    expect(tab.ticketNames()).toContain(own);
+    expect(tab.ticketNames()).not.toContain(others);
+    expect(tab.ticketNames()).toHaveLength(2);
+    expect(tab.get(tab.ticketNames().at(-1)!)).toMatch(new RegExp(`\\.${person}$`));
+  });
+
   // MUTATION: expire a dead frame cookie on every response → a launch's own
-  // post takes away the cookie another launch just set; this fails.
-  it("a launch's own post leaves the frame cookie another launch may just have replaced; any other request ends a dead one", async () => {
+  // step takes away the cookie another launch just set; this fails.
+  it("a launch's own step leaves the frame cookie another launch may just have replaced; any other request ends a dead one", async () => {
     const jar = new Jar();
     expect(isHome(await open(jar, 'framed', learner()))).toBe(true);
     const { id } = (await sessionIn(jar, 'framed'))!;
@@ -534,12 +591,12 @@ describe.skipIf(!RUN)('two launches at once in one browser (real database)', asy
       where: { id },
       data: { token: `moved-${id}` },
     });
-    const passed = async (path: string, dest = 'iframe') => {
+    const passed = async (path: string, method = 'POST') => {
       const response = await server.frameCookieMiddleware(
         {
           request: new Request(`${WEBAPP}${path}`, {
-            method: 'POST',
-            headers: { cookie: jar.header(), 'sec-fetch-dest': dest },
+            method,
+            headers: { cookie: jar.header(), 'sec-fetch-dest': 'iframe' },
           }),
         } as never,
         async () => new Response('ok')
@@ -549,7 +606,9 @@ describe.skipIf(!RUN)('two launches at once in one browser (real database)', asy
     for (const path of ['/lti/login', '/lti/launch', '/lti/frame-check']) {
       expect(await passed(path)).toEqual([]);
     }
+    expect(await passed('/api/auth/lti/continue?ticket=t', 'GET')).toEqual([]);
     expect((await passed(`/student/${slug}`)).join()).toMatch(/lti_frame_token=;/);
     expect((await passed('/lti/launched')).join()).toMatch(/lti_frame_token=;/);
+    expect((await passed('/api/auth/lti/continue-as')).join()).toMatch(/lti_frame_token=;/);
   });
 });

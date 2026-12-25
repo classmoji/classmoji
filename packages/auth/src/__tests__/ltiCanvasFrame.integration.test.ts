@@ -1296,8 +1296,9 @@ describe.skipIf(!RUN)('a Canvas launch inside the course frame (real database)',
       testSessions.push(frame.frameToken()!);
       if (launch === 0) await h.ageSession({ token: testSessions[0]! });
     }
+    // A Student View session is kept for two minutes when the same person acts,
+    // and never refreshed: past them, the test student's session is replaced.
     // MUTATION: refresh a Student View session on a relaunch → one session; this fails.
-    // A Student View relaunch never refreshes: the test student's session is replaced.
     expect(testSessions[1]).not.toBe(testSessions[0]);
     expect(await db.session.count({ where: { token: testSessions[0] } })).toBe(0);
     const { server } = await h.m();

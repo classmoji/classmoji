@@ -140,14 +140,6 @@ describe('the ticket cookies a browser holds', () => {
     expect(heldBinding(renamed, idOf(bindingNo(5)))).toBeNull();
   });
 
-  it('the single unmarked cookie answers for any state no other cookie was made for', () => {
-    process.env.WEBAPP_URL = 'https://app.example.test';
-    const unmarked: [string, string] = ['__Host-classmoji.lti_ticket', BINDING];
-    const headers = holding([unmarked, ticket(1)]);
-    expect(heldBinding(headers, 'z'.repeat(32))).toBe(BINDING);
-    expect(heldBinding(headers, idOf(bindingNo(1)))).toBe(bindingNo(1));
-  });
-
   // MUTATION: keep every cookie, or skip the person → a browser gathers them.
   it('a launch keeps at most ten of the same person, and ends every one of another', () => {
     process.env.WEBAPP_URL = 'https://app.example.test';
@@ -164,12 +156,6 @@ describe('the ticket cookies a browser holds', () => {
       person: BEN,
     });
     expect(ended(next)).toEqual([ticket(0)[0]]);
-    // Unmarked, it says no person: it goes too.
-    const unmarked = ticketCookies(holding([['__Host-classmoji.lti_ticket', BINDING]]), {
-      binding: bindingNo(1),
-      person: ADA,
-    });
-    expect(ended(unmarked)).toEqual(['__Host-classmoji.lti_ticket']);
   });
 
   it('the continue step ends the same ones, and never the one it was reached with', () => {
@@ -188,12 +174,6 @@ describe('the ticket cookies a browser holds', () => {
         })
       )
     ).toEqual([ticket(0)[0]]);
-    expect(
-      staleTicketCookies(holding([['__Host-classmoji.lti_ticket', BINDING]]), {
-        person: ADA,
-        stateId: 'z'.repeat(32),
-      })
-    ).toEqual([]);
     // An expiry matches the cookie it ends, in the frame's jar and out of it.
     const [framed] = staleTicketCookies(holding([ticket(0)]), { person: BEN }, { framed: true });
     expect(attrs(framed!)).toEqual(expect.arrayContaining(['Max-Age=0', 'Partitioned', 'Path=/']));

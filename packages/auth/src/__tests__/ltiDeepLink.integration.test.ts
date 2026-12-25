@@ -220,6 +220,12 @@ describe.skipIf(!RUN)('LTI deep linking (real database)', async () => {
   }
 
   const where = (response: Response) => response.headers.get('location') ?? '';
+  const { ticketPerson } = await import('../lti/cookies.ts');
+  /** Whose the requests are, as a ticket cookie says it. */
+  let person: string;
+  beforeAll(() => {
+    person = ticketPerson({ platformId: install.platform.id, sub: 'dl-teacher' });
+  });
 
   it('opens the picker in a top-level window, its state bound to the ticket cookie', async () => {
     const { jar, response } = await deepLinkLaunch({ data: 'opaque-1' });
@@ -239,6 +245,10 @@ describe.skipIf(!RUN)('LTI deep linking (real database)', async () => {
       claims: { returnUrl: RETURN_URL, acceptMultiple: true, data: 'opaque-1' },
     });
     expect(state!.frameStateId).toBeUndefined();
+    // Whose request it is, for the picker to end another person's tickets.
+    expect(state!.person).toBe(person);
+    // MUTATION: name it as a launch that waits on no page → this fails.
+    expect(jar.ticketNames()).toEqual([expect.stringMatching(/^classmoji\.lti_ticket\.[0-9a-f]$/)]);
     expect(
       await launch.readState('deep-link', stateId, 'x'.repeat(43), { consume: false })
     ).toBeNull();
@@ -374,11 +384,16 @@ describe.skipIf(!RUN)('LTI deep linking (real database)', async () => {
     ).toMatchObject({ classroomId, linkId });
 
     const tab = new Jar();
+    const own = await tab.addTicket(person);
+    const others = await tab.addTicket(
+      ticketPerson({ platformId: install.platform.id, sub: 'other' })
+    );
     const resumed = tab.take(
       await handlers.handleLtiResume(
         new Request(`${WEBAPP}/lti/resume`, {
           method: 'POST',
           headers: {
+            cookie: tab.header(),
             'content-type': 'application/x-www-form-urlencoded',
             'sec-fetch-site': 'same-origin',
           },
@@ -393,7 +408,10 @@ describe.skipIf(!RUN)('LTI deep linking (real database)', async () => {
     >('deep-link', new URL(next, WEBAPP).searchParams.get('state'), tab.binding()!, {
       consume: false,
     });
-    expect(tabState).toMatchObject({ classroomId, linkId, frameStateId });
+    expect(tabState).toMatchObject({ classroomId, linkId, frameStateId, person });
+    // Their own tickets stay in the tab, another person's end.
+    expect(tab.ticketNames()).toContain(own);
+    expect(tab.ticketNames()).not.toContain(others);
   });
 
   // MUTATION: answer no notice for a framed Finish without the ticket cookie → this fails.

@@ -128,7 +128,7 @@ import { crossSiteRefusesConfined } from "./lti/crossSite.ts";
 export { firstPartyOrigin } from "./lti/crossSite.ts";
 import {
   LTI_ENDPOINT_PATHS,
-  LTI_LAUNCH_POSTS,
+  LTI_FRAMED_STEPS,
   LTI_LINK_VERIFY_PATH,
   LTI_STEP_PATHS,
 } from "./lti/paths.ts";
@@ -2908,9 +2908,9 @@ function withoutCookie(request: Request, name: string): Request {
  *    session (`liveFrameSession`: a full session, a link session, an ended
  *    one), which reads as signed out.
  * A response that sets or expires the frame cookie itself is left as it is,
- * and so is one to a launch's own post inside the frame (`LTI_LAUNCH_POSTS`):
+ * and so is one to a launch's own step inside the frame (`LTI_FRAMED_STEPS`):
  * another launch may just have moved the session to a new token, whose cookie
- * is on its way.
+ * is set or on its way.
  */
 export async function frameCookieMiddleware(
   { request }: { request: Request },
@@ -2922,7 +2922,7 @@ export async function frameCookieMiddleware(
   const unread =
     carriesTopLevelFrameCookie(request.headers, tokenName) ||
     (readsFrameCookie(request.headers, tokenName) &&
-      !LTI_LAUNCH_POSTS.has(new URL(request.url).pathname) &&
+      !LTI_FRAMED_STEPS.has(new URL(request.url).pathname) &&
       !(await liveFrameSession(request.headers, tokenName, secret)));
   if (
     !unread ||

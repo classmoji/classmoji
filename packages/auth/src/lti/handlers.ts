@@ -63,6 +63,7 @@ import {
   MAX_LOGIN_STATES,
   readCookie,
   renewedTicketCookies,
+  staleTicketCookies,
   stateCookie,
   stateCookieName,
   stateCookiesOf,
@@ -83,11 +84,13 @@ import {
 import {
   claimFrameCheck,
   frameCheck,
+  handoffPerson,
   openInNewTab,
   readFrameCheck,
   readFrameClaims,
   takeHandoff,
   verifiedLaunchFrameOrigins,
+  type FrameCheck,
   type FrameClaims,
   type HandoffData,
 } from './handoff.ts';
@@ -105,6 +108,7 @@ export {
   pickerStateCookie,
   pickerStateCookieName,
   readCookie,
+  staleTicketCookies,
 } from './cookies.ts';
 
 /** The origins that may frame a deep linking request's pages (its own platform's). */
@@ -462,12 +466,57 @@ function postedLoginState(
   return sameOriginPost(request) && fromStorage.length <= STORAGE_VALUE_MAX ? fromStorage : null;
 }
 
+/** What the signed login state says (`handleLtiLogin`), as its launch reads it. */
+interface LoginState extends Record<string, unknown> {
+  /** Its nonce, platform id and client id. */
+  n: string;
+  p: string;
+  c: string;
+}
+
+/** The login state `raw` holds for the state id a launch post names, or null: unreadable, another's or expired. */
+function readLoginState(raw: string | null, stateId: string): LoginState | null {
+  const state = ltiLaunch.readSignedValue(raw);
+  return state &&
+    state.s === stateId &&
+    typeof state.n === 'string' &&
+    typeof state.p === 'string' &&
+    typeof state.c === 'string' &&
+    typeof state.e === 'number' &&
+    state.e >= Date.now()
+    ? (state as LoginState)
+    : null;
+}
+
+/**
+ * What frames the notice of a framed launch post whose claims are not verified
+ * yet: the page its login came from, once its login state is read, else the
+ * page that sent the post, each only when the platform and client the state,
+ * or the unverified token, names hold it, switched off or not
+ * (`noticeFrameOrigins`). Null for any other post, and for a platform gone:
+ * the notice screen, which no frame shows (a post from our own storage page
+ * names no LMS page, so it gets that too). At most two indexed reads.
+ */
+async function unverifiedLaunchSources(
+  request: Request,
+  state: LoginState | null,
+  idToken: string | null
+): Promise<string[] | null> {
+  if (!isFramedRequest(request.headers)) return null;
+  if (state) {
+    const platform = await ltiLaunch.findPlatformById(state.p);
+    const sentFrom = typeof state.o === 'string' ? state.o : null;
+    return platform ? ltiLaunch.noticeFrameOrigins(platform, [state.c], sentFrom) : null;
+  }
+  const named = await unverifiedPlatform(idToken);
+  return named
+    ? ltiLaunch.noticeFrameOrigins(named.platform, named.aud, request.headers.get('origin'))
+    : null;
+}
+
 /**
  * What frames the busy notice of a launch past its address's limit
- * (`busyLoginSources`, for the launch): the page its signed login state names,
- * or, with no readable state, the page that sent the post, each only when the
- * platform and client hold it. The token is not verified and nothing is used
- * up: at most two indexed reads, and the bounded form.
+ * (`unverifiedLaunchSources`). Nothing is used up; the form's size is bounded.
  */
 async function busyLaunchSources(request: Request): Promise<string[] | null> {
   if (!isFramedRequest(request.headers)) return null;
@@ -476,17 +525,9 @@ async function busyLaunchSources(request: Request): Promise<string[] | null> {
   const stateId = param(params, 'state', 64);
   const state =
     stateId && LTI_BINDING_RE.test(stateId)
-      ? ltiLaunch.readSignedValue(postedLoginState(request, params, stateId))
+      ? readLoginState(postedLoginState(request, params, stateId), stateId)
       : null;
-  if (state && state.s === stateId && typeof state.p === 'string' && typeof state.c === 'string') {
-    const platform = await ltiLaunch.findPlatformById(state.p);
-    const sentFrom = typeof state.o === 'string' ? state.o : null;
-    return platform ? ltiLaunch.noticeFrameOrigins(platform, [state.c], sentFrom) : null;
-  }
-  const named = await unverifiedPlatform(param(params, 'id_token', 16_384));
-  return named
-    ? ltiLaunch.noticeFrameOrigins(named.platform, named.aud, request.headers.get('origin'))
-    : null;
+  return unverifiedLaunchSources(request, state, param(params, 'id_token', 16_384));
 }
 
 /** POST /lti/launch. */
@@ -506,43 +547,19 @@ export async function handleLtiLaunch(request: Request): Promise<Response> {
   const cookieName = stateCookieName(stateId);
   const expire = [expiredStateCookie(cookieName, { framed })];
   const idToken = param(params, 'id_token', 16_384);
-  // Inside the LMS's frame, a refusal is a notice that frame may show: until
-  // the state is read, framed by the page that sent this post, when the client
-  // the unverified token names holds it (a post from our own storage page names
-  // no LMS page, and its notice is the screen); then by the login's own page.
-  const unverifiedSources = async () => {
-    const named = framed ? await unverifiedPlatform(idToken) : null;
-    return named
-      ? ltiLaunch.noticeFrameOrigins(named.platform, named.aud, request.headers.get('origin'))
-      : null;
-  };
   const raw = postedLoginState(request, params, stateId);
   if (raw === null && params.has('lti_storage_state')) return refuse('no_state', expire);
   if (!raw && framed && !params.has('lti_storage_state')) {
     const read = await storageReadPage(params, stateId, await unverifiedPlatform(idToken));
     if (read) return read;
   }
-  const state = ltiLaunch.readSignedValue(raw);
-  if (
-    !state ||
-    state.s !== stateId ||
-    typeof state.n !== 'string' ||
-    typeof state.p !== 'string' ||
-    typeof state.c !== 'string' ||
-    typeof state.e !== 'number' ||
-    state.e < Date.now()
-  ) {
-    return refuse('no_state', expire, await unverifiedSources());
-  }
-  // The page the login came from frames every refusal from here, when the
-  // login's platform and client hold it, switched off or not. A platform gone frames nothing: its refusal is the
-  // notice screen, which no frame shows.
+  const state = readLoginState(raw, stateId);
+  // Inside the LMS's frame, a refusal is a notice that frame may show.
+  const clientSources = () => unverifiedLaunchSources(request, state, idToken);
+  if (!state) return refuse('no_state', expire, await clientSources());
   const platform = await ltiLaunch.findPlatformById(state.p);
   if (!platform) return refuse('not_set_up', expire);
   const clientId = state.c;
-  const sentFrom = typeof state.o === 'string' ? state.o : null;
-  const clientSources = async () =>
-    framed ? ltiLaunch.noticeFrameOrigins(platform, [clientId], sentFrom) : null;
   if (platform.disabled_at) return refuse('not_set_up', expire, await clientSources());
   if (!idToken) return refuse('bad_request', expire, await clientSources());
   // A login taken unconfirmed asks first, at top level only: never in a frame.
@@ -682,8 +699,8 @@ async function askFirst(
 /** Where "Not me" goes. */
 const NOT_ME_NEXT = '/lti/notice?reason=not_me';
 
-/** A `confirm` state once answered: where its first answer went. */
-type AnsweredConfirm = { used: true; next: string };
+/** A `confirm` state once answered: where its first answer went, and whose launch it was. */
+type AnsweredConfirm = { used: true; next: string; person: string };
 
 /**
  * POST /lti/confirm: the answer to "Continue as …?" (`askFirst`), from this
@@ -693,11 +710,13 @@ type AnsweredConfirm = { used: true; next: string };
  * login does: a ticket (or the deep linking picker's state) bound to the same
  * cookie, sent again with its full ten minutes so every step after it gets
  * its own time, and the continue step. "Not me" opens nothing (`not_me`
- * notice). The first answer replaces the state with a mark of where it went,
- * keeping its expiry, so the same browser's later post of it (a double click,
- * two at once) goes to the same place, whatever answer it carries; of two
- * posts at once one is the first, and the other drops what it stored. A state
- * that is gone or bound to another browser gets the expired notice.
+ * notice). Either answer ends the tickets and screens another person's launch
+ * left open in the browser (`staleTicketCookies`). The first answer replaces
+ * the state with a mark of where it went, keeping its expiry, so the same
+ * browser's later post of it (a double click, two at once) goes to the same
+ * place, whatever answer it carries; of two posts at once one is the first,
+ * and the other drops what it stored. A state that is gone or bound to another
+ * browser gets the expired notice.
  */
 export async function handleLtiConfirm(request: Request): Promise<Response> {
   const params = await sameOriginForm(request);
@@ -713,8 +732,7 @@ export async function handleLtiConfirm(request: Request): Promise<Response> {
     });
   const data = await read();
   if (!data || !binding || !id) return refuse('expired');
-  const renewed = renewedTicketCookies(request.headers, id);
-  if ('used' in data) return answeredBefore(data, renewed);
+  if ('used' in data) return answeredBefore(request, id, data);
   if (data.to !== 'continue' && data.to !== 'deep-link') return refuse('expired');
 
   let next = NOT_ME_NEXT;
@@ -738,32 +756,38 @@ export async function handleLtiConfirm(request: Request): Promise<Response> {
     stored = { kind: 'deep-link', id: state };
     next = `/lti/deep-link?state=${encodeURIComponent(state)}`;
   }
-  const mark: AnsweredConfirm = { used: true, next };
+  const mark: AnsweredConfirm = { used: true, next, person: handoffPerson(data) };
   if (!(await ltiLaunch.replaceState('confirm', id, binding, data, mark))) {
     // Another post of it was first: answered from its mark.
     if (stored) await ltiLaunch.dropState(stored.kind, stored.id);
     const first = await read();
-    return first && 'used' in first ? answeredBefore(first, renewed) : refuse('expired');
+    return first && 'used' in first ? answeredBefore(request, id, first) : refuse('expired');
   }
   console.info(`[lti] launch unconfirmed: ${answer === 'continue' ? 'continued' : 'not_me'}`);
-  return confirmAnswer(next, renewed);
+  return confirmAnswer(request, id, mark);
 }
 
 /** A later post of an answered `confirm` state: where the first answer went. */
-function answeredBefore(mark: Partial<AnsweredConfirm>, renewed: string[]): Response {
+function answeredBefore(request: Request, id: string, mark: AnsweredConfirm): Response {
   if (mark.used !== true || typeof mark.next !== 'string') return refuse('expired');
-  return confirmAnswer(mark.next, renewed);
+  return confirmAnswer(request, id, mark);
 }
 
-/** On to `next`; on from Continue, with the ticket cookie sent again (its full ten minutes). */
-function confirmAnswer(next: string, renewed: string[]): Response {
+/**
+ * On to `next`, ending the ticket cookies the launch by `person` leaves no
+ * room for; on from Continue, its own is sent again (its full ten minutes).
+ */
+function confirmAnswer(request: Request, id: string, { next, person }: AnsweredConfirm): Response {
   const headers = new Headers({
     location: next,
     'cache-control': 'no-store',
     'referrer-policy': 'no-referrer',
   });
-  if (next !== NOT_ME_NEXT) {
-    for (const cookie of renewed) headers.append('set-cookie', cookie);
+  for (const cookie of [
+    ...staleTicketCookies(request.headers, { person, stateId: id }),
+    ...(next === NOT_ME_NEXT ? [] : renewedTicketCookies(request.headers, id)),
+  ]) {
+    headers.append('set-cookie', cookie);
   }
   return new Response(null, { status: 303, headers });
 }
@@ -830,12 +854,12 @@ async function deepLinkLaunch(
     return refuse(ltiDeepLink.DEEP_LINK_TARGET_NOTICES[target.refused], expire, sources);
   }
 
-  const state: ltiDeepLink.DeepLinkState = { claims, ...target };
-  const binding = ltiLaunch.randomToken(32);
   const person = ticketPerson({
     platformId: platform.id,
     sub: typeof payload.sub === 'string' ? payload.sub : '',
   });
+  const state: ltiDeepLink.DeepLinkState = { claims, ...target, person };
+  const binding = ltiLaunch.randomToken(32);
   const cookies = [
     ...expire,
     ...ticketCookies(headers, { binding, person, waits: !framed }, { framed }),
@@ -862,7 +886,7 @@ async function deepLinkLaunch(
       ltiLaunch.STATE_TTL_MS
     );
     const response = await openInNewTab(
-      { to: 'deep-link', state: { ...state, frameStateId }, person },
+      { to: 'deep-link', state: { ...state, frameStateId } },
       frameClaims,
       { finish: frameStateId }
     );
@@ -871,7 +895,7 @@ async function deepLinkLaunch(
   }
   if (confirmName !== undefined) {
     return askFirst(
-      { to: 'deep-link', state, person },
+      { to: 'deep-link', state },
       // The LMS course's title: the class is named only past the picker's gate.
       { name: confirmName, className: claims.contextTitle },
       binding,
@@ -1021,17 +1045,23 @@ export async function handleLtiFrameCheck(
  * Whether `held`, the live launch session this browser's own frame cookie
  * names, answers a session check: the one the step opened, or, when a launch
  * of the same person at the same moment set the cookie after it, that
- * launch's: the same user, the same class, and no frame copy. The session the
- * step opened then stays as it is, held by no cookie, until it expires:
- * another launch under way may be refreshing it.
+ * launch's: the same user, the same class, and no frame copy. A Student View's
+ * user is the course's test student, whoever acts, so there the same person
+ * acts too (`lti_acting_id`), and one that names nobody takes its own session
+ * alone. The session the step opened then stays as it is, held by no cookie,
+ * until it expires: another launch under way may be refreshing it.
  */
 function sessionCameBack(
-  check: { sessionId: string; userId?: string; classroomId?: string },
+  check: Extract<FrameCheck, { kind: 'session' }>,
   held: LiveLaunchSession | null
 ): boolean {
   if (!held) return false;
   if (held.id === check.sessionId) return true;
-  return !held.copy && held.userId === check.userId && held.classroomId === check.classroomId;
+  if (held.copy || held.userId !== check.userId || held.classroomId !== check.classroomId) {
+    return false;
+  }
+  const { roles, actingId } = check.claims;
+  return roles.testUser ? actingId !== null && held.actingId === actingId : !held.actingId;
 }
 
 /** The frame check's answer when the cookie came back: on to the step's next address. */
@@ -1087,8 +1117,7 @@ export async function handleLtiResume(request: Request): Promise<Response> {
     referrerPolicy: 'no-referrer',
   });
   // The new tab is first party: the ticket cookie as an unframed launch sets it.
-  const person = data.to === 'continue' ? ticketPerson(data.claims) : (data.person ?? '');
-  for (const cookie of ticketCookies(request.headers, { binding, person })) {
+  for (const cookie of ticketCookies(request.headers, { binding, person: handoffPerson(data) })) {
     response.headers.append('set-cookie', cookie);
   }
   return response;

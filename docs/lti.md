@@ -203,8 +203,14 @@ Every ticket and screen state of a launch (bind, Join, "Continue as", staff land
 - Each launch has its own cookie, so launches opened at the same moment in one browser each finish: two LMS tabs, or two Classmoji items in one LMS page. The cookie is named for the binding's public mark (`bindingMark`, 8 hex digits), which the ids of its states start with, so a step finds the one cookie its state is bound to and reads the state with that one alone. The mark opens nothing: a ticket's address is no use in another browser.
 - The cookie also carries a keyed hash of the LMS user (`ticketPerson`). A launch by another LMS user in the same browser ends the cookies of the one before it, so their open tickets and screens stop working.
 - A browser keeps at most ten (`MAX_TICKET_COOKIES`), each for ten minutes. The oldest end first.
-- An unframed launch post is cross-site and carries none of these Lax cookies, so the continue step does that trimming (`staleTicketCookies`). A launch whose next page may never lead there ("Continue as <name>?", the picker) takes one of sixteen names.
-- A state whose mark no cookie answers to is read with the unmarked `lti_ticket` cookie, if the browser holds one.
+- An unframed launch post is cross-site and carries none of these Lax cookies, so the next step that does carry them does the ending (`staleTicketCookies`): the continue step, the picker, or either answer to "Continue as <name>?". A question left unanswered ends nothing. So ten is not a hard bound: a browser may hold more until one of those steps.
+- A launch that waits on a page first (that question, the picker) takes one of sixteen names, so a page that opens launches again and again piles up no more than that.
+
+Known limits:
+
+- Ending goes by person, whichever launch is newer: a step of an earlier launch ends the cookies of another person's later one.
+- Two waiting pages may share one of the sixteen names. The later one then ends the earlier.
+- Of more than ten items launching at once from one page, those past ten end.
 
 ### The proof launch
 
@@ -523,7 +529,7 @@ Framed, the state and ticket cookies are `SameSite=None; Secure; Partitioned` (C
 - The first `hooks.before` rule (`lti-frame-session`, `frameSessionRule`, every path) reads a request carrying it as that session alone. The request's other session cookies are dropped and `dont_remember` is set, so a read never refreshes it. Every reader through `auth.api.getSession` (webapp, pages, slides, collab) finds it so, and `getAuthSession`'s development fallback never reads the first-party cookie beside it.
 - A top-level navigation (`Sec-Fetch-Dest: document`) never reads it. A partitioned frame cookie never reaches one, so one that does was stored outside the LMS's partition (Safari 18.5 to 26.1 mishandles `Partitioned`, dropping such a cookie or storing it unpartitioned). Such a request reads its first-party cookies.
 - A request with no `Sec-Fetch-Dest` reads it (collab's socket read forwards the cookie header alone), and so does a fetch (`empty`).
-- `frameCookieMiddleware` (`@classmoji/auth/server`, in the webapp, pages and slides roots) expires the frame cookie in the response to a top-level request carrying it, and to a request whose frame cookie reads as signed out, unless the response sets it itself. A launch's own posts (`LTI_LAUNCH_POSTS`: `/lti/login`, `/lti/launch`, `/lti/frame-check`) leave it, since another launch may just have given that session a new token.
+- `frameCookieMiddleware` (`@classmoji/auth/server`, in the webapp, pages and slides roots) expires the frame cookie in the response to a top-level request carrying it, and to a request whose frame cookie reads as signed out, unless the response sets it itself. A launch's own steps in the frame (`LTI_FRAMED_STEPS`: `/lti/login`, `/lti/launch`, `/lti/frame-check`, `/api/auth/lti/continue`) leave it, since another launch may just have given that session a new token.
 - `frameSessionSetCookies` is its one serializer. An expiry goes out under every variant a browser may hold (with and without the Domain, each with and without `Partitioned`). A set is `Partitioned` only.
 - The global after-hook writes such a request's session cookies to the frame cookie only, set or expired (`keepInFrameJar`). A sign-out from the frame ends the frame's session and expires its cookie, and one from a tab ends that tab's.
 - A framed launch carrying no frame cookie reads no session from the first-party cookies sent beside it, and opens its own. Other framed requests (`/lti/embed` among them) read first-party `SameSite=None` sessions as any request does.
@@ -535,11 +541,12 @@ Each step that sets a partitioned cookie in the frame checks that it came back (
 
 - The framed launch answers a page that posts a check to `/lti/frame-check` (`handleLtiFrameCheck`, same-origin posts only; its button only in `<noscript>`) in place of its redirect. So does the continue step once it opens the frame session.
 - The check is stored state (`frame-check`, two minutes, `TICKET_TTL_MS`) holding the launch's claims. The form carries its id and binding, and the launch's frame claims signed (`signFrameClaims`: platform, client, deployment, return host).
-- Back (the ticket cookie binding that ticket, or the frame cookie naming that session), it goes on. The frame cookie also counts when it names another live launch session of the same user in the same class, not a frame copy (`sessionCameBack`): another launch of theirs at the same moment set it. The session the step opened is then left as it is. Not back (a browser that keeps no cookie of ours in the LMS's frame), the ticket is dropped or the session ended, and the frame gets "Open in a new tab", once.
+- Back (the ticket cookie binding that ticket, or the frame cookie naming that session), it goes on. The frame cookie also counts when it names another live launch session of the same user in the same class, not a frame copy (`sessionCameBack`): another launch of theirs at the same moment set it. In a Student View, whose user all of a course's staff share, the same person must act too (`lti_acting_id`). The session the step opened is then left as it is. Not back (a browser that keeps no cookie of ours in the LMS's frame), the ticket is dropped or the session ended, and the frame gets "Open in a new tab", once.
 - Its first use replaces it with a mark of where it went (`claimFrameCheck`, a compare-and-swap on the row, which keeps its expiry and holds no claims). So of two posts at once one takes it, and a later post goes on to the same address.
 - A post of a check used without its cookie, gone or unknown gets the expired notice, inside the frame the signed frame claims name when the request is framed, never the notice screen's redirect.
 - Going on to a deck's viewer, the page's `form-action` also names the slides app's origin (`frameCheckFormAction`), since browsers hold a form's redirects to it.
 - It writes no audit row, and the session a failed check ends writes none either, by the maintainers' decision (`docs/audit.md`): opening, refreshing or ending a launch session writes no row of its own. The launch's membership and Student View rows, and those of an unlink or a pairing undo, stand.
+- Known limit: two frames in one LMS page launching at the same moment into two different classes share the one frame session cookie, so for the same learner one of them may show "Open in a new tab".
 
 ### Canvas platform storage
 

@@ -832,7 +832,8 @@ describe.skipIf(!RUN)('the confined session’s end (real database)', async () =
       await expectNotRefreshed(session.id);
     }
 
-    // A test launch: the Student View's session is new each time.
+    // A test launch: a Student View session is kept for two minutes when the
+    // same person acts, and never refreshed.
     const testClaims = await h.claimsFor(ctx.install, {
       sub: 'excluded-test',
       roles: [ROLE('Learner'), TEST_USER],
@@ -849,7 +850,7 @@ describe.skipIf(!RUN)('the confined session’s end (real database)', async () =
     await expectNotRefreshed(viewed.sessionId!, testClaims, true);
     // A test session holds no user key, so the refresh's match on it refuses
     // one already. Given the key, and no acting id, a test launch still opens
-    // a new one: test launches are never refreshed.
+    // a new one: with no one named acting, a session is not kept either.
     // MUTATION: refresh on a test launch → this one is refreshed; this fails.
     const unnamed = await ltiLaunch.openLaunch(testClaims, {
       linkId: ctx.link.id,

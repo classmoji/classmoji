@@ -238,6 +238,8 @@ export interface LiveLaunchSession {
   token: string;
   userId: string;
   classroomId: string;
+  /** Who acts in a Student View (all of a course's staff share one test student). */
+  actingId: string | null;
   copy: boolean;
 }
 
@@ -246,8 +248,8 @@ export interface LiveLaunchSession {
  * course link (a launch session or a frame's copy of one), not a link
  * session, not ended or expired; a copy only while its source stands and has
  * not expired either. Null for any other session: a full session, a link
- * session, a session that is gone. With whose it is, its class, and whether
- * it is a frame's copy.
+ * session, a session that is gone. With whose it is, its class, who acts in
+ * it, and whether it is a frame's copy.
  */
 export async function liveLaunchSession(token: string | null): Promise<LiveLaunchSession | null> {
   if (!token) return null;
@@ -269,6 +271,7 @@ export async function liveLaunchSession(token: string | null): Promise<LiveLaunc
       token: true,
       user_id: true,
       lti_classroom_id: true,
+      lti_acting_id: true,
       lti_source_session_id: true,
     },
   });
@@ -278,6 +281,7 @@ export async function liveLaunchSession(token: string | null): Promise<LiveLaunc
     token: row.token,
     userId: row.user_id,
     classroomId: row.lti_classroom_id,
+    actingId: row.lti_acting_id,
     copy: row.lti_source_session_id !== null,
   };
 }

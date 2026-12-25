@@ -728,10 +728,12 @@ describe.skipIf(!RUN)('LTI login and launch checks (real database)', async () =>
     });
 
     /** A well-formed state id, and a browser holding a well-formed ticket cookie: no state is stored. */
-    const NO_STATE = 'n'.repeat(32);
+    const BINDING = 'b'.repeat(43);
+    const NO_STATE = ltiLaunch.bindingMark(BINDING).padEnd(32, 'n');
+    const TICKET_COOKIE = `classmoji.lti_ticket.${ltiLaunch.bindingMark(BINDING)}`;
     const bound = () => {
       const jar = new Jar();
-      jar.set('classmoji.lti_ticket', 'b'.repeat(43));
+      jar.set(TICKET_COOKIE, BINDING);
       return jar;
     };
     /** One request to a step; `state` null sends no state id. */
@@ -872,11 +874,12 @@ describe.skipIf(!RUN)('LTI login and launch checks (real database)', async () =>
       async (method, path) => {
         const ip = address();
         const malformed = new Jar();
-        malformed.set('classmoji.lti_ticket', 'short');
+        malformed.set(TICKET_COOKIE, 'short');
         for (const request of [
           { jar: new Jar(), state: null },
           { jar: new Jar() },
           { jar: malformed },
+          { state: 'n'.repeat(32) },
           { state: null },
           { state: 'short' },
           { state: '!'.repeat(32) },

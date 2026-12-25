@@ -55,6 +55,15 @@ export class Jar {
   ticketNames() {
     return [...this.cookies.keys()].filter(name => name.startsWith('classmoji.lti_ticket'));
   }
+  /** Holds a ticket cookie an earlier launch by `person` (`ticketPerson`) left; its name. */
+  async addTicket(person: string) {
+    const { ticketCookies } = await import('../lti/cookies.ts');
+    const binding = randomBytes(32).toString('base64url');
+    const [pair] = ticketCookies(null, { binding, person }).at(-1)!.split(';');
+    const [name, value] = pair!.split('=') as [string, string];
+    this.cookies.set(name, value);
+    return name;
+  }
   /** The binding the jar's newest ticket cookie holds, or null. */
   binding() {
     const name = this.ticketNames().at(-1);

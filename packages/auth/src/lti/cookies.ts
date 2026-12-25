@@ -36,17 +36,17 @@ const prefix = () => (secure() ? '__Host-' : '');
 /** The login state cookie's name stem; each state adds its id. */
 export const stateCookieStem = () => `${prefix()}${COOKIE_PREFIX}.lti_state.`;
 export const stateCookieName = (state: string) => `${stateCookieStem()}${state}`;
-/** The ticket cookies' name stem, and the whole name of the single cookie a launch once set. */
-const ticketCookieStem = () => `${prefix()}${COOKIE_PREFIX}.lti_ticket`;
+/** The ticket cookies' name stem. */
+const ticketCookieStem = () => `${prefix()}${COOKIE_PREFIX}.lti_ticket.`;
 /**
  * A launch's ticket cookie, named for its binding's mark. The launch post is
  * cross-site, so unframed it sees none of the Lax ones a browser holds; the
- * continue step it leads to does, and trims them. A launch that leads to a
- * page first (`waits`: "Continue as <name>?", the picker) may never get there,
- * so its name is one of only sixteen.
+ * step it leads to does, and trims them (`staleTicketCookies`). A launch that
+ * leads to a page first (`waits`: "Continue as <name>?", the picker) may get no
+ * further, so its name is one of only sixteen.
  */
 export const ticketCookieName = (binding: string, { waits = false }: { waits?: boolean } = {}) =>
-  `${ticketCookieStem()}.${bindingMark(binding).slice(0, waits ? 1 : undefined)}`;
+  `${ticketCookieStem()}${bindingMark(binding).slice(0, waits ? 1 : undefined)}`;
 
 /** Every cookie of a Cookie header, in order. */
 export function parseCookieHeader(header: string | null | undefined): [string, string][] {
@@ -118,9 +118,7 @@ const ticketCookie = (name: string, value: string, mode?: LaunchCookieMode) =>
 
 /** The ticket cookies a request carries: name and value (`<binding>.<person>`), oldest first. */
 const ticketCookiesOf = (headers: Headers | undefined | null) =>
-  parseCookieHeader(headers?.get('cookie')).filter(
-    ([name]) => name === ticketCookieStem() || name.startsWith(`${ticketCookieStem()}.`)
-  );
+  parseCookieHeader(headers?.get('cookie')).filter(([name]) => name.startsWith(ticketCookieStem()));
 
 /** Whether a request carries any ticket cookie. */
 export const holdsTicketCookie = (headers: Headers | undefined | null) =>
@@ -167,8 +165,8 @@ export const ticketCookies = (
 
 /**
  * The ticket cookie a request holds for the state `stateId` names: the one
- * whose binding makes the id's mark, else the single unmarked cookie. Its
- * binding still has to match the state's (`readState`).
+ * whose binding makes the id's mark. Its binding still has to match the
+ * state's (`readState`).
  */
 function heldTicket(headers: Headers | undefined | null, stateId: string | null | undefined) {
   if (!stateId) return null;
@@ -176,11 +174,7 @@ function heldTicket(headers: Headers | undefined | null, stateId: string | null 
     const binding = value.split('.')[0]!;
     return LTI_BINDING_RE.test(binding) ? [{ name, value, binding }] : [];
   });
-  return (
-    held.find(({ binding }) => bindingMark(binding) === stateMark(stateId)) ??
-    held.find(({ name }) => name === ticketCookieStem()) ??
-    null
-  );
+  return held.find(({ binding }) => bindingMark(binding) === stateMark(stateId)) ?? null;
 }
 
 /** The binding a request's ticket cookie holds for the state `stateId` names, or null. */
