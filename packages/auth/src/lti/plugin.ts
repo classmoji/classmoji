@@ -76,6 +76,7 @@ import {
   LTI_LINK_SEND_PATH,
   LTI_LINK_VERIFY_PATH,
   LTI_STAFF_LANDING_PATH,
+  type LTI_STEP_PATHS,
 } from './paths.ts';
 export {
   LTI_BIND_PATH,
@@ -107,6 +108,18 @@ const notice = (reason: ltiLaunch.NoticeReason) =>
 function bindingOf(ctx: Ctx): string | null {
   const value = readCookie(ctx.headers, ticketCookieName());
   return value && LTI_BINDING_RE.test(value) ? value : null;
+}
+
+/**
+ * Counts a request to one of the launch steps (`LTI_STEP_PATHS`) against its
+ * address; false past the limit. Asked before the step reads its state, so a
+ * refused launch keeps it for the next try.
+ */
+async function withinStepLimit(ctx: Ctx, path: (typeof LTI_STEP_PATHS)[number]): Promise<boolean> {
+  const ip = (ctx.headers && clientIp(ctx.headers)) ?? 'unknown';
+  if (await ltiLaunch.hitLimit('step_ip', ltiLaunch.ltiHmac('ip', `${path}|${ip}`))) return true;
+  console.info('[lti] launch refused: rate_limited');
+  return false;
 }
 
 interface BrowserSession {
@@ -787,6 +800,19 @@ export const lti = ({ addressProof }: { addressProof?: ltiLink.LinkAddressProof 
         async ctx => {
           ctx.setHeader('cache-control', 'no-store');
           const binding = bindingOf(ctx);
+          if (!(await withinStepLimit(ctx, LTI_CONTINUE_PATH))) {
+            // The frame shows a notice only from the launch's own platform.
+            const held = isFramedRequest(ctx.headers)
+              ? await ltiLaunch.readState<{ claims: LaunchClaims }>(
+                  'ticket',
+                  ctx.query.ticket,
+                  binding,
+                  { consume: false }
+                )
+              : null;
+            if (held) return noticeInFrame(ctx, 'busy', held.claims);
+            throw ctx.redirect(notice('busy'));
+          }
           const data = await ltiLaunch.readState<{
             claims: LaunchClaims;
             studentView?: StudentViewCause;
@@ -997,6 +1023,9 @@ export const lti = ({ addressProof }: { addressProof?: ltiLink.LinkAddressProof 
         { method: 'GET', query: z.object({ state: z.string().max(100).optional() }) },
         async ctx => {
           ctx.setHeader('cache-control', 'no-store');
+          if (!(await withinStepLimit(ctx, LTI_STAFF_LANDING_PATH))) {
+            throw ctx.redirect(notice('busy'));
+          }
           const data = await ltiLaunch.readState<StaffLandingState>(
             'staff-landing',
             ctx.query.state,
@@ -1173,6 +1202,9 @@ export const lti = ({ addressProof }: { addressProof?: ltiLink.LinkAddressProof 
         },
         async ctx => {
           ctx.setHeader('cache-control', 'no-store');
+          if (!(await withinStepLimit(ctx, LTI_JOIN_PATH))) {
+            return ctx.json({ redirect: notice('busy') });
+          }
           const binding = bindingOf(ctx);
           const data = await ltiLaunch.readState<ltiLink.JoinState>(
             'join',
@@ -1250,6 +1282,9 @@ export const lti = ({ addressProof }: { addressProof?: ltiLink.LinkAddressProof 
         { method: 'POST', body: z.object({ state: z.string().max(100) }) },
         async ctx => {
           ctx.setHeader('cache-control', 'no-store');
+          if (!(await withinStepLimit(ctx, LTI_CONTINUE_AS_PATH))) {
+            return ctx.json({ redirect: notice('busy') });
+          }
           const binding = bindingOf(ctx);
           const data = await ltiLaunch.readState<ContinueAsState>(
             'continue-as',

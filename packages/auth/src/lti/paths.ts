@@ -17,6 +17,19 @@ export const LTI_LINK_CONFIRM_PATH = '/lti/link/confirm';
 export const LTI_LINK_CANCEL_PATH = '/lti/link/cancel';
 export const LTI_JOIN_PATH = '/lti/join';
 /**
+ * The steps a launch goes through after `/lti/launch`. Each counts its own
+ * requests per address (`step_ip`) and answers the `busy` notice past the
+ * limit, so better-auth's limiter, whose refusal is a bare 429, is off for
+ * them. Nothing here is guessable: each takes a random state tied to the
+ * browser's cookie.
+ */
+export const LTI_STEP_PATHS = [
+  LTI_CONTINUE_PATH,
+  LTI_CONTINUE_AS_PATH,
+  LTI_JOIN_PATH,
+  LTI_STAFF_LANDING_PATH,
+] as const;
+/**
  * The LTI endpoints: a confined session, and a link session, may reach them
  * (BEFORE_HOOK_RULES); each checks the session it takes itself.
  */

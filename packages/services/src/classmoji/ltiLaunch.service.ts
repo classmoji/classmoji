@@ -103,6 +103,12 @@ export const randomToken = (bytes = 32) => randomBytes(bytes).toString('base64ur
 export const LTI_LIMITS = {
   login_ip: { windowSeconds: 60, max: 600 },
   launch_ip: { windowSeconds: 60, max: 600 },
+  /**
+   * Each step after a launch (continue, "Continue as", Join, the staff
+   * landing), per step and IP. Twice `launch_ip`: the launches of two
+   * minutes may reach a step in the same one.
+   */
+  step_ip: { windowSeconds: 60, max: 1200 },
   launch_install: { windowSeconds: 60, max: 3000 },
   /** `link` code sends per LMS user key. */
   link_send_key: { windowSeconds: 3600, max: 10 },
