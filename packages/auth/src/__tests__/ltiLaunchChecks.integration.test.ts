@@ -788,8 +788,13 @@ describe.skipIf(!RUN)('LTI login and launch checks (real database)', async () =>
           const to = response.status === 429 ? '429' : String(await sentTo(response));
           answers[to] = (answers[to] ?? 0) + 1;
         }
-        // Each reached its step, which had no state to read.
+        // Each was counted and reached its step, which had no state to read.
         expect(answers).toEqual({ '/lti/notice?reason=expired': 1200 });
+        const counted = await db.ltiCounter.aggregate({
+          where: { kind: 'step_ip', key: ltiLaunch.ltiHmac('ip', `${path}|${ip}`) },
+          _sum: { count: true },
+        });
+        expect(counted._sum.count).toBe(1200);
       },
       120_000
     );

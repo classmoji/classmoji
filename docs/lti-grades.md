@@ -50,7 +50,7 @@ Every service that changes a score, its release or its scale queues the (assignm
 - It skips a score equal to the last one sent.
 - It posts through `ltiFetch` with a client-credentials token signed by the tool key (`@classmoji/services/lti-ags`, cached per process), and retries what the LMS may accept later, Canvas's rate limit included.
   - A 403 whose body says `Rate Limit Exceeded` is read as a 429 is (`rateLimited` in `lti-ags`): a later try may pass. Any other 403 is final.
-  - A run has 6 tries, the first retry after 1 to 2 minutes and the last 25 to 34 minutes after the first try, besides any wait for a slot. No retry delay is under a minute: Trigger keeps a run's slot through one shorter than 30 seconds. The daily `lti-grade-reconcile` queues again a pair whose run failed every try.
+  - A run has 6 tries, the first retry after 1 to 2 minutes and the last 25 to 34 minutes after the first try, plus the time the tries themselves take and any wait for a slot. No retry delay is under a minute: Trigger keeps a run's slot through one shorter than 30 seconds. The daily `lti-grade-reconcile` queues again a pair whose run failed every try.
 
 ### Refusals
 
