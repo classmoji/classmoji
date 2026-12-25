@@ -203,8 +203,11 @@ async function main() {
   }
 
   // ── GitRepos + Grades + Token Transactions ──────────────────────────────
-  // Grade each student on Part 1 with different emojis
-  const gradeEmojis = ['🟢', '🟡', '🔴'];
+  // Grade each student on Part 1 with different emojis. Student 1 gets the
+  // lowest grade on purpose — they're the one who files the regrade request
+  // below, and its `previous_grade` reads this same array rather than a
+  // hardcoded emoji, so the two can never drift apart again.
+  const gradeEmojis = ['🔴', '🟡', '🟢'];
   let firstGitRepoAssignment = null;
 
   for (let i = 0; i < studentUsers.length; i++) {
@@ -380,7 +383,7 @@ async function main() {
           student_id: studentUsers[0].id,
           status: 'IN_REVIEW',
           student_comment: 'I believe my solution deserves a higher grade.',
-          previous_grade: ['🔴'],
+          previous_grade: [gradeEmojis[0]],
         },
       });
     }
