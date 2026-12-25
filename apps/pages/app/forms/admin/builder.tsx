@@ -22,6 +22,7 @@ import {
   type FormField,
   type FormOption,
 } from '@classmoji/services/form-contract';
+import { isSlugOrId } from '@classmoji/utils';
 
 import { ClassmojiService, prisma } from '~/utils/db.server.ts';
 import { recordAudit } from '~/utils/audit.server.ts';
@@ -154,9 +155,11 @@ export const loader = async ({
     }
   );
 
-  const form = await ClassmojiService.form.findBySlug(classroom.id, params.formSlug!, {
-    includeCurrentRevision: true,
-  });
+  const form = isSlugOrId(params.formSlug)
+    ? await ClassmojiService.form.findBySlug(classroom.id, params.formSlug, {
+        includeCurrentRevision: true,
+      })
+    : null;
   if (!form) throw new Response('Form not found', { status: 404 });
 
   // Team-review scopes. Read here rather than in the component because both
@@ -263,7 +266,9 @@ export const action = async ({
   // Resolve by (classroom, slug), never by an id from the request body: the
   // form is addressed by the same pair the URL was authorized against, so a
   // form in another classroom is unreachable from here by construction.
-  const form = await ClassmojiService.form.findBySlug(classroom.id, params.formSlug!);
+  const form = isSlugOrId(params.formSlug)
+    ? await ClassmojiService.form.findBySlug(classroom.id, params.formSlug)
+    : null;
   if (!form) throw new Response('Form not found', { status: 404 });
 
   // Written after each saved change: a failed write is reported (`audit_miss`)

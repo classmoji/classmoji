@@ -12,6 +12,7 @@ import {
   createSiteHostMiddleware,
   resolveSiteHostConfig,
 } from './server/siteHost.ts';
+import { refuseControlCharacters } from './server/controlCharacters.ts';
 import { createCustomDomainSnapshot } from './server/customDomains.ts';
 import { siteRouterContext } from './server/loadContext.ts';
 
@@ -60,6 +61,10 @@ app.use((_req, res, next) => {
   } as typeof writeHead;
   next();
 });
+
+// An address with a control character in it is answered here, before anything
+// reads it. One mount for development and production: both branches are below.
+app.use(refuseControlCharacters);
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Chrome DevTools well-known URL (noop to prevent 404 errors)

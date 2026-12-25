@@ -29,6 +29,7 @@ export * from './content.ts';
 export * from './docs.ts';
 export * from './repoNames.ts';
 export * from './gitAccount.ts';
+export * from './slugOrId.ts';
 export * from './subdomains.ts';
 export * from './debounce.ts';
 export * from './processSafety.ts';

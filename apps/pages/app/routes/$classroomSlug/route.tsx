@@ -14,7 +14,7 @@ import {
   useParams,
 } from 'react-router';
 import { useEffect, useState } from 'react';
-import { gitUsername } from '@classmoji/utils';
+import { gitUsername, isSlugOrId } from '@classmoji/utils';
 import { webappClassUrl } from '@classmoji/utils/webapp-links';
 import useLocalStorageState from 'use-local-storage-state';
 
@@ -77,7 +77,9 @@ export const loader = async ({
   const isEmbedded = url.searchParams.get('embed') === 'true';
 
   // Fetch classroom by slug
-  const classroomRaw = await ClassmojiService.classroom.findBySlug(classroomSlug!);
+  const classroomRaw = isSlugOrId(classroomSlug)
+    ? await ClassmojiService.classroom.findBySlug(classroomSlug)
+    : null;
 
   if (!classroomRaw) {
     throw new Response('Classroom not found', { status: 404 });
@@ -292,7 +294,9 @@ export const action = async ({
     return Response.json({ error: 'Unauthorized' }, { status: 401 });
   }
 
-  const classroom = await ClassmojiService.classroom.findBySlug(classroomSlug!);
+  const classroom = isSlugOrId(classroomSlug)
+    ? await ClassmojiService.classroom.findBySlug(classroomSlug)
+    : null;
 
   if (!classroom) {
     return Response.json({ error: 'Classroom not found' }, { status: 404 });

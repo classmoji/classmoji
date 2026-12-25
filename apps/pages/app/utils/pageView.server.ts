@@ -20,6 +20,7 @@
  * for no API call, and its CSP allows none.
  */
 
+import { isSlugOrId } from '@classmoji/utils';
 import { reportError } from '@classmoji/utils/error-report';
 import { ClassmojiService, prisma } from '~/utils/db.server.ts';
 import {
@@ -159,7 +160,7 @@ export async function pageViewLoader({
   const { pageId } = params;
   const url = new URL(request.url);
   const query = parseViewQuery(url);
-  if (!pageId || !query) throw pageViewRefusal();
+  if (!isSlugOrId(pageId) || !query) throw pageViewRefusal();
 
   const page = await prisma.page.findUnique({
     where: { id: pageId },
