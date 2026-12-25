@@ -9,12 +9,12 @@
  *     use up a person's tries;
  *   - for a password or code about to be checked, its client address
  *     (`failures`). That one is taken before the check and given back when
- *     the try was right, or was refused with nothing checked, so tries sent
- *     at once are held to it as well.
+ *     the try was right, or the endpoint refused it with nothing checked, so
+ *     tries sent at once are held to it as well.
  * And over an hour, per client address, the sign-ups (`signUps`) and the
  * requests for a mailed code (`mails`) that the endpoint accepted. These are
  * counted once it has, so requests on their way at the same time can pass the
- * cap together, as many as `requests` lets through.
+ * cap together, as many as `requests` lets through on the paths it covers.
  *
  * A request that a limit refuses counts toward none. Every refusal is one
  * answer, decided from the counts alone: it says nothing of whether the email
@@ -91,7 +91,7 @@ const NOTHING_CHECKED = new Set([
 ]);
 
 /** better-auth's own limiter's words, which the sign-in screens show. */
-export const TOO_MANY_REQUESTS_MESSAGE = 'Too many requests. Please try again later.';
+const TOO_MANY_REQUESTS_MESSAGE = 'Too many requests. Please try again later.';
 
 type Limit = Parameters<typeof countAttempt>[0];
 
@@ -149,17 +149,14 @@ export async function limitEmailSignIn(ctx: HookContext): Promise<void> {
     const limit = { kind: 'auth-email-ip', max: PER_EMAIL[path] ?? 0, windowMs: MINUTE };
     counts.push([limit, path, email.trim().toLowerCase(), ip]);
   }
-  const hourly = HOURLY[path];
-  if (
-    counts.some(count => refusedJustNow(...count)) ||
-    (hourly && refusedJustNow(hourly, ip)) ||
-    (EMAIL_TRY_PATHS.has(path) && refusedJustNow(EMAIL_SIGN_IN_LIMITS.failures, ip))
-  )
+  // The limit counted later on: a request it has no room for stops here.
+  const later = EMAIL_TRY_PATHS.has(path) ? EMAIL_SIGN_IN_LIMITS.failures : HOURLY[path];
+  if (counts.some(count => refusedJustNow(...count)) || (later && refusedJustNow(later, ip)))
     throw tooMany();
 
   const turn: Turn = { ip, taken: [] };
   for (const count of counts) await take(turn, ...count);
-  if (hourly && !(await hasRoom(hourly, ip))) await refuse(turn);
+  if (later && !(await hasRoom(later, ip))) await refuse(turn);
   turns.set(request, turn);
 }
 

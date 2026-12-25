@@ -38,7 +38,7 @@
  * sends per user a day; 20 wrong tries per user an hour; 500 tries per IP an
  * hour, counted before each check runs. The limits on signing in by email
  * (packages/auth/src/emailSignInLimits.ts) are counted there too, in kinds
- * that start with `auth-` (`countAttempt`).
+ * that start with `auth-`, over sliding windows (`countAttempt`).
  *
  * Importable from apps/admin on Workers: `node:crypto` only, Prisma read per
  * call (`getPrisma()`), and nothing runs at import.
@@ -309,10 +309,10 @@ const earlierHits = (limit: Limit, counter: string, now: Date) => {
  * nothing.
  *
  * The limit is on the running window's count plus the weighted count of the
- * one before (`earlierHits`), so a steady `max` per `windowMs` passes. It
- * takes the earlier hits as evenly spread: a burst late in one window leaves
- * some room early in the next, so a span of `windowMs` across the two can
- * hold more than `max`, and never twice it. No window holds more than `max`,
+ * one before (`earlierHits`), so a steady stream just under `max` per
+ * `windowMs` passes. It takes the earlier hits as evenly spread: a burst late
+ * in one window leaves some room early in the next, so a span of `windowMs`
+ * across the two can hold more than `max`, and never twice it. No window holds more than `max`,
  * attempts made at once included: each is judged and counted in one statement.
  */
 export async function countAttempt(

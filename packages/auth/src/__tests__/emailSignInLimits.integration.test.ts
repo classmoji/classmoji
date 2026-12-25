@@ -101,6 +101,8 @@ describe.skipIf(!RUN)('email sign-in limits (real database)', async () => {
     expect((await verify(ip, email)).status).toBe(200);
     return email;
   };
+  /** The counters these limits write. */
+  const KINDS = ['auth-email-ip', ...Object.values(LIMITS).map(limit => limit.kind)];
   /** What `run` left counted under `kind`, all addresses together. */
   const counted = async (kind: string, run: () => Promise<unknown>) => {
     const sum = async () =>
@@ -136,7 +138,7 @@ describe.skipIf(!RUN)('email sign-in limits (real database)', async () => {
     Object.assign(ctx.password, before.password);
     await prisma.verification.deleteMany({ where: { identifier: { contains: suite } } });
     await prisma.user.deleteMany({ where: { email: { contains: suite } } });
-    await prisma.addressCodeCounter.deleteMany({ where: { kind: { startsWith: 'auth-' } } });
+    await prisma.addressCodeCounter.deleteMany({ where: { kind: { in: KINDS } } });
   });
 
   /**
@@ -515,10 +517,9 @@ describe.skipIf(!RUN)('email sign-in limits (real database)', async () => {
 
   it('stores no email and no address, and counts nothing for a call inside the server', async () => {
     const email = emailOf('stored');
-    await prisma.addressCodeCounter.deleteMany({ where: { kind: { startsWith: 'auth-' } } });
+    await prisma.addressCodeCounter.deleteMany({ where: { kind: { in: KINDS } } });
     await signIn(newIp(), email);
-    const rows = () =>
-      prisma.addressCodeCounter.findMany({ where: { kind: { startsWith: 'auth-' } } });
+    const rows = () => prisma.addressCodeCounter.findMany({ where: { kind: { in: KINDS } } });
     const written = await rows();
     expect(written).toHaveLength(3);
     for (const row of written) expect(row.key).toMatch(/^[0-9a-f]{64}$/);
