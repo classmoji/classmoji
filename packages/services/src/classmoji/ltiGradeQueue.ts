@@ -57,7 +57,7 @@ export const pairKey = (pair: GradePair): string =>
 
 /**
  * The trigger options of one pair's run: a trailing debounce per pair (a burst
- * posts once), and the pair as the concurrency key on a queue of one, so two
+ * posts once), and the pair as the concurrency key, one run per key, so two
  * runs of a pair never overlap and the later one reads the later state.
  */
 export const syncTriggerOptions = (pair: GradePair) => ({

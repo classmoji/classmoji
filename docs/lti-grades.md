@@ -43,6 +43,7 @@ Every service that changes a score, its release or its scale queues the (assignm
 
 `lti-grade-sync`: one run per pair, debounced, latest wins, one at a time per pair. More than 25 pairs go through `lti-grade-sync-fanout`.
 
+- At most 6 runs at once in all, whatever the LMS, and 2 of `lti-course-sync`. Each makes one LMS call at a time, so an LMS gets at most 8 at once; Canvas refuses a client's 12th. The rest wait their turn, using none of their attempts. At a second each, 1,000 scores take about 3 minutes and 5,000 about 14.
 - It reads the gates again: link, install and platform on; the line item on an origin `lmsCallOrigin` allows; an accepted STUDENT; the item in the link's classroom. A target on no such origin is logged at warn.
 - It skips a score equal to the last one sent.
 - It posts through `ltiFetch` with a client-credentials token signed by the tool key (`@classmoji/services/lti-ags`, cached per process), and retries what the LMS may accept later.
@@ -94,7 +95,7 @@ The daily task `lti-grade-reconcile` (`reconcileGradeTargets`) scores every grad
 
 ### The course sync
 
-The task `lti-course-sync`: one run per link at a time, daily through `lti-roster-daily`, and on request at most once a minute per link.
+The task `lti-course-sync`: one run per link at a time and two in all, daily through `lti-roster-daily`, and on request at most once a minute per link.
 
 - It runs for an approved Canvas link of an ACTIVE, non-archived, non-example classroom with `gradebook_sync` or in Classmoji-accounts mode (`courseSyncRefusal`).
 - A run calls the LMS for at most `COURSE_SYNC_LMS_BUDGET_MS` (12 minutes, under the task's 15). Past it, it reads and makes nothing more (a roster read cut short is incomplete), writes what it did and queues the targets it made.

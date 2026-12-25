@@ -5,9 +5,10 @@
  * pair is queued to `lti-grade-sync`, which posts the score. Started by the
  * daily run, by "Sync now" (Gradebook → LMS, MCP `lti_course_sync`) and by
  * turning gradebook sync on. One run at a time per link (its concurrency
- * key on a queue of one per key). What an LMS refused or failed to answer is
- * stored on the link as a fixed code and the run ends: the next daily run is
- * the retry. A retry of the run's own failure also queues every column
+ * key), and two in all: they call the same LMS client as the score posts,
+ * whose limit counts on it (`ltiGradeSync.ts`). What an LMS refused or
+ * failed to answer is stored on the link as a fixed code and the run ends:
+ * the next daily run is the retry. A retry of the run's own failure also queues every column
  * target of the link nothing was sent to yet. The run writes one system row
  * when it changed something.
  *
@@ -30,7 +31,8 @@ import {
 export const ltiCourseSync = task({
   id: LTI_COURSE_SYNC_TASK_ID,
   // One run per link at a time (the trigger's concurrency key is the link).
-  queue: { name: 'lti-course-sync', concurrencyLimit: 1 },
+  queue: { name: 'lti-course-sync' },
+  concurrency: { perKey: 1, total: 2 },
   // An LMS's failure is stored on the link and the daily run tries again;
   // a retry here is for this run's own failures (the database, Trigger).
   retry: { maxAttempts: 3, minTimeoutInMs: 30_000, maxTimeoutInMs: 5 * 60_000, factor: 3 },
