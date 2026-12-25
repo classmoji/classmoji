@@ -226,7 +226,7 @@ describe.skipIf(!RUN)('LTI deep linking (real database)', async () => {
     expect(response.status).toBe(303);
     expect(where(response)).toMatch(/^\/lti\/deep-link\?state=/);
     const stateId = new URL(where(response), WEBAPP).searchParams.get('state')!;
-    const binding = decodeURIComponent(jar.get('classmoji.lti_ticket')!);
+    const binding = jar.binding()!;
     const state = await launch.readState<import('@classmoji/services/lti-deep-link').DeepLinkState>(
       'deep-link',
       stateId,
@@ -275,12 +275,9 @@ describe.skipIf(!RUN)('LTI deep linking (real database)', async () => {
     const { jar, response } = await deepLinkLaunch();
     const state = (await launch.readState<
       import('@classmoji/services/lti-deep-link').DeepLinkState
-    >(
-      'deep-link',
-      new URL(where(response), WEBAPP).searchParams.get('state'),
-      decodeURIComponent(jar.get('classmoji.lti_ticket')!),
-      { consume: false }
-    ))!;
+    >('deep-link', new URL(where(response), WEBAPP).searchParams.get('state'), jar.binding()!, {
+      consume: false,
+    }))!;
     const before = await db.ltiInstall.findUniqueOrThrow({ where: { id: install.id } });
     // Logged in first: the login step reads the install too.
     const jar2 = new Jar();
@@ -304,12 +301,9 @@ describe.skipIf(!RUN)('LTI deep linking (real database)', async () => {
     const { jar, response } = await deepLinkLaunch();
     const state = (await launch.readState<
       import('@classmoji/services/lti-deep-link').DeepLinkState
-    >(
-      'deep-link',
-      new URL(where(response), WEBAPP).searchParams.get('state'),
-      decodeURIComponent(jar.get('classmoji.lti_ticket')!),
-      { consume: false }
-    ))!;
+    >('deep-link', new URL(where(response), WEBAPP).searchParams.get('state'), jar.binding()!, {
+      consume: false,
+    }))!;
     const before = await db.ltiInstall.findUniqueOrThrow({ where: { id: install.id } });
     await db.ltiInstall.update({ where: { id: install.id }, data: { proven_at: null } });
     try {
@@ -374,7 +368,7 @@ describe.skipIf(!RUN)('LTI deep linking (real database)', async () => {
         html
       )![1]!;
     // The frame's state is bound to the frame's own ticket cookie.
-    const frameBinding = decodeURIComponent(jar.get('classmoji.lti_ticket')!);
+    const frameBinding = jar.binding()!;
     expect(
       await launch.readState('deep-link', frameStateId, frameBinding, { consume: false })
     ).toMatchObject({ classroomId, linkId });
@@ -396,12 +390,9 @@ describe.skipIf(!RUN)('LTI deep linking (real database)', async () => {
     expect(next).toMatch(/^\/lti\/deep-link\?state=/);
     const tabState = await launch.readState<
       import('@classmoji/services/lti-deep-link').DeepLinkState
-    >(
-      'deep-link',
-      new URL(next, WEBAPP).searchParams.get('state'),
-      decodeURIComponent(tab.get('classmoji.lti_ticket')!),
-      { consume: false }
-    );
+    >('deep-link', new URL(next, WEBAPP).searchParams.get('state'), tab.binding()!, {
+      consume: false,
+    });
     expect(tabState).toMatchObject({ classroomId, linkId, frameStateId });
   });
 
@@ -580,7 +571,7 @@ describe.skipIf(!RUN)('LTI deep linking (real database)', async () => {
     const state = await launch.readState<import('@classmoji/services/lti-deep-link').DeepLinkState>(
       'deep-link',
       new URL(where(response), WEBAPP).searchParams.get('state'),
-      decodeURIComponent(jar.get('classmoji.lti_ticket')!),
+      jar.binding()!,
       { consume: false }
     );
     const items = deepLink.contentItems(
@@ -654,12 +645,9 @@ describe.skipIf(!RUN)('LTI deep linking (real database)', async () => {
     const { jar, response } = await deepLinkLaunch();
     const state = (await launch.readState<
       import('@classmoji/services/lti-deep-link').DeepLinkState
-    >(
-      'deep-link',
-      new URL(where(response), WEBAPP).searchParams.get('state'),
-      decodeURIComponent(jar.get('classmoji.lti_ticket')!),
-      { consume: false }
-    ))!;
+    >('deep-link', new URL(where(response), WEBAPP).searchParams.get('state'), jar.binding()!, {
+      consume: false,
+    }))!;
     expect(await deepLink.deepLinkTarget(state.claims)).toEqual({ linkId, classroomId });
     expect(
       await deepLink.deepLinkTarget({

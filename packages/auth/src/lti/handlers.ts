@@ -50,21 +50,24 @@ import { ltiToolUrls, platformStamp } from '@classmoji/services/lti';
 import * as ltiLink from '@classmoji/services/lti-link';
 import { clientIp } from '../clientIp.ts';
 import { AUTH_SECRET } from '../secret.ts';
-import { requestSessionTokens, requestViewingAs } from './confinedHooks.ts';
+import { requestSessionTokens, requestViewingAs, type LiveLaunchSession } from './confinedHooks.ts';
 import { sameOriginPost } from './crossSite.ts';
 import {
   expiredStateCookie,
+  heldBinding,
+  holdsTicketCookie,
   isFramedRequest,
   linkCookieName,
   LTI_BINDING_RE,
   LTI_STATE_TTL_S,
   MAX_LOGIN_STATES,
   readCookie,
+  renewedTicketCookies,
   stateCookie,
   stateCookieName,
   stateCookiesOf,
-  ticketCookie,
-  ticketCookieName,
+  ticketCookies,
+  ticketPerson,
 } from './cookies.ts';
 import {
   confirmPage,
@@ -107,6 +110,9 @@ export {
 /** The origins that may frame a deep linking request's pages (its own platform's). */
 export const deepLinkFrameOrigins = (claims: DeepLinkClaims) =>
   verifiedLaunchFrameOrigins({ ...claims, returnHost: hostOf(claims.returnUrl) });
+
+/** The login form's size limit. */
+const LTI_LOGIN_MAX_BYTES = 16 * 1024;
 
 /** The launch form's size limit. */
 export const LTI_LAUNCH_MAX_BYTES = 64 * 1024;
@@ -214,11 +220,14 @@ const param = (params: URLSearchParams, name: string, max = 2048) => {
   return value && value.length <= max ? value : null;
 };
 
-/** The browser's ticket binding (the screens' loaders read their states with it), or null. */
-export function ticketBinding(request: Request): string | null {
-  const value = readCookie(request.headers, ticketCookieName());
-  return value && LTI_BINDING_RE.test(value) ? value : null;
-}
+/**
+ * The binding the browser's ticket cookie holds for the state `stateId` names
+ * (the screens read their states with it), or null.
+ */
+export const ticketBinding = (
+  request: Request,
+  stateId: string | null | undefined
+): string | null => heldBinding(request.headers, stateId);
 
 /**
  * Whether any live session the browser's cookies carry, under either cookie
@@ -256,10 +265,30 @@ export async function linkScreen(request: Request, stateId: string | null) {
 /** What the signed login state keeps of a Canvas `login_hint`. */
 const loginHintMark = (hint: string) => ltiLaunch.ltiHmac('login_hint', hint);
 
+/**
+ * What frames the busy notice of a login past its address's limit: for a
+ * request inside the LMS's frame, the page that sent it, when the platform and
+ * client its form names hold that page (`noticeFrameOrigins`), as for the
+ * login's later refusals. Null for any other: the notice screen. At most two
+ * indexed reads, and the bounded form.
+ */
+async function busyLoginSources(request: Request): Promise<string[] | null> {
+  if (!isFramedRequest(request.headers)) return null;
+  const params = await readParams(request, LTI_LOGIN_MAX_BYTES);
+  if (!params || params === 'too_large') return null;
+  const issuer = param(params, 'iss', 255);
+  const clientId = param(params, 'client_id', 255);
+  const platform = issuer && clientId ? await ltiLaunch.findPlatformByIssuer(issuer) : null;
+  if (!platform || !clientId) return null;
+  return ltiLaunch.noticeFrameOrigins(platform, [clientId], request.headers.get('origin'));
+}
+
 /** POST /lti/login (a GET is refused with the generic notice). */
 export async function handleLtiLogin(request: Request): Promise<Response> {
-  if (!(await ltiLaunch.hitLimit('login_ip', ipKey(request)))) return refuse('rate_limited');
-  const params = await readParams(request, 16 * 1024);
+  if (!(await ltiLaunch.hitLimit('login_ip', ipKey(request)))) {
+    return refuse('rate_limited', [], await busyLoginSources(request));
+  }
+  const params = await readParams(request, LTI_LOGIN_MAX_BYTES);
   if (params === 'too_large') return refuse('too_large');
   if (!params) return refuse('bad_request');
   const issuer = param(params, 'iss', 255);
@@ -418,10 +447,54 @@ async function storageReadPage(
   });
 }
 
+/**
+ * The signed login state a launch post carries, unread: from the platform's
+ * storage (`lti_storage_state`), which only this site's own page may post, or
+ * from the state's cookie. Null when it carries none.
+ */
+function postedLoginState(
+  request: Request,
+  params: URLSearchParams,
+  stateId: string
+): string | null {
+  const fromStorage = params.get('lti_storage_state');
+  if (fromStorage === null) return readCookie(request.headers, stateCookieName(stateId));
+  return sameOriginPost(request) && fromStorage.length <= STORAGE_VALUE_MAX ? fromStorage : null;
+}
+
+/**
+ * What frames the busy notice of a launch past its address's limit
+ * (`busyLoginSources`, for the launch): the page its signed login state names,
+ * or, with no readable state, the page that sent the post, each only when the
+ * platform and client hold it. The token is not verified and nothing is used
+ * up: at most two indexed reads, and the bounded form.
+ */
+async function busyLaunchSources(request: Request): Promise<string[] | null> {
+  if (!isFramedRequest(request.headers)) return null;
+  const params = await readParams(request, LTI_LAUNCH_MAX_BYTES);
+  if (!params || params === 'too_large') return null;
+  const stateId = param(params, 'state', 64);
+  const state =
+    stateId && LTI_BINDING_RE.test(stateId)
+      ? ltiLaunch.readSignedValue(postedLoginState(request, params, stateId))
+      : null;
+  if (state && state.s === stateId && typeof state.p === 'string' && typeof state.c === 'string') {
+    const platform = await ltiLaunch.findPlatformById(state.p);
+    const sentFrom = typeof state.o === 'string' ? state.o : null;
+    return platform ? ltiLaunch.noticeFrameOrigins(platform, [state.c], sentFrom) : null;
+  }
+  const named = await unverifiedPlatform(param(params, 'id_token', 16_384));
+  return named
+    ? ltiLaunch.noticeFrameOrigins(named.platform, named.aud, request.headers.get('origin'))
+    : null;
+}
+
 /** POST /lti/launch. */
 export async function handleLtiLaunch(request: Request): Promise<Response> {
   if (request.method !== 'POST') return refuse('bad_request');
-  if (!(await ltiLaunch.hitLimit('launch_ip', ipKey(request)))) return refuse('rate_limited');
+  if (!(await ltiLaunch.hitLimit('launch_ip', ipKey(request)))) {
+    return refuse('rate_limited', [], await busyLaunchSources(request));
+  }
   const params = await readParams(request, LTI_LAUNCH_MAX_BYTES);
   if (params === 'too_large') return refuse('too_large');
   if (!params) return refuse('bad_request');
@@ -443,21 +516,11 @@ export async function handleLtiLaunch(request: Request): Promise<Response> {
       ? ltiLaunch.noticeFrameOrigins(named.platform, named.aud, request.headers.get('origin'))
       : null;
   };
-  let raw: string | null;
-  const fromStorage = params.get('lti_storage_state');
-  if (fromStorage !== null) {
-    // The platform storage's value, posted by this site's own page only.
-    if (!sameOriginPost(request) || fromStorage.length > STORAGE_VALUE_MAX) {
-      return refuse('no_state', expire);
-    }
-    raw = fromStorage;
-  } else {
-    const cookie = stateCookiesOf(request.headers).find(([name]) => name === cookieName)?.[1];
-    if (!cookie && framed) {
-      const read = await storageReadPage(params, stateId, await unverifiedPlatform(idToken));
-      if (read) return read;
-    }
-    raw = cookie ? readCookie(request.headers, cookieName) : null;
+  const raw = postedLoginState(request, params, stateId);
+  if (raw === null && params.has('lti_storage_state')) return refuse('no_state', expire);
+  if (!raw && framed && !params.has('lti_storage_state')) {
+    const read = await storageReadPage(params, stateId, await unverifiedPlatform(idToken));
+    if (read) return read;
   }
   const state = ltiLaunch.readSignedValue(raw);
   if (
@@ -511,6 +574,7 @@ export async function handleLtiLaunch(request: Request): Promise<Response> {
       platform,
       { nonce: state.n, clientId, stamp },
       {
+        headers: request.headers,
         framed,
         expire,
         clientSources,
@@ -551,6 +615,11 @@ export async function handleLtiLaunch(request: Request): Promise<Response> {
   }
 
   const binding = ltiLaunch.randomToken(32);
+  const setTicket = ticketCookies(
+    request.headers,
+    { binding, person: ticketPerson(claims), waits: unconfirmed },
+    { framed }
+  );
   if (unconfirmed) {
     // Refused before the question when no session could change the answer
     // (the notice the continue step gives a browser with none), and the class
@@ -566,7 +635,7 @@ export async function handleLtiLaunch(request: Request): Promise<Response> {
       { to: 'continue', claims },
       { name: launchDisplayName(payload), className: className ?? claims.contextTitle },
       binding,
-      expire
+      [...expire, ...setTicket]
     );
   }
   const ticket = await ltiLaunch.storeState('ticket', { claims }, binding, ltiLaunch.TICKET_TTL_MS);
@@ -575,8 +644,7 @@ export async function handleLtiLaunch(request: Request): Promise<Response> {
   // cookie came back (`handleLtiFrameCheck`) before going on.
   if (framed) {
     const page = await frameCheck({ kind: 'ticket', ticketId: ticket, next, claims });
-    for (const cookie of expire) page.headers.append('set-cookie', cookie);
-    page.headers.append('set-cookie', ticketCookie(binding, { framed }));
+    for (const cookie of [...expire, ...setTicket]) page.headers.append('set-cookie', cookie);
     return page;
   }
   const headers = new Headers({
@@ -584,8 +652,7 @@ export async function handleLtiLaunch(request: Request): Promise<Response> {
     'cache-control': 'no-store',
     'referrer-policy': 'no-referrer',
   });
-  for (const cookie of expire) headers.append('set-cookie', cookie);
-  headers.append('set-cookie', ticketCookie(binding));
+  for (const cookie of [...expire, ...setTicket]) headers.append('set-cookie', cookie);
   return new Response(null, { status: 303, headers });
 }
 
@@ -597,18 +664,18 @@ const MESSAGE_TYPE = 'https://purl.imsglobal.org/spec/lti/claim/message_type';
  * stored as a `confirm` state bound to a new Lax ticket cookie, for as long
  * as a login state lasts, and the browser is asked "Continue as <name>?"
  * (`confirmPage`), whose answer `/lti/confirm` takes (`handleLtiConfirm`).
+ * `cookies`: the login state's expiry and the ticket cookie holding `binding`.
  */
 async function askFirst(
   next: HandoffData,
   shown: { name: string | null; className: string | null },
   binding: string,
-  expire: string[]
+  cookies: string[]
 ): Promise<Response> {
   const confirm = await ltiLaunch.storeState('confirm', next, binding, ltiLaunch.STATE_TTL_MS);
   console.info('[lti] launch unconfirmed: asked');
   const page = confirmPage({ confirm, ...shown });
-  for (const cookie of expire) page.headers.append('set-cookie', cookie);
-  page.headers.append('set-cookie', ticketCookie(binding));
+  for (const cookie of cookies) page.headers.append('set-cookie', cookie);
   return page;
 }
 
@@ -638,15 +705,16 @@ export async function handleLtiConfirm(request: Request): Promise<Response> {
   if (!(await ltiLaunch.hitLimit('launch_ip', ipKey(request)))) return refuse('rate_limited');
   const answer = param(params, 'answer', 16);
   if (answer !== 'continue' && answer !== 'not_me') return refuse('bad_request');
-  const binding = ticketBinding(request);
   const id = param(params, 'confirm', 64);
+  const binding = ticketBinding(request, id);
   const read = () =>
     ltiLaunch.readState<HandoffData | AnsweredConfirm>('confirm', id, binding, {
       consume: false,
     });
   const data = await read();
   if (!data || !binding || !id) return refuse('expired');
-  if ('used' in data) return answeredBefore(data, binding);
+  const renewed = renewedTicketCookies(request.headers, id);
+  if ('used' in data) return answeredBefore(data, renewed);
   if (data.to !== 'continue' && data.to !== 'deep-link') return refuse('expired');
 
   let next = NOT_ME_NEXT;
@@ -675,26 +743,28 @@ export async function handleLtiConfirm(request: Request): Promise<Response> {
     // Another post of it was first: answered from its mark.
     if (stored) await ltiLaunch.dropState(stored.kind, stored.id);
     const first = await read();
-    return first && 'used' in first ? answeredBefore(first, binding) : refuse('expired');
+    return first && 'used' in first ? answeredBefore(first, renewed) : refuse('expired');
   }
   console.info(`[lti] launch unconfirmed: ${answer === 'continue' ? 'continued' : 'not_me'}`);
-  return confirmAnswer(next, binding);
+  return confirmAnswer(next, renewed);
 }
 
 /** A later post of an answered `confirm` state: where the first answer went. */
-function answeredBefore(mark: Partial<AnsweredConfirm>, binding: string): Response {
+function answeredBefore(mark: Partial<AnsweredConfirm>, renewed: string[]): Response {
   if (mark.used !== true || typeof mark.next !== 'string') return refuse('expired');
-  return confirmAnswer(mark.next, binding);
+  return confirmAnswer(mark.next, renewed);
 }
 
 /** On to `next`; on from Continue, with the ticket cookie sent again (its full ten minutes). */
-function confirmAnswer(next: string, binding: string): Response {
+function confirmAnswer(next: string, renewed: string[]): Response {
   const headers = new Headers({
     location: next,
     'cache-control': 'no-store',
     'referrer-policy': 'no-referrer',
   });
-  if (next !== NOT_ME_NEXT) headers.append('set-cookie', ticketCookie(binding));
+  if (next !== NOT_ME_NEXT) {
+    for (const cookie of renewed) headers.append('set-cookie', cookie);
+  }
   return new Response(null, { status: 303, headers });
 }
 
@@ -719,11 +789,14 @@ async function deepLinkLaunch(
   platform: NonNullable<Awaited<ReturnType<typeof ltiLaunch.findPlatformById>>>,
   verified: { nonce: string; clientId: string; stamp: number },
   {
+    headers,
     framed,
     expire,
     clientSources,
     confirmName,
   }: {
+    /** The request's own. */
+    headers: Headers;
     framed: boolean;
     expire: string[];
     /** What frames the notice of a request its claims refuse: the login's own page. */
@@ -759,6 +832,14 @@ async function deepLinkLaunch(
 
   const state: ltiDeepLink.DeepLinkState = { claims, ...target };
   const binding = ltiLaunch.randomToken(32);
+  const person = ticketPerson({
+    platformId: platform.id,
+    sub: typeof payload.sub === 'string' ? payload.sub : '',
+  });
+  const cookies = [
+    ...expire,
+    ...ticketCookies(headers, { binding, person, waits: !framed }, { framed }),
+  ];
   if (framed) {
     const frameStateId = await ltiLaunch.storeState(
       'deep-link',
@@ -781,32 +862,30 @@ async function deepLinkLaunch(
       ltiLaunch.STATE_TTL_MS
     );
     const response = await openInNewTab(
-      { to: 'deep-link', state: { ...state, frameStateId } },
+      { to: 'deep-link', state: { ...state, frameStateId }, person },
       frameClaims,
       { finish: frameStateId }
     );
-    for (const cookie of expire) response.headers.append('set-cookie', cookie);
-    response.headers.append('set-cookie', ticketCookie(binding, { framed: true }));
+    for (const cookie of cookies) response.headers.append('set-cookie', cookie);
     return response;
   }
   if (confirmName !== undefined) {
     return askFirst(
-      { to: 'deep-link', state },
+      { to: 'deep-link', state, person },
       // The LMS course's title: the class is named only past the picker's gate.
       { name: confirmName, className: claims.contextTitle },
       binding,
-      expire
+      cookies
     );
   }
   const id = await ltiLaunch.storeState('deep-link', state, binding, ltiLaunch.STATE_TTL_MS);
-  const headers = new Headers({
+  const answer = new Headers({
     location: `/lti/deep-link?state=${encodeURIComponent(id)}`,
     'cache-control': 'no-store',
     'referrer-policy': 'no-referrer',
   });
-  for (const cookie of expire) headers.append('set-cookie', cookie);
-  headers.append('set-cookie', ticketCookie(binding));
-  return new Response(null, { status: 303, headers });
+  for (const cookie of cookies) answer.append('set-cookie', cookie);
+  return new Response(null, { status: 303, headers: answer });
 }
 
 /** What Finish says in a frame that kept no ticket cookie (`deepLinkFinishWithoutTicket`). */
@@ -823,7 +902,7 @@ export async function deepLinkFinishWithoutTicket(
   request: Request,
   stateId: string
 ): Promise<Response | null> {
-  if (!isFramedRequest(request.headers) || ticketBinding(request)) return null;
+  if (!isFramedRequest(request.headers) || holdsTicketCookie(request.headers)) return null;
   const frame = await ltiLaunch.readState<{ claims: FrameClaims }>(
     'deep-link-frame',
     stateId,
@@ -874,9 +953,10 @@ async function sameOriginForm(
  * POST /lti/frame-check: the request after a launch step inside the LMS
  * page's frame set a partitioned cookie (`frameCheckPage`). Takes the check
  * only from a same-origin post and reads whether the cookie came back: the
- * ticket cookie (`ticket`), or the frame session cookie naming the session
- * the step opened (`session`, read through `frameSessionId`). It did: on to
- * the step's next address. It did not (a browser that keeps no cookie of this
+ * ticket cookie (`ticket`), or the frame session cookie (`session`, read
+ * through `frameSession`) naming the session the step opened, or another one
+ * a launch made for the same user in the same class (`sessionCameBack`). It
+ * did: on to the step's next address. It did not (a browser that keeps no cookie of this
  * site inside the LMS's frame): the ticket is dropped, or the session ended,
  * and the frame offers the launch in a new tab (`openInNewTab`), which reruns
  * it first party. Its first use replaces the check with a mark of where it
@@ -888,7 +968,7 @@ async function sameOriginForm(
  */
 export async function handleLtiFrameCheck(
   request: Request,
-  frameSessionId: (request: Request) => Promise<string | null>
+  frameSession: (request: Request) => Promise<LiveLaunchSession | null>
 ): Promise<Response> {
   const params = await sameOriginForm(request);
   if (!params) return refuse('bad_request');
@@ -911,10 +991,10 @@ export async function handleLtiFrameCheck(
       ? (await ltiLaunch.readState(
           'ticket',
           check.ticketId,
-          readCookie(request.headers, ticketCookieName()),
+          ticketBinding(request, check.ticketId),
           { consume: false }
         )) !== null
-      : (await frameSessionId(request)) === check.sessionId;
+      : sessionCameBack(check, await frameSession(request));
   if (!(await claimFrameCheck(read, back ? check.next : null))) {
     // Another post of the check was first: answered from its mark.
     const first = await readFrameCheck(value);
@@ -935,6 +1015,23 @@ export async function handleLtiFrameCheck(
     },
     check.claims
   );
+}
+
+/**
+ * Whether `held`, the live launch session this browser's own frame cookie
+ * names, answers a session check: the one the step opened, or, when a launch
+ * of the same person at the same moment set the cookie after it, that
+ * launch's: the same user, the same class, and no frame copy. The session the
+ * step opened then stays as it is, held by no cookie, until it expires:
+ * another launch under way may be refreshing it.
+ */
+function sessionCameBack(
+  check: { sessionId: string; userId?: string; classroomId?: string },
+  held: LiveLaunchSession | null
+): boolean {
+  if (!held) return false;
+  if (held.id === check.sessionId) return true;
+  return !held.copy && held.userId === check.userId && held.classroomId === check.classroomId;
 }
 
 /** The frame check's answer when the cookie came back: on to the step's next address. */
@@ -990,6 +1087,9 @@ export async function handleLtiResume(request: Request): Promise<Response> {
     referrerPolicy: 'no-referrer',
   });
   // The new tab is first party: the ticket cookie as an unframed launch sets it.
-  response.headers.append('set-cookie', ticketCookie(binding));
+  const person = data.to === 'continue' ? ticketPerson(data.claims) : (data.person ?? '');
+  for (const cookie of ticketCookies(request.headers, { binding, person })) {
+    response.headers.append('set-cookie', cookie);
+  }
   return response;
 }

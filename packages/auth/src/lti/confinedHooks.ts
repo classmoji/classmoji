@@ -232,19 +232,27 @@ export const carriesTopLevelFrameCookie = (
 const signedCookieValue = (value: string, secret: string) =>
   encodeURIComponent(`${value}.${createHmac('sha256', secret).update(value).digest('base64')}`);
 
+/** A live launch session, or a frame's copy of one (`copy`). */
+export interface LiveLaunchSession {
+  id: string;
+  token: string;
+  userId: string;
+  classroomId: string;
+  copy: boolean;
+}
+
 /**
  * The launch session `token` names when it is live: a confined session of a
  * course link (a launch session or a frame's copy of one), not a link
  * session, not ended or expired; a copy only while its source stands and has
  * not expired either. Null for any other session: a full session, a link
- * session, a session that is gone.
+ * session, a session that is gone. With whose it is, its class, and whether
+ * it is a frame's copy.
  */
-export async function liveLaunchSession(
-  token: string | null
-): Promise<{ id: string; token: string } | null> {
+export async function liveLaunchSession(token: string | null): Promise<LiveLaunchSession | null> {
   if (!token) return null;
   const now = new Date();
-  return getPrisma().session.findFirst({
+  const row = await getPrisma().session.findFirst({
     where: {
       token,
       lti_classroom_id: { not: null },
@@ -256,8 +264,22 @@ export async function liveLaunchSession(
         { lti_source_session: { is: { expires_at: { gt: now } } } },
       ],
     },
-    select: { id: true, token: true },
+    select: {
+      id: true,
+      token: true,
+      user_id: true,
+      lti_classroom_id: true,
+      lti_source_session_id: true,
+    },
   });
+  if (!row?.lti_classroom_id) return null;
+  return {
+    id: row.id,
+    token: row.token,
+    userId: row.user_id,
+    classroomId: row.lti_classroom_id,
+    copy: row.lti_source_session_id !== null,
+  };
 }
 
 /** The frame cookie values a request carries under the exact name, in header order. */
@@ -278,7 +300,7 @@ export async function liveFrameSession(
   headers: Headers | undefined | null,
   sessionTokenName: string,
   secret: string
-): Promise<{ id: string; token: string; value: string } | null> {
+): Promise<(LiveLaunchSession & { value: string }) | null> {
   if (!readsFrameCookie(headers, sessionTokenName)) return null;
   for (const value of frameCookieValues(headers, sessionTokenName)) {
     const live = await liveLaunchSession(tokenOfSignedValue(value, secret));

@@ -31,6 +31,16 @@ export const LTI_STEP_PATHS = [
   LTI_STAFF_LANDING_PATH,
 ] as const;
 /**
+ * The webapp's own routes a launch posts to inside the LMS page's frame, each
+ * before the launch sets its session's cookie. None of them reads a session to
+ * let anyone in.
+ */
+export const LTI_LAUNCH_POSTS: ReadonlySet<string> = new Set([
+  '/lti/login',
+  '/lti/launch',
+  '/lti/frame-check',
+]);
+/**
  * The LTI endpoints: a confined session, and a link session, may reach them
  * (BEFORE_HOOK_RULES); each checks the session it takes itself.
  */

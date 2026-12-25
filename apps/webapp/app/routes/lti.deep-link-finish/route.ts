@@ -41,7 +41,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   const form = await request.formData();
   const stateId = form.get('state');
   if (typeof stateId !== 'string') return redirect('/lti/notice?reason=expired');
-  const binding = ticketBinding(request);
+  const binding = ticketBinding(request, stateId);
   const state = await ltiLaunch.readState<ltiDeepLink.DeepLinkState>(
     'deep-link',
     stateId,

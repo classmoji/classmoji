@@ -172,7 +172,7 @@ describe.skipIf(!RUN)('LTI: a Coursera launch asked about first (real database)'
       expect(response.headers.get('content-security-policy')).toContain("script-src 'none'");
       expect(response.headers.get('referrer-policy')).toBe('same-origin');
       // The Lax ticket cookie is set; no session, no learner, nothing else.
-      expect(jar.get('classmoji.lti_ticket')).toBeTruthy();
+      expect(jar.binding()).toBeTruthy();
       expect(jar.sessionToken()).toBeNull();
       expect(await h.userOfKey(learners['mooc-1']!)).toBeNull();
     });
@@ -199,7 +199,7 @@ describe.skipIf(!RUN)('LTI: a Coursera launch asked about first (real database)'
       expect(response.status).toBe(200);
       expect(html).toContain('This launch couldn&#39;t be checked');
       expect(confirm).toBeNull();
-      expect(jar.get('classmoji.lti_ticket')).toBeUndefined();
+      expect(jar.binding()).toBeNull();
     });
 
     it('asks before a staff launch, a bind and an install’s proof launch too', async () => {
@@ -398,14 +398,15 @@ describe.skipIf(!RUN)('LTI: a Coursera launch asked about first (real database)'
     it('sends the ticket cookie again with its full ten minutes on Continue, and none on "Not me"', async () => {
       const jar = new Jar();
       const { confirm } = await launchUnconfirmed(jar, coursera, LEARNER('mooc-3'));
-      const binding = jar.get('classmoji.lti_ticket');
+      const [name] = jar.ticketNames();
+      const value = jar.get(name!);
       const continued = await answer(jar, confirm, 'continue');
       const cookie = continued.headers
         .getSetCookie()
-        .find(c => c.startsWith('classmoji.lti_ticket='));
+        .find(c => c.startsWith('classmoji.lti_ticket'));
       // The same binding (the ticket is bound to it), a fresh lifetime.
       expect(cookie).toBeDefined();
-      expect(cookie!.split(';')[0]).toBe(`classmoji.lti_ticket=${binding}`);
+      expect(cookie!.split(';')[0]).toBe(`${name}=${value}`);
       expect(cookie).toMatch(/Max-Age=600/i);
       expect(cookie).toMatch(/SameSite=Lax/i);
 
@@ -472,7 +473,7 @@ describe.skipIf(!RUN)('LTI: a Coursera launch asked about first (real database)'
         expect(where(response)).toBe(`/lti/notice?reason=${reason}`);
         expect(confirm).toBeNull();
         expect(await confirmRows()).toBe(rows);
-        expect(jar.get('classmoji.lti_ticket')).toBeUndefined();
+        expect(jar.binding()).toBeNull();
         expect(jar.sessionToken()).toBeNull();
         // The same launch with Coursera's own Origin gets the same notice.
         expect(where(await h.launch(new Jar(), coursera, o))).toBe(`/lti/notice?reason=${reason}`);

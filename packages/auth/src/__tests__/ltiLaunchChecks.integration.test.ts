@@ -60,7 +60,7 @@ describe.skipIf(!RUN)('LTI login and launch checks (real database)', async () =>
   const ticketCookieSet = (response: Response) =>
     response.headers
       .getSetCookie()
-      .some(c => c.startsWith('classmoji.lti_ticket=') && !/max-age=0/i.test(c));
+      .some(c => c.startsWith('classmoji.lti_ticket.') && !/max-age=0/i.test(c));
 
   describe('the login step', () => {
     it('always names the fixed launch URL as redirect_uri, whatever the request names', async () => {

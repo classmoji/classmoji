@@ -226,7 +226,7 @@ describe.skipIf(!RUN)('a Canvas launch inside the course frame (real database)',
           },
           body: new URLSearchParams({ check, frame: framesOf.get(check) ?? '' }).toString(),
         }),
-        server.frameSessionIdOf
+        server.frameSessionOf
       )
     );
   }
@@ -249,6 +249,136 @@ describe.skipIf(!RUN)('a Canvas launch inside the course frame (real database)',
     expect(data.value!.length).toBeGreaterThan(0);
     // The cookie path stays as well.
     expect(response.headers.getSetCookie().some(c => c.includes(state))).toBe(true);
+  });
+
+  describe('past an address’s limit', () => {
+    let addresses = 0;
+    /** An address whose logins or launches this minute, and the next, are used up. */
+    async function fullAddress(kind: 'login_ip' | 'launch_ip') {
+      const ip = `198.51.100.${++addresses}`;
+      const { windowSeconds, max } = ltiLaunchService.LTI_LIMITS[kind];
+      const start = Math.floor(Date.now() / (windowSeconds * 1000)) * windowSeconds * 1000;
+      await db.ltiCounter.deleteMany({ where: { kind, key: ltiLaunchService.ltiHmac('ip', ip) } });
+      await db.ltiCounter.createMany({
+        data: [start, start + windowSeconds * 1000].map(at => ({
+          kind,
+          key: ltiLaunchService.ltiHmac('ip', ip),
+          window_start: new Date(at),
+          count: max,
+        })),
+      });
+      return { 'x-forwarded-for': ip };
+    }
+    const BUSY = '/lti/notice?reason=busy';
+    /** The busy notice, shown in the tenant's page. */
+    async function expectBusyInFrame(response: Response) {
+      expect(response.status).toBe(200);
+      expect(response.headers.get('location')).toBeNull();
+      expect(frameAncestors(response)).toBe(`https://${TENANT}`);
+      expect(response.headers.get('x-frame-options')).toBeNull();
+      expect(response.headers.getSetCookie()).toEqual([]);
+      expect(await response.text()).toContain(escapeHtml(LTI_NOTICES.busy.title));
+    }
+    /** The notice screen's address, which nothing frames. */
+    const expectBusyScreen = (response: Response) => {
+      expect(response.status).toBe(303);
+      expect(response.headers.get('location')).toBe(BUSY);
+      expect(response.headers.getSetCookie()).toEqual([]);
+    };
+    /** A framed login with fields of its own. */
+    const loginWith = (body: Record<string, string> | string, headers: Record<string, string>) =>
+      handlers.handleLtiLogin(
+        new Request(`${WEBAPP}/lti/login`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/x-www-form-urlencoded', ...headers },
+          body: typeof body === 'string' ? body : new URLSearchParams(body).toString(),
+        })
+      );
+
+    // MUTATION: refuse with no sources → the frame is sent to a screen nothing frames; this fails.
+    it('a framed login says so in the course frame; an unframed one goes to the notice screen', async () => {
+      const full = await fullAddress('login_ip');
+      await expectBusyInFrame(await login(new Jar(), { ...FRAMED, ...full }));
+      expectBusyScreen(await login(new Jar(), full));
+      // Another address is let in.
+      const { status } = await login(new Jar(), { ...FRAMED, 'x-forwarded-for': '198.51.100.250' });
+      expect(status).toBe(200);
+    });
+
+    // MUTATION: frame it by the request's Origin alone, or with no platform found → one shows; this fails.
+    it('a framed login no platform or client of ours holds the page of is never framed by it', async () => {
+      const full = { ...FRAMED, ...(await fullAddress('login_ip')) };
+      const from = (origin: string) => ({ ...full, origin });
+      const known = { iss: install.platform.issuer, client_id: install.clientId, login_hint: 'h' };
+      const evil = 'https://evil.example';
+      expectBusyScreen(await loginWith(known, from(evil)));
+      expectBusyScreen(await loginWith(known, from('null')));
+      expectBusyScreen(await loginWith({ ...known, iss: evil }, from(evil)));
+      expectBusyScreen(await loginWith({ ...known, iss: evil }, from(`https://${TENANT}`)));
+      // A Canvas at an address of its own: its installs' addresses, for their own client alone.
+      const its = 'https://canvas.one.example';
+      const alone = await h.createPlatform({ kind: 'canvas', apiOrigin: its });
+      const at = await h.createInstall(alone, { registeredBy: owner.id });
+      const one = { iss: alone.issuer, client_id: at.clientId, login_hint: 'h' };
+      const shown = await loginWith(one, from(its));
+      expect(shown.status).toBe(200);
+      expect(frameAncestors(shown)).toBe(its);
+      expectBusyScreen(await loginWith({ ...one, client_id: install.clientId }, from(its)));
+      expectBusyScreen(await loginWith(one, from(`https://${TENANT}`)));
+      expectBusyScreen(await loginWith({}, from(`https://${TENANT}`)));
+      expectBusyScreen(await loginWith('x'.repeat(17 * 1024), from(`https://${TENANT}`)));
+    });
+
+    it('a framed launch says so in the course frame, and keeps its state and nonce for the next try', async () => {
+      const full = await fullAddress('launch_ip');
+      const jar = new Jar();
+      const { state, nonce, data } = await framedLogin(jar);
+      const body = { id_token: await h.idToken(install, nonce, learner), state };
+      const held = jar.header();
+      // With the state's cookie, with the platform's storage, and with neither.
+      await expectBusyInFrame(await launchPost(jar, body, { ...FRAMED, ...full }));
+      await expectBusyInFrame(
+        await launchPost(
+          new Jar(),
+          { ...body, lti_storage_state: data.value! },
+          { ...FRAMED, ...SAME_ORIGIN, ...full }
+        )
+      );
+      await expectBusyInFrame(
+        await launchPost(new Jar(), body, {
+          ...FRAMED,
+          ...CROSS_SITE,
+          origin: `https://${TENANT}`,
+          ...full,
+        })
+      );
+      expectBusyScreen(await launchPost(jar, body, full));
+      expect(jar.header()).toBe(held);
+      // MUTATION: use the nonce up, or expire the state, on a busy answer → this launch is refused; this fails.
+      const again = await launchPost(jar, body, FRAMED);
+      expect((await passCheck(jar, again)).headers.get('location')).toMatch(
+        /^\/api\/auth\/lti\/continue\?ticket=/
+      );
+    });
+
+    // MUTATION: take the storage value from any post, or the frame from the Origin alone → one shows; this fails.
+    it('a framed launch that names no page of ours is never framed by the page it says', async () => {
+      const full = { ...FRAMED, ...(await fullAddress('launch_ip')) };
+      const { state, nonce, data } = await framedLogin();
+      const body = { id_token: await h.idToken(install, nonce, learner), state };
+      const evil = { ...full, origin: 'https://evil.example' };
+      expectBusyScreen(await launchPost(new Jar(), body, evil));
+      expectBusyScreen(await launchPost(new Jar(), body, full));
+      expectBusyScreen(await launchPost(new Jar(), {}, evil));
+      expectBusyScreen(await launchPost(new Jar(), { state, id_token: 'a.b.c' }, evil));
+      // A stored value another site posts, one not signed by us, one of another login.
+      const posted = (value: string, headers: Record<string, string>) =>
+        launchPost(new Jar(), { ...body, id_token: 'a.b.c', lti_storage_state: value }, headers);
+      expectBusyScreen(await posted(data.value!, { ...evil, ...CROSS_SITE }));
+      expectBusyScreen(await posted(`${data.value!}x`, { ...full, ...SAME_ORIGIN }));
+      const other = await framedLogin();
+      expectBusyScreen(await posted(other.data.value!, { ...full, ...SAME_ORIGIN }));
+    });
   });
 
   it('unframed, or framed with no usable target, the login is the cookie redirect', async () => {
@@ -288,7 +418,7 @@ describe.skipIf(!RUN)('a Canvas launch inside the course frame (real database)',
     const taken = await launchPost(fresh, withValue, { ...FRAMED, ...SAME_ORIGIN });
     expect(await checkOf(taken)).toBeTruthy();
     expect(frameAncestors(taken)).toBe(`https://${TENANT}`);
-    expect(taken.headers.getSetCookie().some(c => c.split('=')[0]!.endsWith('lti_ticket'))).toBe(
+    expect(taken.headers.getSetCookie().some(c => c.split('=')[0]!.includes('lti_ticket.'))).toBe(
       true
     );
     const checked = await passCheck(fresh, taken);
@@ -1021,6 +1151,7 @@ describe.skipIf(!RUN)('a Canvas launch inside the course frame (real database)',
     const [mine, theirs] = await Promise.all(
       raws.map(raw => db.session.findUniqueOrThrow({ where: { token: tokenOfCookie(raw) } }))
     );
+    await h.ageSession({ id: mine!.id });
     const jar = new Jar();
     jar.set('classmoji.session_token', `${raws[0]}; classmoji.session_token=${raws[1]}`);
     expect((await h.launch(jar, install, { ...learner, sub: 'frame-learner' })).status).toBe(302);
@@ -1163,6 +1294,7 @@ describe.skipIf(!RUN)('a Canvas launch inside the course frame (real database)',
       expect(opened.status).toBe(303);
       expect(firstPartySessionCookies(opened)).toEqual([]);
       testSessions.push(frame.frameToken()!);
+      if (launch === 0) await h.ageSession({ token: testSessions[0]! });
     }
     // MUTATION: refresh a Student View session on a relaunch → one session; this fails.
     // A Student View relaunch never refreshes: the test student's session is replaced.
