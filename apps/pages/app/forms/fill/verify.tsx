@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, data, useFetcher, useLoaderData, type SubmitTarget } from 'react-router';
 import { exceedsMaxDepth, type FormField } from '@classmoji/services/form-contract';
+import { isSlugOrId } from '@classmoji/utils';
 
 import { ClassmojiService, prisma } from '~/utils/db.server.ts';
 import { checkOrigin, readCappedBody } from '~/utils/originCheck.server.ts';
@@ -118,6 +119,10 @@ export const loader = async ({
   const classroomSlug = params.classroomSlug!;
   const formSlug = params.formSlug!;
   const fillPath = `/${classroomSlug}/forms/${formSlug}`;
+
+  if (!isSlugOrId(classroomSlug) || !isSlugOrId(formSlug)) {
+    throw new Response('Form not found', { status: 404 });
+  }
 
   const classroom = await prisma.classroom.findFirst({
     where: { slug: classroomSlug },

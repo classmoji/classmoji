@@ -19,7 +19,7 @@ import { ToastContainer } from 'react-toastify';
 import { MantineProvider } from '@mantine/core';
 import { MANTINE_8_THEME, mantine8CssVariables } from '~/utils/mantineTheme.ts';
 
-import { withLogin } from '@classmoji/utils';
+import { isSlugOrId, withLogin } from '@classmoji/utils';
 import { reportError } from '@classmoji/utils/error-report';
 import {
   SENTRY_CONFIG_ELEMENT_ID,
@@ -158,18 +158,12 @@ const PAGE_ROUTE = ':classroomSlug/:pageId';
 const LEXICON_ROUTE = `:classroomSlug/${LEXICON_SEGMENT}`;
 
 /**
- * The longest slug the root looks up. The column is TEXT, with no limit; a
- * slug is made from the class name, and this is far past any course's.
- */
-const MAX_SLUG_LENGTH = 2000;
-
-/**
  * The id of the classroom with this slug, or null when there is none or it
- * cannot be read (reported). A slug Postgres cannot take as text (a NUL, as
- * `%00` decodes) or past `MAX_SLUG_LENGTH` names none, unread.
+ * cannot be read (reported). What cannot be a slug (`isSlugOrId`) names none,
+ * unread.
  */
 const classroomIdForSlug = async (slug: string): Promise<string | null> => {
-  if (slug.length > MAX_SLUG_LENGTH || slug.includes('\0')) return null;
+  if (!isSlugOrId(slug)) return null;
   try {
     const classroom = await prisma.classroom.findUnique({
       where: { slug },
@@ -306,7 +300,7 @@ const loadRoot = async ({ request, url, pattern, params, context }: RootArgs) =>
   }
 
   const pageId = isPageView ? params.pageId : undefined;
-  if (pageId) {
+  if (isSlugOrId(pageId)) {
     try {
       // Look up the page to check if it's public
       const page = await prisma.page.findUnique({

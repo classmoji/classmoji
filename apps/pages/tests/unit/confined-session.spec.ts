@@ -655,7 +655,8 @@ export const ClassmojiService = { form: { findBySlug: async () => null }, site: 
       // The index of a classroom `<slug>/lexicon`, which is not there: no session.
       expect((result as Response).status, path).toBe(302);
       expect(fakes.sessionOptions, path).toEqual([{ allowConfined: true }]);
-      expect(fakes.classroomLookups, path).toEqual([{ slug: `${slug}/lexicon` }]);
+      // `<slug>/lexicon` can be no slug, so it is not looked up either.
+      expect(fakes.classroomLookups, path).toEqual([]);
       expect(fakes.userQueries, path).toEqual([]);
     }
   });
@@ -744,10 +745,9 @@ export const ClassmojiService = { form: { findBySlug: async () => null }, site: 
     }
   });
 
-  // MUTATION: drop the NUL or the length check → that slug is looked up, and
-  // its read (which fails, as a NUL's does in Postgres) is reported; this
-  // fails.
-  test('a slug Postgres cannot take, or past the length bound, is read nowhere and reports nothing: no session', async () => {
+  // MUTATION: drop the `isSlugOrId` check → that slug is looked up, and its
+  // read (which fails, as a NUL's does in Postgres) is reported; this fails.
+  test('what cannot be a slug is read nowhere and reports nothing: no session', async () => {
     const reports: unknown[] = [];
     setErrorReporter({
       capture: (_error, context) => reports.push(context),
@@ -755,7 +755,15 @@ export const ClassmojiService = { form: { findBySlug: async () => null }, site: 
     });
     try {
       fakes.classroomLookupFails = true;
-      for (const path of ['/%00/lexicon', '/intro%00/lexicon', `/${'a'.repeat(2001)}/lexicon`]) {
+      for (const path of [
+        '/%00/lexicon',
+        '/intro%00/lexicon',
+        '/intro%0A/lexicon',
+        '/Intro/lexicon',
+        '/in_tro/lexicon',
+        '/in%20tro/lexicon',
+        `/${'a'.repeat(2001)}/lexicon`,
+      ]) {
         expect(routerMatch(path).pattern, path).toBe(':classroomSlug/lexicon');
         fakes.userQueries = [];
         const result = await load(path);
@@ -773,11 +781,10 @@ export const ClassmojiService = { form: { findBySlug: async () => null }, site: 
     }
   });
 
-  // MUTATION: refuse slugs outside `slugify`'s alphabet (or lower the length
-  // bound) → an older slug's class is locked out of its own Lexicon page;
-  // this fails.
-  test('any other slug is looked up as it is: a capital, an underscore, a space, 250 and 2000 characters', async () => {
-    for (const slug of ['Intro', 'in_tro', 'in tro', 'a'.repeat(250), 'a'.repeat(2000)]) {
+  // MUTATION: lower the length bound, or refuse a character `slugify` writes →
+  // a class is locked out of its own Lexicon page; this fails.
+  test('any slug is looked up as it is: hyphens, digits, 250 and 2000 characters', async () => {
+    for (const slug of ['in-tro', 'intro-26f-2', '101', 'a'.repeat(250), 'a'.repeat(2000)]) {
       fakes.classroomLookups = [];
       const path = `/${encodeURIComponent(slug)}/lexicon`;
       expect(routerMatch(path).params.classroomSlug, path).toBe(slug);

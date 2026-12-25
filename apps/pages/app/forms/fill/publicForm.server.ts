@@ -1,3 +1,4 @@
+import { isSlugOrId } from '@classmoji/utils';
 import { getThemeByKey } from '@classmoji/utils/themes';
 import { assertFieldsAllowedForAccess, type FormField } from '@classmoji/services/form-contract';
 
@@ -107,6 +108,8 @@ export async function loadPublicForm({
   request: Request;
   url: URL;
 }): Promise<PublicFormLoad> {
+  if (!isSlugOrId(classroomSlug) || !isSlugOrId(formSlug)) return notFound();
+
   const classroom = await prisma.classroom.findFirst({
     where: { slug: classroomSlug },
     select: { id: true, name: true, settings: { select: { theme: true } } },

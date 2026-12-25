@@ -1,4 +1,4 @@
-import { sitePageSegment } from '@classmoji/utils';
+import { isSlugOrId, sitePageSegment } from '@classmoji/utils';
 
 import { ClassmojiService, prisma } from '~/utils/db.server.ts';
 import type { SitePageRow } from './pageRender.server.ts';
@@ -13,14 +13,6 @@ import { siteReadRole, type SiteViewer } from './tenant.server.ts';
  */
 
 /**
- * Can this address segment be looked up? Postgres takes no text with a NUL in
- * it (`%00` decodes to one) and fails the query, so such a segment names no
- * page, unread. The root does the same for a classroom's slug
- * (`classroomIdForSlug`).
- */
-const canNamePage = (segment: string): boolean => !segment.includes('\0');
-
-/**
  * The page `/{slugOrId}` serves on this classroom's site, or null when that
  * address answers `siteNoPage`: no such page, or a draft. A draft is a 404 for
  * everyone, its author included (see `isPageVisibleOnSite`).
@@ -29,13 +21,14 @@ const canNamePage = (segment: string): boolean => !segment.includes('\0');
  * sign-in redirect or a 403); that is the page route's next decision
  * (`mayReadOnSite`), not a 404.
  *
- * Slug first, then id (`getPageBySlugForSite`).
+ * Slug first, then id (`getPageBySlugForSite`). A segment that can be neither
+ * (`isSlugOrId`) names no page, unread.
  */
 export async function findSitePage(
   classroomId: string,
   slugOrId: string
 ): Promise<SitePageRow | null> {
-  if (!canNamePage(slugOrId)) return null;
+  if (!isSlugOrId(slugOrId)) return null;
 
   const page = (await ClassmojiService.site.getPageBySlugForSite(
     classroomId,
@@ -81,7 +74,7 @@ export async function sitePageAddress(
   pageId: string,
   viewer: Pick<SiteViewer, 'role' | 'pendingRole'>
 ): Promise<string | null> {
-  if (!canNamePage(pageId)) return null;
+  if (!isSlugOrId(pageId)) return null;
 
   const row = await prisma.page.findFirst({
     where: { id: pageId, classroom_id: classroomId, is_draft: false },

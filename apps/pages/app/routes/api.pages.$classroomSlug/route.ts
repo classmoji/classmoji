@@ -1,3 +1,5 @@
+import { isSlugOrId } from '@classmoji/utils';
+
 import { ClassmojiService, getAuthSession } from '~/utils/db.server.ts';
 import { sessionReadFailed } from '~/utils/sessionRead.server.ts';
 import { findClassroomRole } from '~/utils/classroomRole.server.ts';
@@ -16,7 +18,9 @@ export const loader = async ({
   const classroomSlug = params.classroomSlug!;
 
   // Fetch classroom
-  const classroom = await ClassmojiService.classroom.findBySlug(classroomSlug);
+  const classroom = isSlugOrId(classroomSlug)
+    ? await ClassmojiService.classroom.findBySlug(classroomSlug)
+    : null;
   if (!classroom) {
     return Response.json({ error: 'Classroom not found' }, { status: 404 });
   }

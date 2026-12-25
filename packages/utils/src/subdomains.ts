@@ -12,6 +12,7 @@
  *   RESERVED_PAGE_SLUGS  — first path segments inside a live site that belong
  *                          to the platform, not to authored content.
  */
+import { isSlugOrId } from './slugOrId.ts';
 
 /**
  * One RFC 1123 DNS label: alphanumeric at both ends, hyphens allowed inside,
@@ -249,12 +250,12 @@ export function isIdShapedSlug(slug: string | null | undefined): boolean {
 }
 
 /**
- * May this slug be a page's address on a class site? Not empty, not one of the
- * site's own paths (`RESERVED_PAGE_SLUGS`, compared lowercased because the
- * site's static segments match in any case) and not id-shaped.
+ * May this slug be a page's address on a class site? Only one the site looks up
+ * (`isSlugOrId`: not empty, nothing but lowercase letters, digits and hyphens),
+ * not one of the site's own paths (`RESERVED_PAGE_SLUGS`) and not id-shaped.
  */
 export function isUsableSitePageSlug(slug: string | null | undefined): slug is string {
-  return !!slug && !isReservedPageSlug(slug.toLowerCase()) && !isIdShapedSlug(slug);
+  return isSlugOrId(slug) && !isReservedPageSlug(slug) && !isIdShapedSlug(slug);
 }
 
 /**

@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { withoutAnswers, type FormField } from '@classmoji/services/form-contract';
 
 import { GIT_IDENTITY } from '@classmoji/database';
-import { displayUsername } from '@classmoji/utils';
+import { displayUsername, isSlugOrId } from '@classmoji/utils';
 import { ClassmojiService, prisma } from '~/utils/db.server.ts';
 import { createAudit, recordAudit } from '~/utils/audit.server.ts';
 import { assertFormAdmin, type FormAdminContext } from '~/utils/formAuth.server.ts';
@@ -143,7 +143,9 @@ export async function requireFormForResponses(
 ): Promise<ResponsesContext> {
   const access = await assertFormAdmin(classroomSlug, args, { action, writeTool });
 
-  const form = await ClassmojiService.form.findBySlug(access.classroom.id, formSlug);
+  const form = isSlugOrId(formSlug)
+    ? await ClassmojiService.form.findBySlug(access.classroom.id, formSlug)
+    : null;
   if (!form) {
     throw new Response('Form not found', { status: 404 });
   }
