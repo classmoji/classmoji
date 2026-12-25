@@ -65,6 +65,9 @@ vi.mock('@classmoji/services/lti-launch', () => ({
   storeStateAt: m.storeStateAt,
   dropState: m.dropState,
   STATE_TTL_MS: 600_000,
+  // What ties a ticket cookie to a state id (`cookies.ts` reads them).
+  bindingMark: (binding: string) => binding.slice(0, 8),
+  stateMark: (id: string) => id.slice(0, 8),
 }));
 vi.mock('@classmoji/services/lti-deep-link', () => ({
   DEEP_LINK_MAX_ITEMS: 20,
@@ -103,6 +106,7 @@ vi.mock('@classmoji/auth/lti', async () => {
     pickerStateCookie: cookies.pickerStateCookie,
     pickerStateCookieName: cookies.pickerStateCookieName,
     readCookie: cookies.readCookie,
+    staleTicketCookies: cookies.staleTicketCookies,
   };
 });
 
@@ -116,6 +120,7 @@ const RETURN_URL = 'https://school.instructure.com/courses/1/deep_linking_respon
 const STATE = {
   classroomId: 'class-1',
   linkId: 'link-1',
+  person: 'tess',
   claims: { returnUrl: RETURN_URL, acceptMultiple: true, contextTitle: 'Course' },
 };
 const PAGE = {
@@ -227,6 +232,51 @@ describe('the picker', () => {
       'Finish setting up your Classmoji account'
     );
     expect(m.sign).not.toHaveBeenCalled();
+  });
+
+  // MUTATION: end no ticket cookies in the loader → another person's stay; this fails.
+  it("ends another person's ticket cookies on every screen it leads to, and keeps this one's", async () => {
+    const ticket = (mark: string, person: string) => {
+      const binding = mark.padEnd(43, 'x');
+      return `classmoji.lti_ticket.${mark}=${binding}.${person}`;
+    };
+    const cookie = [
+      ticket('aaaaaaaa', 'tess'),
+      ticket('bbbbbbbb', 'tess'),
+      ticket('cccccccc', 'ada'),
+    ];
+    const headersOf = async () => {
+      const loaded = await loadAt(
+        `/lti/deep-link?state=${'aaaaaaaa'.padEnd(32, 'i')}`,
+        cookie.join('; ')
+      );
+      return loaded instanceof Response ? loaded.headers : new Headers(loaded.init?.headers);
+    };
+    const screens: [string, () => void, boolean][] = [
+      ['the list', () => {}, false],
+      ['signed out', () => m.getAuthSession.mockResolvedValue(null), true],
+      ['refused', () => m.findClassroomRole.mockResolvedValue('STUDENT'), false],
+      [
+        'registration first',
+        () => m.user.mockResolvedValue({ email: 't@school.edu', emailVerified: true, name: '' }),
+        true,
+      ],
+    ];
+    const session = { userId: 'teacher-1', session: { session: {} } };
+    for (const [screen, arrange, waits] of screens) {
+      m.getAuthSession.mockResolvedValue(session);
+      m.findClassroomRole.mockResolvedValue('TEACHER');
+      arrange();
+      const set = (await headersOf()).getSetCookie();
+      const ended = set.filter(entry => entry.startsWith('classmoji.lti_ticket.'));
+      expect(ended, screen).toEqual([
+        expect.stringMatching(/^classmoji\.lti_ticket\.cccccccc=; .*Max-Age=0/),
+      ]);
+      expect(
+        set.some(entry => /lti_picker=a/.test(entry)),
+        screen
+      ).toBe(waits);
+    }
   });
 
   it('says so under a list the class has more items for than it shows', async () => {

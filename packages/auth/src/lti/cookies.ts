@@ -7,19 +7,26 @@
  *  - The login state, one cookie per login named for its state (at most five),
  *    `SameSite=None` so the platform's cross-site form post carries it back;
  *    10 minutes. Its value is signed with the LTI key.
- *  - The ticket binding, `SameSite=Lax`: a random value whose HMAC every
- *    ticket and screen state stores; 10 minutes.
+ *  - The ticket binding, one cookie per launch, `SameSite=Lax`: a random value
+ *    whose HMAC every ticket and screen state of that launch stores; 10
+ *    minutes. Those states' ids start with the binding's public mark
+ *    (`bindingMark`), so a request finds the cookie its state is bound to, and
+ *    launches opened at the same moment each keep their own. A browser keeps
+ *    at most ten, all of one LMS user (`staleTicketCookies`).
  *
  * A launch inside the LMS page's frame (`isFramedRequest`) sets both
  * `SameSite=None; Secure; Partitioned`: a cross-site frame neither stores nor
  * sends a Lax cookie, and a partitioned one lives only under the LMS's site.
  */
 
+import { bindingMark, ltiHmac, stateMark } from '@classmoji/services/lti-launch';
 import { COOKIE_PREFIX } from '../secret.ts';
 
 export const LTI_STATE_TTL_S = 10 * 60;
 export const LTI_TICKET_COOKIE_TTL_S = 10 * 60;
 export const MAX_LOGIN_STATES = 5;
+/** More than the login states: a ticket is small, and no platform storage stands in for a lost one. */
+export const MAX_TICKET_COOKIES = 10;
 /** A ticket binding, a login state id or a launch step's state id: base64url of 24–32 random bytes. */
 export const LTI_BINDING_RE = /^[A-Za-z0-9_-]{32,43}$/;
 
@@ -29,7 +36,17 @@ const prefix = () => (secure() ? '__Host-' : '');
 /** The login state cookie's name stem; each state adds its id. */
 export const stateCookieStem = () => `${prefix()}${COOKIE_PREFIX}.lti_state.`;
 export const stateCookieName = (state: string) => `${stateCookieStem()}${state}`;
-export const ticketCookieName = () => `${prefix()}${COOKIE_PREFIX}.lti_ticket`;
+/** The ticket cookies' name stem. */
+const ticketCookieStem = () => `${prefix()}${COOKIE_PREFIX}.lti_ticket.`;
+/**
+ * A launch's ticket cookie, named for its binding's mark. The launch post is
+ * cross-site, so unframed it sees none of the Lax ones a browser holds; the
+ * step it leads to does, and trims them (`staleTicketCookies`). A launch that
+ * leads to a page first (`waits`: "Continue as <name>?", the picker) may get no
+ * further, so its name is one of only sixteen.
+ */
+export const ticketCookieName = (binding: string, { waits = false }: { waits?: boolean } = {}) =>
+  `${ticketCookieStem()}${bindingMark(binding).slice(0, waits ? 1 : undefined)}`;
 
 /** Every cookie of a Cookie header, in order. */
 export function parseCookieHeader(header: string | null | undefined): [string, string][] {
@@ -96,8 +113,81 @@ export const stateCookie = (state: string, value: string, mode?: LaunchCookieMod
   serialize(stateCookieName(state), value, LTI_STATE_TTL_S, 'None', mode);
 export const expiredStateCookie = (name: string, mode?: LaunchCookieMode) =>
   serialize(name, '', 0, 'None', mode);
-export const ticketCookie = (binding: string, mode?: LaunchCookieMode) =>
-  serialize(ticketCookieName(), binding, LTI_TICKET_COOKIE_TTL_S, 'Lax', mode);
+const ticketCookie = (name: string, value: string, mode?: LaunchCookieMode) =>
+  serialize(name, value, value ? LTI_TICKET_COOKIE_TTL_S : 0, 'Lax', mode);
+
+/** The ticket cookies a request carries: name and value (`<binding>.<person>`), oldest first. */
+const ticketCookiesOf = (headers: Headers | undefined | null) =>
+  parseCookieHeader(headers?.get('cookie')).filter(([name]) => name.startsWith(ticketCookieStem()));
+
+/** Whether a request carries any ticket cookie. */
+export const holdsTicketCookie = (headers: Headers | undefined | null) =>
+  ticketCookiesOf(headers).length > 0;
+
+/** The LMS user a ticket cookie was set for, as it says it: a keyed hash, never the id. */
+export const ticketPerson = (launch: { platformId: string; sub: string }) =>
+  ltiHmac('ticket-person', launch.platformId, launch.sub).slice(0, 16);
+
+/**
+ * The Set-Cookie entries that end the ticket cookies a launch by `person`
+ * (`ticketPerson`) leaves no room for: every one of another person, so the
+ * tickets and screens a browser's last LMS user left open end with the next
+ * one's launch, and the oldest past `max`. Never the one held for `stateId`,
+ * the state the request is about.
+ */
+export function staleTicketCookies(
+  headers: Headers | undefined | null,
+  { person, stateId, max = MAX_TICKET_COOKIES }: { person: string; stateId?: string; max?: number },
+  mode?: LaunchCookieMode
+): string[] {
+  const inUse = heldTicket(headers, stateId)?.name;
+  const others = ticketCookiesOf(headers).filter(([name]) => name !== inUse);
+  const kept = others
+    .filter(([, value]) => value.split('.')[1] === person)
+    .slice(-(max - (inUse ? 1 : 0)));
+  return others
+    .filter(cookie => !kept.includes(cookie))
+    .map(([name]) => ticketCookie(name, '', mode));
+}
+
+/**
+ * The Set-Cookie entries of a launch's ticket cookie: `binding` and whose it
+ * is, and the expiry of the ones it leaves no room for (`staleTicketCookies`).
+ */
+export const ticketCookies = (
+  headers: Headers | undefined | null,
+  { binding, person, waits }: { binding: string; person: string; waits?: boolean },
+  mode?: LaunchCookieMode
+): string[] => [
+  ...staleTicketCookies(headers, { person, max: MAX_TICKET_COOKIES - 1 }, mode),
+  ticketCookie(ticketCookieName(binding, { waits }), `${binding}.${person}`, mode),
+];
+
+/**
+ * The ticket cookie a request holds for the state `stateId` names: the one
+ * whose binding makes the id's mark. Its binding still has to match the
+ * state's (`readState`).
+ */
+function heldTicket(headers: Headers | undefined | null, stateId: string | null | undefined) {
+  if (!stateId) return null;
+  const held = ticketCookiesOf(headers).flatMap(([name, value]) => {
+    const binding = value.split('.')[0]!;
+    return LTI_BINDING_RE.test(binding) ? [{ name, value, binding }] : [];
+  });
+  return held.find(({ binding }) => bindingMark(binding) === stateMark(stateId)) ?? null;
+}
+
+/** The binding a request's ticket cookie holds for the state `stateId` names, or null. */
+export const heldBinding = (
+  headers: Headers | undefined | null,
+  stateId: string | null | undefined
+): string | null => heldTicket(headers, stateId)?.binding ?? null;
+
+/** The ticket cookie held for `stateId`, set again as it is with its full ten minutes. */
+export function renewedTicketCookies(headers: Headers, stateId: string): string[] {
+  const held = heldTicket(headers, stateId);
+  return held ? [ticketCookie(held.name, held.value)] : [];
+}
 
 /**
  * The link state's cookie (Classmoji accounts): `<state id>.<nonce>`, Lax so

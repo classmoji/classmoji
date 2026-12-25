@@ -12,9 +12,9 @@
  */
 
 import { handleLtiFrameCheck } from '@classmoji/auth/lti';
-import { frameSessionIdOf } from '@classmoji/auth/server';
+import { frameSessionOf } from '@classmoji/auth/server';
 import { redirect, type ActionFunctionArgs } from 'react-router';
 
 export const loader = () => redirect('/lti/notice?reason=expired');
 export const action = ({ request }: ActionFunctionArgs) =>
-  handleLtiFrameCheck(request, frameSessionIdOf);
+  handleLtiFrameCheck(request, frameSessionOf);
