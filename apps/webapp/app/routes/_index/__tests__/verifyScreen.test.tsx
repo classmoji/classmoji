@@ -114,3 +114,63 @@ describe('the code screen', () => {
     expect(button('Reset your password')).toBeUndefined();
   });
 });
+
+describe('a request over a rate limit', () => {
+  const TOO_MANY = 'Too many requests. Please try again later.';
+  const refuseNext = () => fetchMock.mockResolvedValueOnce(json({ message: TOO_MANY }, 429));
+  const alert = () => container.querySelector('[role=alert]')?.textContent;
+
+  it('says so on the sign-in, sign-up, code and reset screens', async () => {
+    await type('#auth-email', 'someone@example.edu');
+    await type('#auth-password', 'pw-12345678');
+    refuseNext();
+    await submit('#auth-email');
+    await settle();
+    expect(alert()).toBe(TOO_MANY);
+
+    await click('Create an account');
+    await shown('#auth-name');
+    expect(alert()).toBeUndefined();
+    await type('#auth-name', 'Someone');
+    await type('#auth-email', 'someone@example.edu');
+    await type('#auth-new-password', 'pw-12345678');
+    await type('#auth-confirm-password', 'pw-12345678');
+    refuseNext();
+    await submit('#auth-name');
+    await settle();
+    expect(alert()).toBe(TOO_MANY);
+    // Signed up, and its code refused.
+    fetchMock.mockResolvedValueOnce(json({ token: null, user: { id: 'x' } }));
+    refuseNext();
+    await submit('#auth-name');
+    await settle();
+    expect(alert()).toBe(TOO_MANY);
+
+    fetchMock.mockResolvedValueOnce(json({ token: null, user: { id: 'x' } }));
+    fetchMock.mockResolvedValueOnce(json({ success: true }));
+    await submit('#auth-name');
+    await shown('#auth-code');
+    expect(alert()).toBeUndefined();
+    await type('#auth-code', '12345678');
+    refuseNext();
+    await submit('#auth-code');
+    await settle();
+    expect(alert()).toBe(TOO_MANY);
+
+    await click('Reset your password');
+    await shown('#auth-email');
+    refuseNext();
+    await submit('#auth-email');
+    await settle();
+    expect(alert()).toBe(TOO_MANY);
+    fetchMock.mockResolvedValueOnce(json({ success: true }));
+    await submit('#auth-email');
+    await shown('#auth-reset-password');
+    await type('#auth-code', '12345678');
+    await type('#auth-reset-password', 'pw-12345678');
+    refuseNext();
+    await submit('#auth-reset-password');
+    await settle();
+    expect(alert()).toBe(TOO_MANY);
+  });
+});
