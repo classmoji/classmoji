@@ -3,7 +3,8 @@ import { describe, it, expect, vi } from 'vitest';
 /**
  * How many runs may call an LMS at the same moment: one per pair or per
  * course link, and few enough in all that one Canvas client, which is refused
- * at its 12th call at once, never gets there.
+ * at its 12th call at once, never gets there. A run waiting to try again
+ * holds none of those places.
  */
 
 vi.mock('@trigger.dev/sdk', () => ({
@@ -25,6 +26,7 @@ vi.mock('@classmoji/services/lti-gradebook', () => ({
 interface Definition {
   queue: { name: string; concurrencyLimit?: number };
   concurrency?: { perKey?: number; total?: number };
+  retry?: { maxAttempts: number; minTimeoutInMs: number; maxTimeoutInMs: number; factor: number };
 }
 const { ltiGradeSync } = await import('../ltiGradeSync.ts');
 const { ltiCourseSync } = await import('../ltiGradebook.ts');
@@ -41,7 +43,13 @@ describe('the runs that call an LMS', () => {
     expect(definition.concurrency).toEqual({ perKey: 1, total });
   });
 
-  it('together stay well under 12 calls at once', () => {
-    expect(grade.concurrency!.total! + course.concurrency!.total!).toBeLessThanOrEqual(8);
+  it('a score post gives its slot back while it waits to try again', () => {
+    // Trigger keeps the slot through a retry delay under 30 s.
+    // Its random factor is 1 to 2, so these are the shortest delays.
+    const { maxAttempts, minTimeoutInMs, maxTimeoutInMs, factor } = grade.retry!;
+    const delays = Array.from({ length: maxAttempts - 1 }, (_, n) =>
+      Math.min(maxTimeoutInMs, minTimeoutInMs * factor ** n)
+    );
+    expect(delays).toEqual([60_000, 120_000, 240_000, 480_000, 600_000]);
   });
 });

@@ -9,15 +9,17 @@
  * At most 6 runs at once in all, each making one LMS call at a time. Canvas
  * holds 50 of a client's 600 units for each call under way, so its 12th at
  * once is refused; with the course sync's 2 (`ltiGradebook.ts`) a client gets
- * at most 8. A run waiting for its turn uses none of its attempts.
+ * at most 8. A run waiting for its turn uses none of its attempts, and one
+ * waiting to try again holds no slot: Trigger keeps it only through a delay
+ * under 30 s, and the shortest here is 60 s.
  *
  * A failure an LMS may get past (a 5xx, a rate limit, a timeout, a token
  * refused while the LMS has not fetched a new key yet), and a page body read
- * that failed, throw and are retried; a refusal no retry changes (an auditor who cannot be graded, a gone line
- * item) is logged and dropped; a refusal of the score itself is kept on the
- * target for staff to see, and the reconcile run sends it again unless the
- * LMS removed the line item (`line_item_gone`). The run writes one
- * system audit row per score it posted (`syncGradePair`).
+ * that failed, throw and are retried; a refusal no retry changes (an auditor
+ * who cannot be graded, a gone line item) is logged and dropped; a refusal of
+ * the score itself is kept on the target for staff to see, and the reconcile
+ * run sends it again unless the LMS removed the line item (`line_item_gone`).
+ * The run writes one system audit row per score it posted (`syncGradePair`).
  *
  * lti-grade-sync-fanout — queue the sync of every pair a wide change touches
  * (a release, a scale or late-penalty change), in batches.
@@ -73,7 +75,7 @@ export const ltiGradeSync = task({
   id: LTI_GRADE_SYNC_TASK_ID,
   queue: { name: 'lti-grade-sync' },
   concurrency: { perKey: 1, total: 6 },
-  retry: { maxAttempts: 6, minTimeoutInMs: 10_000, maxTimeoutInMs: 10 * 60_000, factor: 3 },
+  retry: { maxAttempts: 6, minTimeoutInMs: 60_000, maxTimeoutInMs: 10 * 60_000, factor: 2 },
   run: async (payload: GradePair) => {
     if (!isPair(payload)) throw new AbortTaskRunError('Invalid payload');
     try {

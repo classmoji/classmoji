@@ -8,9 +8,9 @@
  * key), and two in all: they call the same LMS client as the score posts,
  * whose limit counts on it (`ltiGradeSync.ts`). What an LMS refused or
  * failed to answer is stored on the link as a fixed code and the run ends:
- * the next daily run is the retry. A retry of the run's own failure also queues every column
- * target of the link nothing was sent to yet. The run writes one system row
- * when it changed something.
+ * the next daily run is the retry. A retry of the run's own failure also
+ * queues every column target of the link nothing was sent to yet. The run
+ * writes one system row when it changed something.
  *
  * lti-roster-daily — daily: queues one `lti-course-sync` per link that syncs,
  * and clears the LMS emails kept on rosters of links that no longer do.
