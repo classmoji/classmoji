@@ -492,8 +492,9 @@ function readLoginState(raw: string | null, stateId: string): LoginState | null 
  * What frames the notice of a framed launch post whose claims are not verified
  * yet: the page its login came from, once its login state is read, else the
  * page that sent the post, each only when the platform and client the state,
- * or the unverified token, names hold it, switched off or not
- * (`noticeFrameOrigins`). Null for any other post, and for a platform gone:
+ * or the unverified token, names hold it (`noticeFrameOrigins`). The state's
+ * platform may be switched off. Null for any other post, for a platform gone,
+ * and for a switched-off one only the token names:
  * the notice screen, which no frame shows (a post from our own storage page
  * names no LMS page, so it gets that too). At most two indexed reads.
  */
