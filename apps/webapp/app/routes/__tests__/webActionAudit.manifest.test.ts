@@ -165,8 +165,6 @@ const ACTIONS: Record<string, Entry> = {
   'admin.$class.repos_.$title.update#*': 'route:web:repos.update_student_repos',
   'admin.$class.repos_.$title#calculateContributions': 'route:web:repos.contributions.calculate',
   'admin.$class.repos_.$title#deleteRepo': 'service:HelperService.deleteRepository',
-  'admin.$class.repos_.$title#addGrader': 'service:HelperService.addGraderInClassroom',
-  'admin.$class.repos_.$title#removeGrader': 'service:HelperService.removeGraderInClassroom',
   'admin.$class.repos_.$title#createProjects': 'route:web:repos.create_projects',
   'admin.$class.repos_.form#createTag': 'service:organizationTag.findOrCreate',
   'admin.$class.repos_.form#create': 'service:repository.create',

@@ -1,5 +1,5 @@
 /**
- * The staff detail drawer offers "View as" only to platform admins: its loader
+ * The staff report offers "View as" only to platform admins: its loader
  * hands the page `canViewAs` from the server's rule (`mayViewAs`, which the
  * auth server also enforces), so an owner who is not a platform admin is
  * never shown the button.
@@ -36,14 +36,14 @@ vi.mock('@classmoji/services', () => ({
 vi.mock('~/utils/helpers', () => ({ addAuditLog: (...a: unknown[]) => mocks.addAuditLog(...a) }));
 
 // The loader is what is under test; the view layer only needs to be importable.
-vi.mock('~/hooks', () => ({
-  useRouteDrawer: () => ({ close: () => {}, opened: true, width: 600 }),
-  useDarkMode: () => ({ isDarkMode: false }),
-}));
-vi.mock('~/components', () => ({ StatsCard: () => null, Emoji: () => null }));
+vi.mock('~/components', () => ({ BreadcrumbTrail: () => null, Eyebrow: () => null }));
 vi.mock('@classmoji/ui-components', () => ({
   useCallout: () => ({ show: () => {} }),
   Avatar: () => null,
+  avatarSeed: () => '',
+  Button: () => null,
+  Pill: () => null,
+  RolePill: () => null,
 }));
 vi.mock('@classmoji/auth/client', () => ({
   authClient: { admin: { impersonateUser: () => {} } },
@@ -84,7 +84,7 @@ beforeEach(() => {
   mocks.findGradersProgress.mockResolvedValue([]);
 });
 
-describe('staff drawer loader — canViewAs', () => {
+describe('staff report loader — canViewAs', () => {
   it('is false for an owner who is not a platform admin', async () => {
     asOwner('owner-1');
     const data = await load();
@@ -101,7 +101,7 @@ describe('staff drawer loader — canViewAs', () => {
   });
 });
 
-describe('staff drawer loader — audit', () => {
+describe('staff report loader — audit', () => {
   it('waits for its VIEW row before answering', async () => {
     asOwner('owner-1');
     await expectAwaitsWrite(mocks.addAuditLog, load);

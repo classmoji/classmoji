@@ -68,7 +68,7 @@ const LOADERS: Record<string, Entry> = {
   // For an owner with invitations open, whose addresses it shows; the rest of
   // the teaching team is not recorded.
   'admin.$class.staff#loader': 'view:web:staff.invitations',
-  'admin.$class.staff.$login#loader': 'view:web:staff.view',
+  'admin.$class.staff_.$login#loader': 'view:web:staff.view',
   'admin.$class.teams#loader': 'view:web:teams.view',
   'admin.$class.teams.$slug.edit#loader': 'view:web:team.view',
   'admin.$class.teams.new#loader': 'none:the classroom’s tags, for a new team',
