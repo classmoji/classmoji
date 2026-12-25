@@ -47,8 +47,8 @@ const PER_EMAIL: Record<string, number> = {
 
 /** The limits of one client address. */
 export const EMAIL_SIGN_IN_LIMITS = {
-  /** Per path. */
-  requests: { kind: 'auth-ip', max: 120, windowMs: MINUTE },
+  /** Per path: two classes of 100 in the same two minutes, with room to spare. */
+  requests: { kind: 'auth-ip', max: 150, windowMs: MINUTE },
   /** Two lectures of 500. */
   signUps: { kind: 'auth-sign-up-ip', max: 1000, windowMs: HOUR },
   /** Their codes, and a second one for every other person. */

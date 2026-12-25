@@ -212,10 +212,13 @@ describe.skipIf(!RUN)('email sign-in limits (real database)', async () => {
     });
   }, 240_000);
 
-  it('and two classes of 100 in the same two minutes, with a short wait for some', async () => {
-    const seen = await classArrives('two', 200, 2 * MINUTE, { mistyping: true });
-    expect(seen).toMatchObject({ allowed: 800, mistyped: 40 });
-    expect(seen.longestWait).toBeLessThanOrEqual(30);
+  it('and two classes of 100 in the same two minutes', async () => {
+    expect(await classArrives('two', 200, 2 * MINUTE, { mistyping: true })).toEqual({
+      allowed: 800,
+      mistyped: 40,
+      refused: 0,
+      longestWait: 0,
+    });
   }, 240_000);
 
   it.each([
@@ -494,14 +497,14 @@ describe.skipIf(!RUN)('email sign-in limits (real database)', async () => {
     expect(execute).not.toHaveBeenCalled();
   });
 
-  it('takes 120 a minute in all from one address, on each path', async () => {
+  it('takes 150 a minute in all from one address, on each path', async () => {
     const ip = newIp();
     // One email's refused tries take none of it.
     expect((await statuses(20, () => sendCode(ip, emailOf('many0')))).slice(3)).toEqual(
       all(429, 17)
     );
-    const seen = await statuses(117, i => sendCode(ip, emailOf(`many${i + 1}`)));
-    expect(seen).toEqual(all(200, 117));
+    const seen = await statuses(147, i => sendCode(ip, emailOf(`many${i + 1}`)));
+    expect(seen).toEqual(all(200, 147));
     // Past it nothing is counted per email.
     const rows = () => prisma.addressCodeCounter.count({ where: { kind: 'auth-email-ip' } });
     const already = await rows();
