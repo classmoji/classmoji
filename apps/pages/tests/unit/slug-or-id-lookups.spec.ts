@@ -16,9 +16,13 @@ const CLASS = 'cs52-26f';
 const PAGE = '0b6f3c2a-5d1e-4f7a-9c2b-8e4d1a7f3b90';
 
 const reads: string[] = [];
-Object.assign(globalThis, { __lookupReads: reads });
+const session = { signedIn: true };
+Object.assign(globalThis, { __lookupReads: reads, __lookupSession: session });
 
 const STUBS: Record<string, string> = {
+  '.css': stubModule('export default {};'),
+  '/app/reader-island/assets.server.ts': stubModule('export const readerIslandAssets = {};'),
+  '/app/components/ui/gitlab.svg': stubModule("export default '';"),
   '/app/utils/db.server.ts': stubModule(`
 export const GIT_IDENTITY = {};
 export const getAuthSession = async () => null;
@@ -36,6 +40,7 @@ export const prisma = {
     findFirst: async ({ where }) => classroom(where.slug),
     findUnique: async ({ where }) => classroom(where.slug),
   },
+  page: { findUnique: async ({ where }) => { read('page', where.id); return null; } },
 };
 export const ClassmojiService = {
   classroom: { findBySlug: async slug => classroom(slug) },
@@ -47,7 +52,11 @@ export const ClassmojiService = {
 };
 `),
   '@classmoji/auth/server': stubModule(`
+export const getAuthSession = async () =>
+  globalThis.__lookupSession.signedIn ? { userId: 'u-1', session: { session: {} } } : null;
+// The guard's order: the session, then the classroom.
 export const requireClassroomStaff = async (_request, slug) => {
+  if (!globalThis.__lookupSession.signedIn) throw new Response('Unauthorized', { status: 401 });
   globalThis.__lookupReads.push('classroom ' + slug);
   if (slug !== '${CLASS}') {
     throw new Response('Classroom not found', {
@@ -83,6 +92,15 @@ test.beforeAll(async () => {
   const { requireFormForResponses } = await load<
     typeof import('~/forms/admin/responsesData.server.ts')
   >('forms/admin/responsesData.server.ts');
+  const verify = await load<Route>('forms/fill/verify.tsx');
+  const builder = await load<Route>('forms/admin/builder.tsx');
+  const classroomIndex = await load<Route>('routes/$classroomSlug/route.tsx');
+  const { requireTeamsForm } = await load<typeof import('~/forms/admin/teams/teamsData.server.ts')>(
+    'forms/admin/teams/teamsData.server.ts'
+  );
+  const { pageViewLoader } = await load<typeof import('~/utils/pageView.server.ts')>(
+    'utils/pageView.server.ts'
+  );
   const { loadLexiconPage } = await load<
     typeof import('~/routes/$classroomSlug.lexicon/lexiconPage.server.ts')
   >('routes/$classroomSlug.lexicon/lexiconPage.server.ts');
@@ -105,7 +123,20 @@ test.beforeAll(async () => {
       loadPublicForm({ ...args, classroomSlug, formSlug: 'signup' }),
     'a public form, by form': formSlug =>
       loadPublicForm({ ...args, classroomSlug: CLASS, formSlug }),
+    'a form link, by class': classroomSlug =>
+      verify.loader({ ...args, params: { classroomSlug, formSlug: 'signup' } }),
+    'the page index, by class': classroomSlug =>
+      classroomIndex.loader({ ...args, params: { classroomSlug } }),
+    'the rendered page, by id': pageId =>
+      pageViewLoader({
+        request: new Request('http://localhost/x?at=main&pin=x'),
+        params: { pageId },
+      }),
     'the forms admin, by class': classroomSlug => assertFormAdmin(classroomSlug, args),
+    'the form builder, by form': formSlug =>
+      builder.loader({ ...args, params: { classroomSlug: CLASS, formSlug } }),
+    'team sets, by form': formSlug =>
+      requireTeamsForm({ ...args, params: { classroomSlug: CLASS, formSlug } }, 'view'),
     'form responses, by form': formSlug =>
       requireFormForResponses(CLASS, formSlug, args, 'view_responses'),
   };
@@ -128,6 +159,10 @@ async function answer(lookup: Lookup, segment: string) {
     read: reads.some(entry => entry.endsWith(` ${segment}`)),
   };
 }
+
+test.beforeEach(() => {
+  session.signedIn = true;
+});
 
 const NEITHER = [
   '\0',
@@ -153,13 +188,19 @@ for (const name of [
   'the Lexicon page, by class',
   'a public form, by class',
   'a public form, by form',
+  'a form link, by class',
+  'the page index, by class',
+  'the rendered page, by id',
   'the forms admin, by class',
+  'the form builder, by form',
+  'team sets, by form',
   'form responses, by form',
 ]) {
   test(`${name}: unread, and answered as an unknown one`, async () => {
     const unknown = await answer(lookups[name], 'no-such-thing');
     expect(unknown.read).toBe(true);
-    expect(unknown.answer.status).toBe(404);
+    // The rendered page answers its one refusal for everything.
+    expect(unknown.answer.status).toBe(name === 'the rendered page, by id' ? 403 : 404);
     // An id is looked up like any other.
     expect((await answer(lookups[name], PAGE)).read).toBe(true);
 
@@ -171,3 +212,12 @@ for (const name of [
     }
   });
 }
+
+test('the forms admin sends a signed-out caller to sign in, whatever the class segment', async () => {
+  session.signedIn = false;
+  const unknown = await answer(lookups['the forms admin, by class'], 'no-such-thing');
+  expect(unknown.answer.status).toBe(302);
+  for (const segment of NEITHER) {
+    expect(await answer(lookups['the forms admin, by class'], segment)).toEqual(unknown);
+  }
+});

@@ -120,14 +120,13 @@ export const loader = async ({
   const formSlug = params.formSlug!;
   const fillPath = `/${classroomSlug}/forms/${formSlug}`;
 
-  if (!isSlugOrId(classroomSlug) || !isSlugOrId(formSlug)) {
-    throw new Response('Form not found', { status: 404 });
-  }
-
-  const classroom = await prisma.classroom.findFirst({
-    where: { slug: classroomSlug },
-    select: { id: true, name: true, settings: { select: { theme: true } } },
-  });
+  // The form is the token's; its slug here is only compared.
+  const classroom = isSlugOrId(classroomSlug)
+    ? await prisma.classroom.findFirst({
+        where: { slug: classroomSlug },
+        select: { id: true, name: true, settings: { select: { theme: true } } },
+      })
+    : null;
   if (!classroom) throw new Response('Form not found', { status: 404 });
 
   const theme = themeFor(classroom.settings?.theme);

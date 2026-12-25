@@ -55,7 +55,8 @@ export function mayReadOnSite(
  *
  *  - `/{slug}` when the viewer may read the page (`mayReadOnSite`) and the slug
  *    is a page address: not one of the site's own paths (answered by a static
- *    route, never by the page) and not id-shaped;
+ *    route, never by the page), not id-shaped, and one the site looks up
+ *    (`isSlugOrId`);
  *  - `/{id}` otherwise, and for a page with no slug. A visitor who may not read
  *    the page is sent to its id address, not its slug; the page route answers
  *    sign-in or 403 there as it does at the slug.

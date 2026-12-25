@@ -137,8 +137,8 @@ Monorepo via npm workspaces + Turbo; Node 24+ required.
 - **Loaders and actions take the path and query from `url`, not `request.url`.** React Router 8 passes a data request in raw (`/x.data?_routes=…`, the root as `/_.data`), while `url` is the page's own address.
   - Path checks, redirects and `?redirect=`/`next=` targets come from `url`. A named search param or the origin may come from `request.url`.
   - Tests build `url` the way React Router does: `routerUrl` (webapp and admin `__tests__/support`), `dataRequest.helpers.ts` (pages and slides `tests/helpers`).
-- **Pages app: check a slug or an id from the address before looking it up** (`isSlugOrId`, `@classmoji/utils`), and answer one that fails as an unknown one. Never clean it into a valid one.
-  - Every slug writer produces only what it accepts: lowercase letters, digits and hyphens. A new writer does too.
+- **Pages app: check a class, page or form slug, or an id, from the address before looking it up** (`isSlugOrId`, `@classmoji/utils`), and answer one that fails as an unknown one. Never clean it into a valid one.
+  - What writes those slugs writes only lowercase letters, digits and hyphens, and a new writer does too. A team set's address may be its name, in any script, so it is not checked.
   - An address with a control character in it (path or query, a line break included) never reaches a route: the pages server answers 400 (`apps/pages/server/controlCharacters.ts`).
 - **Light and dark mode.** Every UI change works in both; the `dark` class on `<html>` is the switch (in the webapp `useDarkMode.ts` sets it from the stored theme: light, dark or system).
   - Webapp and admin: use the theme tokens (`bg-panel`, `bg-paper`, `text-ink-0`…`4`, `border-line`, `accent`, and the `mint` / `honey` / `amber` / `rose` / `indigo` / `orchid` sets). They switch by themselves and follow the webapp's Tweaks panel. A `dark:` variant is for a colour no token has. When you touch a file, replace its neutral `dark:` pairs (gray, neutral, stone, slate, white) with the token below that fits, never a half-fix that migrates only one half of a literal fill+border/ring pair.

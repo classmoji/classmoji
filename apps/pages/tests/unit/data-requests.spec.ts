@@ -156,6 +156,7 @@ test.describe('sign-in links', () => {
       app('utils/formAuth.server.ts'),
       {
         '@classmoji/auth/server': stubModule(`
+export const getAuthSession = async () => null;
 export const requireClassroomStaff = async () => {
   throw new Response('Unauthorized', { status: 401 });
 };

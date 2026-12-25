@@ -124,10 +124,10 @@ describe('pageShareUrlFor', () => {
     expect(withoutSite(page({ is_draft: true, slug: null }))).toBeNull();
   });
 
-  it('encodes the slug and drops a trailing slash off PAGES_URL', async () => {
+  it('links a slug the site does not look up at the id, and drops a trailing slash off PAGES_URL', async () => {
     vi.stubEnv('PAGES_URL', 'https://pages.example.test/');
     const withSite = await pageShareUrlFor(CLASSROOM, 'cs52-26f');
-    expect(withSite(page({ slug: 'a b' }))).toBe('https://cs52.classmoji.test/a%20b');
+    expect(withSite(page({ slug: 'a b' }))).toBe('https://cs52.classmoji.test/page-1');
     getSiteForClassroom.mockResolvedValue(null);
     const withoutSite = await pageShareUrlFor(CLASSROOM, 'cs52-26f');
     expect(withoutSite(page())).toBe('https://pages.example.test/cs52-26f/page-1');

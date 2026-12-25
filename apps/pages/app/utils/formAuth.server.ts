@@ -1,4 +1,4 @@
-import { assertProTier, requireClassroomStaff } from '@classmoji/auth/server';
+import { assertProTier, getAuthSession, requireClassroomStaff } from '@classmoji/auth/server';
 import { refusalRecorded } from '@classmoji/auth/refusal-audit';
 import { isSlugOrId } from '@classmoji/utils';
 import type { AuditResourceType } from '@classmoji/services/audit-resource-types';
@@ -84,8 +84,10 @@ export async function assertFormAdmin(
     writeTool?: string;
   } = {}
 ): Promise<FormAdminContext> {
-  // What cannot be a slug names no classroom: the guard's own answer, unread.
+  // What cannot be a slug names no classroom, unread. The answers are the
+  // guard's own, in its order: the session first, then the classroom.
   if (!isSlugOrId(classroomSlug)) {
+    if (!(await getAuthSession(request, { allowConfined: true }))) throw loginRedirect(url);
     throw new Response('Classroom not found', {
       status: 404,
       headers: { 'Content-Type': 'text/plain' },

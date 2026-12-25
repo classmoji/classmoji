@@ -223,7 +223,8 @@ export function isReservedSubdomain(subdomain: string | null | undefined): boole
 /**
  * Is this page slug a platform-owned path inside a course site? Exact case:
  * expects a lowercased slug. To decide whether a slug may be a page's address,
- * use `isUsableSitePageSlug`, which lowercases and also refuses id-shaped ones.
+ * use `isUsableSitePageSlug`, which also refuses id-shaped ones and what is no
+ * slug at all.
  */
 export function isReservedPageSlug(slug: string | null | undefined): boolean {
   return RESERVED_PAGE_SLUGS.has(String(slug ?? ''));
