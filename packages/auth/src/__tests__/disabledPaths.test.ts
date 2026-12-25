@@ -597,12 +597,7 @@ describe('the deprecated reset-code path (/forget-password/email-otp)', () => {
   });
 });
 
-describe('reset-code rate limits', () => {
-  it('limits the path that mails a reset code to 3 a minute per client', () => {
-    const rules = auth.options.rateLimit?.customRules ?? {};
-    expect(rules['/email-otp/request-password-reset']).toEqual({ window: 60, max: 3 });
-  });
-
+describe('rate limit rules', () => {
   it('keeps no rate rule for a path the router turns off', () => {
     const rules = auth.options.rateLimit?.customRules ?? {};
     const disabled = auth.options.disabledPaths ?? [];
@@ -618,19 +613,22 @@ describe('sign-in rate limits', () => {
     expect(rules['/gitlab-instance/sign-in']).toEqual({ window: 10, max: 100 });
   });
 
-  it('keeps the password, code and Gitlab setup rules as they were', () => {
-    const rules = auth.options.rateLimit?.customRules ?? {};
-    expect(rules['/sign-in/email']).toEqual({ window: 60, max: 5 });
-    expect(rules['/sign-up/email']).toEqual({ window: 60, max: 3 });
-    expect(rules['/email-otp/send-verification-otp']).toEqual({ window: 60, max: 3 });
-    expect(rules['/email-otp/verify-email']).toEqual({ window: 60, max: 5 });
-    expect(rules['/email-otp/reset-password']).toEqual({ window: 60, max: 5 });
-    expect(rules['/email-otp/request-password-reset']).toEqual({ window: 60, max: 3 });
+  it('leaves signing in by email to its own limits (emailSignInLimits), and holds the Gitlab setup', () => {
+    const rules: Record<string, unknown> = auth.options.rateLimit?.customRules ?? {};
+    for (const path of [
+      '/sign-in/email',
+      '/sign-up/email',
+      '/email-otp/send-verification-otp',
+      '/email-otp/request-password-reset',
+      '/email-otp/verify-email',
+      '/email-otp/reset-password',
+    ])
+      expect([path, rules[path]]).toEqual([path, false]);
     expect(rules['/gitlab-instance/setup']).toEqual({ window: 60 * 60, max: 5 });
     expect(rules['/gitlab-instance/link']).toEqual({ window: 60, max: 10 });
   });
 
-  it('refuses none of 30 social sign-ins from one address in 10 s, and the 6th password sign-in in a minute', async () => {
+  it('refuses none of 30 social sign-ins from one address in 10 s', async () => {
     const ctx = await auth.$context;
     const enabled = ctx.rateLimit.enabled;
     ctx.rateLimit.enabled = true;
@@ -660,18 +658,6 @@ describe('sign-in rate limits', () => {
         social.push(res.status);
       }
       expect(social).toEqual(Array(30).fill(200));
-
-      const emailIp = `198.51.100.${run % 250}`;
-      const email: number[] = [];
-      for (let i = 0; i < 6; i++) {
-        const res = await post('/sign-in/email', emailIp, {
-          email: 'student@example.edu',
-          password: 'wrong-password',
-        });
-        email.push(res.status);
-      }
-      expect(email.slice(0, 5)).not.toContain(429);
-      expect(email[5]).toBe(429);
     } finally {
       ctx.rateLimit.enabled = enabled;
     }

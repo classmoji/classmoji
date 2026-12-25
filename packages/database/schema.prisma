@@ -4273,7 +4273,9 @@ model LtiCounter {
 
 /// Fixed-window counters for the address-code limits (addressCode.service.ts),
 /// for every user: sends per address and purpose, sends and wrong tries per
-/// user, tries per IP. Keys are HMACs, never an address or IP.
+/// user, tries per IP; and for the limits on signing in by email
+/// (packages/auth/src/emailSignInLimits.ts), whose windows slide. Keys are
+/// HMACs, never an address or IP.
 model AddressCodeCounter {
   id           String   @id @default(uuid())
   kind         String
