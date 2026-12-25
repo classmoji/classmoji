@@ -151,6 +151,14 @@ describe('a request over a rate limit', () => {
     await submit('#auth-name');
     await shown('#auth-code');
     expect(alert()).toBeUndefined();
+    refuseNext();
+    await click('Send a new code');
+    await settle();
+    expect(alert()).toBe(TOO_MANY);
+    fetchMock.mockResolvedValueOnce(json({ success: true }));
+    await click('Send a new code');
+    await settle();
+    expect(alert()).toBeUndefined();
     await type('#auth-code', '12345678');
     refuseNext();
     await submit('#auth-code');

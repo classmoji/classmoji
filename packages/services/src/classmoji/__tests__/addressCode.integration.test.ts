@@ -21,7 +21,7 @@
  * Skipped unless DATABASE_URL names a LOCAL, non-shared database.
  */
 import { createHash, createHmac, randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 process.env.BETTER_AUTH_SECRET = 'address-code-test-secret-at-least-32-chars';
 process.env.WEBAPP_URL = 'https://app.example.test';
@@ -672,6 +672,22 @@ describe.skipIf(!RUN)('address codes (integration)', () => {
       });
     }, 60_000);
 
+    it('a send goes out when old counters cannot be pruned', async () => {
+      const u = await makeUser('prune');
+      const prune = vi
+        .spyOn(prisma.addressCodeCounter, 'deleteMany')
+        .mockRejectedValue(new Error('store down'));
+      const send = await svc.sendAddressCode({
+        purpose: 'sign-up',
+        userId: u,
+        address: addr('prune'),
+        binding: B1,
+      });
+      expect(prune).toHaveBeenCalled();
+      prune.mockRestore();
+      expect(send).toEqual({ sent: true });
+    });
+
     it('counter keys name no address, user or IP', async () => {
       const rows = await prisma.addressCodeCounter.findMany({ take: 200 });
       for (const row of rows) {
@@ -1178,6 +1194,80 @@ describe.skipIf(!RUN)('address codes (integration)', () => {
       expect((await prisma.user.findUniqueOrThrow({ where: { id: u } })).email).toBe(
         addr('sc-launch-later')
       );
+    });
+  });
+
+  describe('sliding limits', () => {
+    const MINUTE = 60_000;
+    const limit = { kind: `auth-test-${suite}`, max: 10, windowMs: MINUTE };
+    /** How many of `times` attempts get through. */
+    const through = async (key: string, times: number) => {
+      let allowed = 0;
+      for (let i = 0; i < times; i++) if (await svc.countAttempt(limit, key)) allowed++;
+      return allowed;
+    };
+    let start: number;
+    beforeEach(() => {
+      start = Math.floor(Date.now() / MINUTE) * MINUTE;
+      vi.useFakeTimers({ toFake: ['Date'], now: start });
+    });
+    afterEach(async () => {
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+      await prisma.addressCodeCounter.deleteMany({ where: { kind: limit.kind } });
+    });
+
+    it('weigh the window before by the share of it still within the last windowMs', async () => {
+      expect(await through('a', 12)).toBe(10);
+      vi.setSystemTime(start + MINUTE);
+      expect(await svc.hasRoom(limit, 'a')).toBe(false);
+      expect(await through('a', 5)).toBe(0);
+      vi.setSystemTime(start + 1.5 * MINUTE);
+      expect(await svc.hasRoom(limit, 'a')).toBe(true);
+      expect(await through('a', 12)).toBe(5);
+      vi.setSystemTime(start + 3 * MINUTE);
+      expect(await through('a', 12)).toBe(10);
+      expect(await through('b', 1)).toBe(1);
+    });
+
+    it('let no more than max through at once, and take a hit given back as never made', async () => {
+      const hits = await Promise.all(
+        Array.from({ length: 40 }, () => svc.countAttempt(limit, 'c'))
+      );
+      const taken = hits.filter(hit => hit !== null);
+      expect(taken).toHaveLength(10);
+      await taken[0]!();
+      expect(await through('c', 3)).toBe(1);
+    });
+
+    it('repeat a refusal for a second', async () => {
+      expect(svc.refusedJustNow(limit, 'd')).toBe(false);
+      await through('d', 11);
+      expect(svc.refusedJustNow(limit, 'd')).toBe(true);
+      expect(svc.refusedJustNow(limit, 'e')).toBe(false);
+      vi.setSystemTime(start + 1000);
+      expect(svc.refusedJustNow(limit, 'd')).toBe(false);
+    });
+
+    it('are pruned after two hours, and a prune that fails refuses nothing', async () => {
+      const row = (hoursAgo: number) => ({
+        kind: limit.kind,
+        key: `h${hoursAgo}`,
+        window_start: new Date(start - hoursAgo * 60 * MINUTE),
+        count: 1,
+      });
+      await prisma.addressCodeCounter.createMany({ data: [row(1), row(2), row(3)] });
+      vi.spyOn(Math, 'random').mockReturnValue(0);
+      expect(await through('f', 1)).toBe(1);
+      const keys = (
+        await prisma.addressCodeCounter.findMany({
+          where: { kind: limit.kind, key: { startsWith: 'h' } },
+          orderBy: { key: 'asc' },
+        })
+      ).map(({ key }) => key);
+      expect(keys).toEqual(['h1', 'h2']);
+      vi.spyOn(prisma.addressCodeCounter, 'deleteMany').mockRejectedValueOnce(new Error('down'));
+      expect(await through('g', 1)).toBe(1);
     });
   });
 });

@@ -52,7 +52,9 @@ import {
 import { onAuthApiError } from "./apiErrorHook.ts";
 import {
   EMAIL_SIGN_IN_PATHS,
+  EMAIL_TRY_PATHS,
   limitEmailSignIn,
+  limitEmailTries,
   settleEmailSignIn,
 } from "./emailSignInLimits.ts";
 import {
@@ -1436,7 +1438,9 @@ export const VIEW_AS_WHILE_CONNECTING_MESSAGE =
  *
  * Order matters in four places:
  *   - the email sign-in paths: the limits come first, so a refused request
- *     ends no session and looks nothing up;
+ *     ends no session and looks nothing up. The one on failed tries comes
+ *     just before the first rule that checks a code (`address-proof`), so a
+ *     request the rules between refuse is no try;
  *   - every path: the frame session cookie is read before any session is, so
  *     each rule after it (the confined session's paths included) sees the
  *     frame's session;
@@ -1642,6 +1646,12 @@ export const BEFORE_HOOK_RULES: readonly BeforeHookRule[] = [
     },
   },
   {
+    // A password or code about to be checked (./emailSignInLimits.ts).
+    name: "email-sign-in-tries",
+    paths: { only: EMAIL_TRY_PATHS },
+    run: (ctx) => limitEmailTries(ctx),
+  },
+  {
     // Which account a proven address is on (settleProvenAddress).
     name: "address-proof",
     paths: {
@@ -1737,8 +1747,8 @@ interface AfterHookContext {
  *   - a revoke of one, several or the other sessions bumps the user's session
  *     epoch (bumpEpochAfterRevoke);
  *   - an approved app connection writes its audit row (recordConsentGrant);
- *   - a right password or code gives back its hit on the limit on failed
- *     ones (settleEmailSignIn).
+ *   - an email sign-up, sign-in or code request settles what it counted
+ *     (settleEmailSignIn).
  * A before-hook refusal ends the request before either runs (better-auth
  * 1.7.18 api/dispatch.mjs, `dispatchAuthEndpoint`).
  */
@@ -2546,14 +2556,14 @@ export const auth = betterAuth({
    * (settleProvenAddress). /oauth2/authorize also reads the client
    * (oauth-offline-access), and /oauth2/token the presented refresh token
    * (oauth-resource). In production the email sign-in paths count each
-   * request in the database (email-sign-in-limits).
+   * request in the database (email-sign-in-limits, email-sign-in-tries).
    *
    * One part: BEFORE_HOOK_RULES, in order, each rule on the paths it lists.
    *
    * `after` (applyAfterHookRules) acts on a few paths only: /change-password
    * (ending app connections), the three session revokes (the session epoch),
    * /oauth2/consent (the audit row of an approved connection) and the email
-   * sign-in paths (the limit on failed tries). A refused
+   * sign-in paths (their limits). A refused
    * provider callback from the LTI link screen is answered with a redirect
    * back to that screen (linkCallbackRefusal, ./lti/linkHooks.ts).
    */
@@ -2654,12 +2664,11 @@ export const auth = betterAuth({
     ...ADMIN_PATHS_NOT_USED,
     ...OAUTH_PATHS_NOT_USED,
   ],
-  // Per client IP, per machine (better-auth keeps these counts in memory, and
-  // enables its limiter in production only). A rule clears once its whole
-  // window has passed without a request it let through. Tight on the public
-  // Gitlab endpoints: setup can be run against any Gitlab-looking server, and
-  // each request that gets through emails every platform admin (the setup
-  // callback also caps pending ones).
+  // Per client IP (better-auth enables its limiter in production only). A rule
+  // clears once its whole window has passed without a request it let through.
+  // Tight on the public Gitlab endpoints: setup can be run against any
+  // Gitlab-looking server, and each request that gets through emails every
+  // platform admin (the setup callback also caps pending ones).
   rateLimit: {
     customRules: {
       // Sign-in through Github, gitlab.com or an approved school Gitlab. A
