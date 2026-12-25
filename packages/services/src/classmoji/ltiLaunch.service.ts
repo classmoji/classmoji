@@ -105,8 +105,9 @@ export const LTI_LIMITS = {
   launch_ip: { windowSeconds: 60, max: 600 },
   /**
    * Each step after a launch (continue, "Continue as", Join, the staff
-   * landing), per step and IP. Twice `launch_ip`: the launches of two
-   * minutes may reach a step in the same one.
+   * landing), per step and IP. Twice `launch_ip`, since a launch may reach a
+   * step in a later minute than the one it was let in: its ticket lives two
+   * minutes, the other steps' states ten.
    */
   step_ip: { windowSeconds: 60, max: 1200 },
   launch_install: { windowSeconds: 60, max: 3000 },

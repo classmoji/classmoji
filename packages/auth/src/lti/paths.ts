@@ -17,11 +17,12 @@ export const LTI_LINK_CONFIRM_PATH = '/lti/link/confirm';
 export const LTI_LINK_CANCEL_PATH = '/lti/link/cancel';
 export const LTI_JOIN_PATH = '/lti/join';
 /**
- * The steps a launch goes through after `/lti/launch`. Each counts its own
- * requests per address (`step_ip`) and answers the `busy` notice past the
- * limit, so better-auth's limiter, whose refusal is a bare 429, is off for
- * them. Nothing here is guessable: each takes a random state tied to the
- * browser's cookie.
+ * The steps a launch goes through after `/lti/launch`. Each counts the
+ * requests that carry a well-formed ticket cookie and state id, per address
+ * (`step_ip`), and answers the `busy` notice past the limit; any other request
+ * gets the `expired` notice uncounted (`stepRefusal`). So better-auth's
+ * limiter, whose refusal is a bare 429, is off for them. Nothing here is
+ * guessable: each takes a random state tied to the browser's cookie.
  */
 export const LTI_STEP_PATHS = [
   LTI_CONTINUE_PATH,
