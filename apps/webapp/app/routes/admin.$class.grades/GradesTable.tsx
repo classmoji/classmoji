@@ -1436,65 +1436,70 @@ const GradesTable = (props: GradesTableProps) => {
       {openSubmissionId && (
         <style>{`[data-gradebook-cell="${cssId(openSubmissionId)}"]{box-shadow:inset 0 0 0 2px var(--accent)}`}</style>
       )}
-      <div className="flex items-center justify-between gap-3 mt-2 mb-4">
-        <div className="flex items-center gap-3 shrink-0">
-          <PageTitle>Gradebook</PageTitle>
-          {(searchQuery || rowFilter !== 'all') && (
-            <Pill hue="neutral">
-              {rows.length} of {viewRows.length}
-            </Pill>
-          )}
-        </div>
-        <div className="flex items-center gap-3 justify-end min-w-0">
-          {teamRows.length > 0 && (
-            <Segmented<GradebookView>
-              size="small"
-              value={view}
-              onChange={setView}
-              options={[
-                { value: 'students', label: 'Students' },
-                { value: 'teams', label: 'Teams' },
-              ]}
-              data-testid="gradebook-view-toggle"
+      <div className="flex flex-col gap-3 mt-2 mb-4">
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 shrink-0">
+            <PageTitle>Gradebook</PageTitle>
+            {(searchQuery || rowFilter !== 'all') && (
+              <Pill hue="neutral">
+                {rows.length} of {viewRows.length}
+              </Pill>
+            )}
+          </div>
+          <div className="flex items-center gap-3 justify-end min-w-0">
+            <SearchInput
+              query={searchQuery}
+              setQuery={value => {
+                unfreeze();
+                setPage(1);
+                setSearchQuery(value);
+              }}
+              placeholder={isTeams ? 'Search teams' : 'Search students'}
+              className="w-72"
             />
-          )}
-          <Segmented<GradeDisplay>
-            size="small"
-            value={display}
-            onChange={setDisplay}
-            options={[
-              { value: 'emoji', label: 'Emoji' },
-              { value: 'numbers', label: 'Numbers' },
-            ]}
-            data-testid="gradebook-display-toggle"
-          />
-          <SearchInput
-            query={searchQuery}
-            setQuery={value => {
-              unfreeze();
-              setPage(1);
-              setSearchQuery(value);
-            }}
-            placeholder={isTeams ? 'Search teams' : 'Search students'}
-            className="w-52"
-          />
-          <Select<RowFilter>
-            value={rowFilter}
-            onChange={next => {
-              unfreeze();
-              setPage(1);
-              setRowFilter(next);
-            }}
-            className="w-52"
-            options={[
-              { value: 'all', label: 'Everyone' },
-              { value: 'ungraded', label: 'Has something to grade' },
-              { value: 'missing', label: 'Has a missing submission' },
-              { value: 'late', label: 'Late somewhere' },
-            ]}
-          />
-          <div className="h-6 w-px bg-line" />
-          <div className="flex items-center gap-1.5">
+            <Select<RowFilter>
+              value={rowFilter}
+              onChange={next => {
+                unfreeze();
+                setPage(1);
+                setRowFilter(next);
+              }}
+              className="w-72"
+              options={[
+                { value: 'all', label: 'Everyone' },
+                { value: 'ungraded', label: 'Has something to grade' },
+                { value: 'missing', label: 'Has a missing submission' },
+                { value: 'late', label: 'Late somewhere' },
+              ]}
+            />
+          </div>
+        </div>
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 shrink-0">
+            {teamRows.length > 0 && (
+              <Segmented<GradebookView>
+                size="small"
+                value={view}
+                onChange={setView}
+                options={[
+                  { value: 'students', label: 'Students' },
+                  { value: 'teams', label: 'Teams' },
+                ]}
+                data-testid="gradebook-view-toggle"
+              />
+            )}
+            <Segmented<GradeDisplay>
+              size="small"
+              value={display}
+              onChange={setDisplay}
+              options={[
+                { value: 'emoji', label: 'Emoji' },
+                { value: 'numbers', label: 'Numbers' },
+              ]}
+              data-testid="gradebook-display-toggle"
+            />
+          </div>
+          <div className="flex items-center gap-1.5 justify-end">
             {(canReleaseFinalGrades || finalGradesReleased) && (
               <FinalGradesControl
                 released={finalGradesReleased}
