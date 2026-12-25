@@ -1,7 +1,7 @@
 /**
- * Unit tests for the repository page's actions (admin.$class.repos_.$title),
- * the repositories list's calculateContributions (admin.$class.repos) and the
- * assignment page's grader actions (admin.$class.assignments_.$id).
+ * Unit tests for the repository page's actions (admin.$class.repos_.$title)
+ * and the repositories list's calculateContributions (admin.$class.repos).
+ * Grader actions are now the assignment page's own (admin.$class.assignments_.$id).
  *
  * Authorization binds to `params.class`; the body carries ids (and, from older
  * clients, names and logins). These tests pin that only the ids are used, each
@@ -9,9 +9,6 @@
  * page still works:
  *   - deleteRepo: the git repo is loaded from this classroom and this page's
  *     repository; the stored name is what is deleted, never the body's;
- *   - addGrader/removeGrader: only ids and the classroom reach the scoped
- *     helper, with the gate's caller as the actor it records the change for;
- *     its refusals come back in the route's error shape;
  *   - calculateContributions/createProjects: the repository must be in this
  *     classroom before any task is triggered; a project backfill writes one
  *     GITHUB_PROJECTS row once its run is queued, and a refused one none.
@@ -30,8 +27,6 @@ const mocks = vi.hoisted(() => ({
   repositoryFindByClassroomAndTitle: vi.fn(),
   gitRepoFindByIdInClassroom: vi.fn(),
   deleteRepository: vi.fn(),
-  addGraderInClassroom: vi.fn(),
-  removeGraderInClassroom: vi.fn(),
   tasksTrigger: vi.fn(),
   calculateContributions: vi.fn(),
   countForRepository: vi.fn(),
@@ -74,8 +69,6 @@ vi.mock('@classmoji/services', () => ({
   },
   HelperService: {
     deleteRepository: (...a: unknown[]) => mocks.deleteRepository(...a),
-    addGraderInClassroom: (...a: unknown[]) => mocks.addGraderInClassroom(...a),
-    removeGraderInClassroom: (...a: unknown[]) => mocks.removeGraderInClassroom(...a),
   },
 }));
 
@@ -160,8 +153,6 @@ beforeEach(() => {
     )
   );
   mocks.deleteRepository.mockResolvedValue({ audit: { written: 1, missed: 0 } });
-  mocks.addGraderInClassroom.mockResolvedValue({ status: 'added', graderLogin: 'ta-bob' });
-  mocks.removeGraderInClassroom.mockResolvedValue({ status: 'removed', graderLogin: 'ta-bob' });
   mocks.tasksTrigger.mockResolvedValue({ id: 'run-1' });
   mocks.calculateContributions.mockResolvedValue({ triggerSession: { id: 's-1' } });
   mocks.countForRepository.mockResolvedValue(3);
@@ -307,127 +298,6 @@ describe('repository page: deleteRepo', () => {
     expect(result).toMatchObject({ error: 'Repository not found.' });
     expect(mocks.gitRepoFindByIdInClassroom).not.toHaveBeenCalled();
     expect(mocks.deleteRepository).not.toHaveBeenCalled();
-  });
-});
-
-/** A grader body as the page's SubmissionsTable submits it. */
-const GRADER_BODY = {
-  repoName: 'lab-1-alice',
-  githubIssueNumber: 7,
-  repoAssignmentId: 'ra-1',
-  graderId: 'u-bob',
-  graderLogin: 'ta-bob',
-};
-
-describe('repository page: addGrader / removeGrader', () => {
-  it('hands only the ids, the classroom and the page repository to the scoped helper', async () => {
-    const result = await detailAction('addGrader', {
-      ...GRADER_BODY,
-      repoName: 'some-other-repo',
-      githubIssueNumber: 999,
-      graderLogin: 'someone-else',
-    });
-
-    expect(result).toEqual({ action: 'add-grader', success: 'Grader added' });
-    const TOOL = 'web:graders.add';
-    expect(mocks.addGraderInClassroom).toHaveBeenCalledExactlyOnceWith({
-      classroomId: 'class-1',
-      gitOrganization: ORG,
-      gitRepoAssignmentId: 'ra-1',
-      graderId: 'u-bob',
-      repositoryId: 'repo-1',
-      actor: { userId: 'owner-1', role: 'OWNER', tool: TOOL, impersonatedBy: null },
-    });
-  });
-
-  it('names the admin viewing as the owner, read from this request', async () => {
-    mocks.requestImpersonator.mockResolvedValue('admin-4');
-    await detailAction('removeGrader', GRADER_BODY);
-    expect(mocks.removeGraderInClassroom).toHaveBeenCalledExactlyOnceWith({
-      classroomId: 'class-1',
-      gitOrganization: ORG,
-      gitRepoAssignmentId: 'ra-1',
-      graderId: 'u-bob',
-      repositoryId: 'repo-1',
-      actor: {
-        userId: 'owner-1',
-        role: 'OWNER',
-        tool: 'web:graders.remove',
-        impersonatedBy: 'admin-4',
-      },
-    });
-  });
-
-  it('reports a grader already on the submission as a success', async () => {
-    mocks.addGraderInClassroom.mockResolvedValue({
-      status: 'already_assigned',
-      graderLogin: 'ta-bob',
-    });
-
-    expect(await detailAction('addGrader', GRADER_BODY)).toEqual({
-      action: 'add-grader',
-      success: 'Already assigned',
-    });
-  });
-
-  it('removes the same way', async () => {
-    const result = await detailAction('removeGrader', GRADER_BODY);
-
-    expect(result).toEqual({ action: 'remove-grader', success: 'Grader removed' });
-    const TOOL = 'web:graders.remove';
-    expect(mocks.removeGraderInClassroom).toHaveBeenCalledExactlyOnceWith({
-      classroomId: 'class-1',
-      gitOrganization: ORG,
-      gitRepoAssignmentId: 'ra-1',
-      graderId: 'u-bob',
-      repositoryId: 'repo-1',
-      actor: { userId: 'owner-1', role: 'OWNER', tool: TOOL, impersonatedBy: null },
-    });
-  });
-
-  it('returns the error shape for a submission outside this classroom', async () => {
-    mocks.addGraderInClassroom.mockResolvedValue({ status: 'submission_not_found' });
-    mocks.removeGraderInClassroom.mockResolvedValue({ status: 'submission_not_found' });
-
-    expect(await detailAction('addGrader', GRADER_BODY)).toEqual({
-      action: 'add-grader',
-      error: 'Submission not found.',
-    });
-    expect(await detailAction('removeGrader', GRADER_BODY)).toEqual({
-      action: 'remove-grader',
-      error: 'Submission not found.',
-    });
-  });
-
-  it('returns the error shape for a grader not on the teaching team', async () => {
-    mocks.addGraderInClassroom.mockResolvedValue({ status: 'grader_not_eligible' });
-
-    expect(await detailAction('addGrader', { ...GRADER_BODY, graderId: 'u-student' })).toEqual({
-      action: 'add-grader',
-      error: 'That person is not a grader in this classroom.',
-    });
-  });
-
-  it('returns the error shape for removing a grader who is not assigned', async () => {
-    mocks.removeGraderInClassroom.mockResolvedValue({ status: 'grader_not_assigned' });
-
-    expect(await detailAction('removeGrader', GRADER_BODY)).toEqual({
-      action: 'remove-grader',
-      error: 'That grader is not assigned to this submission.',
-    });
-  });
-
-  it('refuses without reaching the helper when the page repository is not in this classroom', async () => {
-    mocks.repositoryFindByClassroomAndTitle.mockResolvedValue(null);
-
-    expect(await detailAction('addGrader', GRADER_BODY)).toMatchObject({
-      error: 'Submission not found.',
-    });
-    expect(await detailAction('removeGrader', GRADER_BODY)).toMatchObject({
-      error: 'Submission not found.',
-    });
-    expect(mocks.addGraderInClassroom).not.toHaveBeenCalled();
-    expect(mocks.removeGraderInClassroom).not.toHaveBeenCalled();
   });
 });
 

@@ -459,8 +459,8 @@ const RepositoriesTable = ({
                 );
               }
 
-              // An assignment row: its only action is editing.
-              return <TableActionButtons onEdit={() => editAssignment(record.assignment!.id)} />;
+              // An assignment row has no action of its own here.
+              return null;
             },
           },
         ]

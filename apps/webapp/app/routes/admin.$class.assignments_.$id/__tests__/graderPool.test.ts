@@ -1,9 +1,9 @@
 /**
- * The grader pool the assignment page and the repository page return. Both
- * are served to the whole teaching team (the repository page under
- * /assistant; the assignment page under /admin, /teacher and /assistant), and
- * the grader picker reads each grader's id, login and name — which is what
- * the pool holds.
+ * The grader pool the assignment page returns, served to the whole teaching
+ * team (/admin, /teacher and /assistant); the grader picker reads each
+ * grader's id, login and name — which is what the pool holds. The
+ * repository page no longer has one: grading moved entirely to each
+ * assignment's own page.
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -92,7 +92,6 @@ vi.mock('~/hooks', () => ({ useGlobalFetcher: () => ({}) }));
 vi.mock('../SubmissionsTable', () => ({ default: () => null, matchesFilter: () => true }));
 
 const assignmentRoute = await import('../route.tsx');
-const { teachingTeamLoader } = await import('../../admin.$class.repos_.$title/loader.server.ts');
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -132,24 +131,6 @@ describe('grader pool payload', () => {
         resourceType: 'GIT_REPO_ASSIGNMENT',
         tool: 'web:assignment.submissions',
         data: { assignment_id: 'asg-1', count: 0 },
-      }
-    );
-  });
-
-  it('the repository page sends each grader as id, login and name', async () => {
-    const data = (await teachingTeamLoader({
-      params: { class: 'cs-1', title: 'hw-1' },
-      request: new Request('http://localhost/assistant/cs-1/repos/hw-1'),
-    })) as { assistants: unknown };
-
-    expectGraderNames(data.assistants);
-    expect(mocks.recordView).toHaveBeenCalledExactlyOnceWith(
-      expect.any(Request),
-      expect.objectContaining({ userId: 'ta-9', membership: { role: 'ASSISTANT' } }),
-      {
-        resourceType: 'GIT_REPO_ASSIGNMENT',
-        tool: 'web:repository.submissions',
-        data: { repository_id: 'repo-1', count: 0 },
       }
     );
   });
