@@ -127,6 +127,8 @@ export interface RepoRowFields {
   issueUrl: string | null;
   /** INDIVIDUAL | GROUP */
   moduleType: string | null;
+  /** GROUP only: SELF_FORMED or INSTRUCTOR. */
+  teamFormationMode: string | null;
   gradesReleased: boolean;
   grades: { id: string; emoji: string }[];
   graders: { id: string; name: string | null }[];
@@ -253,6 +255,15 @@ export interface StudentCourseworkRow {
   externalSameTab?: boolean;
   action: CourseworkAction | null;
   repo?: RepoRowFields;
+  /**
+   * REPO only: the assignment's own repository type and team formation, for
+   * the Assignments page's Type column — known as soon as the assignment is
+   * (whether or not this student has a repo yet, so a PREPARING/SCHEDULED
+   * row carries it too, unlike `repo`, which needs a repo to exist).
+   * Undefined for every other type.
+   */
+  repositoryType?: 'INDIVIDUAL' | 'GROUP' | null;
+  teamFormationMode?: string | null;
 }
 
 export interface ListForStudentInput {
@@ -385,6 +396,7 @@ const repoFields = (
     commitCount: ra.analytics_snapshot?.total_commits ?? null,
     issueUrl,
     moduleType: ra.git_repo?.repository?.type ?? null,
+    teamFormationMode: ra.git_repo?.repository?.team_formation_mode ?? null,
     gradesReleased: Boolean(ra.assignment?.grades_released && (ra.grades?.length ?? 0) > 0),
     // A student sees grades once they are released, so only then are they sent.
     grades: ra.assignment?.grades_released
@@ -526,6 +538,8 @@ const unopenedRow = (
   href: null,
   external: false,
   action: null,
+  repositoryType: a.type === 'REPO' ? (a.repository?.type ?? null) : null,
+  teamFormationMode: a.type === 'REPO' ? (a.repository?.team_formation_mode ?? null) : null,
 });
 
 export const listForStudent = async ({
@@ -794,6 +808,8 @@ export const listForStudent = async ({
         external,
         action: href ? { kind: 'OPEN', href } : null,
         repo,
+        repositoryType: repo.moduleType as 'INDIVIDUAL' | 'GROUP' | null,
+        teamFormationMode: repo.teamFormationMode,
       });
     } else if (a.type === 'QUIZ' && a.quiz_id) {
       const quiz = quizById.get(a.quiz_id);
