@@ -79,6 +79,18 @@ const { auth, BEFORE_HOOK_RULES, beforeHookRuleCovers } = await import('../serve
 const EXPECTED_RULES: ReadonlyArray<
   { name: string; only: readonly string[] } | { name: string; everyPathBut: readonly string[] }
 > = [
+  // Signing up and in by email is limited before anything else is read.
+  {
+    name: 'email-sign-in-limits',
+    only: [
+      '/sign-in/email',
+      '/sign-up/email',
+      '/email-otp/send-verification-otp',
+      '/email-otp/request-password-reset',
+      '/email-otp/verify-email',
+      '/email-otp/reset-password',
+    ],
+  },
   // A request carrying the LMS frame's session cookie is read as that session alone.
   { name: 'lti-frame-session', everyPathBut: [] },
   // A session opened by an LMS launch reaches only these; a sign-in path ends it.

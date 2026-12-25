@@ -36,7 +36,9 @@
  * Limits, in `address_code_counters` (fixed windows; keys are HMACs, never an
  * address or an IP): three sends per address and purpose per 10 minutes; ten
  * sends per user a day; 20 wrong tries per user an hour; 500 tries per IP an
- * hour, counted before each check runs.
+ * hour, counted before each check runs. The limits on signing in by email
+ * (packages/auth/src/emailSignInLimits.ts) are counted there too
+ * (`countAttempt`).
  *
  * Importable from apps/admin on Workers: `node:crypto` only, Prisma read per
  * call (`getPrisma()`), and nothing runs at import.
@@ -204,7 +206,11 @@ const identifierFor = (
 /** A time as `timestamp(3)` (UTC, like Prisma's own writes), whatever the session's zone. */
 const sqlTime = (date: Date) => Prisma.sql`${date.toISOString()}::timestamp`;
 
-type Limit = (typeof ADDRESS_CODE_LIMITS)[keyof typeof ADDRESS_CODE_LIMITS];
+interface Limit {
+  readonly kind: string;
+  readonly max: number;
+  readonly windowMs: number;
+}
 
 const windowStart = (limit: Limit, now: Date) =>
   new Date(Math.floor(now.getTime() / limit.windowMs) * limit.windowMs);
@@ -249,6 +255,28 @@ const pruneCounters = (now: Date) =>
   getPrisma().addressCodeCounter.deleteMany({
     where: { window_start: { lt: new Date(now.getTime() - DAY) } },
   });
+
+/**
+ * Counts one attempt on `key` when `limit.max` allows it, over the running
+ * window and the one before together: no span of `windowMs` holds more than
+ * `max`, wherever in a window it starts. Answers how to give the attempt back
+ * (it counts for nothing then), or null when it is refused, which counts
+ * nothing. Attempts made at once are each counted before they are judged, so
+ * they never pass `max` together.
+ */
+export async function countAttempt(
+  limit: Limit,
+  ...key: string[]
+): Promise<(() => Promise<void>) | null> {
+  const now = new Date();
+  const counted = parts(...key);
+  const giveBack = () => unbump(limit, counted, now);
+  if (Math.random() < 0.01) await pruneCounters(now).catch(() => {});
+  const earlier = await countIn(limit, counted, new Date(now.getTime() - limit.windowMs));
+  if (earlier + (await bump(limit, counted, now)) <= limit.max) return giveBack;
+  await giveBack();
+  return null;
+}
 
 /** Counts a try from `ip` before a check runs; false when the IP is over its ceiling. */
 async function ipMayTry(ip: string | null | undefined): Promise<boolean> {
