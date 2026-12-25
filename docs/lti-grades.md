@@ -46,7 +46,7 @@ Every service that changes a score, its release or its scale queues the (assignm
 - At most 6 runs at once in all, whatever the LMS, and 2 of `lti-course-sync`. Each makes one LMS call at a time, so an LMS gets at most 8 at once; Canvas refuses a client's 12th. The rest wait their turn, using none of their attempts. At a second each, 1,000 scores take about 3 minutes and 5,000 about 14.
 - It reads the gates again: link, install and platform on; the line item on an origin `lmsCallOrigin` allows; an accepted STUDENT; the item in the link's classroom. A target on no such origin is logged at warn.
 - It skips a score equal to the last one sent.
-- It posts through `ltiFetch` with a client-credentials token signed by the tool key (`@classmoji/services/lti-ags`, cached per process), and retries what the LMS may accept later.
+- It posts through `ltiFetch` with a client-credentials token signed by the tool key (`@classmoji/services/lti-ags`, cached per process), and retries what the LMS may accept later, Canvas's rate limit included: a 403 whose body says `Rate Limit Exceeded` is retried like a 429 on every call (`rateLimited` in `lti-ags`), any other 403 is final. A run that fails all 6 tries (about 17 to 23 minutes) is queued again by the daily `lti-grade-reconcile`.
 
 ### Refusals
 
