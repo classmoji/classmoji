@@ -54,6 +54,8 @@ export const SCORE_MAXIMUM = 100;
 
 const TOKEN_MAX_BYTES = 64 * 1024;
 const SCORE_MAX_BYTES = 64 * 1024;
+/** How much of a refused call's answer is read for its reason. */
+const ERROR_BODY_BYTES = 4096;
 const ASSERTION_TTL_S = 5 * 60;
 /** A cached token is dropped this long before the LMS says it expires. */
 const TOKEN_EARLY_EXPIRY_MS = 60 * 1000;
@@ -167,6 +169,17 @@ export function clearTokenCache(installId?: string) {
   for (const key of tokenCache.keys()) if (key.startsWith(`${installId}|`)) tokenCache.delete(key);
 }
 
+/**
+ * Whether a refusal is Canvas's rate limit: a 403 (a 429 only where the school
+ * turned that on) whose plain-text body is `403 Forbidden (Rate Limit
+ * Exceeded)`. The body is the only sign: its `X-Rate-Limit-Remaining` is on
+ * every answer, and can show room left on a refused one. Read only when the
+ * call asked for the error body (`ERROR_BODY_BYTES`), as every call here does.
+ */
+const rateLimited = (error: LtiFetchError): boolean =>
+  error.status === 429 ||
+  (error.status === 403 && /\brate limit exceeded\b/i.test(error.body ?? ''));
+
 /** Whether an ltiFetch failure may pass on a later try. */
 const retryable = (error: LtiFetchError): boolean => {
   if (error.code === 'TIMEOUT' || error.code === 'FETCH_FAILED' || error.code === 'DNS_FAILED') {
@@ -174,7 +187,7 @@ const retryable = (error: LtiFetchError): boolean => {
   }
   if (error.code !== 'HTTP_ERROR') return false;
   const status = error.status ?? 0;
-  return status === 401 || status === 408 || status === 429 || status >= 500;
+  return status === 401 || status === 408 || status >= 500 || rateLimited(error);
 };
 
 /**
@@ -194,7 +207,7 @@ export interface AgsInstall {
  * client assertion. Throws `AgsError`:
  * `no_tool_key` (no key can sign, not retried), or the token request's
  * failure (retried when the LMS may answer later: a 401 while it has not yet
- * fetched a new key, a 429, a 5xx, a timeout).
+ * fetched a new key, a rate limit, a 5xx, a timeout).
  */
 export async function serviceToken(
   install: AgsInstall,
@@ -238,6 +251,7 @@ export async function serviceToken(
       headers: { 'content-type': 'application/x-www-form-urlencoded' },
       body,
       maxBytes: TOKEN_MAX_BYTES,
+      errorBodyMaxBytes: ERROR_BODY_BYTES,
       ...(__testOnly ? { __testOnly } : {}),
     });
   } catch (error) {
@@ -318,8 +332,8 @@ export function refusesScore({ status }: { status?: number }): boolean {
 /**
  * Posts one score to a line item for one LMS user. A 401 drops the cached
  * token and tries once more with a new one. A refusal no retry can fix (a
- * 4xx other than 401, 408 and 429; a URL or origin ltiFetch refuses) answers
- * `refused`; anything a later try may fix throws a retryable `AgsError`.
+ * 4xx other than 401, 408 and a rate limit; a URL or origin ltiFetch refuses)
+ * answers `refused`; anything a later try may fix throws a retryable `AgsError`.
  */
 export async function postScore(
   {
@@ -355,7 +369,7 @@ export async function postScore(
         body,
         bearer: { token, origin: apiOrigin },
         maxBytes: SCORE_MAX_BYTES,
-        errorBodyMaxBytes: SCORE_ERROR_BODY_BYTES,
+        errorBodyMaxBytes: ERROR_BODY_BYTES,
         ...(options.__testOnly ? { __testOnly: options.__testOnly } : {}),
       });
       return { posted: true };
@@ -380,9 +394,6 @@ export async function postScore(
   }
   throw new AgsError('score_unauthorized', { status: 401, retry: true });
 }
-
-/** How much of a refused score's answer is read for its reason. */
-const SCORE_ERROR_BODY_BYTES = 4096;
 
 /**
  * Whether a refused score's answer says the LMS assignment is not published:
@@ -486,6 +497,7 @@ export async function readPages(
         headers: { accept },
         bearer: { token, origin: apiOrigin },
         maxBytes: LTI_PAGE_MAX_BYTES,
+        errorBodyMaxBytes: ERROR_BODY_BYTES,
         ...(options.__testOnly ? { __testOnly: options.__testOnly } : {}),
       });
     } catch (error) {
@@ -636,6 +648,7 @@ export async function createLineItem(
         body,
         bearer: { token, origin: apiOrigin },
         maxBytes: LINEITEM_MAX_BYTES,
+        errorBodyMaxBytes: ERROR_BODY_BYTES,
         ...(options.__testOnly ? { __testOnly: options.__testOnly } : {}),
       });
     } catch (error) {
@@ -691,6 +704,7 @@ export async function lineItemExists(
         headers: { accept: LINEITEM_TYPE },
         bearer: { token, origin: apiOrigin },
         maxBytes: LINEITEM_MAX_BYTES,
+        errorBodyMaxBytes: ERROR_BODY_BYTES,
         ...(options.__testOnly ? { __testOnly: options.__testOnly } : {}),
       });
       return true;

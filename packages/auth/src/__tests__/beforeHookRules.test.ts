@@ -79,6 +79,18 @@ const { auth, BEFORE_HOOK_RULES, beforeHookRuleCovers } = await import('../serve
 const EXPECTED_RULES: ReadonlyArray<
   { name: string; only: readonly string[] } | { name: string; everyPathBut: readonly string[] }
 > = [
+  // Signing up and in by email is limited before anything else is read.
+  {
+    name: 'email-sign-in-limits',
+    only: [
+      '/sign-in/email',
+      '/sign-up/email',
+      '/email-otp/send-verification-otp',
+      '/email-otp/request-password-reset',
+      '/email-otp/verify-email',
+      '/email-otp/reset-password',
+    ],
+  },
   // A request carrying the LMS frame's session cookie is read as that session alone.
   { name: 'lti-frame-session', everyPathBut: [] },
   // A session opened by an LMS launch reaches only these; a sign-in path ends it.
@@ -147,6 +159,11 @@ const EXPECTED_RULES: ReadonlyArray<
   { name: 'update-user-no-address', only: ['/update-user'] },
   { name: 'send-code-type', only: ['/email-otp/send-verification-otp'] },
   { name: 'sign-up-plain-text', only: ['/sign-up/email'] },
+  // A try is counted just before the first rule that checks a code.
+  {
+    name: 'email-sign-in-tries',
+    only: ['/sign-in/email', '/email-otp/verify-email', '/email-otp/reset-password'],
+  },
   { name: 'address-proof', only: ['/email-otp/verify-email', '/email-otp/reset-password'] },
   // The three endpoints that can issue a code. A saved authorization is
   // resumed by oauth-provider dispatching /oauth2/authorize, which runs the

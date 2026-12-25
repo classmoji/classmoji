@@ -76,6 +76,7 @@ import {
   LTI_LINK_SEND_PATH,
   LTI_LINK_VERIFY_PATH,
   LTI_STAFF_LANDING_PATH,
+  type LTI_STEP_PATHS,
 } from './paths.ts';
 export {
   LTI_BIND_PATH,
@@ -107,6 +108,25 @@ const notice = (reason: ltiLaunch.NoticeReason) =>
 function bindingOf(ctx: Ctx): string | null {
   const value = readCookie(ctx.headers, ticketCookieName());
   return value && LTI_BINDING_RE.test(value) ? value : null;
+}
+
+/**
+ * Why a request to one of the launch steps (`LTI_STEP_PATHS`) goes no further,
+ * or null. `expired`: no well-formed ticket cookie or state id, so no state to
+ * read; not counted. Any other request counts against its address (`step_ip`),
+ * and past the limit is `busy`. Asked before the step reads its state, so a
+ * launch refused as busy keeps it for the next try.
+ */
+async function stepRefusal(
+  ctx: Ctx,
+  path: (typeof LTI_STEP_PATHS)[number],
+  stateId: string | undefined
+): Promise<'expired' | 'busy' | null> {
+  if (!bindingOf(ctx) || !stateId || !LTI_BINDING_RE.test(stateId)) return 'expired';
+  const ip = (ctx.headers && clientIp(ctx.headers)) ?? 'unknown';
+  if (await ltiLaunch.hitLimit('step_ip', ltiLaunch.ltiHmac('ip', `${path}|${ip}`))) return null;
+  console.info('[lti] launch refused: rate_limited');
+  return 'busy';
 }
 
 interface BrowserSession {
@@ -787,6 +807,21 @@ export const lti = ({ addressProof }: { addressProof?: ltiLink.LinkAddressProof 
         async ctx => {
           ctx.setHeader('cache-control', 'no-store');
           const binding = bindingOf(ctx);
+          const refused = await stepRefusal(ctx, LTI_CONTINUE_PATH, ctx.query.ticket);
+          if (refused) {
+            // The frame shows a notice only from the launch's own platform.
+            const held =
+              refused === 'busy' && isFramedRequest(ctx.headers)
+                ? await ltiLaunch.readState<{ claims: LaunchClaims }>(
+                    'ticket',
+                    ctx.query.ticket,
+                    binding,
+                    { consume: false }
+                  )
+                : null;
+            if (held) return noticeInFrame(ctx, refused, held.claims);
+            throw ctx.redirect(notice(refused));
+          }
           const data = await ltiLaunch.readState<{
             claims: LaunchClaims;
             studentView?: StudentViewCause;
@@ -997,6 +1032,8 @@ export const lti = ({ addressProof }: { addressProof?: ltiLink.LinkAddressProof 
         { method: 'GET', query: z.object({ state: z.string().max(100).optional() }) },
         async ctx => {
           ctx.setHeader('cache-control', 'no-store');
+          const refused = await stepRefusal(ctx, LTI_STAFF_LANDING_PATH, ctx.query.state);
+          if (refused) throw ctx.redirect(notice(refused));
           const data = await ltiLaunch.readState<StaffLandingState>(
             'staff-landing',
             ctx.query.state,
@@ -1173,6 +1210,8 @@ export const lti = ({ addressProof }: { addressProof?: ltiLink.LinkAddressProof 
         },
         async ctx => {
           ctx.setHeader('cache-control', 'no-store');
+          const refused = await stepRefusal(ctx, LTI_JOIN_PATH, ctx.body.state);
+          if (refused) return ctx.json({ redirect: notice(refused) });
           const binding = bindingOf(ctx);
           const data = await ltiLaunch.readState<ltiLink.JoinState>(
             'join',
@@ -1250,6 +1289,8 @@ export const lti = ({ addressProof }: { addressProof?: ltiLink.LinkAddressProof 
         { method: 'POST', body: z.object({ state: z.string().max(100) }) },
         async ctx => {
           ctx.setHeader('cache-control', 'no-store');
+          const refused = await stepRefusal(ctx, LTI_CONTINUE_AS_PATH, ctx.body.state);
+          if (refused) return ctx.json({ redirect: notice(refused) });
           const binding = bindingOf(ctx);
           const data = await ltiLaunch.readState<ContinueAsState>(
             'continue-as',

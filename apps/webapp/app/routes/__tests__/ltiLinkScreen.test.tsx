@@ -392,6 +392,30 @@ describe('link screen', () => {
     expect(assign).toHaveBeenCalledWith(`/lti/link?state=${STATE}`);
   });
 
+  it('a sign-in and a sign-up over a rate limit: the message, and the form stays', async () => {
+    const TOO_MANY = 'Too many requests. Please try again later.';
+    mocks.loaderData = linkData({ signedIn: false, account: null });
+    await render(LinkScreen);
+    await type(container.querySelector<HTMLInputElement>('#link-email')!, 'ada@example.com');
+    await type(container.querySelector<HTMLInputElement>('#link-password')!, 'pw');
+    fetchMock.mockReturnValueOnce(answer({ message: TOO_MANY }, 429));
+    await click(button('Sign in'));
+    expect(container.querySelector('[role=alert]')?.textContent).toBe(TOO_MANY);
+    expect(button('Sign in')).toBeTruthy();
+
+    await click(button('Create a Classmoji account'));
+    await type(container.querySelector<HTMLInputElement>('#link-name')!, 'Ada');
+    await type(container.querySelector<HTMLInputElement>('#link-new-email')!, 'ada@example.com');
+    await type(container.querySelector<HTMLInputElement>('#link-new-password')!, 'pw-12345678');
+    fetchMock.mockReturnValueOnce(answer({ confirmed: true }));
+    fetchMock.mockReturnValueOnce(answer({ message: TOO_MANY }, 429));
+    await click(button('Create account'));
+    expect(posted(2).path).toBe('/api/auth/sign-up/email');
+    expect(container.querySelector('[role=alert]')?.textContent).toBe(TOO_MANY);
+    expect(button('Create account')).toBeTruthy();
+    expect(assign).not.toHaveBeenCalled();
+  });
+
   it('a refused account: its message, and the sign-in options again', async () => {
     mocks.loaderData = linkData({
       account: null,

@@ -36,7 +36,9 @@
  * Limits, in `address_code_counters` (fixed windows; keys are HMACs, never an
  * address or an IP): three sends per address and purpose per 10 minutes; ten
  * sends per user a day; 20 wrong tries per user an hour; 500 tries per IP an
- * hour, counted before each check runs.
+ * hour, counted before each check runs. The limits on signing in by email
+ * (packages/auth/src/emailSignInLimits.ts) are counted there too, in kinds
+ * that start with `auth-`, over sliding windows (`countAttempt`).
  *
  * Importable from apps/admin on Workers: `node:crypto` only, Prisma read per
  * call (`getPrisma()`), and nothing runs at import.
@@ -204,7 +206,11 @@ const identifierFor = (
 /** A time as `timestamp(3)` (UTC, like Prisma's own writes), whatever the session's zone. */
 const sqlTime = (date: Date) => Prisma.sql`${date.toISOString()}::timestamp`;
 
-type Limit = (typeof ADDRESS_CODE_LIMITS)[keyof typeof ADDRESS_CODE_LIMITS];
+interface Limit {
+  readonly kind: string;
+  readonly max: number;
+  readonly windowMs: number;
+}
 
 const windowStart = (limit: Limit, now: Date) =>
   new Date(Math.floor(now.getTime() / limit.windowMs) * limit.windowMs);
@@ -244,11 +250,112 @@ async function countIn(limit: Limit, key: string, now = new Date()): Promise<num
   return row?.count ?? 0;
 }
 
-/** Drops counter rows whose window has ended (every window is a day or shorter). */
+/**
+ * Drops counter rows no limit reads any more: an address code's after a day
+ * (its longest window), an `auth-` one after two hours (an hour's window and
+ * the one before it). A prune that fails is left to the next one.
+ */
 const pruneCounters = (now: Date) =>
-  getPrisma().addressCodeCounter.deleteMany({
-    where: { window_start: { lt: new Date(now.getTime() - DAY) } },
-  });
+  getPrisma()
+    .addressCodeCounter.deleteMany({
+      where: {
+        OR: [
+          { window_start: { lt: new Date(now.getTime() - DAY) } },
+          {
+            kind: { startsWith: 'auth-' },
+            window_start: { lt: new Date(now.getTime() - 2 * HOUR) },
+          },
+        ],
+      },
+    })
+    .catch(() => {});
+
+// ─── Sliding limits ───────────────────────────────────────────────────────
+
+/** How long a refusal is repeated without asking the database again. */
+const REFUSED_FOR_MS = 1000;
+const REFUSED_MAX = 10_000;
+/** Counters that refused lately, and until when that is repeated. */
+const refusedUntil = new Map<string, number>();
+
+const counterOf = (limit: Limit, key: string[]) => keyedHex(parts(limit.kind, ...key));
+
+/** Remembers a refusal; the map is emptied when full, which only asks again. */
+function rememberRefusal(counter: string) {
+  if (refusedUntil.size >= REFUSED_MAX) refusedUntil.clear();
+  refusedUntil.set(counter, Date.now() + REFUSED_FOR_MS);
+}
+
+/** Whether `limit` refused `key` within the last second, on this machine. */
+export const refusedJustNow = (limit: Limit, ...key: string[]): boolean =>
+  (refusedUntil.get(counterOf(limit, key)) ?? 0) > Date.now();
+
+/**
+ * The window before the running one, as a sliding limit counts it: its hits
+ * times the share of it that is within the last `windowMs`.
+ */
+const earlierHits = (limit: Limit, counter: string, now: Date) => {
+  const start = windowStart(limit, now);
+  const share = 1 - (now.getTime() - start.getTime()) / limit.windowMs;
+  return Prisma.sql`
+    SELECT COALESCE(SUM(count), 0) * ${share}::float8 AS hits FROM address_code_counters
+    WHERE kind = ${limit.kind} AND key = ${counter}
+      AND window_start = ${sqlTime(new Date(start.getTime() - limit.windowMs))}`;
+};
+
+/**
+ * Counts one attempt on `key` toward a sliding limit. Answers how to give it
+ * back (it counts for nothing then), or null when it is refused, which counts
+ * nothing.
+ *
+ * The limit is on the running window's count plus the weighted count of the
+ * one before (`earlierHits`), so a steady stream just under `max` per
+ * `windowMs` passes. It takes the earlier hits as evenly spread: a burst late
+ * in one window leaves some room early in the next, so a span of `windowMs`
+ * across the two can hold more than `max`, and never twice it. No window holds more than `max`,
+ * attempts made at once included: each is judged and counted in one statement.
+ */
+export async function countAttempt(
+  limit: Limit,
+  ...key: string[]
+): Promise<(() => Promise<void>) | null> {
+  const now = new Date();
+  const counter = counterOf(limit, key);
+  const start = sqlTime(windowStart(limit, now));
+  if (Math.random() < 0.01) await pruneCounters(now);
+  const rows = await getPrisma().$queryRaw<{ count: number }[]>`
+    WITH earlier AS (${earlierHits(limit, counter, now)})
+    INSERT INTO address_code_counters (id, kind, key, window_start, count)
+    SELECT ${randomUUID()}, ${limit.kind}, ${counter}, ${start}, 1 FROM earlier
+    WHERE hits + 1 <= ${limit.max}
+    ON CONFLICT (kind, key, window_start) DO UPDATE SET count = address_code_counters.count + 1
+      WHERE address_code_counters.count + 1 + (SELECT hits FROM earlier) <= ${limit.max}
+    RETURNING count`;
+  if (rows.length === 0) {
+    rememberRefusal(counter);
+    return null;
+  }
+  return async () => {
+    await getPrisma().$executeRaw`
+      UPDATE address_code_counters SET count = count - 1
+      WHERE kind = ${limit.kind} AND key = ${counter} AND window_start = ${start} AND count > 0`;
+  };
+}
+
+/** Whether a sliding limit would let one more attempt on `key` through; counts nothing. */
+export async function hasRoom(limit: Limit, ...key: string[]): Promise<boolean> {
+  const now = new Date();
+  const counter = counterOf(limit, key);
+  const [row] = await getPrisma().$queryRaw<{ room: boolean }[]>`
+    WITH earlier AS (${earlierHits(limit, counter, now)})
+    SELECT hits + 1 + COALESCE(
+      (SELECT count FROM address_code_counters
+       WHERE kind = ${limit.kind} AND key = ${counter}
+         AND window_start = ${sqlTime(windowStart(limit, now))}), 0) <= ${limit.max} AS room
+    FROM earlier`;
+  if (!row?.room) rememberRefusal(counter);
+  return row?.room === true;
+}
 
 /** Counts a try from `ip` before a check runs; false when the IP is over its ceiling. */
 async function ipMayTry(ip: string | null | undefined): Promise<boolean> {
