@@ -193,7 +193,8 @@ Referrer policy: Safari gives a new tab the policy of the page that opened it, a
 - The claims carry the platform stamp the token was verified under (`platformStamp`). The enrolment and an install's proof launch refuse (`expired`) a launch whose platform was edited since, whichever state carried its claims. A staff launch so verified refreshes no endpoint.
 - The claims carry the time they were verified (`verifiedAt`). `decideLaunch`, the staff landing and every open refuse (`expired`) claims verified more than `LAUNCH_CLAIMS_MAX_AGE_MS` ago (90 minutes). That is past the longest chain of launch states: the launch's ticket and frame check, a handoff to a new tab and its ticket, then Join, link, staff landing and Join.
 - Claims and login hints never reach a log line: the webapp's production server (`apps/webapp/server.ts`) logs paths without their query.
-- A launch over its rate limit gets the `busy` notice.
+- A launch over its rate limit gets the `busy` notice. The launch limits (in `LTI_LIMITS`) count in fixed one-minute windows, set for a lecture hall on one address: 600 logins and 600 launch requests per address (`/lti/launch`, `/lti/confirm` and `/lti/resume` together), and 3,000 launches per install.
+- The steps after it (`LTI_STEP_PATHS`: continue, "Continue as", Join, the staff landing) each allow 1,200 a minute per address (`step_ip`), twice the launch limit, since a launch may reach a step in a later minute than the one it was let in. Past it they answer the `busy` notice (continue shows it in the LMS's frame where the launch is framed) and keep the launch's state for the next try. A request with no well-formed ticket cookie or state id gets the `expired` notice and is not counted. better-auth's own limiter is off for these paths only: the link screen's steps and the bind keep its default.
 
 ### The proof launch
 

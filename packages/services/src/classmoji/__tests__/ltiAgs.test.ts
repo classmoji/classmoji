@@ -14,6 +14,8 @@
  *     origin; a 401 is tried once more with a new token; 408/429/5xx and
  *     transport failures throw a retryable `AgsError`; any other refusal is
  *     answered `{ posted: false, refused }`;
+ *   - a 403 whose body is Canvas's rate limit is retried like a 429, on every
+ *     call; any other 403 is final;
  *   - which refusals are of the score itself (`refusesScore`): a 4xx other
  *     than 401 and 403; never an auth or permission answer, nor a refusal
  *     with no HTTP status.
@@ -25,7 +27,12 @@ import {
   AGS_SCORE_SCOPE,
   AgsError,
   clearTokenCache,
+  createLineItem,
+  findLineItem,
+  lineItemExists,
+  NRPS_SCOPE,
   postScore,
+  readPages,
   refusesScore,
   scoreBody,
   scoresUrl,
@@ -508,6 +515,105 @@ describe('postScore', () => {
     await expect(postScore(input(), { db: keyDb([]).db, __testOnly: seams })).rejects.toMatchObject(
       { code: 'no_tool_key', retry: false }
     );
+  });
+});
+
+describe("a 403 that is Canvas's rate limit", () => {
+  // The header is no sign of it: a refused call can show room left, and every
+  // answer carries one.
+  const THROTTLED = {
+    status: 403,
+    body: '403 Forbidden (Rate Limit Exceeded)\n',
+    headers: { 'content-type': 'text/plain', 'x-rate-limit-remaining': '50.0' },
+  };
+  const FORBIDDEN = {
+    status: 403,
+    body: JSON.stringify({ errors: [{ message: 'user not authorized to perform that action' }] }),
+    headers: { 'content-type': 'application/json', 'x-rate-limit-remaining': '0.0' },
+  };
+  const at = { install: INSTALL, apiOrigin: LMS };
+  const ITEMS = `${LMS}/api/lti/courses/1/line_items`;
+  type Options = Parameters<typeof postScore>[1];
+  const post = (options: Options) =>
+    postScore(
+      { ...at, lineitemUrl: `${ITEMS}/7`, lmsUserId: 'sub-1', score: 90, timestamp: new Date() },
+      options
+    );
+  const calls: [string, string, (options: Options) => Promise<unknown>][] = [
+    [
+      'a paged read',
+      'roster_http_error',
+      options =>
+        readPages(
+          {
+            ...at,
+            url: `${LMS}/api/lti/courses/1/names_and_roles`,
+            scope: NRPS_SCOPE,
+            accept: 'application/json',
+            prefix: 'roster',
+          },
+          options
+        ),
+    ],
+    [
+      'finding a line item',
+      'lineitems_http_error',
+      options => findLineItem({ ...at, lineitemsUrl: ITEMS, resourceId: 'a1', tag: 't' }, options),
+    ],
+    [
+      'making a line item',
+      'lineitem_http_error',
+      options =>
+        createLineItem(
+          { ...at, lineitemsUrl: ITEMS, label: 'Lab', resourceId: 'a1', tag: 't' },
+          options
+        ),
+    ],
+    [
+      'reading a line item',
+      'lineitem_http_error',
+      options => lineItemExists({ ...at, lineitemUrl: `${ITEMS}/7` }, options),
+    ],
+  ];
+  const failure = (call: Promise<unknown>) =>
+    call.then(
+      () => null,
+      e => e
+    );
+
+  it('a throttled score is retried; an ordinary 403 is refused for good', async () => {
+    const throttled = await failure(
+      post({ db: goodDb().db, __testOnly: lmsWith(() => THROTTLED).seams })
+    );
+    expect(throttled).toBeInstanceOf(AgsError);
+    expect(throttled).toMatchObject({ code: 'score_http_error', status: 403, retry: true });
+    expect(await post({ db: goodDb().db, __testOnly: lmsWith(() => FORBIDDEN).seams })).toEqual({
+      posted: false,
+      refused: 'http_error',
+      status: 403,
+    });
+  });
+
+  it.each([
+    ['throttled', THROTTLED, true],
+    ['ordinary', FORBIDDEN, false],
+  ])('an access-token request answered an %s 403 → retry %s', async (_name, answer, retry) => {
+    const { seams } = fakeLms(() => answer);
+    const error = await failure(serviceToken(INSTALL, { db: goodDb().db, __testOnly: seams }));
+    expect(error).toMatchObject({ code: 'token_http_error', status: 403, retry });
+  });
+
+  it.each(calls)('%s: throttled is retried, ordinary is final', async (_name, code, call) => {
+    for (const [answer, retry] of [
+      [THROTTLED, true],
+      [FORBIDDEN, false],
+    ] as const) {
+      clearTokenCache();
+      const { seams } = lmsWith(() => answer);
+      const error = await failure(call({ db: goodDb().db, __testOnly: seams }));
+      expect(error).toBeInstanceOf(AgsError);
+      expect(error).toMatchObject({ code, status: 403, retry });
+    }
   });
 });
 

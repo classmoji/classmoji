@@ -20,7 +20,7 @@ import { COOKIE_PREFIX } from '../secret.ts';
 export const LTI_STATE_TTL_S = 10 * 60;
 export const LTI_TICKET_COOKIE_TTL_S = 10 * 60;
 export const MAX_LOGIN_STATES = 5;
-/** A ticket binding or login state id: base64url of 24–32 random bytes. */
+/** A ticket binding, a login state id or a launch step's state id: base64url of 24–32 random bytes. */
 export const LTI_BINDING_RE = /^[A-Za-z0-9_-]{32,43}$/;
 
 const secure = () => (process.env.WEBAPP_URL ?? '').startsWith('https://');

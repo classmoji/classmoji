@@ -118,7 +118,11 @@ import { isFramedRequest, parseCookieHeader } from "./lti/cookies.ts";
 import { lti } from "./lti/plugin.ts";
 import { crossSiteRefusesConfined } from "./lti/crossSite.ts";
 export { firstPartyOrigin } from "./lti/crossSite.ts";
-import { LTI_ENDPOINT_PATHS, LTI_LINK_VERIFY_PATH } from "./lti/paths.ts";
+import {
+  LTI_ENDPOINT_PATHS,
+  LTI_LINK_VERIFY_PATH,
+  LTI_STEP_PATHS,
+} from "./lti/paths.ts";
 import {
   dropSetCookies,
   LINK_NO_SIGN_UP_MESSAGE,
@@ -2648,6 +2652,9 @@ export const auth = betterAuth({
       "/email-otp/verify-email": { window: 60, max: 5 },
       "/email-otp/reset-password": { window: 60, max: 5 },
       "/email-otp/request-password-reset": { window: 60, max: 3 },
+      // The launch steps have a limit of their own (`step_ip`). The other LTI
+      // endpoints keep better-auth's default.
+      ...Object.fromEntries(LTI_STEP_PATHS.map((path) => [path, false as const])),
     },
   },
   plugins: [

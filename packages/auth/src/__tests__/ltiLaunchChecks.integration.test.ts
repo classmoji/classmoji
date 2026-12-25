@@ -9,8 +9,9 @@
  *   DATABASE_URL=postgresql://…@localhost:5432/<scratch> npx vitest run src/__tests__/ltiLaunchChecks.integration.test.ts
  */
 
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { generateKeyPair } from 'jose';
+import { LTI_STEP_PATHS } from '../lti/paths.ts';
 import {
   Jar,
   LTI,
@@ -35,7 +36,8 @@ vi.mock('@classmoji/services/lti-fetch', async importOriginal => ({
 
 describe.skipIf(!RUN)('LTI login and launch checks (real database)', async () => {
   const h = makeHarness(keysByUrl);
-  const { db, launch: ltiLaunch, handlers } = await h.m();
+  const { db, launch: ltiLaunch, handlers, server } = await h.m();
+  const { lti } = await import('../lti/plugin.ts');
 
   let owner: { id: string };
   let platform: FakePlatform;
@@ -702,6 +704,230 @@ describe.skipIf(!RUN)('LTI login and launch checks (real database)', async () =>
       );
       expect(busy(launched)).toBe(true);
       expect(ticketCookieSet(launched)).toBe(false);
+    });
+  });
+
+  describe('the steps after the launch, by address', () => {
+    // Every path taken off better-auth's limiter, with its endpoint's method.
+    const STEPS = LTI_STEP_PATHS.map(path => {
+      const endpoint = Object.values(lti().endpoints).find(e => e.path === path)!;
+      return [endpoint.options.method as string, path as string] as const;
+    });
+    let limiter: { enabled: boolean };
+
+    // better-auth's own limiter is on in production only.
+    beforeAll(async () => {
+      limiter = (await server.auth.$context).rateLimit;
+      limiter.enabled = true;
+    });
+    afterAll(() => {
+      limiter.enabled = false;
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    /** A well-formed state id, and a browser holding a well-formed ticket cookie: no state is stored. */
+    const NO_STATE = 'n'.repeat(32);
+    const bound = () => {
+      const jar = new Jar();
+      jar.set('classmoji.lti_ticket', 'b'.repeat(43));
+      return jar;
+    };
+    /** One request to a step; `state` null sends no state id. */
+    const step = (
+      method: string,
+      path: string,
+      ip: string,
+      {
+        jar = bound(),
+        state = NO_STATE,
+        headers = {},
+      }: { jar?: Jar; state?: string | null; headers?: Record<string, string> } = {}
+    ) => {
+      const query =
+        method === 'GET' && state !== null
+          ? `?${new URLSearchParams({ [path === '/lti/continue' ? 'ticket' : 'state']: state })}`
+          : '';
+      return server.auth.handler(
+        new Request(`${WEBAPP}/api/auth${path}${query}`, {
+          method,
+          headers: {
+            cookie: jar.header(),
+            origin: WEBAPP,
+            'x-forwarded-for': ip,
+            ...(method === 'POST' ? { 'content-type': 'application/json' } : {}),
+            ...headers,
+          },
+          ...(method === 'POST'
+            ? { body: JSON.stringify({ state: state ?? '', choice: 'join' }) }
+            : {}),
+        })
+      );
+    };
+    /** Where a step's answer sends the browser: its Location, or its JSON `redirect`. */
+    const sentTo = async (response: Response) =>
+      response.headers.get('location') ??
+      ((await response.json()) as { redirect?: string }).redirect ??
+      null;
+    const address = () =>
+      `10.${[0, 0, 0].map(() => Math.floor(Math.random() * 250) + 1).join('.')}`;
+
+    // MUTATION: leave a step on better-auth's limiter → refused from the 101st on.
+    it.each(STEPS)(
+      '%s %s lets 600 a minute through from one address, minute after minute',
+      async (method, path) => {
+        const ip = address();
+        const minute = 60_000;
+        const start = Math.ceil(Date.now() / minute) * minute;
+        vi.useFakeTimers({ toFake: ['Date'] });
+        const answers: Record<string, number> = {};
+        for (let n = 0; n < 1200; n++) {
+          vi.setSystemTime(start + n * 100);
+          const response = await step(method, path, ip);
+          const to = response.status === 429 ? '429' : String(await sentTo(response));
+          answers[to] = (answers[to] ?? 0) + 1;
+        }
+        // Each was counted and reached its step, which had no state to read.
+        expect(answers).toEqual({ '/lti/notice?reason=expired': 1200 });
+        const counted = await db.ltiCounter.aggregate({
+          where: { kind: 'step_ip', key: ltiLaunch.ltiHmac('ip', `${path}|${ip}`) },
+          _sum: { count: true },
+        });
+        expect(counted._sum.count).toBe(1200);
+      },
+      120_000
+    );
+
+    /** Fills the step's current and next windows for `ip`. */
+    async function fillStep(path: string, ip: string) {
+      const { windowSeconds, max } = ltiLaunch.LTI_LIMITS.step_ip;
+      const start = Math.floor(Date.now() / (windowSeconds * 1000)) * windowSeconds * 1000;
+      await db.ltiCounter.createMany({
+        data: [start, start + windowSeconds * 1000].map(at => ({
+          kind: 'step_ip',
+          key: ltiLaunch.ltiHmac('ip', `${path}|${ip}`),
+          window_start: new Date(at),
+          count: max,
+        })),
+      });
+    }
+
+    it.each(STEPS)('%s %s over its limit answers the busy notice', async (method, path) => {
+      const ip = address();
+      await fillStep(path, ip);
+      const response = await step(method, path, ip);
+      expect(response.status).not.toBe(429);
+      expect(await sentTo(response)).toBe('/lti/notice?reason=busy');
+      // Counted per step and per address.
+      const other = STEPS.find(([, p]) => p !== path)!;
+      expect(await sentTo(await step(other[0], other[1], ip))).toBe('/lti/notice?reason=expired');
+      expect(await sentTo(await step(method, path, address()))).toBe('/lti/notice?reason=expired');
+    });
+
+    it('a launch refused as busy keeps its ticket, framed and not', async () => {
+      const p = await h.createPlatform({ kind: 'canvas' });
+      const i = await h.createInstall(p, {
+        registeredBy: owner.id,
+        canvasHost: 'school.instructure.com',
+      });
+      await h.createLink(i, classroom.id, { courseKey: 'busy-course', boundBy: owner.id });
+      const jar = new Jar();
+      const { state, nonce } = await h.login(jar, i);
+      const launched = await h.post(
+        jar,
+        state,
+        await h.idToken(i, nonce, { contextId: 'busy-course', sub: `busy-${h.suffix}` })
+      );
+      expect(leadsToContinue(launched)).toBe(true);
+      const ticket = new URL(launched.headers.get('location')!, WEBAPP).searchParams.get('ticket');
+      const ip = address();
+      await fillStep('/lti/continue', ip);
+
+      const top = await step('GET', '/lti/continue', ip, { jar, state: ticket });
+      expect(top.headers.get('location')).toBe('/lti/notice?reason=busy');
+
+      const framed = await step('GET', '/lti/continue', ip, {
+        jar,
+        state: ticket,
+        headers: { 'sec-fetch-dest': 'iframe', 'sec-fetch-site': 'same-origin' },
+      });
+      expect(framed.headers.get('location')).toBeNull();
+      expect(framed.headers.get('content-type')).toMatch(/text\/html/);
+      expect(framed.headers.get('content-security-policy')).toMatch(/frame-ancestors https:/);
+      expect(await framed.text()).toContain('Too many requests right now');
+
+      const again = await step('GET', '/lti/continue', address(), { jar, state: ticket });
+      expect(again.headers.get('location')).not.toMatch(/\/lti\/notice/);
+    });
+
+    const counted = (path: string, ip: string) =>
+      db.ltiCounter.count({
+        where: { kind: 'step_ip', key: ltiLaunch.ltiHmac('ip', `${path}|${ip}`) },
+      });
+
+    // MUTATION: count before the cookie and the state id are checked.
+    it.each(STEPS)(
+      '%s %s counts only a request with a well-formed cookie and state id',
+      async (method, path) => {
+        const ip = address();
+        const malformed = new Jar();
+        malformed.set('classmoji.lti_ticket', 'short');
+        for (const request of [
+          { jar: new Jar(), state: null },
+          { jar: new Jar() },
+          { jar: malformed },
+          { state: null },
+          { state: 'short' },
+          { state: '!'.repeat(32) },
+        ]) {
+          expect(await sentTo(await step(method, path, ip, request))).toBe(
+            '/lti/notice?reason=expired'
+          );
+        }
+        expect(await counted(path, ip)).toBe(0);
+        await step(method, path, ip);
+        expect(await counted(path, ip)).toBe(1);
+      }
+    );
+
+    it('1,300 bare requests count nothing, and a launch from their address still opens', async () => {
+      const ip = address();
+      for (let n = 0; n < 1300; n++) {
+        const bare = await step('GET', '/lti/continue', ip, { jar: new Jar(), state: null });
+        expect(bare.headers.get('location')).toBe('/lti/notice?reason=expired');
+      }
+      expect(await counted('/lti/continue', ip)).toBe(0);
+
+      const jar = new Jar();
+      const { state, nonce } = await h.login(jar, install, {}, { 'x-forwarded-for': ip });
+      const launched = await h.post(
+        jar,
+        state,
+        await h.idToken(install, nonce, { sub: `bare-${h.suffix}` }),
+        { 'x-forwarded-for': ip }
+      );
+      const ticket = new URL(launched.headers.get('location')!, WEBAPP).searchParams.get('ticket');
+      const opened = await step('GET', '/lti/continue', ip, { jar, state: ticket });
+      expect(opened.headers.get('location')).not.toMatch(/\/lti\/notice/);
+      expect(await counted('/lti/continue', ip)).toBe(1);
+    });
+
+    it("the link screen's steps keep better-auth's 100 from one address", async () => {
+      for (const path of [
+        '/lti/link/name',
+        '/lti/link/code/send',
+        '/lti/link/code/verify',
+        '/lti/link/confirm',
+        '/lti/link/cancel',
+        '/lti/bind',
+      ]) {
+        const ip = address();
+        const statuses: number[] = [];
+        for (let n = 0; n < 101; n++) statuses.push((await step('POST', path, ip)).status);
+        expect(statuses.slice(0, 100)).not.toContain(429);
+        expect(statuses[100]).toBe(429);
+      }
     });
   });
 
