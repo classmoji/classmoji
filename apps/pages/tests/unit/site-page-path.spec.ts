@@ -119,6 +119,10 @@ export const getAuthSession = async request => {
   const m = /classmoji\\.session_token=([\\w-]+)/.exec(request.headers.get('cookie') || '');
   return m ? { userId: m[1], session: { session: {} } } : null;
 };
+// Postgres refuses text with a NUL in it, so a read by one fails.
+const refuseNul = text => {
+  if (text.includes('\\0')) throw new Error('invalid byte sequence for encoding "UTF8": 0x00');
+};
 export const prisma = {
   user: { findUnique: async ({ where }) => ({ id: where.id, name: 'Name ' + where.id, image: null, accounts: [] }) },
   classroomMembership: {
@@ -131,6 +135,7 @@ export const prisma = {
     // honoured when the where clause names it.
     findFirst: async ({ where, select }) => {
       f().pageReads.push(where);
+      refuseNul(where.id);
       const row = d().PAGES.find(p => 'classroom_id' in where && p.id === where.id && p.classroom_id === where.classroom_id
         && (!('is_draft' in where) || p.is_draft === where.is_draft));
       if (!row) return null;
@@ -149,6 +154,7 @@ export const ClassmojiService = {
     // The service's rule: slug first, then id, within the classroom.
     getPageBySlugForSite: async (classroomId, slugOrId) => {
       f().slugReads.push([classroomId, slugOrId]);
+      refuseNul(slugOrId);
       const own = d().PAGES.filter(p => p.classroom_id === classroomId);
       return own.find(p => p.slug === slugOrId) ?? own.find(p => p.id === slugOrId) ?? null;
     },
@@ -594,6 +600,20 @@ test.describe('everything else: the site 404, identical to not-found.tsx', () =>
     const signedIn = await visit('/no-such-slug', { who: 'student-x' });
     expect(await snapshot(signedIn.result)).toEqual(await notFoundFor({ who: 'student-x' }));
     await expect404(`/${CLASS}/pages/no-such-page`, { who: 'student-x' });
+  });
+
+  test('a null character, which the database cannot read: no page, and no read', async () => {
+    for (const visitor of [{}, { who: 'student-x' }, { customDomain: 'course.example.edu' }]) {
+      const notFound = await notFoundFor(visitor);
+      for (const segment of ['%00', 'week-1%00', '%00p-pub']) {
+        const { route, result } = await visit(`/${segment}`, visitor);
+        expect(route, segment).toBe('site/page.tsx');
+        expect(await snapshot(result), segment).toEqual(notFound);
+        await expect404(`/${CLASS}/pages/${segment}`, visitor);
+      }
+    }
+    expect(fakes.pageReads).toEqual([]);
+    expect(fakes.slugReads).toEqual([]);
   });
 
   test('a static segment in the classroom position is the same 404', async () => {
