@@ -5,11 +5,13 @@
  *   - A graded cell shows its grade as emoji by default (one per grader).
  *   - Every repo cell with a submission links to the panel route, the
  *     gradebook's search params kept; the open one is marked.
- *   - A cell shows only the current grade, open regrade or not — no marker
- *     either way; an open repo request still counts as to grade in the
- *     column header ("N to grade · Start"), a team submission once. Every
- *     regrade (repo or quiz) is resolved elsewhere; the gradebook resolves
- *     nothing itself.
+ *   - A graded cell with an open regrade request gets an indigo "In Review"
+ *     pill; one with a resolved, accepted request gets an orchid "Adjusted"
+ *     pill instead. An ungraded cell with an open regrade request still
+ *     shows only its ordinary "To grade" pill (nothing to mark it with yet)
+ *     but still counts as to grade in the column header ("N to grade ·
+ *     Start"), a team submission once. Every regrade (repo or quiz) is
+ *     resolved elsewhere; the gradebook resolves nothing itself.
  *   - The panel (child route) gets the walk through the outlet context.
  */
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -186,18 +188,27 @@ describe('gradebook repo cells', () => {
     });
   });
 
-  it('shows no regrade marker on a cell with an open request, but still counts it in the header', () => {
+  it('marks a graded cell with an open regrade request "In Review", but still counts it in the header', () => {
     const html = render({
       assignments: [repoColumn('a1')],
       students: [ada],
       openRegrades: { submissions: { 'sub-ada': 'req-1' } },
     });
 
-    // Read-only: the cell shows only the current grade, open regrade or
-    // not — resolved on the per-assignment page, the grading queue, or the
-    // Regrade/Resubmit Requests tab, never a fourth place in the gradebook.
-    expect(html).not.toContain('Regrade');
+    expect(html).toContain('In Review');
+    expect(html).not.toContain('Adjusted');
     expect(html).toContain('1 to grade · Start');
+  });
+
+  it('marks a graded cell with a resolved, accepted regrade request "Adjusted" instead', () => {
+    const html = render({
+      assignments: [repoColumn('a1')],
+      students: [ada],
+      approvedRegrades: { submissions: { 'sub-ada': 'req-1' } },
+    });
+
+    expect(html).toContain('Adjusted');
+    expect(html).not.toContain('In Review');
   });
 
   it('counts a team submission once in the header', () => {

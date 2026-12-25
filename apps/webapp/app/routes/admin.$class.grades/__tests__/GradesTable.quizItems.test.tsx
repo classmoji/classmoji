@@ -2,12 +2,12 @@
  * What the gradebook renders for quiz assignments once quiz grade items join
  * the totals. Rendered on the server.
  *
- *   - A counted zero reads "Missing" with the missing tint (a running attempt
- *     past the deadline is one too).
+ *   - A counted zero reads "Missing" (a running attempt past the deadline is
+ *     one too).
  *   - A late item shows the late-penalised value the totals count as the
- *     classroom's emoji (never the number, E1), the late hours, and the late
- *     tint (with its dark variant); an adjusted counting attempt gets the
- *     "adjusted" chip (D8).
+ *     classroom's emoji (never the number, E1) and its own "Nh late" chip
+ *     (QuizGradeEmoji's own lateHours prop, no separate cell tint); an
+ *     adjusted counting attempt gets the "adjusted" chip (D8).
  *   - A quiz with a column but no item keeps its attempt-state render (before
  *     the deadline), or reads "Opens <date>" while it has not opened yet.
  *   - "Has something to grade" matches a quiz whose score is still to come.
@@ -143,7 +143,7 @@ describe('gradebook quiz cells', () => {
       counting_raw_percentage: null,
     });
 
-  it('renders a counted zero as "Missing" with the missing tint', () => {
+  it('renders a counted zero as "Missing"', () => {
     const html = render({
       assignments: [quizColumn('a-quiz', 'Recursion')],
       students: [student('s-1', 'Ada', [zero('a-quiz')])],
@@ -151,7 +151,6 @@ describe('gradebook quiz cells', () => {
 
     expect(html).toContain(MISSING_CHIP);
     expect(text(html)).not.toContain('not attempted');
-    expect(html).toContain('bg-red-50 dark:bg-red-950/30');
   });
 
   it('reads "Missing", not "In progress", for a counted zero with a running attempt', () => {
@@ -185,7 +184,7 @@ describe('gradebook quiz cells', () => {
     expect(text(html)).toContain('Not attempted');
   });
 
-  it('renders a late item as the emoji of the penalised value, its late hours and the late tint', () => {
+  it('renders a late item as the emoji of the penalised value and its late hours', () => {
     const html = render({
       emojiMappings: NUMERIC_SCALE,
       assignments: [quizColumn('a-quiz', 'Recursion')],
@@ -199,7 +198,6 @@ describe('gradebook quiz cells', () => {
     expect(cellOf(html)).not.toMatch(/>\s*72(\.0)?\s*</);
     expect(text(cellOf(html))).toContain('4h late');
     expect(html).not.toContain('quiz-grade-adjusted');
-    expect(html).toContain('bg-amber-50 dark:bg-amber-950/30');
   });
 
   it('marks an adjusted counting attempt with the "adjusted" chip', () => {
@@ -489,7 +487,9 @@ describe('gradebook Letter column', () => {
     expect(render(props)).toMatch(INDIGO_B);
   });
 
-  it('keeps the computed letter, struck through, and shows the override in its own column', () => {
+  it('keeps the computed letter, struck through, when an override is set', () => {
+    // The Override column itself (closed by default: GradesTable.toggles.test.tsx)
+    // is handed the override and the computed letter, exercised there instead.
     const html = render({
       ...props,
       memberships: [{ id: 'm-1', user_id: 's-1', letter_grade: 'A-' }],
@@ -497,8 +497,6 @@ describe('gradebook Letter column', () => {
 
     // Letter stays the breakpoints' letter, marked as not what students see.
     expect(html).toMatch(/pill pill-indigo line-through[^"]*"[^>]*>B</);
-    // The Override column is handed the override and the computed letter.
-    expect(html).toContain('data-override="A-" data-computed="B"');
   });
 
   it('leaves the Letter unmarked without an override', () => {
@@ -509,7 +507,6 @@ describe('gradebook Letter column', () => {
 
     expect(html).toMatch(INDIGO_B);
     expect(html).not.toContain('line-through');
-    expect(html).toContain('data-override="" data-computed="B"');
   });
 
   it('reads bands in descending order whatever order they arrive in', () => {

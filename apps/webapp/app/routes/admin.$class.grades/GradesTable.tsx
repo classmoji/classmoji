@@ -1,10 +1,18 @@
 import { studentsWithoutGit } from '@classmoji/utils';
 import useStore from '~/store';
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import { TestStudentTag } from '~/components/features/classroom/TestStudentTag';
 import { ConfigProvider, Popover, Segmented, Select, Table, Tooltip } from 'antd';
 import type { TableProps } from 'antd';
-import { IconAdjustmentsHorizontal, IconDownload, IconSchool } from '@tabler/icons-react';
+import { IconAdjustmentsHorizontal, IconDownload, IconGhost, IconSchool } from '@tabler/icons-react';
 import SearchInput from '~/components/ui/inputs/SearchInput';
 import { Link, Outlet, useLocation, useNavigate, useParams } from 'react-router';
 import dayjs from 'dayjs';
@@ -33,7 +41,6 @@ import type {
   OrganizationSettings,
 } from '@classmoji/utils';
 import { useDarkMode } from '~/hooks';
-import EmojiGrader from '~/components/features/grading/EmojiGrader';
 import QuizGradeEmoji from '~/components/features/quiz/QuizGradeEmoji';
 import Emoji from '~/components/ui/display/Emoji';
 import {
@@ -179,6 +186,8 @@ interface GradesTableProps {
   /** The class has an LMS course link: the header links to Gradebook → LMS. */
   hasCourseLink?: boolean;
   openRegrades?: GradebookOpenRegrades;
+  /** Resolved-and-accepted repo-assignment requests, same shape: the cell's own "Adjusted" marker. */
+  approvedRegrades?: GradebookOpenRegrades;
   teams?: GradebookTeam[];
 }
 
@@ -323,21 +332,39 @@ export const buildTeamRows = (teams: readonly GradebookTeam[], students: readonl
   });
 };
 
+// A stable subscribe with no notifications of its own: `stored` below only
+// ever changes from this hook's own `set`, which a plain `override` state
+// re-render already picks up, so nothing needs to wake it between those.
+const noRememberedUpdates = () => () => {};
+
 /** A per-viewer setting kept in this browser; the default until it has been read. */
 const useRemembered = <T extends string>(key: string, initial: T, allowed: readonly T[]) => {
-  const [value, setValue] = useState<T>(initial);
-  // Read after mount, so the server render and the first client render agree.
-  useEffect(() => {
-    try {
-      const stored = window.localStorage.getItem(key) as T | null;
-      if (stored && allowed.includes(stored)) setValue(stored);
-    } catch {
-      // Storage unavailable: keep the default.
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key]);
+  // The real, already-stored value synchronously, on every client render —
+  // a remount from an in-app navigation included, not just a first page
+  // load — while still matching the server's render for hydration
+  // (useHydrated.ts, same pattern). A plain useState read in an effect
+  // would show the default for a beat first on every such remount, not
+  // only the first one, flashing whatever that default changes (a
+  // column's width and position among them).
+  const stored = useSyncExternalStore(
+    noRememberedUpdates,
+    () => {
+      try {
+        const value = window.localStorage.getItem(key) as T | null;
+        return value && allowed.includes(value) ? value : initial;
+      } catch {
+        return initial;
+      }
+    },
+    () => initial
+  );
+  // This mount's own choice, once the viewer has made one — stored's
+  // snapshot does not change on its own (see noRememberedUpdates), so a
+  // click needs real state to re-render immediately.
+  const [override, setOverride] = useState<T | null>(null);
+  const value = override ?? stored;
   const set = (next: T) => {
-    setValue(next);
+    setOverride(next);
     try {
       window.localStorage.setItem(key, next);
     } catch {
@@ -346,9 +373,6 @@ const useRemembered = <T extends string>(key: string, initial: T, allowed: reado
   };
   return [value, set] as const;
 };
-
-const LATE_TINT = 'bg-amber-50 dark:bg-amber-950/30';
-const MISSING_TINT = 'bg-red-50 dark:bg-red-950/30';
 
 /**
  * The gradebook: students as rows, one column per published assignment
@@ -382,6 +406,7 @@ const GradesTable = (props: GradesTableProps) => {
     canReleaseFinalGrades = false,
     hasCourseLink = false,
     openRegrades = NO_REGRADES,
+    approvedRegrades = NO_REGRADES,
     teams = NO_TEAMS,
   } = props;
   const [letterGradeMappings, setLetterGradeMappings] = useState(initialLetterGradeMappings);
@@ -391,8 +416,6 @@ const GradesTable = (props: GradesTableProps) => {
   const { pathname, search } = useLocation();
   const navigate = useNavigate();
   const rolePrefix = pathname.split('/')[1];
-  // Owners and teachers reach this page; both may grade.
-  const canGrade = true;
   const base = `/${rolePrefix}/${classSlug}`;
   const { isDarkMode } = useDarkMode();
   // The panel's URL keeps the gradebook's own search params, so closing it
@@ -492,6 +515,20 @@ const GradesTable = (props: GradesTableProps) => {
     }));
     const items = itemsOf(s).filter(item => item.module_id === moduleId);
     return calculateStudentFinalGrade(repos, emojiMappings, settings, true, true, items);
+  };
+  // Closed by default: only useful once, at the end of the term, so it
+  // shouldn't cost the Override column's width the rest of the time.
+  // Remembered per browser, so leaving the gradebook and coming back
+  // keeps it open through to the end of the term.
+  const [storedOverrides, setStoredOverrides] = useRemembered<'open' | 'closed'>(
+    'classmoji.gradebook.overrides',
+    'closed',
+    ['open', 'closed']
+  );
+  const showOverrides = storedOverrides === 'open';
+  const setShowOverrides = (next: boolean | ((prev: boolean) => boolean)) => {
+    const value = typeof next === 'function' ? next(showOverrides) : next;
+    setStoredOverrides(value ? 'open' : 'closed');
   };
   // Collapsed modules show only their total column.
   const [collapsedModules, setCollapsedModules] = useState<Set<string>>(new Set());
@@ -618,10 +655,7 @@ const GradesTable = (props: GradesTableProps) => {
    * Missing or Not attempted: a waiver takes away late penalties, not the
    * zero for not taking the quiz.
    */
-  const renderQuizCell = (
-    student: Student,
-    assignment: GradebookAssignment
-  ): { body: React.ReactNode; tint: string } => {
+  const renderQuizCell = (student: Student, assignment: GradebookAssignment): React.ReactNode => {
     const item = quizItemOf(student, assignment.id);
     const finished = activity.quiz[assignment.id]?.[student.id]?.completed === true;
     const waived =
@@ -630,54 +664,43 @@ const GradesTable = (props: GradesTableProps) => {
         finished &&
         (student.quiz_waived_ids ?? []).includes(assignment.id));
     const cell = renderQuizCellBody(student, assignment);
-    return waived
-      ? {
-          body: (
-            <span className="inline-flex items-center gap-1.5">
-              {cell.body}
-              <Pill hue="orchid">Waived</Pill>
-            </span>
-          ),
-          tint: cell.tint,
-        }
-      : cell;
+    return waived ? (
+      <span className="inline-flex items-center gap-1.5">
+        {cell}
+        <Pill hue="orchid">Waived</Pill>
+      </span>
+    ) : (
+      cell
+    );
   };
 
   const renderQuizCellBody = (
     student: Student,
     assignment: GradebookAssignment
-  ): { body: React.ReactNode; tint: string } => {
+  ): React.ReactNode => {
     const item = quizItemOf(student, assignment.id);
     if (item?.counts_as_zero) {
       // Counts 0 in the totals; a running attempt past the deadline is one too.
-      return {
-        body: <Pill hue="rose">Missing</Pill>,
-        tint: MISSING_TINT,
-      };
+      return <Pill hue="rose">Missing</Pill>;
     }
     const value = item ? gradedItemValue(item) : null;
     if (item && value !== null) {
-      const late = item.late_hours > 0;
-      return {
-        body: (
-          <QuizGradeEmoji
-            emoji={quizItemEmoji(item, value, emojiMappings)}
-            adjusted={item.counting_adjusted === true}
-            orphaned={item.counting_orphaned === true}
-            lateHours={item.late_hours}
-          />
-        ),
-        tint: late ? LATE_TINT : '',
-      };
+      // QuizGradeEmoji's own lateHours prop already renders an "Nh late"
+      // amber chip beside the grade — nothing further marks the cell late.
+      return (
+        <QuizGradeEmoji
+          emoji={quizItemEmoji(item, value, emojiMappings)}
+          adjusted={item.counting_adjusted === true}
+          orphaned={item.counting_orphaned === true}
+          lateHours={item.late_hours}
+        />
+      );
     }
     if (!item && opensLater(assignment)) {
-      return {
-        body: <Pill hue="indigo">Opens {dayjs(assignment.release_at).format('MMM D')}</Pill>,
-        tint: '',
-      };
+      return <Pill hue="indigo">Opens {dayjs(assignment.release_at).format('MMM D')}</Pill>;
     }
     const q = activity.quiz[assignment.id]?.[student.id];
-    const body = !q ? (
+    return !q ? (
       <Pill hue="neutral">Not attempted</Pill>
     ) : !q.completed ? (
       <Pill hue="indigo">In progress</Pill>
@@ -686,7 +709,6 @@ const GradesTable = (props: GradesTableProps) => {
     ) : (
       <QuizGradeEmoji emoji={q.emoji} orphaned={q.orphaned === true} />
     );
-    return { body, tint: '' };
   };
 
   /**
@@ -698,51 +720,44 @@ const GradesTable = (props: GradesTableProps) => {
   const renderHandInCell = (
     student: Student,
     assignment: GradebookAssignment
-  ): { body: React.ReactNode; tint: string } => {
+  ): React.ReactNode => {
     const item = quizItemOf(student, assignment.id);
-    if (item?.counts_as_zero) return { body: <Pill hue="rose">Missing</Pill>, tint: MISSING_TINT };
+    if (item?.counts_as_zero) return <Pill hue="rose">Missing</Pill>;
     const value = item ? gradedItemValue(item) : null;
     if (item && value !== null) {
+      // QuizGradeEmoji's own lateHours prop already renders an "Nh late"
+      // amber chip beside the grade — nothing further marks the cell late.
       const body = (
         <QuizGradeEmoji
           emoji={quizItemEmoji({ ...item, counting_adjusted: true }, value, emojiMappings)}
           lateHours={item.late_hours}
         />
       );
-      return {
-        body: item.late_waived ? (
-          <span className="inline-flex items-center gap-1.5">
-            {body}
-            <Pill hue="orchid">Waived</Pill>
-          </span>
-        ) : (
-          body
-        ),
-        tint: item.late_hours > 0 ? LATE_TINT : '',
-      };
+      return item.late_waived ? (
+        <span className="inline-flex items-center gap-1.5">
+          {body}
+          <Pill hue="orchid">Waived</Pill>
+        </span>
+      ) : (
+        body
+      );
     }
     if (opensLater(assignment)) {
-      return {
-        body: <Pill hue="indigo">Opens {dayjs(assignment.release_at).format('MMM D')}</Pill>,
-        tint: '',
-      };
+      return <Pill hue="indigo">Opens {dayjs(assignment.release_at).format('MMM D')}</Pill>;
     }
     const h = activity.handin?.[assignment.id]?.[student.id];
-    return {
-      body: h?.submitted ? (
-        <Pill hue="indigo">To grade</Pill>
-      ) : (
-        <span className="text-ink-4">–</span>
-      ),
-      tint: '',
-    };
+    return h?.submitted ? (
+      <Pill hue="indigo">To grade</Pill>
+    ) : (
+      <span className="text-ink-4">–</span>
+    );
   };
 
   const renderCell = (student: Student, assignment: GradebookAssignment) => {
     if (assignment.type === 'QUIZ') {
       const href = assignment.quiz_id ? `${base}/quizzes/${assignment.quiz_id}` : null;
-      const { body, tint } = renderQuizCell(student, assignment);
-      const cls = `flex items-center gap-2 min-h-9 -m-2 p-2 rounded-md ${tint}`;
+      const body = renderQuizCell(student, assignment);
+      const cls = 'flex items-center gap-2 min-h-9 -m-2 p-2 rounded-md';
       // An open quiz regrade is resolved from the per-assignment page, the
       // grading queue, or the Regrade/Resubmit Requests tab — never a
       // fourth place in the gradebook, so the cell says nothing about it.
@@ -755,11 +770,11 @@ const GradesTable = (props: GradesTableProps) => {
       );
     }
     if (assignment.type === 'SUBMISSION') {
-      const { body, tint } = renderHandInCell(student, assignment);
+      const body = renderHandInCell(student, assignment);
       return (
         <Link
           to={`${base}/handins/${assignment.id}`}
-          className={`flex items-center gap-2 min-h-9 -m-2 p-2 rounded-md text-ink-1 hover:ring-1 hover:ring-line ${tint}`}
+          className="flex items-center gap-2 min-h-9 -m-2 p-2 rounded-md text-ink-1 hover:ring-1 hover:ring-line"
         >
           {body}
         </Link>
@@ -776,17 +791,24 @@ const GradesTable = (props: GradesTableProps) => {
     const hit = findSubmissionWithRepo(student, assignment.id);
     const sub = hit?.sub;
     const regradeOpen = Boolean(sub && openRegrades.submissions[String(sub.id)]);
+    const late = isLate(sub);
+    const ghost = (
+      <IconGhost size={20} stroke={1.75} className="text-ink-ghost shrink-0" aria-hidden />
+    );
     let body: React.ReactNode;
-    let tint = '';
 
     if (!sub) {
       body = <span className="text-ink-4">–</span>;
     } else if (isGraded(sub)) {
-      // Read-only: the student's current grade, regraded or not — no
-      // regrade marker here. An open regrade is why EmojiGrader below is
-      // disabled, with its own tooltip explaining it.
+      // Read-only: the student's current grade, regraded or not — grading
+      // happens in the submission panel this cell opens, not here. An open
+      // regrade's own "In Review" pill marks the cell, so that doesn't
+      // depend on opening the panel to find out; a resolved, accepted one
+      // gets "Adjusted" instead, so a grade a regrade changed never looks
+      // like any other grade. Late gets its own amber pill rather than a
+      // tint on the whole cell, same as the ungraded ghost icon below.
       const numeric = calculateAssignmentGrade(sub, emojiMappings, settings);
-      body =
+      const grade =
         display === 'emoji' ? (
           <span className="inline-flex items-center gap-0.5" data-testid="gradebook-cell-emoji">
             {(sub.grades ?? []).map((g, i) => (
@@ -798,58 +820,61 @@ const GradesTable = (props: GradesTableProps) => {
             {numeric === null ? '–' : Math.round(numeric * 10) / 10}
           </span>
         );
-      if (isLate(sub)) tint = LATE_TINT;
-      if (sub.is_late_override)
+      const regradeApproved = Boolean(approvedRegrades.submissions[String(sub.id)]);
+      if (sub.is_late_override || late || regradeOpen || regradeApproved) {
         body = (
           <span className="inline-flex items-center gap-1.5">
-            {body}
-            <Pill hue="orchid">Waived</Pill>
+            {grade}
+            {sub.is_late_override && <Pill hue="orchid">Waived</Pill>}
+            {late && <Pill hue="amber">Late</Pill>}
+            {regradeOpen ? (
+              <Pill hue="indigo">In Review</Pill>
+            ) : (
+              regradeApproved && <Pill hue="orchid">Adjusted</Pill>
+            )}
           </span>
         );
+      } else {
+        body = grade;
+      }
     } else if (isSubmitted(sub)) {
-      body = (
-        <Pill hue={isLate(sub) ? 'amber' : 'indigo'}>
-          {isLate(sub) ? 'Late · to grade' : 'To grade'}
-        </Pill>
+      // Not graded yet: the same ghost icon EmojiGrader shows for an
+      // ungraded submission elsewhere, but purely visual here — clicking
+      // anywhere in the cell opens the submission panel, where grading
+      // actually happens.
+      body = late ? (
+        <span className="inline-flex items-center gap-1.5">
+          {ghost}
+          <Pill hue="amber">Late</Pill>
+        </span>
+      ) : (
+        ghost
       );
-      if (isLate(sub)) tint = LATE_TINT;
     } else if (sub.should_be_zero) {
-      body = <Pill hue="rose">Missing</Pill>;
-      tint = MISSING_TINT;
+      // Nothing was ever turned in and the deadline has passed: still
+      // nothing graded here, so the same ghost icon pairs with Missing
+      // instead of Late.
+      body = (
+        <span className="inline-flex items-center gap-1.5">
+          {ghost}
+          <Pill hue="rose">Missing</Pill>
+        </span>
+      );
     } else {
       // Honey everywhere "Not submitted" shows — see RepositoryAssignmentStatus.tsx,
       // SubmissionPanel.tsx and CourseworkTags.tsx's same convention.
       body = <Pill hue="honey">Not submitted</Pill>;
     }
 
-    // Grade right here with the same picker and API as the assignment page.
-    const control =
-      hit && canGrade ? (
-        <EmojiGrader
-          repositoryAssignment={{
-            id: sub!.id,
-            assignment_id: assignment.id,
-            studentId: hit.repo.student_id ?? undefined,
-            teamId: hit.repo.team_id ?? undefined,
-            grades: (sub!.grades ?? []) as Parameters<
-              typeof EmojiGrader
-            >[0]['repositoryAssignment']['grades'],
-            repository: { name: hit.repo.name ?? null },
-          }}
-          emojiMappings={emojiMappings as Record<string, unknown>}
-          disabled={regradeOpen}
-        />
-      ) : null;
-
     // The open cell is marked by a style rule keyed on this attribute (see
     // the <style> below), so walking the panel re-renders no cell.
     return (
       <div
-        className={`flex items-center justify-between gap-2 min-h-9 -m-2 p-2 rounded-md ${tint}`}
+        className="flex items-center gap-2 min-h-9 -m-2 p-2 rounded-md"
         data-gradebook-cell={sub ? cssId(String(sub.id)) : undefined}
       >
         {sub ? (
-          // Opens the submission panel beside the gradebook.
+          // Opens the submission panel beside the gradebook; grading happens there.
           <Link
             to={panelHref(String(sub.id))}
             preventScrollReset
@@ -865,7 +890,6 @@ const GradesTable = (props: GradesTableProps) => {
         ) : (
           body
         )}
-        {control}
       </div>
     );
   };
@@ -1090,9 +1114,38 @@ const GradesTable = (props: GradesTableProps) => {
       },
       {
         title: (
-          <div className="flex flex-col gap-0.5">
-            <span>Letter</span>
-            <span className="text-[11px] font-medium text-ink-3">from breakpoints</span>
+          // No positioning or height of its own on this wrapper: "Letter"
+          // and the toggle are each absolute against the `<th>` itself
+          // (its real, rowspan-tall height — a sized div of our own here
+          // would only ever cover its own shorter height, leaving the
+          // toggle sitting just beneath "from breakpoints" instead of the
+          // cell's true bottom). The `<th>` already carries antd's own
+          // position: sticky for `fixed: 'right'`, below, which already
+          // serves as that containing block; setting position: relative
+          // on it ourselves instead would win over that inline and break
+          // the column's stickiness under horizontal scroll. Neither sets
+          // left/right, so each keeps its own static (in-flow) position on
+          // that axis — flush with the th's content edge, the same place
+          // "Total" and every other plain header's own text starts;
+          // `inset-x-0` would instead sit flush with the th's padding
+          // edge, outside that inset, adrift from it.
+          <div>
+            <div className="absolute top-1/2 flex -translate-y-1/2 flex-col gap-0.5">
+              <span className="block">Letter</span>
+              <span className="block text-[11px] font-medium text-ink-3">from breakpoints</span>
+            </div>
+            <button
+              type="button"
+              onClick={e => {
+                // The header sorts on click; the toggle must not.
+                e.stopPropagation();
+                setShowOverrides(v => !v);
+              }}
+              className="absolute bottom-1.5 text-left text-[11px] font-medium text-amber-ink hover:underline underline-offset-2 cursor-pointer"
+              data-testid="gradebook-toggle-overrides"
+            >
+              {showOverrides ? 'Hide overrides' : 'Show overrides'}
+            </button>
           </div>
         ),
         key: 'letter',
@@ -1115,32 +1168,39 @@ const GradesTable = (props: GradesTableProps) => {
           );
         },
       },
-      {
-        title: (
-          <div className="flex flex-col gap-0.5">
-            <span>Override</span>
-            <span className="text-[11px] font-medium text-ink-3">final letter</span>
-          </div>
-        ),
-        key: 'override',
-        fixed: 'right',
-        width: 110,
-        render: (_: unknown, student) => {
-          const studentMembership = membershipOf(student);
-          if (!studentMembership) return null;
-          // The viewer's own row: no override control, and none is sent.
-          if (studentMembership.is_viewer) return <span className="text-ink-4">–</span>;
-          return (
-            <LetterOverrideCell
-              membershipId={String(studentMembership.id)}
-              override={studentMembership.letter_grade ?? null}
-              computed={computedLetterOf(student)}
-              letterGradeMappings={letterGradeMappings}
-              actionPath={`${base}/grades`}
-            />
-          );
-        },
-      },
+      // Closed by default (Letter's own "Show overrides" caption opens it):
+      // only useful once, at the end of the term, so it costs no column
+      // width the rest of it.
+      ...(showOverrides
+        ? [
+            {
+              title: (
+                <div className="flex flex-col gap-0.5">
+                  <span>Override</span>
+                  <span className="text-[11px] font-medium text-ink-3">final letter</span>
+                </div>
+              ),
+              key: 'override',
+              fixed: 'right' as const,
+              width: 110,
+              render: (_: unknown, student: Student) => {
+                const studentMembership = membershipOf(student);
+                if (!studentMembership) return null;
+                // The viewer's own row: no override control, and none is sent.
+                if (studentMembership.is_viewer) return <span className="text-ink-4">–</span>;
+                return (
+                  <LetterOverrideCell
+                    membershipId={String(studentMembership.id)}
+                    override={studentMembership.letter_grade ?? null}
+                    computed={computedLetterOf(student)}
+                    letterGradeMappings={letterGradeMappings}
+                    actionPath={`${base}/grades`}
+                  />
+                );
+              },
+            },
+          ]
+        : []),
     ];
     return isTeams ? teamColumns : studentColumns;
     // Everything the cells read; the helpers above close over these.
@@ -1157,11 +1217,13 @@ const GradesTable = (props: GradesTableProps) => {
     sort,
     pendingCounts,
     openRegrades,
+    approvedRegrades,
     activity,
     emojiMappings,
     settings,
     memberships,
     letterGradeMappings,
+    showOverrides,
   ]);
 
   // The rows in the order the table shows them, by the same sorter it uses
