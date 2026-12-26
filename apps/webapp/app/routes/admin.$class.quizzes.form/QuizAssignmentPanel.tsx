@@ -1,8 +1,10 @@
-import { Panel, Pill, type PillHue } from '@classmoji/ui-components';
-import { Button, DatePicker, Form, InputNumber, Select, Switch } from 'antd';
+import { Pill, type PillHue } from '@classmoji/ui-components';
+import { DatePicker, Form, InputNumber, Select, Switch } from 'antd';
 import dayjs, { type Dayjs } from 'dayjs';
 import { Link } from 'react-router';
 import { InlineNotice } from '~/components';
+import SectionRule from '~/components/ui/display/SectionRule';
+import WithAddon from '~/components/ui/inputs/WithAddon';
 
 /**
  * The quiz form's Assignment panel (boards I1 and I3): where the quiz sits in
@@ -217,8 +219,8 @@ const StatusPill = ({ status }: { status: string }) => (
 
 const Chips = ({ places }: { places: string[] }) =>
   places.length === 0 ? null : (
-    <div className="flex flex-col gap-2 border-t border-line pt-3">
-      <span className="text-xs font-bold tracking-widest text-ink-3">STUDENTS SEE IT IN</span>
+    <div className="flex flex-col gap-2">
+      <SectionRule title="Students see it in" />
       <div className="flex flex-wrap gap-1.5" data-testid="quiz-students-see-it-in">
         {places.map(place => (
           <Pill key={place} hue="neutral">
@@ -271,9 +273,9 @@ export const EditableAssignmentPanel = ({
   const moduleTitle = modules.find(m => m.id === moduleId)?.title ?? null;
 
   return (
-    <Panel as="section" className="p-5 flex flex-col gap-3" data-testid="quiz-assignment-panel">
-      <div className="flex items-center justify-between">
-        <h2 className="m-0 text-[15px] font-semibold text-ink-0">Assignment</h2>
+    <section className="flex flex-col gap-3" data-testid="quiz-assignment-panel">
+      <div className="flex items-center gap-3">
+        <SectionRule title="Assignment" className="flex-1" />
         <StatusPill status={panelStatus(isPublished, closesAt, releaseAt)} />
       </div>
 
@@ -315,65 +317,68 @@ export const EditableAssignmentPanel = ({
         </Form.Item>
       )}
 
-      <Form.Item name={['assignment', 'releaseAt']} label="Opens" className="mb-0">
-        <DatePicker showTime format={DATE_FORMAT} placeholder="When published" className="w-full" />
-      </Form.Item>
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-x-4 gap-y-3">
+        <Form.Item name={['assignment', 'releaseAt']} label="Opens" className="mb-0">
+          <DatePicker
+            showTime
+            format={DATE_FORMAT}
+            placeholder="When published"
+            className="w-full"
+          />
+        </Form.Item>
 
-      <Form.Item name={['assignment', 'dueDate']} label="Due" className="mb-0">
-        <DatePicker showTime format={DATE_FORMAT} placeholder="No due date" className="w-full" />
-      </Form.Item>
+        <Form.Item name={['assignment', 'dueDate']} label="Due" className="mb-0">
+          <DatePicker showTime format={DATE_FORMAT} placeholder="No due date" className="w-full" />
+        </Form.Item>
 
-      <Form.Item
-        label="Closes"
-        className="mb-0"
-        validateStatus={closesError ? 'error' : undefined}
-        help={closesError ?? undefined}
-      >
-        <div className="flex gap-2">
-          <Form.Item name={['assignment', 'closesAt']} noStyle>
-            <DatePicker
-              showTime
-              format={DATE_FORMAT}
-              placeholder="Never"
-              className="min-w-0 flex-1"
-              status={closesError ? 'error' : undefined}
-              data-testid="quiz-closes-at"
-            />
-          </Form.Item>
-          <Button
-            onClick={() => form.setFieldValue(['assignment', 'closesAt'], dayjs())}
-            data-testid="quiz-close-now"
-          >
-            Close now
-          </Button>
-        </div>
-      </Form.Item>
-
-      <Form.Item name={['assignment', 'weight']} label="Weight" className="mb-0">
-        <InputNumber min={0} className="w-full" />
-      </Form.Item>
-
-      <Form.Item
-        name={['assignment', 'tokensPerHour']}
-        label="Tokens per hour"
-        className="mb-0"
-        help={tokensPerHour === 0 ? 'No extensions' : undefined}
-      >
-        <InputNumber
-          min={0}
-          precision={0}
-          style={{ width: '100%' }}
-          placeholder={tokensPerHourLabel(null, classroomTokensPerHour)}
-          data-testid="quiz-tokens-per-hour"
-        />
-      </Form.Item>
-
-      <div className="flex items-center justify-between border-t border-line pt-3">
-        <span className="text-sm font-semibold text-ink-0">Published</span>
-        <Form.Item name={['assignment', 'isPublished']} valuePropName="checked" noStyle>
-          <Switch aria-label="Published" data-testid="quiz-published-switch" />
+        <Form.Item
+          name={['assignment', 'closesAt']}
+          label="Closes"
+          className="mb-0"
+          validateStatus={closesError ? 'error' : undefined}
+          help={closesError ?? undefined}
+        >
+          <DatePicker
+            showTime
+            format={DATE_FORMAT}
+            placeholder="Never"
+            className="w-full"
+            status={closesError ? 'error' : undefined}
+            data-testid="quiz-closes-at"
+          />
         </Form.Item>
       </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-x-4 gap-y-3">
+        <Form.Item name={['assignment', 'weight']} label="Weight" className="mb-0">
+          <WithAddon after="%" block>
+            {/* Inline: antd's own width rule outranks a Tailwind utility. */}
+            <InputNumber min={0} style={{ width: '100%', minWidth: 0 }} />
+          </WithAddon>
+        </Form.Item>
+
+        <Form.Item
+          name={['assignment', 'tokensPerHour']}
+          label="Tokens per hour"
+          className="mb-0"
+          help={tokensPerHour === 0 ? 'No extensions' : undefined}
+        >
+          <InputNumber
+            min={0}
+            precision={0}
+            style={{ width: '100%' }}
+            placeholder={tokensPerHourLabel(null, classroomTokensPerHour)}
+            data-testid="quiz-tokens-per-hour"
+          />
+        </Form.Item>
+      </div>
+
+      {/* Published is read, not set, here: the table row's Publish button is
+          the one way to flip it. Kept registered (hidden, no control) so the
+          loaded value still flows through the form's values and watches. */}
+      <Form.Item name={['assignment', 'isPublished']} valuePropName="checked" hidden>
+        <Switch />
+      </Form.Item>
 
       <Chips
         places={studentsSeeItIn({
@@ -384,7 +389,7 @@ export const EditableAssignmentPanel = ({
           releaseAt,
         })}
       />
-    </Panel>
+    </section>
   );
 };
 
@@ -409,13 +414,9 @@ export const ReadOnlyAssignmentPanel = ({
     ['Published', data.isPublished ? 'Yes' : 'No'],
   ];
   return (
-    <Panel
-      as="section"
-      className="p-5 flex flex-col gap-3"
-      data-testid="quiz-assignment-panel-readonly"
-    >
-      <div className="flex items-center justify-between">
-        <h2 className="m-0 text-[15px] font-semibold text-ink-0">Assignment</h2>
+    <section className="flex flex-col gap-3" data-testid="quiz-assignment-panel-readonly">
+      <div className="flex items-center gap-3">
+        <SectionRule title="Assignment" className="flex-1" />
         <StatusPill status={panelStatus(data.isPublished, data.closesAt, data.releaseAt)} />
       </div>
       {!data.moduleId && (
@@ -441,6 +442,6 @@ export const ReadOnlyAssignmentPanel = ({
           releaseAt: data.releaseAt,
         })}
       />
-    </Panel>
+    </section>
   );
 };

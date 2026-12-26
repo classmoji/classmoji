@@ -1,4 +1,4 @@
-import { Link, useLocation, useNavigate, useParams, Outlet, useFetcher } from 'react-router';
+import { useLocation, useNavigate, useParams, Outlet, useFetcher } from 'react-router';
 import { useEffect, useState } from 'react';
 import type { Route } from './+types/admin.$class.quizzes_.$quizId';
 import { App, Table, Tooltip, Badge, Space, Modal, Select, Spin, Button as AntButton } from 'antd';
@@ -21,6 +21,7 @@ import {
   SectionHeader,
   QuizLateWaiverButton,
   PageTitle,
+  TextLink,
 } from '~/components';
 import Emoji from '~/components/ui/display/Emoji';
 import {
@@ -728,9 +729,7 @@ const QuizView = ({ loaderData }: Route.ComponentProps) => {
       ),
     },
     {
-      title: () => (
-        <Tooltip title="Summative score (first attempts only)">First Attempt</Tooltip>
-      ),
+      title: () => <Tooltip title="Summative score (first attempts only)">First Attempt</Tooltip>,
       width: QUIZ_ATTEMPT_COLUMN_WIDTHS.firstAttempt,
       dataIndex: 'firstAttemptEmoji',
       render: (emoji: string | null, record: QuizAttempt) => {
@@ -1002,9 +1001,9 @@ const QuizView = ({ loaderData }: Route.ComponentProps) => {
             onClick={() => navigate(backTo)}
             label={`Back to ${backLabel.toLowerCase()}`}
           />
-          <Link to={backTo} className="text-sm text-ink-2 hover:text-ink-1 shrink-0">
+          <TextLink to={backTo} className="text-sm shrink-0" important>
             {backLabel}
-          </Link>
+          </TextLink>
           <span className="text-ink-3 shrink-0">/</span>
           <PageTitle className="truncate">Quiz: {quiz.name}</PageTitle>
         </div>

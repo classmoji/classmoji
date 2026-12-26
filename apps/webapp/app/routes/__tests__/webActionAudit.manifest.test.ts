@@ -230,6 +230,7 @@ const ACTIONS: Record<string, Entry> = {
   'admin.$class.quizzes#updateQuiz': 'route:web:quizzes.update',
   'admin.$class.quizzes#deleteQuiz': 'route:web:quizzes.delete',
   'admin.$class.quizzes#publishQuiz': 'route:web:quizzes.publish',
+  'admin.$class.quizzes#closeQuiz': 'route:web:quizzes.close',
   'admin.$class.quizzes#updateWeight': 'route:web:quizzes.update_weight',
   'admin.$class.quizzes#clearMyAttempts': 'route:web:quizzes.clear_my_attempts',
   'admin.$class.quizzes_.$quizId#clearMyAttempts': 'route:web:quiz.clear_my_attempts',
