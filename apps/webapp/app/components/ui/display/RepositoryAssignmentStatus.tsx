@@ -69,7 +69,7 @@ const RepositoryAssignmentStatus = ({
       {isLate && (
         <div className="flex flex-col gap-1 ml-2 mt-3">
           {hasExtension && (
-            <p className="text-sm italic text-blue-500">
+            <p className="text-sm italic text-indigo-ink">
               {extensionHours} extension hour
               {extensionHours !== 1 ? 's' : ''}
             </p>
