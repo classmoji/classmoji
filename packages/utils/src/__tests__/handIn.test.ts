@@ -69,6 +69,7 @@ describe('handInGradeItem', () => {
       grade: 94,
       raw_grade: 100,
       late_hours: 3,
+      handed_in_at: now,
       counts_as_zero: false,
     });
   });
@@ -113,17 +114,17 @@ describe('handInGradeItem', () => {
   });
 
   it('counts a zero for nothing handed in once the deadline (plus hours bought) has passed', () => {
-    expect(
-      handInGradeItem({
-        assignment: assignment(),
-        submission: null,
-        emojiScale: scale,
-        now,
-      })
-    ).toMatchObject({
+    const zero = handInGradeItem({
+      assignment: assignment(),
+      submission: null,
+      emojiScale: scale,
+      now,
+    });
+    expect(zero).toMatchObject({
       grade: 0,
       counts_as_zero: true,
     });
+    expect(zero).not.toHaveProperty('handed_in_at');
     expect(
       handInGradeItem({
         assignment: assignment(),

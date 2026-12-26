@@ -2,7 +2,7 @@
 layout: ../layouts/LegalLayout.astro
 title: Privacy Policy
 description: What Classmoji collects, how it is used, and how long it is kept.
-updated: December 25, 2026
+updated: December 26, 2026
 ---
 
 Classmoji is built and operated by the **DALI Lab** (Digital Applied Learning and Innovation Lab) at Dartmouth College ("we", "us" and "our"). This policy covers the hosted service at **classmoji.io**. If someone runs their own copy of the open-source software, this policy does not apply to it, and whoever operates that copy is responsible for the data in it.
@@ -33,7 +33,7 @@ We collect what the platform needs in order to run a course:
 
 ## Canvas and Coursera
 
-If you open a course from Canvas or Coursera, that platform sends us your name, the ID it uses for you, your role and sometimes your email address. If you are a student, we make you a Classmoji account from it. If your instructor connects the Canvas gradebook, we also receive the course's list of people. We send your scores back to Canvas or Coursera.
+If you open a course from Canvas or Coursera, that platform sends us your name, the ID it uses for you, your role and sometimes your email address. If you are a student, we make you a Classmoji account from it. If your instructor connects the Canvas gradebook, we also receive the course's list of people. We send your scores, and when you handed in the work, back to Canvas or Coursera.
 
 Those platforms handle your information under their own privacy policies. To correct or delete what we hold, contact the school offering the course.
 

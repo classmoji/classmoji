@@ -41,7 +41,7 @@ import {
   linkIdentityRefusal,
   type LaunchClaims,
 } from './ltiClaims.ts';
-import { queueGradeSync, type GradeSyncScope } from './ltiGradeQueue.ts';
+import { queueGradeSync, queueLaunchCourseSync, type GradeSyncScope } from './ltiGradeQueue.ts';
 import { isBlocked } from './ltiBlock.service.ts';
 import { lockClassroomUser, lockClassroomUserKey, lockOrganizationUser } from './ltiLocks.ts';
 import {
@@ -1841,6 +1841,8 @@ async function enrolOnce(
   db: Db
 ): Promise<OpenedSession | { refused: OpenRefusal } | 'retry'> {
   const wholeClass = launchNamesNoItem(claims);
+  // This launch is the learner's first in this LMS course.
+  let firstInCourse = false;
   const outcome = await db.$transaction(
     async tx => {
       if (!(await lockLinkChain(tx, linkId))) return { refused: 'not_set_up' as const };
@@ -2011,11 +2013,11 @@ async function enrolOnce(
           create: { classroom_id: classroomId, user_id: userId, user_key: userKey },
           update: {},
         });
-        await tx.ltiCourseIdentity.upsert({
-          where: { course_link_id_user_key: { course_link_id: link.id, user_key: userKey } },
-          create: { course_link_id: link.id, user_id: userId, user_key: userKey },
-          update: {},
+        const { count } = await tx.ltiCourseIdentity.createMany({
+          data: [{ course_link_id: link.id, user_id: userId, user_key: userKey }],
+          skipDuplicates: true,
         });
+        firstInCourse = count > 0;
       }
 
       const gitOrgId = link.classroom.git_org_id;
@@ -2276,7 +2278,12 @@ async function enrolOnce(
   const pair = await recordGradeTarget(outcome.userId, outcome.link, claims, item, db);
   // Every launch with a grade target queues its pair: the first posts what is
   // there already, and a page with nothing to tick is complete once opened.
-  if (pair) await queueGradeSync(pair);
+  // The learner is on the LMS gradebook's columns only once a course sync has
+  // matched them, so their first launch in the course queues one.
+  await Promise.all([
+    pair ? queueGradeSync(pair) : null,
+    firstInCourse ? queueLaunchCourseSync(outcome.link) : null,
+  ]);
   return {
     userId: outcome.userId,
     sessionId: outcome.sessionId,
@@ -2349,6 +2356,9 @@ async function recordGradeTarget(
           refused_at: null,
           refused_reason: null,
           deadline_handled_for: null,
+          // Now a target of another item: first opened by this launch, which
+          // is a page's hand-in time when it has nothing to tick.
+          ...(existing.page_id !== fields.page_id ? { created_at: new Date() } : {}),
         },
       });
     } else if (existing.refused_reason === 'gone') {
