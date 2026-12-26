@@ -3376,9 +3376,7 @@ describe.skipIf(!RUN)('LMS gradebook sync (real database)', async () => {
         payload: { courseLinkId: string };
         options: Record<string, unknown>;
       }[];
-      expect(batchTrigger.mock.calls.every(call => call[0] === gb.LTI_COURSE_SYNC_TASK_ID)).toBe(
-        true
-      );
+      expect(batchTrigger.mock.calls.every(call => call[0] === 'lti-course-sync')).toBe(true);
       const mine = items.find(i => i.payload.courseLinkId === syncing.linkId);
       expect(mine?.options).toEqual({
         concurrencyKey: `lti-course:${syncing.linkId}`,

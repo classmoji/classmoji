@@ -18,9 +18,10 @@
 
 import * as ltiLaunch from '@classmoji/services/lti-launch';
 import type { LaunchClaims } from '@classmoji/services/lti-claims';
+import type { DeepLinkState } from '@classmoji/services/lti-deep-link';
 import { platformFrameOrigins } from '@classmoji/utils/lti-frame';
 import type { StudentViewCause } from '@classmoji/utils/lti-notices';
-import { LTI_BINDING_RE } from './cookies.ts';
+import { LTI_BINDING_RE, ticketPerson } from './cookies.ts';
 import { frameCheckPage, openTabPage } from './framePages.ts';
 
 /**
@@ -30,7 +31,11 @@ import { frameCheckPage, openTabPage } from './framePages.ts';
  */
 export type HandoffData =
   | { to: 'continue'; claims: LaunchClaims; studentView?: StudentViewCause }
-  | { to: 'deep-link'; state: Record<string, unknown> };
+  | { to: 'deep-link'; state: DeepLinkState };
+
+/** Whose launch a handoff reruns (`ticketPerson`). */
+export const handoffPerson = (data: HandoffData): string =>
+  data.to === 'continue' ? ticketPerson(data.claims) : data.state.person;
 
 /** A handoff as the open-tab page carries it. */
 export const HANDOFF_RE = /^[A-Za-z0-9_-]{32}\.[A-Za-z0-9_-]{43}$/;
@@ -99,11 +104,14 @@ export async function openInNewTab(
  * the launch to offer in a new tab when it does not.
  *  - `ticket`: the launch's ticket cookie (`ticketId` the ticket it binds);
  *  - `session`: the frame session cookie, naming the launch session
- *    `sessionId` (ended when it does not come back).
+ *    `sessionId` (ended when it does not come back) or another launch session
+ *    of the same user in the same class (`userId`, `classroomId`), with the
+ *    same person acting in a Student View, which a launch of theirs at the
+ *    same moment set.
  */
 export type FrameCheck = { next: string; claims: LaunchClaims } & (
   | { kind: 'ticket'; ticketId: string }
-  | { kind: 'session'; sessionId: string }
+  | { kind: 'session'; sessionId: string; userId?: string; classroomId?: string }
 );
 
 /** A check (`<id>.<binding>`) as the frame check page carries it. */

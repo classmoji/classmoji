@@ -2,7 +2,7 @@
 layout: ../layouts/LegalLayout.astro
 title: Privacy Policy
 description: What Classmoji collects, how it is used, and how long it is kept.
-updated: September 29, 2026
+updated: December 26, 2026
 ---
 
 Classmoji is built and operated by the **DALI Lab** (Digital Applied Learning and Innovation Lab) at Dartmouth College ("we", "us" and "our"). This policy covers the hosted service at **classmoji.io**. If someone runs their own copy of the open-source software, this policy does not apply to it, and whoever operates that copy is responsible for the data in it.
@@ -21,7 +21,7 @@ This means **neither we nor an individual student can delete a grade or a submis
 
 We collect what the platform needs in order to run a course:
 
-- **Account and profile information**, including name, email address and GitHub username
+- **Account and profile information**, including name, email address and GitHub or GitLab username
 - **Enrollment information** — which courses a person is in, and their role
 - **Coursework and grades** — assignments, submissions, grades, feedback and related correspondence
 - **Assessment data** — quiz attempts, answers, results and related timing information
@@ -30,6 +30,12 @@ We collect what the platform needs in order to run a course:
 - **Communications** — notifications and form responses
 - **Billing information**, for instructors on a paid plan. Card numbers never reach us; our payment provider handles them.
 - **Technical information** — sign-in credentials and session records
+
+## Canvas and Coursera
+
+If you open a course from Canvas or Coursera, that platform sends us your name, the ID it uses for you, your role and sometimes your email address. If you are a student, we make you a Classmoji account from it. If your instructor connects the Canvas gradebook, we also receive the course's list of people. We send your scores, and when you handed in the work, back to Canvas or Coursera.
+
+Those platforms handle your information under their own privacy policies. To correct or delete what we hold, contact the school offering the course.
 
 ## What we do not do
 
@@ -50,7 +56,7 @@ We make no guarantee about the quality or accuracy of AI-generated output. Where
 
 ## GitHub
 
-Coursework lives in GitHub repositories. We send GitHub what is needed to create them and to manage course organization membership, including GitHub usernames and email addresses.
+Many courses keep coursework in GitHub repositories. We send GitHub what is needed to create them and to manage course organization membership, including GitHub usernames and email addresses.
 
 **Once something is in GitHub, we cannot guarantee it is erased.** Commit history persists in copies, forks and clones beyond our reach or GitHub's. GitHub is an independent controller of your GitHub account — see GitHub's privacy statement, and manage or delete that account through GitHub.
 
@@ -64,7 +70,7 @@ We use a small set of providers to operate Classmoji — for hosting, databases,
 
 **We retain data until it is deleted.**
 
-- **Only the owner of a classroom can delete it.** Deleting a classroom deletes the data in it.
+- **Only the owner of a classroom can delete it.** Deleting a classroom deletes the data in it, but not the accounts of the people who were in it.
 - **Students cannot delete their accounts.**
 - **We keep an audit log** of activity on the platform, so that we can establish who accessed or changed a record. Like other course data, it is kept until the classroom it belongs to is deleted.
 - Backups are kept for operational recovery and age out on their own cycle.

@@ -31,6 +31,19 @@ export const LTI_STEP_PATHS = [
   LTI_STAFF_LANDING_PATH,
 ] as const;
 /**
+ * The steps a launch goes through inside the LMS page's frame, by their
+ * address on the webapp: the login, the launch, the ticket's frame check, the
+ * continue step, which sets the frame session cookie, and that cookie's own
+ * check. Any of them may go out with the token another launch at the same
+ * moment has just replaced.
+ */
+export const LTI_FRAMED_STEPS: ReadonlySet<string> = new Set([
+  '/lti/login',
+  '/lti/launch',
+  '/lti/frame-check',
+  `/api/auth${LTI_CONTINUE_PATH}`,
+]);
+/**
  * The LTI endpoints: a confined session, and a link session, may reach them
  * (BEFORE_HOOK_RULES); each checks the session it takes itself.
  */

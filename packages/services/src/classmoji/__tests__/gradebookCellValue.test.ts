@@ -148,7 +148,7 @@ describe('the export cell, the passback score and gradebookCellValue agree', () 
     const score = await pairScore({ assignmentId: id, userId: 'u1' }, CLASSROOM.id, {
       db: passbackDb(type),
     });
-    expect(score).toEqual({ score: expected });
+    expect(score).toMatchObject({ score: expected });
   });
 
   it('FORM: no number anywhere', async () => {
