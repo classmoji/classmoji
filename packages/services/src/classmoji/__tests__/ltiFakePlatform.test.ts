@@ -96,7 +96,16 @@ const install = {
 };
 const post = (score: number | null, lmsUserId: string, seams: AgsFetchSeams, db: never) =>
   postScore(
-    { install, apiOrigin: ISSUER, lineitemUrl: LINEITEM, lmsUserId, score, timestamp: new Date() },
+    {
+      install,
+      apiOrigin: ISSUER,
+      lineitemUrl: LINEITEM,
+      lmsUserId,
+      score,
+      handedInAt: null,
+      canvas: true,
+      timestamp: new Date(),
+    },
     { db, __testOnly: seams }
   );
 

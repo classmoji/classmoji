@@ -318,6 +318,7 @@ export const quizGradeItem = <T extends ScorableQuizAttempt>({
       raw_grade: score.raw_grade,
       counts_as_zero: false,
       late_hours: score.late_hours,
+      handed_in_at: score.counting.completed_at,
       counting_raw_percentage: score.raw_percentage,
       counting_attempt_id: score.counting_attempt_id,
       counting_adjusted: score.adjusted,

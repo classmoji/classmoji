@@ -117,6 +117,7 @@ import {
   frameSessionRule,
   frameSessionSetCookies,
   liveFrameSession,
+  type LiveLaunchSession,
   readsFrameCookie,
   writesFrameCookie,
   redactConfinedGetSession,
@@ -127,6 +128,7 @@ import { crossSiteRefusesConfined } from "./lti/crossSite.ts";
 export { firstPartyOrigin } from "./lti/crossSite.ts";
 import {
   LTI_ENDPOINT_PATHS,
+  LTI_FRAMED_STEPS,
   LTI_LINK_VERIFY_PATH,
   LTI_STEP_PATHS,
 } from "./lti/paths.ts";
@@ -2905,7 +2907,10 @@ function withoutCookie(request: Request, name: string): Request {
  *  - a request read as the frame's session whose cookie names no live launch
  *    session (`liveFrameSession`: a full session, a link session, an ended
  *    one), which reads as signed out.
- * A response that sets or expires the frame cookie itself is left as it is.
+ * A response that sets or expires the frame cookie itself is left as it is,
+ * and so is one to a launch's own step inside the frame (`LTI_FRAMED_STEPS`):
+ * another launch may just have moved the session to a new token, whose cookie
+ * is set or on its way.
  */
 export async function frameCookieMiddleware(
   { request }: { request: Request },
@@ -2917,6 +2922,7 @@ export async function frameCookieMiddleware(
   const unread =
     carriesTopLevelFrameCookie(request.headers, tokenName) ||
     (readsFrameCookie(request.headers, tokenName) &&
+      !LTI_FRAMED_STEPS.has(new URL(request.url).pathname) &&
       !(await liveFrameSession(request.headers, tokenName, secret)));
   if (
     !unread ||
@@ -2946,20 +2952,19 @@ export async function inLaunchFrame(request: Request): Promise<boolean> {
 }
 
 /**
- * The id of the live launch session a request's frame cookie names
+ * The live launch session a request's frame cookie names
  * (`liveFrameSession`), or null: the frame check of a launch opened inside
  * the LMS page's frame (`handleLtiFrameCheck`).
  */
-export async function frameSessionIdOf(
+export async function frameSessionOf(
   request: Request,
-): Promise<string | null> {
+): Promise<LiveLaunchSession | null> {
   const { authCookies, secret } = await auth.$context;
-  const live = await liveFrameSession(
+  return liveFrameSession(
     request.headers,
     authCookies.sessionToken.name,
     secret,
   );
-  return live?.id ?? null;
 }
 
 /** The confined-session marker of a session result (`lti_classroom_id`), or null. */

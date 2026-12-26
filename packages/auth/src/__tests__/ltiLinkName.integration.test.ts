@@ -426,7 +426,7 @@ describe.skipIf(!RUN)('whose LMS login is linked (real database)', async () => {
             frame,
             FRAMED
           ),
-          server.frameSessionIdOf
+          server.frameSessionOf
         )
       );
       const offered = frame.take(

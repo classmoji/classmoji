@@ -6,7 +6,8 @@
  * target is a grade target like a launch's.
  *
  * THE COURSE SYNC (`syncCourseLink`, the `lti-course-sync` task: daily for
- * every eligible link, and on demand)
+ * every eligible link, soon after a learner's first launch in a course whose
+ * gradebook sync is on, and on demand)
  *   - Eligible: a `canvas` link, approved and switched on, its install
  *     approved and on, its platform on, with `gradebook_sync` on or in a
  *     Classmoji-accounts classroom. Never a Coursera link.
@@ -90,6 +91,8 @@ import {
 } from './ltiAgs.ts';
 import { readRoles, isLearnerLaunch } from './ltiClaims.ts';
 import {
+  courseSyncOptions,
+  LTI_COURSE_SYNC_TASK_ID,
   LTI_GRADE_SYNC_TASK_ID,
   queueGradeSync,
   syncTriggerOptions,
@@ -115,7 +118,6 @@ import { classTakesLti, ltiUserKey, platformStamp } from './lti.service.ts';
 type Db = ReturnType<typeof getPrisma>;
 type Tx = Prisma.TransactionClient;
 
-export const LTI_COURSE_SYNC_TASK_ID = 'lti-course-sync';
 export const LTI_ROSTER_DAILY_TASK_ID = 'lti-roster-daily';
 /** The tag of every line item Classmoji makes; its `resourceId` is the assignment id. */
 export const COLUMN_TAG = 'classmoji';
@@ -2258,11 +2260,6 @@ export async function remakeColumns(
   });
   return { remade: ids.length, syncStarted, audit };
 }
-
-/** The trigger options of a link's course sync: one run at a time per link. */
-export const courseSyncOptions = (courseLinkId: string) => ({
-  concurrencyKey: `lti-course:${courseLinkId}`,
-});
 
 /**
  * Clears the LMS emails kept on rosters of links that no longer sync (no pull

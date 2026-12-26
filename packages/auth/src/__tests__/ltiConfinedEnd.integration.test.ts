@@ -622,6 +622,7 @@ describe.skipIf(!RUN)('the confined session’s end (real database)', async () =
     };
     const first = await open(null);
     expect(first.refreshed).toBeUndefined();
+    await h.ageSession({ id: first.sessionId! });
     const again = await open({ id: first.sessionId!, token: first.token! }, ctx.link.id, {
       ip: '203.0.113.9',
       userAgent: 'Relaunch agent',
@@ -831,7 +832,8 @@ describe.skipIf(!RUN)('the confined session’s end (real database)', async () =
       await expectNotRefreshed(session.id);
     }
 
-    // A test launch: the Student View's session is new each time.
+    // A test launch: a Student View session is kept for two minutes when the
+    // same person acts, and never refreshed.
     const testClaims = await h.claimsFor(ctx.install, {
       sub: 'excluded-test',
       roles: [ROLE('Learner'), TEST_USER],
@@ -844,10 +846,11 @@ describe.skipIf(!RUN)('the confined session’s end (real database)', async () =
       userAgent: null,
     });
     if ('refused' in viewed) throw new Error(viewed.refused);
+    await h.ageSession({ id: viewed.sessionId! });
     await expectNotRefreshed(viewed.sessionId!, testClaims, true);
     // A test session holds no user key, so the refresh's match on it refuses
     // one already. Given the key, and no acting id, a test launch still opens
-    // a new one: test launches are never refreshed.
+    // a new one: with no one named acting, a session is not kept either.
     // MUTATION: refresh on a test launch → this one is refreshed; this fails.
     const unnamed = await ltiLaunch.openLaunch(testClaims, {
       linkId: ctx.link.id,
@@ -879,6 +882,7 @@ describe.skipIf(!RUN)('the confined session’s end (real database)', async () =
       });
     const first = await relaunch([]);
     if ('refused' in first) throw new Error(first.refused);
+    await h.ageSession({ id: first.sessionId! });
     const named = [{ id: first.sessionId!, token: first.token! }];
     const both = await Promise.all([relaunch(named), relaunch(named)]);
     const opened = both.map(o => {

@@ -2,7 +2,7 @@
 layout: ../layouts/LegalLayout.astro
 title: Terms of Service
 description: The terms for using Classmoji, the course management platform built by the DALI Lab at Dartmouth College.
-updated: September 21, 2026
+updated: December 25, 2026
 ---
 
 Classmoji is a course management platform built and operated by the **DALI Lab** (Digital Applied Learning and Innovation Lab) at Dartmouth College ("we", "us" and "our").
@@ -19,7 +19,7 @@ How we collect and handle data is described separately in our [Privacy Policy](/
 
 ## Accounts
 
-You sign in with a GitHub account and are responsible for its security. Classmoji is built for higher education and is not intended for children under 13.
+You are responsible for the security of the account you sign in with. Classmoji is built for higher education and is not intended for children under 13.
 
 ## Instructors: authority and responsibility
 
@@ -41,7 +41,7 @@ Paid plans are subject to the same terms as the rest of Classmoji, including the
 
 ## Deleting courses and accounts
 
-- **Only the owner of a classroom can delete it.** Deleting a classroom permanently deletes the data in it.
+- **Only the owner of a classroom can delete it.** Deleting a classroom permanently deletes the data in it, but not the accounts of the people who were in it.
 - **Students cannot delete their accounts.**
 
 Academic records belong to the institution.
@@ -54,7 +54,7 @@ Classmoji includes AI features, including AI-assisted quizzes. These are served 
 
 ## GitHub
 
-Using Classmoji means using GitHub, under GitHub's own terms. We create repositories and organization memberships on your behalf. **Once something is in GitHub, we cannot guarantee it is erased** — commit history persists in copies, forks and clones beyond our reach or GitHub's. Your GitHub account remains yours to manage.
+If your course uses GitHub, GitHub's own terms apply. We create repositories and organization memberships on your behalf. **Once something is in GitHub, we cannot guarantee it is erased** — commit history persists in copies, forks and clones beyond our reach or GitHub's. Your GitHub account remains yours to manage.
 
 ## Acceptable use
 

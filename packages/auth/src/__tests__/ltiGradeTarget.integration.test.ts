@@ -11,7 +11,10 @@
  *   - a second launch with another line item forgets what was last sent; the
  *     same line item keeps it, dropping only a refusal stored as `gone` (the
  *     line item answered again);
- *   - the launch never fails because of the target.
+ *   - the launch never fails because of the target;
+ *   - a learner's first launch in a Canvas course whose gradebook sync is on
+ *     queues that course's sync; a relaunch, a test student and a course with
+ *     the sync off queue none.
  *
  * Most cases call `openLaunch` directly with claims built as the harness's
  * `claimsFor` builds them (plus the AGS claim, which the harness does not
@@ -28,7 +31,9 @@ import {
   Jar,
   LTI,
   makeHarness,
+  ROLE,
   RUN,
+  TEST_USER,
   WEBAPP,
   type FakeInstall,
   type FakePlatform,
@@ -365,6 +370,44 @@ describe.skipIf(!RUN)('LTI grade targets from learner launches (real database)',
     ]);
   });
 
+  it('a link pointed at another page counts as opened from then; a new line item alone does not', async () => {
+    const opened = new Date('2026-09-10T12:00:00Z');
+    const other = await db.page.create({
+      data: {
+        classroom_id: classroom.id,
+        title: 'Moved to',
+        slug: `moved-${randomBytes(3).toString('hex')}`,
+        content_path: `pages/moved-${randomBytes(3).toString('hex')}`,
+        created_by: owner.id,
+        is_draft: false,
+      },
+    });
+    const enter = async (page: string, item: number) =>
+      (
+        await open(
+          claimsWith(
+            { sub: 'nan', custom: { page_id: page } },
+            {
+              ...agsClaim({ lineitem: lineitem(item) }),
+              [`${LTI}resource_link`]: { id: 'rl-page-2' },
+            }
+          )
+        )
+      ).userId;
+    const userId = await enter(pageId, 30);
+    await db.ltiGradeTarget.updateMany({
+      where: { user_id: userId },
+      data: { created_at: opened },
+    });
+    await enter(pageId, 31);
+    expect((await targetsOf(userId))[0]!.created_at).toEqual(opened);
+    // MUTATION: keep the time → page B is handed in when page A was opened.
+    await enter(other.id, 31);
+    const [moved] = await targetsOf(userId);
+    expect(moved!.page_id).toBe(other.id);
+    expect(moved!.created_at.getTime()).toBeGreaterThan(Date.now() - 60_000);
+  });
+
   it('a launch naming a line item the LMS had answered gone drops that refusal; what was sent stays', async () => {
     const launch = (n: number) =>
       open(
@@ -491,5 +534,56 @@ describe.skipIf(!RUN)('LTI grade targets from learner launches (real database)',
         page_id: pageId,
       }),
     ]);
+  });
+
+  describe('the course sync a first launch queues', () => {
+    const tenant = 'school.instructure.com';
+    async function canvasCourse(gradebookSync = true) {
+      const canvas = await h.createPlatform({
+        kind: 'canvas',
+        multiTenant: true,
+        apiOrigin: 'https://*.instructure.com',
+      });
+      const install = await h.createInstall(canvas, { registeredBy: owner.id, tenant });
+      const room = await h.createClassroom(owner.id);
+      const course = await h.createLink(install, room.id, { courseKey: 'cv-1', boundBy: owner.id });
+      await db.ltiCourseLink.update({
+        where: { id: course.id },
+        data: { gradebook_sync: gradebookSync },
+      });
+      const enter = async (sub: string, over: LaunchOptions = {}) => {
+        const response = await h.launch(new Jar(), install, { sub, contextId: 'cv-1', ...over });
+        expect(response.headers.get('location')).toContain(`/student/${room.slug}`);
+      };
+      return { course, enter };
+    }
+    const courseSyncs = () =>
+      trigger.mock.calls.filter(([id]) => id === 'lti-course-sync').map(([, payload]) => payload);
+
+    // MUTATION: queue it on every launch → the relaunch queues a second one.
+    it('once per learner, with no item named: a relaunch queues none', async () => {
+      const { course, enter } = await canvasCourse();
+      await enter('kim');
+      expect(courseSyncs()).toEqual([{ courseLinkId: course.id }]);
+      await enter('kim');
+      expect(courseSyncs()).toHaveLength(1);
+      await enter('lee');
+      expect(courseSyncs()).toHaveLength(2);
+    });
+
+    it('none with the gradebook sync off', async () => {
+      const { enter } = await canvasCourse(false);
+      await enter('max');
+      expect(courseSyncs()).toEqual([]);
+    });
+
+    it('none for a test student', async () => {
+      const { enter } = await canvasCourse();
+      await enter('canvas-test-student', {
+        roles: [ROLE('Learner'), TEST_USER],
+        custom: { masquerading_user: '777' },
+      });
+      expect(courseSyncs()).toEqual([]);
+    });
   });
 });

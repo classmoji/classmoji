@@ -2759,8 +2759,16 @@ describe.skipIf(!RUN)('LTI link screen (real database)', async () => {
         state: stateId,
         code: lastCodeTo(user.email!)!,
       });
+      const { ticketPerson } = await import('../lti/cookies.ts');
+      const of = (who: string) => ticketPerson({ platformId: install.platform.id, sub: who });
+      const own = await jar.addTicket(of(sub));
+      const others = await jar.addTicket(of('someone-else'));
       const confirmed = await json(await h.postJson(jar, '/lti/link/confirm', { state: stateId }));
       const landing = landingOf(String(confirmed.redirect));
+      // The landing's own ticket cookie ends another person's.
+      // MUTATION: set it alone → theirs stays; this fails.
+      expect(jar.ticketNames()).toContain(own);
+      expect(jar.ticketNames()).not.toContain(others);
       expect(jar.sessionToken()).toBeNull();
       await h.signIn(jar, user.id);
       expect(where(await h.follow(jar, landing))).toBe(

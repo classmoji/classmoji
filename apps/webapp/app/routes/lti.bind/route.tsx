@@ -56,7 +56,7 @@ export const loader = async ({ request, url }: Route.LoaderArgs) => {
   const state = await ltiLaunch.readState<ltiLaunch.BindState>(
     'bind',
     stateId,
-    ticketBinding(request),
+    ticketBinding(request, stateId),
     { consume: false }
   );
   if (!state || !stateId) throw redirect('/lti/notice?reason=expired');

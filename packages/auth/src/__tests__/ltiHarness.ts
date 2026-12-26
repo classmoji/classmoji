@@ -51,6 +51,30 @@ export class Jar {
   header() {
     return [...this.cookies].map(([k, v]) => `${k}=${v}`).join('; ');
   }
+  /** The names of the ticket cookies the jar holds, oldest first. */
+  ticketNames() {
+    return [...this.cookies.keys()].filter(name => name.startsWith('classmoji.lti_ticket'));
+  }
+  /** Holds a ticket cookie an earlier launch by `person` (`ticketPerson`) left; its name. */
+  async addTicket(person: string) {
+    const { ticketCookies } = await import('../lti/cookies.ts');
+    const binding = randomBytes(32).toString('base64url');
+    const [pair] = ticketCookies(null, { binding, person }).at(-1)!.split(';');
+    const [name, value] = pair!.split('=') as [string, string];
+    this.cookies.set(name, value);
+    return name;
+  }
+  /** The binding the jar's newest ticket cookie holds, or null. */
+  binding() {
+    const name = this.ticketNames().at(-1);
+    return name ? decodeURIComponent(this.cookies.get(name)!).split('.')[0]! : null;
+  }
+  /** Another jar holding the same cookies. */
+  copy() {
+    const jar = new Jar();
+    for (const [name, value] of this.cookies) jar.set(name, value);
+    return jar;
+  }
   /** The session token the jar's session cookie carries, or null. */
   sessionToken() {
     return this.tokenOf('classmoji.session_token');
@@ -549,6 +573,16 @@ export function makeHarness(keysByUrl: Map<string, unknown>) {
     return token;
   }
 
+  /** Moves a launch session's token and expiry an hour back: past what a relaunch keeps as it is. */
+  async function ageSession(where: { id: string } | { token: string }) {
+    const { db } = await m();
+    const { expires_at } = await db.session.findUniqueOrThrow({ where });
+    await db.session.update({
+      where,
+      data: { expires_at: new Date(expires_at.getTime() - 60 * 60_000) },
+    });
+  }
+
   async function epoch(userId: string) {
     const { db } = await m();
     return (await db.user.findUniqueOrThrow({ where: { id: userId } })).session_epoch;
@@ -611,6 +645,7 @@ export function makeHarness(keysByUrl: Map<string, unknown>) {
     postJsonAnswering,
     launch,
     signIn,
+    ageSession,
     epoch,
     userOfKey,
     cleanup,

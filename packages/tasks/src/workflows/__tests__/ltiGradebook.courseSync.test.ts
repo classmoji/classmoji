@@ -17,7 +17,6 @@ vi.mock('@trigger.dev/sdk', () => ({
 const syncCourseLink = vi.hoisted(() => vi.fn());
 const queueCoursePairs = vi.hoisted(() => vi.fn(async () => undefined));
 vi.mock('@classmoji/services/lti-gradebook', () => ({
-  LTI_COURSE_SYNC_TASK_ID: 'lti-course-sync',
   LTI_ROSTER_DAILY_TASK_ID: 'lti-roster-daily',
   queueCoursePairs,
   queueDailyCourseSyncs: vi.fn(),

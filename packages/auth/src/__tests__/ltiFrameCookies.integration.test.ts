@@ -140,11 +140,11 @@ class Jar {
 const written = (response: Response, stem: string) =>
   response.headers
     .getSetCookie()
-    .filter(entry => entry.split('=')[0]!.endsWith(stem) && !/;\s*max-age=0/i.test(entry));
+    .filter(entry => entry.split('=')[0]!.includes(stem) && !/;\s*max-age=0/i.test(entry));
 
 describe.skipIf(!RUN)('launch session cookies on https (real database)', async () => {
   const { default: getPrisma } = await import('@classmoji/database');
-  const { auth, embedSession, frameCookieMiddleware, frameSessionIdOf, getAuthSession } =
+  const { auth, embedSession, frameCookieMiddleware, frameSessionOf, getAuthSession } =
     await import('../server.ts');
   const { endSessionByToken, frameCopyOf } = await import('@classmoji/services/lti-launch');
   const { handleLtiLogin, handleLtiLaunch, handleLtiFrameCheck } =
@@ -384,7 +384,7 @@ describe.skipIf(!RUN)('launch session cookies on https (real database)', async (
           },
           body: new URLSearchParams({ check, frame }).toString(),
         }),
-        frameSessionIdOf
+        frameSessionOf
       )
     );
     seen.push(checked);
@@ -603,7 +603,7 @@ describe.skipIf(!RUN)('launch session cookies on https (real database)', async (
       expect(await answer.json()).toBeNull();
       expectFrameExpiry(answer.headers.getSetCookie());
       expect(
-        await frameSessionIdOf(
+        await frameSessionOf(
           new Request(`${WEBAPP}/student/${slug}`, {
             headers: { cookie: plant(otherValue), ...inFrame },
           })

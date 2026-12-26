@@ -7,6 +7,7 @@ import {
   pickerStateCookie,
   pickerStateCookieName,
   readCookie,
+  staleTicketCookies,
   ticketBinding,
 } from '@classmoji/auth/lti';
 import * as ltiLaunch from '@classmoji/services/lti-launch';
@@ -29,9 +30,11 @@ import { SignOutThenSignIn } from './SignOutThenSignIn';
  * here: the state id waits in a cookie (`pickerStateCookie`), so the sign-in's
  * return address is the bare picker. A learner's launch session in this
  * browser counts as signed out here; the sign-in page would send it to that
- * learner's class, so its "Sign in" signs that session out first. An account
- * with registration left to do goes there and comes back the same way. Both roles
- * may see drafts, so drafts are listed, marked.
+ * learner's class, so its "Sign in" signs that session out first. Opening the
+ * picker ends the tickets and screens another person's launch left open in
+ * this browser (`staleTicketCookies`). An account with registration left to do
+ * goes there and comes back the same way. Both roles may see drafts, so drafts
+ * are listed, marked.
  */
 
 /** The sign-in page and registration, coming back to the bare picker. */
@@ -63,24 +66,32 @@ export const loader = async ({ request, url }: Route.LoaderArgs) => {
   const state = await ltiLaunch.readState<ltiDeepLink.DeepLinkState>(
     'deep-link',
     stateId,
-    ticketBinding(request),
+    ticketBinding(request, stateId),
     { consume: false }
   );
   if (!state || !stateId) throw redirect('/lti/notice?reason=expired');
+  // The first request of an unframed deep linking launch that sees the
+  // browser's other ticket cookies (its post was cross-site, and they are Lax).
+  const headers = new Headers();
+  for (const cookie of staleTicketCookies(request.headers, { person: state.person, stateId })) {
+    headers.append('Set-Cookie', cookie);
+  }
   const course = state.claims.contextTitle;
   const gate = await deepLinkGate(request, state.classroomId);
   if (!gate.ok && gate.reason === 'signed_out') {
+    headers.append('Set-Cookie', pickerStateCookie(stateId));
     return withHeaders(
       { view: 'signed_out' as const, course, confined: gate.confined },
-      { headers: { 'Set-Cookie': pickerStateCookie(stateId) } }
+      { headers }
     );
   }
   // Registration first, coming back the same way.
   if (!gate.ok && gate.reason === 'unconfirmed') {
-    throw redirect(REGISTER_HREF, { headers: { 'Set-Cookie': pickerStateCookie(stateId) } });
+    headers.append('Set-Cookie', pickerStateCookie(stateId));
+    throw redirect(REGISTER_HREF, { headers });
   }
   // The waiting state id has done its job.
-  const headers = waiting ? { 'Set-Cookie': expiredPickerStateCookie() } : undefined;
+  if (waiting) headers.append('Set-Cookie', expiredPickerStateCookie());
   if (!gate.ok) {
     return withHeaders(
       {

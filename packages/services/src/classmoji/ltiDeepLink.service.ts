@@ -57,6 +57,8 @@ export interface DeepLinkState extends Record<string, unknown> {
   claims: DeepLinkClaims;
   linkId: string;
   classroomId: string;
+  /** Whose request it is, as the browser's ticket cookies say it (`ticketPerson`). */
+  person: string;
   /**
    * A request made inside the LMS page's frame: the frame's own state, which
    * takes the picks back from the new tab (`DeepLinkPicks`) and posts them.

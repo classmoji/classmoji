@@ -288,12 +288,29 @@ export function scoresUrl(lineitemUrl: string): string {
   return url.toString();
 }
 
+/** Canvas's own part of a score: what the score says about the submission. */
+export const CANVAS_SUBMISSION_KEY = 'https://canvas.instructure.com/lti/submission';
+
 /**
  * The AGS score body: a number posts it out of `SCORE_MAXIMUM`, fully graded;
  * null clears what was posted (no `scoreGiven`, not ready).
+ *
+ * `handedInAt` is when the scored work was handed in, sent as the submission's
+ * time. Without it Canvas takes each score for a new submission made as the
+ * score arrives: on-time work graded after the due date shows late (and loses
+ * points to the course's late penalty), and each new score uses up an attempt. For a
+ * score with no work behind it (null: a missed deadline's 0), Canvas is told
+ * that nothing was submitted (`canvas`; another LMS gets the score alone).
+ * A time ahead of the score's own (a commit dated by a wrong clock) is sent as
+ * the score's: Canvas refuses a score whose submission is in the future.
  */
 export function scoreBody(
-  { lmsUserId, score }: { lmsUserId: string; score: number | null },
+  {
+    lmsUserId,
+    score,
+    handedInAt,
+    canvas,
+  }: { lmsUserId: string; score: number | null; handedInAt: Date | null; canvas: boolean },
   timestamp: Date
 ) {
   return score === null
@@ -310,6 +327,14 @@ export function scoreBody(
         activityProgress: 'Completed',
         gradingProgress: 'FullyGraded',
         timestamp: timestamp.toISOString(),
+        ...(handedInAt
+          ? {
+              submission: {
+                submittedAt: (handedInAt < timestamp ? handedInAt : timestamp).toISOString(),
+              },
+            }
+          : {}),
+        ...(!handedInAt && canvas ? { [CANVAS_SUBMISSION_KEY]: { new_submission: false } } : {}),
       };
 }
 
@@ -342,6 +367,8 @@ export async function postScore(
     lineitemUrl,
     lmsUserId,
     score,
+    handedInAt,
+    canvas,
     timestamp,
   }: {
     install: AgsInstall;
@@ -349,6 +376,10 @@ export async function postScore(
     lineitemUrl: string;
     lmsUserId: string;
     score: number | null;
+    /** When the scored work was handed in; null for none (`scoreBody`). */
+    handedInAt: Date | null;
+    /** The platform is Canvas (`scoreBody`). */
+    canvas: boolean;
     timestamp: Date;
   },
   options: { now?: Date; db?: KeyDb; __testOnly?: AgsFetchSeams } = {}
@@ -359,7 +390,7 @@ export async function postScore(
   } catch {
     return { posted: false, refused: 'bad_url' };
   }
-  const body = JSON.stringify(scoreBody({ lmsUserId, score }, timestamp));
+  const body = JSON.stringify(scoreBody({ lmsUserId, score, handedInAt, canvas }, timestamp));
   for (let attempt = 0; attempt < 2; attempt++) {
     const token = await serviceToken(install, options);
     try {

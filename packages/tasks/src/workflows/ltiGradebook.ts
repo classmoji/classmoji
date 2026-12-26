@@ -3,8 +3,9 @@
  * pulled and matched to the class's students, its gradebook columns made, and
  * its column targets brought in line (`syncCourseLink`). Each new target's
  * pair is queued to `lti-grade-sync`, which posts the score. Started by the
- * daily run, by "Sync now" (Gradebook → LMS, MCP `lti_course_sync`) and by
- * turning gradebook sync on. One run at a time per link (its concurrency
+ * daily run, by "Sync now" (Gradebook → LMS, MCP `lti_course_sync`), by
+ * turning gradebook sync on, and soon after a learner's first launch in the
+ * course (debounced: `queueLaunchCourseSync`). One run at a time per link (its concurrency
  * key), and two in all: they call the same LMS client as the score posts,
  * whose limit counts on it (`ltiGradeSync.ts`). What an LMS refused or
  * failed to answer is stored on the link as a fixed code and the run ends:
@@ -20,8 +21,8 @@
  */
 
 import { AbortTaskRunError, logger, schedules, task, tasks } from '@trigger.dev/sdk';
+import { LTI_COURSE_SYNC_TASK_ID } from '@classmoji/services/lti-grade-queue';
 import {
-  LTI_COURSE_SYNC_TASK_ID,
   LTI_ROSTER_DAILY_TASK_ID,
   queueCoursePairs,
   queueDailyCourseSyncs,

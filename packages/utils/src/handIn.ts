@@ -161,6 +161,7 @@ export const handInGradeItem = ({
       raw_grade: raw,
       counts_as_zero: false,
       late_hours: lateHours,
+      handed_in_at: submission.submitted_at,
       counting_raw_percentage: raw,
       counting_attempt_id: null,
       // The emoji staff picked, for a cell to show as is while unpenalised.

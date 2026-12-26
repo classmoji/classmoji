@@ -172,7 +172,10 @@ describe.skipIf(!RUN)('LTI: a Coursera launch asked about first (real database)'
       expect(response.headers.get('content-security-policy')).toContain("script-src 'none'");
       expect(response.headers.get('referrer-policy')).toBe('same-origin');
       // The Lax ticket cookie is set; no session, no learner, nothing else.
-      expect(jar.get('classmoji.lti_ticket')).toBeTruthy();
+      // MUTATION: name it as a launch that waits on no page → this fails.
+      expect(jar.ticketNames()).toEqual([
+        expect.stringMatching(/^classmoji\.lti_ticket\.[0-9a-f]$/),
+      ]);
       expect(jar.sessionToken()).toBeNull();
       expect(await h.userOfKey(learners['mooc-1']!)).toBeNull();
     });
@@ -199,7 +202,7 @@ describe.skipIf(!RUN)('LTI: a Coursera launch asked about first (real database)'
       expect(response.status).toBe(200);
       expect(html).toContain('This launch couldn&#39;t be checked');
       expect(confirm).toBeNull();
-      expect(jar.get('classmoji.lti_ticket')).toBeUndefined();
+      expect(jar.binding()).toBeNull();
     });
 
     it('asks before a staff launch, a bind and an install’s proof launch too', async () => {
@@ -260,9 +263,16 @@ describe.skipIf(!RUN)('LTI: a Coursera launch asked about first (real database)'
       // The LMS course's title: the class is named only past the picker's gate.
       expect(html).toContain('<strong>Fake course</strong>');
       expect(html).not.toContain('Web &#60;Dev&#62; 101');
+      const { ticketPerson } = await import('../lti/cookies.ts');
+      const of = (sub: string) => ticketPerson({ platformId: coursera.platform.id, sub });
+      const own = await jar.addTicket(of('dl-teacher'));
+      const others = await jar.addTicket(of('mooc-4'));
       const continued = await answer(jar, confirmOf(html), 'continue');
       expect(continued.status).toBe(303);
       expect(where(continued)).toMatch(/^\/lti\/deep-link\?state=[A-Za-z0-9_-]{32}$/);
+      // Whose request it is stays with it: their own tickets stay, another's went.
+      expect(jar.ticketNames()).toContain(own);
+      expect(jar.ticketNames()).not.toContain(others);
     });
   });
 
@@ -398,14 +408,15 @@ describe.skipIf(!RUN)('LTI: a Coursera launch asked about first (real database)'
     it('sends the ticket cookie again with its full ten minutes on Continue, and none on "Not me"', async () => {
       const jar = new Jar();
       const { confirm } = await launchUnconfirmed(jar, coursera, LEARNER('mooc-3'));
-      const binding = jar.get('classmoji.lti_ticket');
+      const [name] = jar.ticketNames();
+      const value = jar.get(name!);
       const continued = await answer(jar, confirm, 'continue');
       const cookie = continued.headers
         .getSetCookie()
-        .find(c => c.startsWith('classmoji.lti_ticket='));
+        .find(c => c.startsWith('classmoji.lti_ticket'));
       // The same binding (the ticket is bound to it), a fresh lifetime.
       expect(cookie).toBeDefined();
-      expect(cookie!.split(';')[0]).toBe(`classmoji.lti_ticket=${binding}`);
+      expect(cookie!.split(';')[0]).toBe(`${name}=${value}`);
       expect(cookie).toMatch(/Max-Age=600/i);
       expect(cookie).toMatch(/SameSite=Lax/i);
 
@@ -413,6 +424,27 @@ describe.skipIf(!RUN)('LTI: a Coursera launch asked about first (real database)'
       const declined = await launchUnconfirmed(no, coursera, LEARNER('mooc-3'));
       expect((await answer(no, declined.confirm, 'not_me')).headers.getSetCookie()).toEqual([]);
     });
+
+    // The launch post is cross-site: the browser's other ticket cookies come with the answer.
+    // MUTATION: end no other person's cookies with an answer → theirs stay; this fails.
+    it.each(['continue', 'not_me'])(
+      "either answer ends another person's tickets, and keeps this one's (%s), a later post of it too",
+      async reply => {
+        const { ticketPerson } = await import('../lti/cookies.ts');
+        const of = (sub: string) => ticketPerson({ platformId: coursera.platform.id, sub });
+        const jar = new Jar();
+        const { confirm } = await launchUnconfirmed(jar, coursera, LEARNER('mooc-3'));
+        const [asked] = jar.ticketNames();
+        const own = await jar.addTicket(of('mooc-3'));
+        const others = await jar.addTicket(of('mooc-4'));
+        const again = jar.copy();
+        for (const browser of [jar, again]) {
+          await answer(browser, confirm, reply);
+          expect(browser.ticketNames().sort()).toEqual([asked, own].sort());
+          expect(browser.ticketNames()).not.toContain(others);
+        }
+      }
+    );
 
     it('answers a double click as its first post: the same place, from the cookie before or after it', async () => {
       const jar = new Jar();
@@ -472,7 +504,7 @@ describe.skipIf(!RUN)('LTI: a Coursera launch asked about first (real database)'
         expect(where(response)).toBe(`/lti/notice?reason=${reason}`);
         expect(confirm).toBeNull();
         expect(await confirmRows()).toBe(rows);
-        expect(jar.get('classmoji.lti_ticket')).toBeUndefined();
+        expect(jar.binding()).toBeNull();
         expect(jar.sessionToken()).toBeNull();
         // The same launch with Coursera's own Origin gets the same notice.
         expect(where(await h.launch(new Jar(), coursera, o))).toBe(`/lti/notice?reason=${reason}`);

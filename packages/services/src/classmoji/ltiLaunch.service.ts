@@ -41,7 +41,7 @@ import {
   linkIdentityRefusal,
   type LaunchClaims,
 } from './ltiClaims.ts';
-import { queueGradeSync, type GradeSyncScope } from './ltiGradeQueue.ts';
+import { queueGradeSync, queueLaunchCourseSync, type GradeSyncScope } from './ltiGradeQueue.ts';
 import { isBlocked } from './ltiBlock.service.ts';
 import { lockClassroomUser, lockClassroomUserKey, lockOrganizationUser } from './ltiLocks.ts';
 import {
@@ -217,9 +217,20 @@ type StateKind =
 const identifierFor = (kind: StateKind, id: string) => `lti:${kind}:${ltiHmac(kind, id)}`;
 
 /**
- * Stores `data` under a new random id for `ttlMs`, bound to the browser by
- * `binding` (the ticket cookie's value; only its HMAC is stored). Expired LTI
- * rows are deleted on insert.
+ * The public mark of a binding (8 hex digits of an HMAC): it names the ticket
+ * cookie that holds the binding, and starts the id of every state stored under
+ * it, so a request naming a state finds the one cookie it is bound to
+ * (`stateMark`). It opens nothing: `readState` compares the binding itself.
+ */
+export const bindingMark = (binding: string) => ltiHmac('binding-mark', binding).slice(0, 8);
+
+/** The mark a state id starts with (`bindingMark` of what it was stored under). */
+export const stateMark = (id: string) => id.slice(0, 8);
+
+/**
+ * Stores `data` under a new id for `ttlMs`, bound to the browser by `binding`
+ * (the value its ticket cookie holds; only its HMAC is stored). The id is the
+ * binding's mark, then 18 random bytes. Expired LTI rows are deleted on insert.
  */
 export async function storeState(
   kind: StateKind,
@@ -228,7 +239,7 @@ export async function storeState(
   ttlMs: number,
   db: Db = getPrisma()
 ): Promise<string> {
-  const id = randomToken(24);
+  const id = `${bindingMark(binding)}${randomToken(18)}`;
   await storeStateAt(kind, id, data, binding, ttlMs, db);
   return id;
 }
@@ -1644,6 +1655,14 @@ export async function bindCourse(
 /** A confined launch session's fixed lifetime. */
 export const CONFINED_SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 
+/**
+ * How long after a launch session got its token a relaunch keeps that token
+ * (`refreshSessions`): as long as a launch has to open. Two launches of one
+ * learner at the same moment then share a session, and the requests the first
+ * has under way (its frame check, its page) are not signed out by the second.
+ */
+export const RELAUNCH_KEEP_TOKEN_MS = TICKET_TTL_MS;
+
 export type OpenRefusal =
   /**
    * The platform was edited after the launch's id_token was verified, or the
@@ -1662,9 +1681,13 @@ export interface OpenedSession {
   userId: string;
   /** Null when the browser's own full session for this user was kept. */
   sessionId: string | null;
-  /** One of the browser's own launch sessions (`refreshSessions`) was refreshed, not replaced. */
+  /** One of the browser's own launch sessions (`refreshSessions`) was refreshed or kept, not replaced. */
   refreshed?: true;
-  /** The opened session's token: null when no session was opened (`sessionId` null). */
+  /**
+   * The opened session's token: the caller's `token`, or the one a session
+   * opened moments ago keeps (`refreshSessions`). Null when no session was
+   * opened (`sessionId` null).
+   */
   token: string | null;
   expiresAt: Date;
   classroomId: string;
@@ -1707,6 +1730,10 @@ export interface LinkedOpenOptions {
    * is refreshed in place of a new one: the same row under the new token. Of
    * two relaunches at once with the same token, one refreshes it and the
    * other opens a new session.
+   *
+   * One that got its token less than `RELAUNCH_KEEP_TOKEN_MS` ago is kept as
+   * it is, token and expiry, a test student's included when the same person
+   * acts (`lti_acting_id`).
    */
   refreshSessions?: readonly { id: string; token: string }[];
 }
@@ -1814,6 +1841,8 @@ async function enrolOnce(
   db: Db
 ): Promise<OpenedSession | { refused: OpenRefusal } | 'retry'> {
   const wholeClass = launchNamesNoItem(claims);
+  // This launch is the learner's first in this LMS course.
+  let firstInCourse = false;
   const outcome = await db.$transaction(
     async tx => {
       if (!(await lockLinkChain(tx, linkId))) return { refused: 'not_set_up' as const };
@@ -1984,11 +2013,11 @@ async function enrolOnce(
           create: { classroom_id: classroomId, user_id: userId, user_key: userKey },
           update: {},
         });
-        await tx.ltiCourseIdentity.upsert({
-          where: { course_link_id_user_key: { course_link_id: link.id, user_key: userKey } },
-          create: { course_link_id: link.id, user_id: userId, user_key: userKey },
-          update: {},
+        const { count } = await tx.ltiCourseIdentity.createMany({
+          data: [{ course_link_id: link.id, user_id: userId, user_key: userKey }],
+          skipDuplicates: true,
         });
+        firstInCourse = count > 0;
       }
 
       const gitOrgId = link.classroom.git_org_id;
@@ -2071,16 +2100,19 @@ async function enrolOnce(
       // that holds that learner's live launch session of it: the session is
       // refreshed (the same row, so its frame copies stay; a new token, so
       // the old one stops working; its expiry moved, and its copies' with
-      // it, since they carry its expiry). Anything else is a new session.
-      if (refreshSessions?.length && !test) {
+      // it, since they carry its expiry). One that got its token moments ago
+      // keeps it, and its expiry, so another launch still under way in that
+      // browser is not signed out. A test student's session is only ever
+      // kept so, never refreshed. Anything else is a new session.
+      if (refreshSessions?.length && (!test || claims.actingId)) {
         // This learner's launch sessions of this course link the jar holds
         // (`refreshSessions`), each still under the token the request read.
         const own = {
           user_id: userId,
           lti_classroom_id: classroomId,
           lti_course_link_id: link.id,
-          lti_user_key: userKey,
-          lti_acting_id: null,
+          lti_user_key: test ? null : userKey,
+          lti_acting_id: test ? claims.actingId : null,
           lti_link_nonce: null,
           lti_source_session_id: null,
           impersonatedBy: null,
@@ -2088,11 +2120,17 @@ async function enrolOnce(
         };
         const held = await tx.session.findMany({
           where: { ...own, OR: refreshSessions.map(({ id, token }) => ({ id, token })) },
-          select: { id: true, token: true },
+          select: { id: true, token: true, expires_at: true },
         });
-        const mine = refreshSessions.find(c =>
-          held.some(r => r.id === c.id && r.token === c.token)
-        );
+        const first = refreshSessions
+          .map(c => held.find(r => r.id === c.id && r.token === c.token))
+          .find(r => r !== undefined);
+        // A launch session's expiry moves only with its token, so it says
+        // when the token was given.
+        const keeps =
+          first !== undefined &&
+          first.expires_at.getTime() > expiresAt.getTime() - RELAUNCH_KEEP_TOKEN_MS;
+        const mine = keeps || !test ? first : undefined;
         // Matched on its token too, a second guard behind the read above
         // (made under the learner's lock): a relaunch that refreshed it
         // first changed it, and this one opens a new session.
@@ -2100,8 +2138,7 @@ async function enrolOnce(
           ? await tx.session.updateMany({
               where: { ...own, id: mine.id, token: mine.token },
               data: {
-                token,
-                expires_at: expiresAt,
+                ...(keeps ? {} : { token, expires_at: expiresAt }),
                 ip_address: ip,
                 user_agent: userAgent?.slice(0, 500) ?? null,
                 lti_whole_class: wholeClass,
@@ -2109,15 +2146,18 @@ async function enrolOnce(
             })
           : { count: 0 };
         if (mine && count === 1) {
-          await tx.session.updateMany({
-            where: { lti_source_session_id: mine.id },
-            data: { expires_at: expiresAt },
-          });
+          if (!keeps) {
+            await tx.session.updateMany({
+              where: { lti_source_session_id: mine.id },
+              data: { expires_at: expiresAt },
+            });
+          }
           return {
             userId,
             sessionId: mine.id,
             refreshed: true as const,
-            expiresAt,
+            token: keeps ? mine.token : token,
+            expiresAt: keeps ? mine.expires_at : expiresAt,
             classroomId,
             membershipId,
             acceptedNow,
@@ -2238,12 +2278,17 @@ async function enrolOnce(
   const pair = await recordGradeTarget(outcome.userId, outcome.link, claims, item, db);
   // Every launch with a grade target queues its pair: the first posts what is
   // there already, and a page with nothing to tick is complete once opened.
-  if (pair) await queueGradeSync(pair);
+  // The learner is on the LMS gradebook's columns only once a course sync has
+  // matched them, so their first launch in the course queues one.
+  await Promise.all([
+    pair ? queueGradeSync(pair) : null,
+    firstInCourse ? queueLaunchCourseSync(outcome.link) : null,
+  ]);
   return {
     userId: outcome.userId,
     sessionId: outcome.sessionId,
     ...('refreshed' in outcome && outcome.refreshed ? { refreshed: true as const } : {}),
-    token: outcome.sessionId === null ? null : token,
+    token: outcome.sessionId === null ? null : (outcome.token ?? token),
     expiresAt: outcome.expiresAt,
     classroomId: outcome.classroomId,
     path,
@@ -2311,6 +2356,9 @@ async function recordGradeTarget(
           refused_at: null,
           refused_reason: null,
           deadline_handled_for: null,
+          // Now a target of another item: first opened by this launch, which
+          // is a page's hand-in time when it has nothing to tick.
+          ...(existing.page_id !== fields.page_id ? { created_at: new Date() } : {}),
         },
       });
     } else if (existing.refused_reason === 'gone') {

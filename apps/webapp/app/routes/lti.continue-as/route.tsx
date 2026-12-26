@@ -43,7 +43,7 @@ export const loader = async ({ request, url }: Route.LoaderArgs) => {
     claims: LaunchClaims;
     join?: { linkId: string; userId: string };
     own?: boolean;
-  }>('continue-as', state, ticketBinding(request), { consume: false });
+  }>('continue-as', state, ticketBinding(request, state), { consume: false });
   if (!data || !state) throw redirect('/lti/notice?reason=expired');
   // Never under View as (a browser any of whose sessions is).
   if (await browserViewingAs(request)) throw redirect('/lti/notice?reason=viewing_as');

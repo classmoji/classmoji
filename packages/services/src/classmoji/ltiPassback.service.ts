@@ -21,6 +21,8 @@
  *   item ticked; a page whose body has none is complete once opened from the
  *   LMS). A page whose body cannot be read (no `content.json`, a legacy HTML
  *   page, a read that fails) posts nothing.
+ * With the score goes when the work was handed in: the time Classmoji measures
+ * its lateness from (`gradedAs`), so the LMS does not date it by the grading.
  * An unpublished assignment or a draft page posts nothing. A score that went
  * away (a removed grade) clears the LMS score, only when one was sent.
  *
@@ -110,7 +112,12 @@ export type SkipReason =
   | 'same_score'
   | 'stale';
 
-export type PairScore = { score: number | null } | { skip: SkipReason };
+/**
+ * What a pair posts: its score (null clears it) and when the scored work was
+ * handed in, null when there is none (no score, a missed deadline's 0, staff
+ * grading work never handed in).
+ */
+export type PairScore = { score: number | null; handedInAt: Date | null } | { skip: SkipReason };
 
 /** Seams for tests: the clock, the page body, the AGS call. */
 export interface PassbackDeps {
@@ -215,7 +222,10 @@ export async function itemScores(
         const graded = (items.get(id) ?? []).find(i => i.assignment_id === assignment.id);
         return [
           id,
-          { score: cell({ type: 'QUIZ', item: graded, emojiMappings: {}, settings: {} as never }) },
+          gradedAs(
+            cell({ type: 'QUIZ', item: graded, emojiMappings: {}, settings: {} as never }),
+            graded?.handed_in_at
+          ),
         ];
       })
     );
@@ -237,7 +247,7 @@ export async function itemScores(
           emojiMappings: {},
           settings: {} as never,
         });
-        return [id, { score }];
+        return [id, gradedAs(score, item?.handed_in_at)];
       })
     );
   }
@@ -291,16 +301,15 @@ export async function itemScores(
     );
     // No submission row: the gradebook's "–", so nothing (a clear where a
     // score was sent, as when a team or repo is deleted).
-    scores.set(id, {
-      score: submission
-        ? cell({
-            type: 'REPO',
-            submission: submission as unknown as GitRepoAssignment,
-            emojiMappings,
-            settings,
-          })
-        : null,
-    });
+    const score = submission
+      ? cell({
+          type: 'REPO',
+          submission: submission as unknown as GitRepoAssignment,
+          emojiMappings,
+          settings,
+        })
+      : null;
+    scores.set(id, gradedAs(score, submission?.closed_at));
   }
   return scores;
 }
@@ -312,6 +321,15 @@ function cell(input: Parameters<typeof gradebookCellValue>[0]): number | null {
     ? null
     : round1(Math.min(SCORE_MAXIMUM, Math.max(0, value)));
 }
+
+/** A score with when its work was handed in; a clear has no such time. */
+const gradedAs = (
+  score: number | null,
+  handedInAt: Date | string | null | undefined
+): { score: number | null; handedInAt: Date | null } => ({
+  score,
+  handedInAt: score !== null && handedInAt ? new Date(handedInAt) : null,
+});
 
 async function pageScores(
   pageId: string,
@@ -340,18 +358,29 @@ async function pageScores(
   }
   if (!Array.isArray(blocks)) return all({ skip: 'unreadable' });
   const targets = [...new Set(checkTargetIds(blocks))];
-  if (targets.length === 0) return all({ score: PAGE_COMPLETE_SCORE });
+  if (targets.length === 0) {
+    // Complete once opened from the LMS: the first launch of the page.
+    const opened = await db.ltiGradeTarget.groupBy({
+      by: ['user_id'],
+      where: { page_id: page.id, user_id: { in: users } },
+      _min: { created_at: true },
+    });
+    const at = new Map(opened.map(row => [row.user_id, row._min.created_at]));
+    return new Map(users.map(id => [id, gradedAs(PAGE_COMPLETE_SCORE, at.get(id))]));
+  }
   const ticked = await db.pageSectionCheck.groupBy({
     by: ['user_id'],
     where: { page_id: page.id, user_id: { in: users }, block_id: { in: targets } },
     _count: { _all: true },
+    _max: { checked_at: true },
   });
-  const count = new Map(ticked.map(row => [row.user_id, row._count._all]));
+  const checks = new Map(ticked.map(row => [row.user_id, row]));
   return new Map(
-    users.map(id => [
-      id,
-      { score: (count.get(id) ?? 0) >= targets.length ? PAGE_COMPLETE_SCORE : null },
-    ])
+    users.map(id => {
+      const own = checks.get(id);
+      const complete = (own?._count._all ?? 0) >= targets.length;
+      return [id, gradedAs(complete ? PAGE_COMPLETE_SCORE : null, own?._max.checked_at)];
+    })
   );
 }
 
@@ -571,7 +600,7 @@ function targetScore(
   target: Pick<TargetWithLink, 'last_score_sent' | 'last_sent_at'>,
   value: PairScore,
   at: Date
-): { score: number | null } | { skip: SkipReason } {
+): PairScore {
   if ('skip' in value) {
     return { skip: value.skip === 'item_gone' ? 'other_classroom' : value.skip };
   }
@@ -702,6 +731,8 @@ export async function syncGradePair(
           lineitemUrl: target.lineitem_url,
           lmsUserId: target.lms_user_id,
           score,
+          handedInAt: decided.handedInAt,
+          canvas: link.platform.kind === 'canvas',
           timestamp: computed.at,
         },
         { now: computed.at, db, ...(deps.agsSeams ? { __testOnly: deps.agsSeams } : {}) }

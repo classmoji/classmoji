@@ -1016,7 +1016,7 @@ describe.skipIf(!RUN)('LTI launch branches (real database)', async () => {
       await h.signIn(jar, owner.id);
       const screen = await h.launch(jar, i, { roles: instructor, contextId: 'canvas-course' });
       const state = stateOf(where(screen));
-      const binding = decodeURIComponent(jar.get('classmoji.lti_ticket')!);
+      const binding = jar.binding()!;
       const stored = await ltiLaunch.readState<BindState>('bind', state, binding, {
         consume: false,
       });
@@ -1082,7 +1082,7 @@ describe.skipIf(!RUN)('LTI launch branches (real database)', async () => {
       const body = (await posted.json()) as { refused: string; state: string };
       expect(body.refused).toBe('mode_changed');
       expect(await db.ltiCourseLink.count({ where: { platform_id: p.id } })).toBe(0);
-      const binding = decodeURIComponent(jar.get('classmoji.lti_ticket')!);
+      const binding = jar.binding()!;
       const next = await ltiLaunch.readState<BindState>('bind', body.state, binding, {
         consume: false,
       });
@@ -1108,7 +1108,7 @@ describe.skipIf(!RUN)('LTI launch branches (real database)', async () => {
       const jar = new Jar();
       await h.signIn(jar, owner.id);
       const screen = await h.launch(jar, i, { roles: instructor, contextId: 'later-course' });
-      const binding = decodeURIComponent(jar.get('classmoji.lti_ticket')!);
+      const binding = jar.binding()!;
       const stored = await ltiLaunch.readState<BindState>('bind', stateOf(where(screen)), binding, {
         consume: false,
       });
@@ -1423,7 +1423,7 @@ describe.skipIf(!RUN)('LTI launch branches (real database)', async () => {
         const jar = new Jar();
         await h.signIn(jar, owner.id);
         const screen = await h.launch(jar, i, { roles: instructor, contextId: `again-${how}` });
-        const binding = decodeURIComponent(jar.get('classmoji.lti_ticket')!);
+        const binding = jar.binding()!;
         const stored = await ltiLaunch.readState<BindState>(
           'bind',
           stateOf(where(screen)),
@@ -1442,7 +1442,7 @@ describe.skipIf(!RUN)('LTI launch branches (real database)', async () => {
       const jar = new Jar();
       await h.signIn(jar, owner.id);
       const screen = await h.launch(jar, i, { roles: instructor, contextId: 'other-kind-bind' });
-      const binding = decodeURIComponent(jar.get('classmoji.lti_ticket')!);
+      const binding = jar.binding()!;
       const stored = await ltiLaunch.readState<BindState>('bind', stateOf(where(screen)), binding, {
         consume: false,
       });

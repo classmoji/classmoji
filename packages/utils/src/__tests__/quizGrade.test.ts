@@ -201,12 +201,19 @@ describe('quizGradeItem', () => {
       raw_grade: 82,
       counts_as_zero: false,
       late_hours: 5,
+      handed_in_at: at(5, 10),
       counting_raw_percentage: 82,
       counting_attempt_id: 'a',
       counting_adjusted: false,
       counting_adjusted_emoji: null,
       counting_orphaned: false,
     });
+  });
+
+  it('is handed in when the attempt that counts was, not a later one', () => {
+    const best = attempt('a', at(-3), at(-2), 90);
+    const retake = attempt('b', at(-1), at(1), 40);
+    expect(quizGradeItem({ ...base, attempts: [best, retake] })!.handed_in_at).toEqual(at(-2));
   });
 
   it('carries the extra-credit flag and weight', () => {
@@ -227,6 +234,7 @@ describe('quizGradeItem', () => {
       late_hours: 0,
       counting_raw_percentage: null,
     });
+    expect(item!.handed_in_at).toBeUndefined();
   });
 
   it('no item before the deadline with no attempt', () => {
