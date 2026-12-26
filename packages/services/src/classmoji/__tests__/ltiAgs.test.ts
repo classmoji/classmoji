@@ -356,6 +356,14 @@ describe('scoresUrl and scoreBody', () => {
     }
   });
 
+  it('a hand-in time ahead of the score is sent as the score’s own time', () => {
+    const ahead = new Date(ts.getTime() + 3_600_000);
+    // MUTATION: send it as it is → Canvas answers 400 and the score is refused.
+    expect(
+      scoreBody({ lmsUserId: 'sub-1', score: 50, handedInAt: ahead, canvas: true }, ts)
+    ).toMatchObject({ submission: { submittedAt: ts.toISOString() } });
+  });
+
   it('a score with no work behind it tells Canvas nothing was submitted, and another LMS only the score', () => {
     const zero = {
       userId: 'sub-1',
@@ -416,6 +424,18 @@ describe('postScore', () => {
         ts
       )
     );
+  });
+
+  it('a score with no hand-in says so to Canvas only', async () => {
+    for (const canvas of [true, false]) {
+      const { seams, requests } = lmsWith(() => ({ status: 200 }));
+      await postScore(input({ score: 0, handedInAt: null, canvas }), {
+        db: goodDb().db,
+        __testOnly: seams,
+      });
+      const body = JSON.parse(requests.find(r => r.url !== TOKEN_URL)!.body!);
+      expect(CANVAS_SUBMISSION_KEY in body).toBe(canvas);
+    }
   });
 
   it('a clear posts no scoreGiven', async () => {

@@ -89,8 +89,8 @@ describe('queueLaunchCourseSync', () => {
           concurrencyKey: 'lti-course:link-1',
           debounce: {
             key: 'lti-course-launch:link-1',
-            delay: '30s',
-            maxDelay: '5m',
+            delay: '5m',
+            maxDelay: '30m',
             mode: 'trailing',
           },
         },

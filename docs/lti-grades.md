@@ -31,7 +31,7 @@ Coursera keeps one of two scores for a graded item, set by its author under "Gra
 
 ### When the work was handed in
 
-A score carries the time the work was handed in (`handedInAt`, sent as `submission.submittedAt`): the time Classmoji measures lateness from.
+A score carries the time the work was handed in (`handedInAt`, sent as `submission.submittedAt`), for an assignment the time Classmoji measures lateness from.
 
 | Item | Time |
 |---|---|
@@ -40,10 +40,11 @@ A score carries the time the work was handed in (`handedInAt`, sent as `submissi
 | SUBMISSION | the hand-in's `submitted_at`, the team's on a team assignment |
 | Page | the last check target ticked; with none, the first launch of the page |
 
-- Without it Canvas dates the submission by the score's arrival: on-time work graded after the due date shows late and loses the course's late penalty, and each score uses up an attempt.
+- Without it Canvas dates the submission by the score's arrival: on-time work graded after the due date shows late and loses points to the course's late penalty, and each score uses up an attempt.
 - A score with no work behind it (a missed deadline's 0, or a REPO submission graded while still open) has no such time. Canvas is told that nothing was submitted (`new_submission: false`); another LMS gets the score alone.
 - Canvas compares the time with its own due date. It knows nothing of hours bought or a waived penalty in Classmoji, so such work shows late there when the Canvas assignment has the earlier due date.
-- A score equal to the last one sent is not sent again, so a new hand-in time alone is not sent.
+- A time in the future (a commit dated by a wrong clock) is sent as the score's own time: Canvas refuses a score whose submission is ahead of it.
+- A score equal to the last one sent is not sent again, so a new hand-in time alone is not sent: work graded before it was handed in stays without a submission in the LMS until its score changes.
 
 ## Queueing a sync
 
@@ -117,10 +118,10 @@ The daily task `lti-grade-reconcile` (`reconcileGradeTargets`) scores every grad
 
 The task `lti-course-sync`: one run per link at a time and two in all, daily through `lti-roster-daily`, soon after a learner's first launch in the course, and on request at most once a minute per link.
 
-- The first launch's run (`queueLaunchCourseSync`, with `gradebook_sync` on) is debounced per link, so a class opening it together starts one. A learner is on no column until a course sync has matched them, so without it their scores would wait for the daily run.
+- The first launch's run (`queueLaunchCourseSync`, with `gradebook_sync` on) is debounced per link (5 minutes quiet, 30 at most), so a class opening it together starts one. A learner is on no column until a course sync has matched them, so without it their scores would wait for the daily run, as they do when this run fails.
 - It runs for an approved Canvas link of an ACTIVE, non-archived, non-example classroom with `gradebook_sync` or in Classmoji-accounts mode (`courseSyncRefusal`).
 - A run calls the LMS for at most `COURSE_SYNC_LMS_BUDGET_MS` (12 minutes, under the task's 15). Past it, it reads and makes nothing more (a roster read cut short is incomplete), writes what it did and queues the targets it made.
-- A call a later try may pass (a rate limit, a 5xx, a timeout) is not tried again within the run, except a 401 once with a new token. The roster read, the rechecks or the column making it belongs to stops there, and the next daily run or "Sync now" does the rest.
+- A call a later try may pass (a rate limit, a 5xx, a timeout) is not tried again within the run, except a 401 once with a new token. The roster read, the rechecks or the column making it belongs to stops there, and the course's next run does the rest.
 - A course link deleted meanwhile ends the run as `not_found`.
 - A sync request Trigger does not take answers `CourseSyncNotStarted` (web 503, MCP `COURSE_SYNC_NOT_STARTED`: try again).
 - The screen and `lti_roster_list` name every reason a link's columns can be neither found again nor made, each in its own sentence (`columnBlocks`). The screen's card names why a link does not sync from `sync_blocks`, the same list without `gradebook_off` in a Classmoji-accounts class.

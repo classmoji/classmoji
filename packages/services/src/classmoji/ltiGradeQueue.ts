@@ -12,6 +12,9 @@
  * whom a change touches (submissions, teams, attempts, hand-ins) asks for the
  * target in its first read, so without one it finds no row and stops.
  *
+ * A learner's first launch in a course also queues that course's sync
+ * (`queueLaunchCourseSync`), which gives them their gradebook columns.
+ *
  * Nothing here throws to its caller: a failed queue costs one stale LMS score
  * until the pair's next change, never the grade write that called it.
  *
@@ -51,9 +54,13 @@ export const SYNC_DEBOUNCE_DELAY = '5s';
 /** The longest a stream of changes can push a pair's run back. */
 export const SYNC_DEBOUNCE_MAX_DELAY = '1m';
 /** The quiet time a course waits for more first launches before its sync starts. */
-export const LAUNCH_SYNC_DELAY = '30s';
-/** The longest a stream of first launches can push that sync back. */
-export const LAUNCH_SYNC_MAX_DELAY = '5m';
+export const LAUNCH_SYNC_DELAY = '5m';
+/**
+ * The longest a stream of first launches can push that sync back. Longer than
+ * a run may take, so a steady stream does not queue runs behind each other:
+ * each holds one of the two places every course shares.
+ */
+export const LAUNCH_SYNC_MAX_DELAY = '30m';
 
 export const pairKey = (pair: GradePair): string =>
   'assignmentId' in pair
@@ -232,10 +239,10 @@ export const courseSyncOptions = (courseLinkId: string) => ({
  * Queue a course sync after a learner's first launch in an LMS course whose
  * gradebook sync is on (Canvas): it matches the learner on the roster, makes
  * their column targets and posts what is graded already. Until then their
- * scores reach no gradebook column. A class opening it together is one
- * debounced run; a launch while a run is under way queues another after it,
- * which reads the roster again. The task checks everything else about the
- * link, and the daily run covers one that failed. Never throws.
+ * scores reach no gradebook column. Launches less than the delay apart share
+ * one run; one made while a run is under way waits for the next. The task
+ * checks everything else about the link, and the daily run covers one that
+ * failed. Never throws.
  */
 export async function queueLaunchCourseSync(
   link: { id: string; gradebook_sync: boolean; platform: { kind: string } },

@@ -210,6 +210,12 @@ describe('quizGradeItem', () => {
     });
   });
 
+  it('is handed in when the attempt that counts was, not a later one', () => {
+    const best = attempt('a', at(-3), at(-2), 90);
+    const retake = attempt('b', at(-1), at(1), 40);
+    expect(quizGradeItem({ ...base, attempts: [best, retake] })!.handed_in_at).toEqual(at(-2));
+  });
+
   it('carries the extra-credit flag and weight', () => {
     const item = quizGradeItem({
       ...base,

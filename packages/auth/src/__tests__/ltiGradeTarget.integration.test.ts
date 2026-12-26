@@ -370,6 +370,44 @@ describe.skipIf(!RUN)('LTI grade targets from learner launches (real database)',
     ]);
   });
 
+  it('a link pointed at another page counts as opened from then; a new line item alone does not', async () => {
+    const opened = new Date('2026-09-10T12:00:00Z');
+    const other = await db.page.create({
+      data: {
+        classroom_id: classroom.id,
+        title: 'Moved to',
+        slug: `moved-${randomBytes(3).toString('hex')}`,
+        content_path: `pages/moved-${randomBytes(3).toString('hex')}`,
+        created_by: owner.id,
+        is_draft: false,
+      },
+    });
+    const enter = async (page: string, item: number) =>
+      (
+        await open(
+          claimsWith(
+            { sub: 'nan', custom: { page_id: page } },
+            {
+              ...agsClaim({ lineitem: lineitem(item) }),
+              [`${LTI}resource_link`]: { id: 'rl-page-2' },
+            }
+          )
+        )
+      ).userId;
+    const userId = await enter(pageId, 30);
+    await db.ltiGradeTarget.updateMany({
+      where: { user_id: userId },
+      data: { created_at: opened },
+    });
+    await enter(pageId, 31);
+    expect((await targetsOf(userId))[0]!.created_at).toEqual(opened);
+    // MUTATION: keep the time → page B is handed in when page A was opened.
+    await enter(other.id, 31);
+    const [moved] = await targetsOf(userId);
+    expect(moved!.page_id).toBe(other.id);
+    expect(moved!.created_at.getTime()).toBeGreaterThan(Date.now() - 60_000);
+  });
+
   it('a launch naming a line item the LMS had answered gone drops that refusal; what was sent stays', async () => {
     const launch = (n: number) =>
       open(

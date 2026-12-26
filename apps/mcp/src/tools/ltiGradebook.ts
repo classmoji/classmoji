@@ -183,7 +183,7 @@ export const ltiRosterListTool: ToolDefinition<RosterListArgs> = {
     'invite_pending (matched to a student who has yet to accept: sent once they accept)). ' +
     'Each person: id, name, git login. Only the owner gets the LMS email (never verified by ' +
     "Classmoji), each person's email masked, and drop_proposed (a matched student who left " +
-    'the LMS course: roster_remove_student removes them). Synced daily and by ' +
+    'the LMS course: roster_remove_student removes them). Synced daily, after first launches and by ' +
     'lti_course_sync. Owner and teachers.',
   scope: 'read',
   roles: OWNER_TEACHER,

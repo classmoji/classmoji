@@ -611,11 +611,16 @@ describe.skipIf(!RUN)('LMS grade passback (real database)', async () => {
     it('a score equal to the last one sent is not posted again', async () => {
       const lab = await repoAssignment();
       const a = await student('same');
-      await submission(lab, { studentId: a }, ['👍']);
+      const subId = await submission(lab, { studentId: a }, ['👍']);
       const t = await target(a, lab);
       await run({ assignmentId: lab.assignmentId, userId: a });
       expect(post).toHaveBeenCalledTimes(1);
       post.mockClear();
+      // Handed in since, with the same score: a new time alone is not sent.
+      await db.gitRepoAssignment.update({
+        where: { id: subId },
+        data: { status: 'CLOSED', closed_at: new Date() },
+      });
       expect(await run({ assignmentId: lab.assignmentId, userId: a })).toEqual([
         { targetId: t.id, result: 'skipped', reason: 'same_score' },
       ]);
@@ -849,11 +854,19 @@ describe.skipIf(!RUN)('LMS grade passback (real database)', async () => {
       const a = await student('page-none');
       const firstOpened = new Date(Date.now() - 5 * H);
       const t = await target(a, { pageId: p }, { created_at: firstOpened });
+      // Opened from a second link later: the first launch stands.
+      const again = await target(a, { pageId: p }, { created_at: new Date(Date.now() - H) });
       // Another student's earlier launch is not this one's.
       const b = await student('page-none-b');
       await target(b, { pageId: p }, { created_at: new Date(Date.now() - 9 * H) });
-      expect(await run({ pageId: p, userId: a })).toEqual([{ targetId: t.id, result: 'posted' }]);
-      expect(posted()[0]).toMatchObject({ score: 100, handedInAt: firstOpened });
+      expect(await run({ pageId: p, userId: a })).toEqual([
+        { targetId: t.id, result: 'posted' },
+        { targetId: again.id, result: 'posted' },
+      ]);
+      expect(posted().map(s => [s.score, s.handedInAt])).toEqual([
+        [100, firstOpened],
+        [100, firstOpened],
+      ]);
       expect(loadBlocks).toHaveBeenCalled();
     });
 

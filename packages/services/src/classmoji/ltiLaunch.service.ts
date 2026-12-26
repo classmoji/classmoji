@@ -2278,8 +2278,8 @@ async function enrolOnce(
   const pair = await recordGradeTarget(outcome.userId, outcome.link, claims, item, db);
   // Every launch with a grade target queues its pair: the first posts what is
   // there already, and a page with nothing to tick is complete once opened.
-  // Their scores reach the LMS gradebook's columns once a course sync has
-  // matched them, so a first launch starts one.
+  // The learner is on the LMS gradebook's columns only once a course sync has
+  // matched them, so their first launch in the course queues one.
   await Promise.all([
     pair ? queueGradeSync(pair) : null,
     firstInCourse ? queueLaunchCourseSync(outcome.link) : null,
@@ -2356,6 +2356,9 @@ async function recordGradeTarget(
           refused_at: null,
           refused_reason: null,
           deadline_handled_for: null,
+          // Now a target of another item: first opened by this launch, which
+          // is a page's hand-in time when it has nothing to tick.
+          ...(existing.page_id !== fields.page_id ? { created_at: new Date() } : {}),
         },
       });
     } else if (existing.refused_reason === 'gone') {

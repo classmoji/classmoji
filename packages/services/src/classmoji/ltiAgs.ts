@@ -298,9 +298,11 @@ export const CANVAS_SUBMISSION_KEY = 'https://canvas.instructure.com/lti/submiss
  * `handedInAt` is when the scored work was handed in, sent as the submission's
  * time. Without it Canvas takes each score for a new submission made as the
  * score arrives: on-time work graded after the due date shows late (and loses
- * the course's late penalty), and each new score uses up an attempt. For a
+ * points to the course's late penalty), and each new score uses up an attempt. For a
  * score with no work behind it (null: a missed deadline's 0), Canvas is told
  * that nothing was submitted (`canvas`; another LMS gets the score alone).
+ * A time ahead of the score's own (a commit dated by a wrong clock) is sent as
+ * the score's: Canvas refuses a score whose submission is in the future.
  */
 export function scoreBody(
   {
@@ -325,7 +327,13 @@ export function scoreBody(
         activityProgress: 'Completed',
         gradingProgress: 'FullyGraded',
         timestamp: timestamp.toISOString(),
-        ...(handedInAt ? { submission: { submittedAt: handedInAt.toISOString() } } : {}),
+        ...(handedInAt
+          ? {
+              submission: {
+                submittedAt: (handedInAt < timestamp ? handedInAt : timestamp).toISOString(),
+              },
+            }
+          : {}),
         ...(!handedInAt && canvas ? { [CANVAS_SUBMISSION_KEY]: { new_submission: false } } : {}),
       };
 }
