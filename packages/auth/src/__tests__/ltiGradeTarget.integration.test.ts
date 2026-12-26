@@ -11,7 +11,10 @@
  *   - a second launch with another line item forgets what was last sent; the
  *     same line item keeps it, dropping only a refusal stored as `gone` (the
  *     line item answered again);
- *   - the launch never fails because of the target.
+ *   - the launch never fails because of the target;
+ *   - a learner's first launch in a Canvas course whose gradebook sync is on
+ *     queues that course's sync; a relaunch, a test student and a course with
+ *     the sync off queue none.
  *
  * Most cases call `openLaunch` directly with claims built as the harness's
  * `claimsFor` builds them (plus the AGS claim, which the harness does not
@@ -28,7 +31,9 @@ import {
   Jar,
   LTI,
   makeHarness,
+  ROLE,
   RUN,
+  TEST_USER,
   WEBAPP,
   type FakeInstall,
   type FakePlatform,
@@ -491,5 +496,56 @@ describe.skipIf(!RUN)('LTI grade targets from learner launches (real database)',
         page_id: pageId,
       }),
     ]);
+  });
+
+  describe('the course sync a first launch queues', () => {
+    const tenant = 'school.instructure.com';
+    async function canvasCourse(gradebookSync = true) {
+      const canvas = await h.createPlatform({
+        kind: 'canvas',
+        multiTenant: true,
+        apiOrigin: 'https://*.instructure.com',
+      });
+      const install = await h.createInstall(canvas, { registeredBy: owner.id, tenant });
+      const room = await h.createClassroom(owner.id);
+      const course = await h.createLink(install, room.id, { courseKey: 'cv-1', boundBy: owner.id });
+      await db.ltiCourseLink.update({
+        where: { id: course.id },
+        data: { gradebook_sync: gradebookSync },
+      });
+      const enter = async (sub: string, over: LaunchOptions = {}) => {
+        const response = await h.launch(new Jar(), install, { sub, contextId: 'cv-1', ...over });
+        expect(response.headers.get('location')).toContain(`/student/${room.slug}`);
+      };
+      return { course, enter };
+    }
+    const courseSyncs = () =>
+      trigger.mock.calls.filter(([id]) => id === 'lti-course-sync').map(([, payload]) => payload);
+
+    // MUTATION: queue it on every launch → the relaunch queues a second one.
+    it('once per learner, with no item named: a relaunch queues none', async () => {
+      const { course, enter } = await canvasCourse();
+      await enter('kim');
+      expect(courseSyncs()).toEqual([{ courseLinkId: course.id }]);
+      await enter('kim');
+      expect(courseSyncs()).toHaveLength(1);
+      await enter('lee');
+      expect(courseSyncs()).toHaveLength(2);
+    });
+
+    it('none with the gradebook sync off', async () => {
+      const { enter } = await canvasCourse(false);
+      await enter('max');
+      expect(courseSyncs()).toEqual([]);
+    });
+
+    it('none for a test student', async () => {
+      const { enter } = await canvasCourse();
+      await enter('canvas-test-student', {
+        roles: [ROLE('Learner'), TEST_USER],
+        custom: { masquerading_user: '777' },
+      });
+      expect(courseSyncs()).toEqual([]);
+    });
   });
 });

@@ -8,6 +8,8 @@
  *   - a rejected trigger or a failed read never reaches the caller;
  *   - the scope's `where` (assignment, quiz, classroom, page; users deduped);
  *   - `submissionScopes` expands a team repo to every team member;
+ *   - a first launch queues its course's sync, debounced per link, only on
+ *     Canvas with the gradebook sync on; a failure never reaches the launch;
  *   - the fan-out task's body batches at most 500 pairs per batch, each with
  *     the same per-pair options.
  */
@@ -16,10 +18,12 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   DIRECT_PAIR_LIMIT,
   isGradeSyncScope,
+  LTI_COURSE_SYNC_TASK_ID,
   LTI_GRADE_FANOUT_TASK_ID,
   LTI_GRADE_SYNC_TASK_ID,
   pairsFor,
   queueGradeSync,
+  queueLaunchCourseSync,
   queueSubmissionSync,
   scopeWhere,
   submissionScopes,
@@ -63,6 +67,53 @@ describe('syncTriggerOptions', () => {
       concurrencyKey: 'p:p1:u1',
       debounce: { key: 'lti-grade:p:p1:u1', delay: '5s', maxDelay: '1m', mode: 'trailing' },
     });
+  });
+});
+
+describe('queueLaunchCourseSync', () => {
+  const link = (over: { gradebook_sync?: boolean; kind?: string } = {}) => ({
+    id: 'link-1',
+    gradebook_sync: over.gradebook_sync ?? true,
+    platform: { kind: over.kind ?? 'canvas' },
+  });
+  const deps = () => ({ configured: () => true, trigger: vi.fn(async () => ({ id: 'run_1' })) });
+
+  it('starts one run per course, debounced, one at a time per link', async () => {
+    const d = deps();
+    await queueLaunchCourseSync(link(), d);
+    expect(d.trigger.mock.calls).toEqual([
+      [
+        LTI_COURSE_SYNC_TASK_ID,
+        { courseLinkId: 'link-1' },
+        {
+          concurrencyKey: 'lti-course:link-1',
+          debounce: {
+            key: 'lti-course-launch:link-1',
+            delay: '30s',
+            maxDelay: '5m',
+            mode: 'trailing',
+          },
+        },
+      ],
+    ]);
+  });
+
+  it('starts nothing with the gradebook sync off, on Coursera, or with no Trigger', async () => {
+    const d = deps();
+    await queueLaunchCourseSync(link({ gradebook_sync: false }), d);
+    await queueLaunchCourseSync(link({ kind: 'coursera' }), d);
+    await queueLaunchCourseSync(link(), { ...d, configured: () => false });
+    expect(d.trigger).not.toHaveBeenCalled();
+  });
+
+  it('a trigger that fails never reaches the launch', async () => {
+    const trigger = vi.fn(async () => {
+      throw new Error('Trigger is down');
+    });
+    await expect(
+      queueLaunchCourseSync(link(), { configured: () => true, trigger })
+    ).resolves.toBeUndefined();
+    expect(trigger).toHaveBeenCalledTimes(1);
   });
 });
 

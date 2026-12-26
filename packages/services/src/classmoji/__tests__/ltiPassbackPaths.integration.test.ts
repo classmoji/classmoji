@@ -592,12 +592,15 @@ describe.skipIf(!RUN)('every grade-changing path posts the new score (real datab
     const student = await user('essay', 'STUDENT');
     const assignmentId = await handInAssignment();
     await targets(student, assignmentId);
-    const submissionId = await handIn(student, assignmentId);
+    const handedInAt = new Date(Date.now() - 3 * H);
+    const submissionId = await handIn(student, assignmentId, handedInAt);
 
     await grade(submissionId, '👍');
     let synced = await syncQueued();
     expect(synced.pairs).toEqual([{ assignmentId, userId: student }]);
     expect({ canvas: synced.canvas, coursera: synced.coursera }).toEqual(both(80));
+    // Graded now, handed in then: the LMS gets then.
+    expect(post.mock.calls.map(([args]) => args.handedInAt)).toEqual([handedInAt, handedInAt]);
 
     trigger.calls.length = 0;
     post.mockClear();
@@ -753,10 +756,12 @@ describe.skipIf(!RUN)('every grade-changing path posts the new score (real datab
     const { tagId } = await teamOf([ann, ben]);
     const assignmentId = await handInAssignment({ tagId });
     for (const who of [ann, ben, other]) await targets(who, assignmentId);
-    await grade(await handIn(ann, assignmentId), '👍');
+    const handedInAt = new Date(Date.now() - 3 * H);
+    await grade(await handIn(ann, assignmentId, handedInAt), '👍');
 
     const synced = await syncQueued();
     expect(synced.pairs.map(p => p.userId).sort()).toEqual([ann, ben].sort());
+    expect(post.mock.calls.map(([args]) => args.handedInAt)).toEqual(Array(4).fill(handedInAt));
     expect(synced.canvas.map(p => p.score)).toEqual([80, 80]);
     expect(synced.coursera.map(p => p.score)).toEqual([80, 80]);
   });

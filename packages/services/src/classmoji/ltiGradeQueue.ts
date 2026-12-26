@@ -27,6 +27,7 @@ import { isTriggerConfigured } from '../helper/triggerConfig.ts';
 
 export const LTI_GRADE_SYNC_TASK_ID = 'lti-grade-sync';
 export const LTI_GRADE_FANOUT_TASK_ID = 'lti-grade-sync-fanout';
+export const LTI_COURSE_SYNC_TASK_ID = 'lti-course-sync';
 
 /** One (item, student) pair: what one sync run posts. */
 export type GradePair =
@@ -49,6 +50,10 @@ export const DIRECT_PAIR_LIMIT = 25;
 export const SYNC_DEBOUNCE_DELAY = '5s';
 /** The longest a stream of changes can push a pair's run back. */
 export const SYNC_DEBOUNCE_MAX_DELAY = '1m';
+/** The quiet time a course waits for more first launches before its sync starts. */
+export const LAUNCH_SYNC_DELAY = '30s';
+/** The longest a stream of first launches can push that sync back. */
+export const LAUNCH_SYNC_MAX_DELAY = '5m';
 
 export const pairKey = (pair: GradePair): string =>
   'assignmentId' in pair
@@ -215,6 +220,47 @@ export async function queueGradeSync(scope: GradeSyncScope, deps: QueueDeps = {}
     });
   } catch (error) {
     reportError(error, { surface: 'lti.grade_queue' });
+  }
+}
+
+/** The trigger options of a link's course sync: one run at a time per link. */
+export const courseSyncOptions = (courseLinkId: string) => ({
+  concurrencyKey: `lti-course:${courseLinkId}`,
+});
+
+/**
+ * Queue a course sync after a learner's first launch in an LMS course whose
+ * gradebook sync is on (Canvas): it matches the learner on the roster, makes
+ * their column targets and posts what is graded already. Until then their
+ * scores reach no gradebook column. A class opening it together is one
+ * debounced run; a launch while a run is under way queues another after it,
+ * which reads the roster again. The task checks everything else about the
+ * link, and the daily run covers one that failed. Never throws.
+ */
+export async function queueLaunchCourseSync(
+  link: { id: string; gradebook_sync: boolean; platform: { kind: string } },
+  deps: Pick<QueueDeps, 'configured' | 'trigger'> = {}
+): Promise<void> {
+  if (!link.gradebook_sync || link.platform.kind !== 'canvas') return;
+  const configured = deps.configured ?? isTriggerConfigured;
+  const trigger = deps.trigger ?? defaultTrigger;
+  try {
+    if (!configured()) return;
+    await trigger(
+      LTI_COURSE_SYNC_TASK_ID,
+      { courseLinkId: link.id },
+      {
+        ...courseSyncOptions(link.id),
+        debounce: {
+          key: `lti-course-launch:${link.id}`,
+          delay: LAUNCH_SYNC_DELAY,
+          maxDelay: LAUNCH_SYNC_MAX_DELAY,
+          mode: 'trailing',
+        },
+      }
+    );
+  } catch (error) {
+    reportError(error, { surface: 'lti.course_queue' });
   }
 }
 

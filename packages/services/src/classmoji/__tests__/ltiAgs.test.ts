@@ -34,6 +34,7 @@ import {
   postScore,
   readPages,
   refusesScore,
+  CANVAS_SUBMISSION_KEY,
   scoreBody,
   scoresUrl,
   serviceToken,
@@ -334,24 +335,53 @@ describe('scoresUrl and scoreBody', () => {
     expect(scoresUrl(`${LMS}/lineitems/7/`)).toBe(`${LMS}/lineitems/7/scores`);
   });
 
-  it('a number posts fully graded out of 100; null posts a clear without scoreGiven', () => {
-    const ts = new Date('2026-12-14T12:00:00Z');
-    expect(scoreBody({ lmsUserId: 'sub-1', score: 87.5 }, ts)).toEqual({
+  const ts = new Date('2026-12-14T12:00:00Z');
+  const handedInAt = new Date('2026-12-10T09:30:15.250Z');
+
+  it('a number posts fully graded out of 100, with when the work was handed in', () => {
+    const graded = {
       userId: 'sub-1',
       scoreGiven: 87.5,
       scoreMaximum: 100,
       activityProgress: 'Completed',
       gradingProgress: 'FullyGraded',
       timestamp: ts.toISOString(),
-    });
-    const clear = scoreBody({ lmsUserId: 'sub-1', score: null }, ts);
-    expect(clear).toEqual({
+      submission: { submittedAt: '2026-12-10T09:30:15.250Z' },
+    };
+    // MUTATION: leave `submission` out → Canvas dates the work by the grading.
+    for (const canvas of [true, false]) {
+      expect(scoreBody({ lmsUserId: 'sub-1', score: 87.5, handedInAt, canvas }, ts)).toEqual(
+        graded
+      );
+    }
+  });
+
+  it('a score with no work behind it tells Canvas nothing was submitted, and another LMS only the score', () => {
+    const zero = {
       userId: 'sub-1',
-      activityProgress: 'Initialized',
-      gradingProgress: 'NotReady',
+      scoreGiven: 0,
+      scoreMaximum: 100,
+      activityProgress: 'Completed',
+      gradingProgress: 'FullyGraded',
       timestamp: ts.toISOString(),
+    };
+    const input = { lmsUserId: 'sub-1', score: 0, handedInAt: null };
+    expect(scoreBody({ ...input, canvas: true }, ts)).toEqual({
+      ...zero,
+      [CANVAS_SUBMISSION_KEY]: { new_submission: false },
     });
-    expect('scoreGiven' in clear).toBe(false);
+    expect(scoreBody({ ...input, canvas: false }, ts)).toEqual(zero);
+  });
+
+  it('null posts a clear without scoreGiven, and nothing about a submission', () => {
+    for (const canvas of [true, false]) {
+      expect(scoreBody({ lmsUserId: 'sub-1', score: null, handedInAt, canvas }, ts)).toEqual({
+        userId: 'sub-1',
+        activityProgress: 'Initialized',
+        gradingProgress: 'NotReady',
+        timestamp: ts.toISOString(),
+      });
+    }
   });
 });
 
@@ -364,6 +394,8 @@ describe('postScore', () => {
     lineitemUrl: LINEITEM,
     lmsUserId: 'sub-1',
     score: 92.3,
+    handedInAt: new Date('2026-12-10T09:30:15.250Z'),
+    canvas: true,
     timestamp: ts,
     ...over,
   });
@@ -378,7 +410,12 @@ describe('postScore', () => {
     expect(score.method).toBe('POST');
     expect(score.headers['content-type']).toBe('application/vnd.ims.lis.v1.score+json');
     expect(score.headers.authorization).toMatch(/^Bearer tok-\d+$/);
-    expect(JSON.parse(score.body!)).toEqual(scoreBody({ lmsUserId: 'sub-1', score: 92.3 }, ts));
+    expect(JSON.parse(score.body!)).toEqual(
+      scoreBody(
+        { lmsUserId: 'sub-1', score: 92.3, handedInAt: input().handedInAt, canvas: true },
+        ts
+      )
+    );
   });
 
   it('a clear posts no scoreGiven', async () => {
@@ -536,7 +573,15 @@ describe("a 403 that is Canvas's rate limit", () => {
   type Options = Parameters<typeof postScore>[1];
   const post = (options: Options) =>
     postScore(
-      { ...at, lineitemUrl: `${ITEMS}/7`, lmsUserId: 'sub-1', score: 90, timestamp: new Date() },
+      {
+        ...at,
+        lineitemUrl: `${ITEMS}/7`,
+        lmsUserId: 'sub-1',
+        score: 90,
+        handedInAt: null,
+        canvas: true,
+        timestamp: new Date(),
+      },
       options
     );
   const calls: [string, string, (options: Options) => Promise<unknown>][] = [

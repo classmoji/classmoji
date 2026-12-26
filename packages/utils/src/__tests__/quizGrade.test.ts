@@ -201,6 +201,7 @@ describe('quizGradeItem', () => {
       raw_grade: 82,
       counts_as_zero: false,
       late_hours: 5,
+      handed_in_at: at(5, 10),
       counting_raw_percentage: 82,
       counting_attempt_id: 'a',
       counting_adjusted: false,
@@ -227,6 +228,7 @@ describe('quizGradeItem', () => {
       late_hours: 0,
       counting_raw_percentage: null,
     });
+    expect(item!.handed_in_at).toBeUndefined();
   });
 
   it('no item before the deadline with no attempt', () => {

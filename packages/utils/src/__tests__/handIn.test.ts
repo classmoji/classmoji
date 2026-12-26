@@ -69,6 +69,7 @@ describe('handInGradeItem', () => {
       grade: 94,
       raw_grade: 100,
       late_hours: 3,
+      handed_in_at: now,
       counts_as_zero: false,
     });
   });

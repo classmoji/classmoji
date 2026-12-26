@@ -86,6 +86,11 @@ export interface GradedItem {
    * the gradebook's "waived" chip.
    */
   late_waived?: boolean;
+  /**
+   * When the work that counts was handed in: what its lateness is measured
+   * from (a quiz attempt's completion, a hand-in's time). Absent for a counted zero.
+   */
+  handed_in_at?: Date | string | null;
 }
 
 /**

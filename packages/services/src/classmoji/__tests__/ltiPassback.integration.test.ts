@@ -9,6 +9,9 @@
  *   - pages: 100 when complete (a body read with no check targets, or every
  *     target ticked by that student), else nothing, or a clear once a score
  *     was sent; a draft page, or one whose body cannot be read, posts nothing;
+ *   - with a score goes when its work was handed in (the submission's close,
+ *     the counting attempt's completion, the last tick, the first launch), and
+ *     none with a missed deadline's 0 or work graded while still open;
  *   - an equal score is not posted again; a newer stored send makes a run
  *     stale, and the conditional write never lets an older computation win;
  *   - a removed grade after a post clears it; a student with no submission
@@ -466,7 +469,46 @@ describe.skipIf(!RUN)('LMS grade passback (real database)', async () => {
       await run({ assignmentId: lab.assignmentId, userId: a });
       // 86.67 − 3 h × 2 = 80.67
       expect(posted()[0]!.score).toBe(80.7);
+      // The hours late are counted from the hand-in, so that is what is sent.
+      expect(posted()[0]!.handedInAt).toEqual(new Date(deadline.getTime() + 3 * H));
       expect((await stored(t.id)).last_score_sent).toBe(80.7);
+    });
+
+    it('work graded while still open has no hand-in time, and a clear has none', async () => {
+      const lab = await repoAssignment();
+      const a = await student('repo-open');
+      const subId = await submission(lab, { studentId: a }, ['👍']);
+      await target(a, lab);
+      await run({ assignmentId: lab.assignmentId, userId: a });
+      expect(posted()[0]).toMatchObject({ score: 80, handedInAt: null });
+
+      await db.gitRepoAssignment.update({
+        where: { id: subId },
+        data: { status: 'CLOSED', closed_at: new Date() },
+      });
+      await db.assignmentGrade.deleteMany({ where: { git_repo_assignment_id: subId } });
+      post.mockClear();
+      await run({ assignmentId: lab.assignmentId, userId: a });
+      expect(posted()[0]).toMatchObject({ score: null, handedInAt: null });
+    });
+
+    it('says whether the platform is Canvas', async () => {
+      const canvas = await course(classX, { platform: { kind: 'canvas' } });
+      const lab = await repoAssignment();
+      const a = await student('repo-kinds');
+      await submission(lab, { studentId: a }, ['👍']);
+      const viaCanvas = await target(a, lab, {
+        linkId: canvas.linkId,
+        lineitem: `${canvas.issuer}/api/lti/courses/1/line_items/1`,
+      });
+      const viaCoursera = await target(a, lab);
+      await run({ assignmentId: lab.assignmentId, userId: a });
+      expect(new Map(posted().map(p => [p.lmsUserId, p.canvas]))).toEqual(
+        new Map([
+          [viaCanvas.lms_user_id, true],
+          [viaCoursera.lms_user_id, false],
+        ])
+      );
     });
 
     it('before release posts nothing (unreleased)', async () => {
@@ -642,6 +684,7 @@ describe.skipIf(!RUN)('LMS grade passback (real database)', async () => {
     const savedToken = process.env.TRIGGER_ACCESS_TOKEN;
     let quizLab = '';
     let quizA = '';
+    const completedAt = new Date(Date.now() - H / 2);
     let subId = '';
 
     beforeAll(async () => {
@@ -671,7 +714,7 @@ describe.skipIf(!RUN)('LMS grade passback (real database)', async () => {
           quiz_id: quiz.id,
           user_id: quizA,
           started_at: new Date(Date.now() - H),
-          completed_at: new Date(Date.now() - H / 2),
+          completed_at: completedAt,
           partial_credit_percentage: 75,
         },
       });
@@ -693,7 +736,7 @@ describe.skipIf(!RUN)('LMS grade passback (real database)', async () => {
       expect(await run({ assignmentId: quizLab, userId: quizA })).toEqual([
         { targetId: t.id, result: 'posted' },
       ]);
-      expect(posted()[0]!.score).toBe(75);
+      expect(posted()[0]).toMatchObject({ score: 75, handedInAt: completedAt });
     });
 
     it('posts nothing while the quiz runtime is not configured', async () => {
@@ -804,9 +847,13 @@ describe.skipIf(!RUN)('LMS grade passback (real database)', async () => {
         { id: 'plain-heading', type: 'heading', props: { level: 2 } },
       ]);
       const a = await student('page-none');
-      const t = await target(a, { pageId: p });
+      const firstOpened = new Date(Date.now() - 5 * H);
+      const t = await target(a, { pageId: p }, { created_at: firstOpened });
+      // Another student's earlier launch is not this one's.
+      const b = await student('page-none-b');
+      await target(b, { pageId: p }, { created_at: new Date(Date.now() - 9 * H) });
       expect(await run({ pageId: p, userId: a })).toEqual([{ targetId: t.id, result: 'posted' }]);
-      expect(posted()[0]!.score).toBe(100);
+      expect(posted()[0]).toMatchObject({ score: 100, handedInAt: firstOpened });
       expect(loadBlocks).toHaveBeenCalled();
     });
 
@@ -824,6 +871,7 @@ describe.skipIf(!RUN)('LMS grade passback (real database)', async () => {
       const a = await student('page-a');
       const b = await student('page-b');
       const ta = await target(a, { pageId: p });
+      const hoursAgo = (n: number) => new Date(Date.now() - n * H);
       // B ticked everything; that never completes A's page.
       await db.pageSectionCheck.createMany({
         data: [
@@ -834,14 +882,21 @@ describe.skipIf(!RUN)('LMS grade passback (real database)', async () => {
       expect(await run({ pageId: p, userId: a })).toEqual([
         { targetId: ta.id, result: 'skipped', reason: 'same_score' },
       ]);
-      await db.pageSectionCheck.create({ data: { page_id: p, user_id: a, block_id: 'h-1' } });
+      await db.pageSectionCheck.create({
+        data: { page_id: p, user_id: a, block_id: 'h-1', checked_at: hoursAgo(3) },
+      });
       expect(await run({ pageId: p, userId: a })).toEqual([
         { targetId: ta.id, result: 'skipped', reason: 'same_score' },
       ]);
       expect(post).not.toHaveBeenCalled();
-      await db.pageSectionCheck.create({ data: { page_id: p, user_id: a, block_id: 'c-1' } });
+      const lastTick = hoursAgo(2);
+      await db.pageSectionCheck.create({
+        data: { page_id: p, user_id: a, block_id: 'c-1', checked_at: lastTick },
+      });
+      // A tick on a block that is no longer a target completes nothing.
+      await db.pageSectionCheck.create({ data: { page_id: p, user_id: a, block_id: 'gone' } });
       expect(await run({ pageId: p, userId: a })).toEqual([{ targetId: ta.id, result: 'posted' }]);
-      expect(posted()[0]!.score).toBe(100);
+      expect(posted()[0]).toMatchObject({ score: 100, handedInAt: lastTick });
       // Unticked again: a score had been sent, so it is cleared.
       await db.pageSectionCheck.deleteMany({ where: { page_id: p, user_id: a, block_id: 'c-1' } });
       post.mockClear();
@@ -1059,7 +1114,7 @@ describe.skipIf(!RUN)('LMS grade passback (real database)', async () => {
       ).toEqual({ skip: 'item_gone' });
       expect(
         await passback.pairScore({ assignmentId: lab.assignmentId, userId: a }, classX)
-      ).toEqual({ score: 100 });
+      ).toEqual({ score: 100, handedInAt: null });
     });
   });
 
@@ -1699,6 +1754,8 @@ describe.skipIf(!RUN)('LMS grade passback (real database)', async () => {
       await run({ assignmentId: repo.assignmentId, userId: a });
       await run({ assignmentId: quiz.assignmentId, userId: a });
       expect(posted().map(p => p.score)).toEqual([0, 0]);
+      // MUTATION: send the deadline as the time → the LMS shows a hand-in.
+      expect(posted().map(p => p.handedInAt)).toEqual([null, null]);
       expect((await stored(tRepo.id)).last_score_sent).toBe(0);
       expect((await stored(tQuiz.id)).last_score_sent).toBe(0);
     });

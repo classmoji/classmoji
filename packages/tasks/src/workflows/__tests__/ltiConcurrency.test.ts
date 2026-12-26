@@ -19,7 +19,6 @@ vi.mock('@classmoji/services/lti-passback', () => ({
   LTI_GRADE_RECONCILE_TASK_ID: 'lti-grade-reconcile',
 }));
 vi.mock('@classmoji/services/lti-gradebook', () => ({
-  LTI_COURSE_SYNC_TASK_ID: 'lti-course-sync',
   LTI_ROSTER_DAILY_TASK_ID: 'lti-roster-daily',
 }));
 
