@@ -450,6 +450,26 @@ describe('listForStudent — work the student cannot open yet (includeUnopened)'
     expect(mocks.formFindMany).not.toHaveBeenCalled();
   });
 
+  it("redacts the repository's type and team formation on a SCHEDULED row, title and dates only", async () => {
+    mocks.listForClassroom.mockResolvedValue([
+      assignment('r-scheduled', 'REPO', {
+        release_at: at(26),
+        repository: {
+          id: 'repo-r-scheduled',
+          is_published: true,
+          type: 'GROUP',
+          team_formation_mode: 'SELF_FORMED',
+        },
+      }),
+    ]);
+
+    const [row] = await listAll();
+
+    expect(row.status).toBe('SCHEDULED');
+    expect(row.repositoryType).toBeNull();
+    expect(row.teamFormationMode).toBeNull();
+  });
+
   it('lists nothing scheduled that is not ready besides its date', async () => {
     mocks.listForClassroom.mockResolvedValue([
       // Its repository is still a draft.
@@ -501,7 +521,12 @@ describe('listForStudent — work the student cannot open yet (includeUnopened)'
     mocks.listForClassroom.mockResolvedValue([
       assignment('r-now', 'REPO', {
         release_at: at(-1),
-        repository: { id: 'repo-r-now', is_published: true, type: 'GROUP', team_formation_mode: 'SELF_FORMED' },
+        repository: {
+          id: 'repo-r-now',
+          is_published: true,
+          type: 'GROUP',
+          team_formation_mode: 'SELF_FORMED',
+        },
       }),
     ]);
 

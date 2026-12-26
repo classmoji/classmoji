@@ -538,8 +538,15 @@ const unopenedRow = (
   href: null,
   external: false,
   action: null,
-  repositoryType: a.type === 'REPO' ? (a.repository?.type ?? null) : null,
-  teamFormationMode: a.type === 'REPO' ? (a.repository?.team_formation_mode ?? null) : null,
+  // SCHEDULED shows title and dates only (Coursework model, "What a student
+  // sees before work reaches them"), so nothing about the repository leaks
+  // through the Assignments page's Type column before release; PREPARING is
+  // already released, so its row carries this the same as every other type.
+  repositoryType: status === 'PREPARING' && a.type === 'REPO' ? (a.repository?.type ?? null) : null,
+  teamFormationMode:
+    status === 'PREPARING' && a.type === 'REPO'
+      ? (a.repository?.team_formation_mode ?? null)
+      : null,
 });
 
 export const listForStudent = async ({
