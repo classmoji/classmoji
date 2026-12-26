@@ -13,6 +13,7 @@ import { useMemo, useState } from 'react';
 import { ClassmojiService } from '@classmoji/services';
 import { BreadcrumbTrail, SearchInput, SegmentedControl } from '~/components';
 import AssignmentFormModal from '~/components/features/assignments/AssignmentFormModal';
+import RepositoryFormDrawer from '~/components/features/repositories/RepositoryFormDrawer';
 import GradesReleasedControl, {
   pendingGradeRelease,
   type GradeReleaseChange,
@@ -280,6 +281,7 @@ const AssignmentPage = ({ loaderData, params }: Route.ComponentProps) => {
   // editor straight away instead of asking for a second click here.
   const [editing, setEditing] = useState(searchParams.get('edit') === '1');
   const [filter, setFilter] = useState<SubmissionFilter>('all');
+  const [editingRepo, setEditingRepo] = useState(false);
 
   const repository = assignment.repository!;
   const isIndividual = repository.type === 'INDIVIDUAL';
@@ -408,8 +410,7 @@ const AssignmentPage = ({ loaderData, params }: Route.ComponentProps) => {
   const onMoreClick: MenuProps['onClick'] = ({ key }) => {
     if (key === 'autograde') handleAutograde();
     if (key === 'contributions') handleCalculateContributions();
-    if (key === 'edit-repo')
-      navigate(`/admin/${classSlug}/repos/form?title=${encodeURIComponent(repository.title)}`);
+    if (key === 'edit-repo') setEditingRepo(true);
     if (key === 'update-repos') navigate(`/admin/${classSlug}/repos/update?id=${repository.id}`);
   };
 
@@ -634,6 +635,13 @@ const AssignmentPage = ({ loaderData, params }: Route.ComponentProps) => {
         slides={candidates.slides}
         boundFormIds={new Set(boundFormIds)}
         assignment={assignment as unknown as AssignmentRowData}
+      />
+
+      <RepositoryFormDrawer
+        open={editingRepo}
+        onClose={() => setEditingRepo(false)}
+        classSlug={classSlug}
+        repositoryTitle={repository.title}
       />
 
       <Outlet />

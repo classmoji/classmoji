@@ -67,7 +67,9 @@ const COLUMN_WEIGHTS: Record<string, number> = {
   lastPush: 1.4,
   commits: 0.85,
   contributions: 1.6,
-  actions: 1.3,
+  // Its only control is the Delete icon+label: much less width to earn than a
+  // column with a real header, so a much smaller share than the old 1.3.
+  actions: 0.7,
 };
 const COLUMN_MINS: Record<string, number> = {
   member: 160,
@@ -82,7 +84,9 @@ const COLUMN_MINS: Record<string, number> = {
   // lines below that.
   commits: 100,
   contributions: 220,
-  actions: 140,
+  // The Delete icon+label (17px icon, 4px gap, ~45px text) plus the cell's
+  // 16px/side padding — no header word to clear any more.
+  actions: 100,
 };
 
 interface SubmissionsTableProps {
@@ -254,7 +258,7 @@ const SubmissionsTable = ({
       ),
     },
     {
-      title: 'Actions',
+      title: '',
       key: 'actions',
       width: columnWidths.actions,
       render: (_: unknown, repo: SubmissionsRepo) => (

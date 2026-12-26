@@ -195,9 +195,20 @@ describe('the loader and submit, end to end', () => {
     expect(data.sourceMaterialOptions).toEqual(pickerOptions(OFFERED, []));
   });
 
-  it("refuses another classroom's quiz before reading its material", async () => {
-    mocks.quizFindById.mockResolvedValue({ id: 'quiz-9', classroom_id: 'class-2' });
+  it("treats another classroom's quiz as not found, without reading its material", async () => {
+    // A deleted or foreign quiz answers gracefully (not a thrown 404): the
+    // loader also answers a fetcher opening the drawer in place, where a
+    // thrown Response has no route transition to land on.
+    mocks.quizFindById.mockResolvedValue({
+      id: 'quiz-9',
+      classroom_id: 'class-2',
+      source_material: LINKED,
+    });
 
-    await expect(load('quiz-9')).rejects.toMatchObject({ status: 404 });
+    const data = await load('quiz-9');
+
+    expect(data.quiz).toBeNull();
+    expect(data.isEditing).toBe(true);
+    expect(data.sourceMaterialOptions).toEqual(pickerOptions(OFFERED, []));
   });
 });

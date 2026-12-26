@@ -55,6 +55,8 @@ import RowActionButton from '~/components/ui/buttons/RowActionButton';
 import AddContentItemModal from './AddContentItemModal';
 import { mergeDragProps, type CourseworkCardDrag } from './useCourseworkDrag';
 import { useRepositoryActions } from '~/components/features/repositories/useRepositoryActions';
+import RepositoryFormDrawer from '~/components/features/repositories/RepositoryFormDrawer';
+import QuizFormDrawer from '~/components/features/quizzes/QuizFormDrawer';
 import { withNavFrom } from '~/utils/navFrom';
 import { withPagesBackLink } from '~/utils/pagesBackLink';
 import {
@@ -309,9 +311,13 @@ const ModuleCard = ({
   // Publish acts on the repository a REPO assignment submits through, via the
   // repositories route's action — the same one the Repositories page posts to,
   // so the two surfaces cannot drift.
-  const { confirmPublishAssignment, pending } = useRepositoryActions(
-    `/${rolePrefix}/${classSlug}/repos`
-  );
+  const {
+    confirmPublishAssignment,
+    pending,
+    editRepository,
+    editingRepositoryTitle,
+    closeRepositoryForm,
+  } = useRepositoryActions(`/${rolePrefix}/${classSlug}/repos`);
   const { modal } = App.useApp();
   const moduleFetcher = useFetcher<WriteResult>();
   const assignmentFetcher = useFetcher<WriteResult>();
@@ -323,6 +329,9 @@ const ModuleCard = ({
   const [editingAssignment, setEditingAssignment] = useState<AssignmentRowData | null>(null);
   const [presetKind, setPresetKind] = useState<AssignmentKind | undefined>();
   const [error, setError] = useState<string | null>(null);
+  // "New quiz" and "Edit quiz" open in place too, like a repository's.
+  const [editingQuizId, setEditingQuizId] = useState<string | null>(null);
+  const [creatingQuiz, setCreatingQuiz] = useState(false);
 
   const busy = moduleFetcher.state !== 'idle';
   // The rows as the page is showing them: its order, including a drag that has
@@ -507,12 +516,9 @@ const ModuleCard = ({
       ],
     },
   ];
-  // The quiz form, under the owner's quiz screens.
-  const quizFormHref = (query: string) => `/admin/${classSlug}/quizzes/form?${query}`;
-
   const onAddItem: MenuProps['onClick'] = ({ key }) => {
     if (key === 'ASSIGNMENT_REPO') openAssignmentModal('REPO');
-    else if (key === 'QUIZ') navigate(quizFormHref(`moduleId=${encodeURIComponent(module.id)}`));
+    else if (key === 'QUIZ') setCreatingQuiz(true);
     else if (key === 'ASSIGNMENT_FORM') openAssignmentModal('FORM');
     else if (key === 'ASSIGNMENT_SUBMISSION') openAssignmentModal('SUBMISSION');
     else {
@@ -563,25 +569,19 @@ const ModuleCard = ({
   // edited in the quiz form, with the quiz.
   const editAssignment = (a: AssignmentRowData) => {
     if (a.type === 'QUIZ') {
-      if (a.quiz && quizzesVisible)
-        navigate(quizFormHref(`quizId=${encodeURIComponent(a.quiz.id)}`));
+      if (a.quiz && quizzesVisible) setEditingQuizId(a.quiz.id);
       return;
     }
     openAssignmentModal(undefined, a);
   };
 
-  // Where the ⋯ "Edit repository / quiz / form" item goes, or null when the
-  // assignment has no target yet.
-  const editTargetHref = (a: AssignmentRowData): string | null => {
-    if (a.type === 'REPO' && a.repository?.title) {
-      return `/admin/${classSlug}/repos/form?title=${encodeURIComponent(a.repository.title)}`;
-    }
-    if (a.type === 'QUIZ' && a.quiz && quizzesVisible) {
-      return quizFormHref(`quizId=${encodeURIComponent(a.quiz.id)}`);
-    }
-    if (a.type === 'FORM') return formHref(a);
-    return null;
-  };
+  // Whether the ⋯ menu has an "Edit repository / quiz / form" item: a
+  // repository and a quiz open in place (below); a form still leaves for its
+  // own page, so only that one still needs a real href.
+  const hasEditTarget = (a: AssignmentRowData): boolean =>
+    (a.type === 'REPO' && Boolean(a.repository?.title)) ||
+    (a.type === 'QUIZ' && Boolean(a.quiz) && quizzesVisible) ||
+    a.type === 'FORM';
   const editTargetLabel = (a: AssignmentRowData) =>
     a.type === 'REPO' ? `Edit ${terms.repo}` : a.type === 'QUIZ' ? 'Edit quiz' : 'Edit form';
 
@@ -832,7 +832,7 @@ const ModuleCard = ({
                       : undefined
                   }
                   menuItems={[
-                    ...(editTargetHref(a)
+                    ...(hasEditTarget(a)
                       ? [
                           {
                             key: 'edit-target',
@@ -848,8 +848,15 @@ const ModuleCard = ({
                   ]}
                   onMenuClick={key => {
                     if (key === 'edit-target') {
-                      const href = editTargetHref(a);
-                      if (href) navigate(href);
+                      // A repository or quiz opens in place, in the drawer
+                      // below; a form still leaves for its own app/page.
+                      if (a.type === 'REPO' && a.repository) {
+                        editRepository(a.repository);
+                      } else if (a.type === 'QUIZ' && a.quiz && quizzesVisible) {
+                        setEditingQuizId(a.quiz.id);
+                      } else if (a.type === 'FORM') {
+                        navigate(formHref(a));
+                      }
                     }
                     if (key === 'remove') removeAssignment(a);
                   }}
@@ -884,6 +891,24 @@ const ModuleCard = ({
       )}
 
       <ModuleFormModal open={editOpen} module={editModule} onClose={() => setEditOpen(false)} />
+
+      <RepositoryFormDrawer
+        open={editingRepositoryTitle !== null}
+        onClose={closeRepositoryForm}
+        classSlug={classSlug}
+        repositoryTitle={editingRepositoryTitle}
+      />
+
+      <QuizFormDrawer
+        open={creatingQuiz || editingQuizId !== null}
+        onClose={() => {
+          setCreatingQuiz(false);
+          setEditingQuizId(null);
+        }}
+        classSlug={classSlug}
+        quizId={editingQuizId}
+        presetModuleId={creatingQuiz ? module.id : undefined}
+      />
 
       <AssignmentFormModal
         open={assignmentOpen}

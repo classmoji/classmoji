@@ -8,6 +8,7 @@ import { BreadcrumbTrail } from '~/components';
 import { useGlobalFetcher } from '~/hooks';
 import { useGitWeb } from '~/hooks/useGitWeb';
 import Menu from './Menu';
+import RepositoryFormDrawer from '~/components/features/repositories/RepositoryFormDrawer';
 import { action } from './action';
 import { adminLoader } from './loader.server';
 import SubmissionsTable, { type SubmissionsRepo } from './SubmissionsTable';
@@ -39,9 +40,14 @@ const SingleRepository = ({ loaderData }: Route.ComponentProps) => {
   // Publish and unpublish are the Repositories list's own: same action, same
   // confirmation, same audit rows. Publishing provisions the student repos in
   // the background, so `pending` covers the job, not just the request.
-  const { confirmPublish, confirmUnpublish, pending } = useRepositoryActions(
-    `/admin/${classSlug}/repos`
-  );
+  const {
+    confirmPublish,
+    confirmUnpublish,
+    pending,
+    editRepository,
+    editingRepositoryTitle,
+    closeRepositoryForm,
+  } = useRepositoryActions(`/admin/${classSlug}/repos`);
 
   const rows = repos as unknown as SubmissionsRepo[];
   const assignmentRows = assignments as unknown as AssignmentRowData[];
@@ -104,7 +110,10 @@ const SingleRepository = ({ loaderData }: Route.ComponentProps) => {
                 </Button>
               </Tooltip>
             }
-            <Menu repository={repository as Parameters<typeof Menu>[0]['repository']} />
+            <Menu
+              repository={repository as Parameters<typeof Menu>[0]['repository']}
+              onEdit={() => editRepository(repository!)}
+            />
           </div>
         )}
       </div>
@@ -196,6 +205,13 @@ const SingleRepository = ({ loaderData }: Route.ComponentProps) => {
       </div>
 
       <LinkedPages classSlug={classSlug} pages={linkedPages} />
+
+      <RepositoryFormDrawer
+        open={editingRepositoryTitle !== null}
+        onClose={closeRepositoryForm}
+        classSlug={classSlug!}
+        repositoryTitle={editingRepositoryTitle}
+      />
 
       <Outlet />
     </div>

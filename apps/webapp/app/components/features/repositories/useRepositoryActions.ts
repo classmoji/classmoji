@@ -39,6 +39,9 @@ export const useRepositoryActions = (actionBase = '') => {
   const { modal } = App.useApp();
   const { terms } = useGitWeb();
   const [pending, setPending] = useState<{ id: string; label: string } | null>(null);
+  // "Edit" opens the repository form in a half-drawer over whatever page the
+  // click came from (RepositoryFormDrawer), rather than navigating away.
+  const [editingRepositoryTitle, setEditingRepositoryTitle] = useState<string | null>(null);
 
   // Done when the request has landed and no background batch came out of it.
   useEffect(() => {
@@ -98,10 +101,8 @@ export const useRepositoryActions = (actionBase = '') => {
     notify('CALCULATE_REPO_CONTRIBUTIONS', 'Calculating contributions…');
     post('calculateContributions', record.id);
   };
-  const editRepository = (record: RepositoryRef) =>
-    navigate(`/admin/${classSlug}/repos/form?title=${record.title}`, {
-      state: { assignment: record },
-    });
+  const editRepository = (record: RepositoryRef) => setEditingRepositoryTitle(record.title);
+  const closeRepositoryForm = () => setEditingRepositoryTitle(null);
 
   const confirmSync = (id: string) =>
     modal.confirm({
@@ -157,6 +158,8 @@ export const useRepositoryActions = (actionBase = '') => {
 
   return {
     editRepository,
+    editingRepositoryTitle,
+    closeRepositoryForm,
     updateRepositories,
     autograde,
     calculateContributions,

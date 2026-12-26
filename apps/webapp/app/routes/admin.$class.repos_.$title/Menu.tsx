@@ -11,12 +11,14 @@ interface MenuProps {
     assignments?: unknown[];
     [key: string]: unknown;
   };
+  /** Opens the repository form drawer. */
+  onEdit: () => void;
   repos?: unknown;
   fetcher?: unknown;
   notify?: unknown;
 }
 
-const Menu = ({ repository }: MenuProps) => {
+const Menu = ({ repository, onEdit }: MenuProps) => {
   const navigate = useNavigate();
   const { class: classSlug, title: repositoryTitle } = useParams();
   const { fetcher, notify } = useGlobalFetcher();
@@ -45,15 +47,7 @@ const Menu = ({ repository }: MenuProps) => {
   const items = [
     {
       key: 'edit',
-      label: (
-        <button
-          onClick={() => {
-            navigate(`/admin/${classSlug}/repos/form?title=${repositoryTitle}`);
-          }}
-        >
-          Edit {web.terms.repo}
-        </button>
-      ),
+      label: <button onClick={onEdit}>Edit {web.terms.repo}</button>,
     },
     // Gitlab classrooms can't push template updates yet.
     !web.isGitLab && {

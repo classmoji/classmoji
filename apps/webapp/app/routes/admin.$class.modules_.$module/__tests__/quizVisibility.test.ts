@@ -16,10 +16,13 @@
  * deleted with them, so it is not flagged.
  */
 
-import { createElement } from 'react';
+// @vitest-environment jsdom
+
+import { act, createElement } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CONTENT_TYPES, contentTypesFor } from '~/components/features/modules/moduleItemMeta';
 
 const mocks = vi.hoisted(() => ({
@@ -34,6 +37,9 @@ const mocks = vi.hoisted(() => ({
   // table's handlers without rendering the tabs.
   tabs: { items: [] as Array<{ key: string; children: unknown }> },
 }));
+// A quiz and its assignment open in place, in the drawer below: this
+// captures what the page mounts it with, since it no longer navigates.
+const quizDrawer = vi.hoisted(() => vi.fn());
 
 vi.mock('react-router', async importOriginal => ({
   ...(await importOriginal<typeof import('react-router')>()),
@@ -93,6 +99,12 @@ vi.mock('~/components/ui/FolderTabs', () => ({
 vi.mock('~/components/features/assignments/AssignmentsTable', () => ({ default: () => null }));
 vi.mock('~/components/features/assignments/AssignmentFormModal', () => ({ default: () => null }));
 vi.mock('../../admin.$class.modules/ModuleFormModal', () => ({ default: () => null }));
+vi.mock('~/components/features/quizzes/QuizFormDrawer', () => ({
+  default: (props: unknown) => {
+    quizDrawer(props);
+    return null;
+  },
+}));
 
 const { loader, default: ModuleDetail } = await import('../route');
 const AddContentItemModal = (await import('~/components/features/modules/AddContentItemModal'))
@@ -246,6 +258,49 @@ const renderPage = (
     )
   );
 
+/** Mounts the page for real, so a captured handler's state update re-renders it. */
+let mountedContainer: HTMLDivElement | null = null;
+let mountedRoot: Root | null = null;
+
+const mountPage = (
+  module: {
+    assignments: Array<{ id: string; type: string; quiz?: { id: string } }>;
+    hasUnlistedAssignments: boolean;
+  },
+  quizzesVisible = false
+) => {
+  mountedContainer = document.createElement('div');
+  document.body.appendChild(mountedContainer);
+  mountedRoot = createRoot(mountedContainer);
+  act(() => {
+    mountedRoot!.render(
+      createElement(
+        MemoryRouter,
+        null,
+        createElement(ModuleDetail, {
+          loaderData: {
+            module: {
+              id: 'mod-1',
+              title: 'Week 1',
+              slug: 'week-1',
+              description: null,
+              position: 0,
+              is_published: true,
+              items: [],
+              ...module,
+            },
+            candidates: { pages: [], slides: [], quizzes: [], forms: [] },
+            repositories: [],
+            boundFormIds: [],
+            tags: [],
+            quizzesVisible,
+          },
+        } as never)
+      )
+    );
+  });
+};
+
 describe('the module detail page’s Delete button', () => {
   // The shared Button renders its icon, then the label as a bare text node.
   const hasDelete = (html: string) => /<\/svg>Delete<\/button>/.test(html);
@@ -275,6 +330,15 @@ describe('the module detail page’s Delete button', () => {
   });
 });
 
+afterEach(() => {
+  if (mountedRoot) {
+    act(() => mountedRoot!.unmount());
+    mountedContainer?.remove();
+    mountedRoot = null;
+    mountedContainer = null;
+  }
+});
+
 describe('editing a quiz’s assignment from the module page', () => {
   /** The assignments table's onEdit, as the page wires it. */
   const onEdit = () => {
@@ -283,7 +347,7 @@ describe('editing a quiz’s assignment from the module page', () => {
   };
 
   it('opens the quiz form for that quiz', () => {
-    renderPage(
+    mountPage(
       {
         assignments: [{ id: 'asg-quiz', type: 'QUIZ', quiz: { id: 'q1' } }],
         hasUnlistedAssignments: false,
@@ -291,26 +355,29 @@ describe('editing a quiz’s assignment from the module page', () => {
       true
     );
 
-    onEdit()({ id: 'asg-quiz', type: 'QUIZ', quiz: { id: 'q1' } });
+    act(() => onEdit()({ id: 'asg-quiz', type: 'QUIZ', quiz: { id: 'q1' } }));
 
-    expect(mocks.navigate).toHaveBeenCalledExactlyOnceWith('/admin/cs52/quizzes/form?quizId=q1');
+    expect(quizDrawer).toHaveBeenLastCalledWith(
+      expect.objectContaining({ open: true, quizId: 'q1' })
+    );
   });
 
   it('does nothing for a quiz assignment whose quiz is not sent', () => {
-    renderPage({ assignments: [], hasUnlistedAssignments: false }, true);
+    mountPage({ assignments: [], hasUnlistedAssignments: false }, true);
 
-    onEdit()({ id: 'asg-quiz', type: 'QUIZ', quiz: null });
+    act(() => onEdit()({ id: 'asg-quiz', type: 'QUIZ', quiz: null }));
 
-    expect(mocks.navigate).not.toHaveBeenCalled();
+    expect(quizDrawer).toHaveBeenLastCalledWith(expect.objectContaining({ open: false }));
   });
 
   it('does not navigate for another kind of assignment', () => {
-    renderPage({ assignments: [], hasUnlistedAssignments: false }, true);
+    mountPage({ assignments: [], hasUnlistedAssignments: false }, true);
 
     // It opens the assignment modal in place instead.
-    onEdit()({ id: 'asg-repo', type: 'REPO' });
+    act(() => onEdit()({ id: 'asg-repo', type: 'REPO' }));
 
     expect(mocks.navigate).not.toHaveBeenCalled();
+    expect(quizDrawer).toHaveBeenLastCalledWith(expect.objectContaining({ open: false }));
   });
 });
 
@@ -327,14 +394,14 @@ describe('New quiz on the module page', () => {
   };
 
   it('opens the quiz form with this module chosen', () => {
-    renderPage({ assignments: [], hasUnlistedAssignments: false }, true);
+    mountPage({ assignments: [], hasUnlistedAssignments: false }, true);
 
     const buttons = headerButtons();
     expect(buttons).toHaveLength(2);
-    buttons[0].props.onClick!();
+    act(() => buttons[0].props.onClick!());
 
-    expect(mocks.navigate).toHaveBeenCalledExactlyOnceWith(
-      '/admin/cs52/quizzes/form?moduleId=mod-1'
+    expect(quizDrawer).toHaveBeenLastCalledWith(
+      expect.objectContaining({ open: true, quizId: null, presetModuleId: 'mod-1' })
     );
   });
 

@@ -19,6 +19,7 @@ import {
 import { useRepositoryActions } from './useRepositoryActions';
 import { useGitWeb } from '~/hooks/useGitWeb';
 import AssignmentFormModal from '~/components/features/assignments/AssignmentFormModal';
+import RepositoryFormDrawer from './RepositoryFormDrawer';
 import type { AssignmentRowData } from '~/components/features/assignments/AssignmentsTable';
 import { withNavFrom } from '~/utils/navFrom';
 import TreeExpandIcon from '~/components/ui/tables/TreeExpandIcon';
@@ -177,6 +178,8 @@ const RepositoriesTable = ({
   };
   const {
     editRepository,
+    editingRepositoryTitle,
+    closeRepositoryForm,
     updateRepositories,
     autograde,
     calculateContributions,
@@ -534,6 +537,12 @@ const RepositoriesTable = ({
           assignment={editingAssignment}
         />
       )}
+      <RepositoryFormDrawer
+        open={editingRepositoryTitle !== null}
+        onClose={closeRepositoryForm}
+        classSlug={classSlug!}
+        repositoryTitle={editingRepositoryTitle}
+      />
     </div>
   );
 };

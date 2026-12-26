@@ -12,7 +12,6 @@ import {
   Tooltip,
   Modal,
   Alert,
-  Card,
   DatePicker,
   Button as AntButton,
 } from 'antd';
@@ -28,7 +27,9 @@ import { useGlobalFetcher } from '~/hooks';
 
 import { useRepositoryFormStore } from './store';
 import { gitTerms } from '~/utils/gitWeb';
-import { ModalCloseButton, SectionHeader } from '~/components';
+import { ModalCloseButton } from '~/components';
+import SectionRule from '~/components/ui/display/SectionRule';
+import Eyebrow from '~/components/ui/display/Eyebrow';
 import AutogradingTestsTable from './AutogradingTestsTable';
 import FormAutogradingTest, {
   emptyAutogradingTest,
@@ -93,6 +94,13 @@ interface FormModuleProps {
    * (see GitLabProvider.ciRunnerAvailability). Null on Github.
    */
   gitlabRunner?: 'available' | 'offline' | 'none' | 'unknown' | null;
+  /**
+   * Where `create` / `update` / `createTag` are posted. Empty (default) posts
+   * relative to the current route — this component's own full-page route.
+   * `RepositoryFormDrawer` passes this route's own path explicitly, so the
+   * same submit works wherever the drawer is mounted.
+   */
+  actionBase?: string;
 }
 
 const FormModule = ({
@@ -107,9 +115,11 @@ const FormModule = ({
   hasProvisionedRepos = false,
   isGitLab = false,
   gitlabRunner = null,
+  actionBase = '',
 }: FormModuleProps) => {
   const { template, setTemplate } = useRepositoryFormStore();
   const terms = gitTerms(isGitLab);
+  const actionFor = (name: string) => `${actionBase}?/${name}`;
 
   const { fetcher, notify } = useGlobalFetcher();
   const revalidator = useRevalidator();
@@ -232,6 +242,13 @@ const FormModule = ({
 
   const type = watch('type');
   const teamFormationMode = watch('team_formation_mode');
+  // Sections in order. "Team Settings" only shows for a group repository, so
+  // every step after it shifts up one when it's hidden.
+  const hasTeamSection = type === 'GROUP';
+  const objectivesStep = hasTeamSection ? 3 : 2;
+  const templateStep = objectivesStep + 1;
+  const autogradingStep = templateStep + 1;
+  const linkedContentStep = autogradingStep + 1;
 
   const closeNewTag = () => {
     setIsNewTagOpen(false);
@@ -247,7 +264,7 @@ const FormModule = ({
 
     tagFetcher.submit(
       { name },
-      { action: '?/createTag', method: 'POST', encType: 'application/json' }
+      { action: actionFor('createTag'), method: 'POST', encType: 'application/json' }
     );
   };
 
@@ -347,7 +364,7 @@ const FormModule = ({
       }),
       {
         method: 'post',
-        action: isNew ? '?/create' : '?/update',
+        action: actionFor(isNew ? 'create' : 'update'),
         encType: 'application/json',
       }
     );
@@ -398,329 +415,280 @@ const FormModule = ({
       )}
 
       <Form onFinish={handleSubmit(onSubmit)} layout="vertical">
-        <div className="flex flex-col gap-6">
-          {/* Basic Information */}
-          <Card className="shadow-xs mb-6">
-            <SectionHeader
-              title="Basic Information"
-              subtitle={`Set up the core details for this ${terms.repo}`}
-              size="md"
-              className="mb-4"
+        <SectionRule step={1} title="Basic Information" className="mb-4" />
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <FormItem
+            {...{
+              control,
+              name: 'title',
+              label: `${terms.Repo} title`,
+              placeholder: 'intro-to-data-structures',
+              required: true,
+            }}
+          >
+            <Input
+              placeholder="React fundamentals"
+              onChange={e => {
+                const value = e.target.value.toLowerCase().replace(/\s/g, '-');
+                setValue('title', value);
+              }}
             />
+          </FormItem>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <FormItem
-                {...{
-                  control,
-                  name: 'title',
-                  label: `${terms.Repo} title`,
-                  placeholder: 'intro-to-data-structures',
-                }}
-              >
-                <Input
-                  placeholder="React fundamentals"
-                  onChange={e => {
-                    const value = e.target.value.toLowerCase().replace(/\s/g, '-');
-                    setValue('title', value);
-                  }}
-                />
-              </FormItem>
+          <FormItem
+            control={control}
+            name="type"
+            label="Type"
+            extra={
+              hasProvisionedRepos
+                ? `Fixed: ${terms.repos} have already been created for this one.`
+                : undefined
+            }
+          >
+            <Select className="w-full" placeholder="Select type" disabled={hasProvisionedRepos}>
+              <Select.Option value="INDIVIDUAL">Individual</Select.Option>
+              <Select.Option value="GROUP">Group</Select.Option>
+            </Select>
+          </FormItem>
+        </div>
 
+        {hasTeamSection && (
+          <>
+            <SectionRule step={2} title="Team Settings" className="mt-6 mb-4" />
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               <FormItem
                 control={control}
-                name="type"
-                label="Type"
+                name="team_formation_mode"
+                label="Team Formation"
                 extra={
-                  hasProvisionedRepos
-                    ? `Fixed: ${terms.repos} have already been created for this one.`
-                    : undefined
+                  hasProvisionedRepos ? `Fixed: team ${terms.repos} already exist.` : undefined
                 }
               >
-                <Select className="w-full" placeholder="Select type" disabled={hasProvisionedRepos}>
-                  <Select.Option value="INDIVIDUAL">Individual</Select.Option>
-                  <Select.Option value="GROUP">Group</Select.Option>
+                <Select
+                  className="w-full"
+                  placeholder="Select formation mode"
+                  disabled={hasProvisionedRepos}
+                >
+                  <Select.Option value="INSTRUCTOR">Instructor Assigned</Select.Option>
+                  <Select.Option value="SELF_FORMED">Student Self-Formed</Select.Option>
                 </Select>
               </FormItem>
-            </div>
-          </Card>
 
-          {type === 'GROUP' && (
-            <Card className="shadow-xs mb-6">
-              <SectionHeader
-                title="Team Settings"
-                subtitle="Configure how teams are formed for this group assignment"
-                size="md"
-                className="mb-4"
-              />
+              <FormItem control={control} name="max_team_size" label="Max Team Size">
+                <InputNumber min={2} style={{ width: '100%' }} placeholder="e.g., 4" />
+              </FormItem>
 
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              {teamFormationMode === 'INSTRUCTOR' && (
+                // The affordance rides in the item's `extra` slot so antd owns
+                // the spacing: it sizes the block below the control to fit both
+                // this and the validation message, in every combination.
                 <FormItem
                   control={control}
-                  name="team_formation_mode"
-                  label="Team Formation"
+                  name="tag"
+                  label="Team Tag"
+                  required
                   extra={
-                    hasProvisionedRepos ? `Fixed: team ${terms.repos} already exist.` : undefined
+                    isNewTagOpen ? (
+                      <div className="mt-2 flex items-center gap-2">
+                        <Input
+                          size="small"
+                          autoFocus
+                          aria-label="New team tag name"
+                          value={newTagName}
+                          onChange={e => setNewTagName(e.target.value)}
+                          onKeyDown={e => {
+                            // Enter creates the tag rather than submitting the
+                            // repository form; Escape backs out of the input.
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              createTag();
+                            } else if (e.key === 'Escape') {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              closeNewTag();
+                            }
+                          }}
+                          placeholder="New tag name"
+                          disabled={isCreatingTag}
+                        />
+                        <AntButton
+                          type="primary"
+                          size="small"
+                          onClick={createTag}
+                          loading={isCreatingTag}
+                        >
+                          Create
+                        </AntButton>
+                        <Button
+                          variant="ghost"
+                          className="btn-sm !text-ink-2 hover:enabled:!text-ink-1"
+                          onClick={closeNewTag}
+                          disabled={isCreatingTag}
+                        >
+                          Cancel
+                        </Button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setIsNewTagOpen(true)}
+                        className="mt-1 text-xs text-ink-3 hover:text-ink-1 transition-colors"
+                      >
+                        + New tag
+                      </button>
+                    )
                   }
                 >
-                  <Select
-                    className="w-full"
-                    placeholder="Select formation mode"
-                    disabled={hasProvisionedRepos}
-                  >
-                    <Select.Option value="INSTRUCTOR">Instructor Assigned</Select.Option>
-                    <Select.Option value="SELF_FORMED">Student Self-Formed</Select.Option>
+                  <Select className="w-full" placeholder="Select a team tag">
+                    {tagOptions.map((tag: TagRef) => (
+                      <Select.Option key={tag.id} value={tag.id}>
+                        #{tag.name}
+                      </Select.Option>
+                    ))}
                   </Select>
                 </FormItem>
+              )}
 
-                <FormItem control={control} name="max_team_size" label="Max Team Size">
-                  <InputNumber min={2} style={{ width: '100%' }} placeholder="e.g., 4" />
-                </FormItem>
-
-                {teamFormationMode === 'INSTRUCTOR' && (
-                  // The affordance rides in the item's `extra` slot so antd owns
-                  // the spacing: it sizes the block below the control to fit both
-                  // this and the validation message, in every combination.
-                  <FormItem
-                    control={control}
-                    name="tag"
-                    label="Team Tag"
-                    extra={
-                      isNewTagOpen ? (
-                        <div className="mt-2 flex items-center gap-2">
-                          <Input
-                            size="small"
-                            autoFocus
-                            aria-label="New team tag name"
-                            value={newTagName}
-                            onChange={e => setNewTagName(e.target.value)}
-                            onKeyDown={e => {
-                              // Enter creates the tag rather than submitting the
-                              // repository form; Escape backs out of the input.
-                              if (e.key === 'Enter') {
-                                e.preventDefault();
-                                e.stopPropagation();
-                                createTag();
-                              } else if (e.key === 'Escape') {
-                                e.preventDefault();
-                                e.stopPropagation();
-                                closeNewTag();
-                              }
-                            }}
-                            placeholder="New tag name"
-                            disabled={isCreatingTag}
-                          />
-                          <AntButton
-                            type="primary"
-                            size="small"
-                            onClick={createTag}
-                            loading={isCreatingTag}
-                          >
-                            Create
-                          </AntButton>
-                          <Button
-                            variant="ghost"
-                            className="btn-sm !text-ink-2 hover:enabled:!text-ink-1"
-                            onClick={closeNewTag}
-                            disabled={isCreatingTag}
-                          >
-                            Cancel
-                          </Button>
-                        </div>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => setIsNewTagOpen(true)}
-                          className="mt-1 text-xs text-ink-3 hover:text-ink-1 transition-colors"
-                        >
-                          + New tag
-                        </button>
-                      )
-                    }
-                  >
-                    <Select className="w-full" placeholder="Select a team tag">
-                      {tagOptions.map((tag: TagRef) => (
-                        <Select.Option key={tag.id} value={tag.id}>
-                          #{tag.name}
-                        </Select.Option>
-                      ))}
-                    </Select>
-                  </FormItem>
-                )}
-
-                {teamFormationMode === 'SELF_FORMED' && (
-                  <FormItem
-                    control={control}
-                    name="team_formation_deadline"
-                    label="Formation Deadline"
-                  >
-                    <DatePicker
-                      showTime
-                      className="w-full"
-                      placeholder="Select deadline"
-                      format="MMM DD, YYYY HH:mm"
-                    />
-                  </FormItem>
-                )}
-              </div>
-
-              {/* Github Project template: Github Projects have no Gitlab
-                  counterpart, so Gitlab classrooms don't get the section. */}
-              {!isGitLab && (
-                <div className="mt-4 pt-4 border-t border-line">
-                  <SectionHeader
-                    title="Github Project"
-                    subtitle="Optionally create a Github Project board for each team"
-                    size="sm"
-                    className="mb-3"
+              {teamFormationMode === 'SELF_FORMED' && (
+                <FormItem
+                  control={control}
+                  name="team_formation_deadline"
+                  label="Formation Deadline"
+                >
+                  <DatePicker
+                    showTime
+                    className="w-full"
+                    placeholder="Select deadline"
+                    format="MMM DD, YYYY HH:mm"
                   />
-                  <FormItem control={control} name="project_template_id" label="Project Template">
-                    <ProjectTemplateSelect
-                      disabled={hasReposWithProjects}
-                      onChange={(value, option) => {
-                        setValue('project_template_id', value || null);
-                        const opt = option as { title?: string } | undefined;
-                        setValue('project_template_title', opt?.title || null);
-                      }}
-                    />
-                  </FormItem>
-                  {hasReposWithProjects && (
-                    <p className="text-sm text-amber-600 mt-1">
-                      Project template cannot be changed after repos have projects.
-                    </p>
-                  )}
-                </div>
+                </FormItem>
               )}
-            </Card>
-          )}
+            </div>
 
-          {/* Repository Description */}
-          <Card className="shadow-xs mb-6">
-            <SectionHeader
-              title="Learning Objectives"
-              subtitle={`Add a description for the learning objective of this ${terms.repo}`}
-              size="md"
-              className="mb-4"
-            />
-            <FormItem control={control} name="description">
-              <Input.TextArea
-                rows={4}
-                placeholder="Enter learning objective..."
-                value={repository?.description || ''}
-              />
-            </FormItem>
-          </Card>
-
-          {/* Template Repository */}
-          <Card className="shadow-xs mb-6">
-            <SectionHeader
-              title={`Template ${terms.Repo}`}
-              subtitle="Provide starter code for students"
-              size="md"
-              className="mb-4"
-            />
-
-            <AsyncAutocomplete
-              control={control as unknown as Control<FieldValues>}
-              template={repository?.template || ''}
-              isPublished={repository?.is_published || false}
-              setTemplate={setTemplate}
-              classSlug={classroom.slug}
-            />
-          </Card>
-
-          {/* Autograding tests: Github Actions, or GitLab CI (a runner is needed). */}
-          {
-            <Card className="shadow-xs mb-6">
-              <div className="flex justify-between items-start mb-4">
-                <SectionHeader
-                  title="Autograding tests"
-                  subtitle={
-                    isGitLab
-                      ? 'Run tests on every push in a Gitlab CI pipeline'
-                      : 'Run tests on every push using Github Actions'
-                  }
-                  size="md"
-                />
-                <Tooltip title="Add autograding test">
-                  <Button variant="primary" onClick={openNewTest}>
-                    <PlusOutlined />
-                    Add test
-                  </Button>
-                </Tooltip>
+            {/* Github Project template: Github Projects have no Gitlab
+                  counterpart, so Gitlab classrooms don't get the section. */}
+            {!isGitLab && (
+              <div className="mt-4 pt-4 border-t border-line">
+                <Eyebrow as="div" className="mb-3">
+                  Github Project
+                </Eyebrow>
+                <FormItem control={control} name="project_template_id" label="Project Template">
+                  <ProjectTemplateSelect
+                    disabled={hasReposWithProjects}
+                    onChange={(value, option) => {
+                      setValue('project_template_id', value || null);
+                      const opt = option as { title?: string } | undefined;
+                      setValue('project_template_title', opt?.title || null);
+                    }}
+                  />
+                </FormItem>
+                {hasReposWithProjects && (
+                  <p className="text-sm text-amber-600 mt-1">
+                    Project template cannot be changed after repos have projects.
+                  </p>
+                )}
               </div>
+            )}
+          </>
+        )}
 
-              {isGitLab && gitlabRunner && gitlabRunner !== 'available' && (
-                <Alert
-                  className="mb-4"
-                  showIcon
-                  type={gitlabRunner === 'unknown' ? 'info' : 'warning'}
-                  title={
-                    gitlabRunner === 'none'
-                      ? 'No CI runner is available to this class on your Gitlab, so the tests will not run.'
-                      : gitlabRunner === 'offline'
-                        ? 'The CI runners available to this class are offline right now, so tests will wait until one is back.'
-                        : 'Autograding needs a CI runner on your Gitlab. Classmoji could not check whether this class has one.'
-                  }
-                  description={
-                    gitlabRunner === 'none'
-                      ? 'Ask your Gitlab admin to enable shared runners or register a runner for your group. Classmoji adds the tests to student repositories once a runner is available (use Autograde on the repository to push them).'
-                      : undefined
-                  }
-                />
-              )}
+        {/* Repository Description */}
+        <SectionRule step={objectivesStep} title="Learning Objectives" className="mt-6 mb-4" />
+        <FormItem control={control} name="description">
+          <Input.TextArea
+            rows={4}
+            placeholder="Enter learning objective..."
+            value={repository?.description || ''}
+          />
+        </FormItem>
 
-              <AutogradingTestsTable
-                tests={autogradingTests}
-                onEdit={openEditTest}
-                onRemove={removeTest}
-                onMove={moveTest}
-              />
-            </Card>
-          }
+        {/* Template Repository */}
+        <SectionRule step={templateStep} title={`Template ${terms.Repo}`} className="mt-6 mb-4" />
 
-          {/* Linked Content */}
-          <Card className="shadow-xs mb-6">
-            <SectionHeader
-              title="Linked Content"
-              subtitle={`Link pages and slides to this ${terms.repo}`}
-              size="md"
-              className="mb-4"
-            />
+        <AsyncAutocomplete
+          control={control as unknown as Control<FieldValues>}
+          template={repository?.template || ''}
+          isPublished={repository?.is_published || false}
+          setTemplate={setTemplate}
+          classSlug={classroom.slug}
+        />
 
-            <div className="mb-4">
-              <p className="block text-sm font-medium text-ink-1 mb-2">Pages</p>
-              <Select
-                mode="multiple"
-                placeholder={pages.length > 0 ? 'Select pages to link' : 'No pages available'}
-                value={linkedPageIds}
-                onChange={setLinkedPageIds}
-                style={{ width: '100%' }}
-                showSearch={{ optionFilterProp: 'label' }}
-                disabled={pages.length === 0}
-                options={pages.map((page: PageRef) => ({
-                  value: page.id,
-                  label: page.title || 'Untitled',
-                }))}
-              />
-            </div>
+        {/* Autograding tests: Github Actions, or GitLab CI (a runner is needed). */}
+        <div className="flex items-center gap-3 mt-6 mb-4">
+          <SectionRule step={autogradingStep} title="Autograding tests" className="flex-1" />
+          <Tooltip title="Add autograding test">
+            <Button variant="primary" onClick={openNewTest}>
+              <PlusOutlined />
+              Add test
+            </Button>
+          </Tooltip>
+        </div>
 
-            <div>
-              <p className="block text-sm font-medium text-ink-1 mb-2">Slides</p>
-              <Select
-                mode="multiple"
-                placeholder={slides.length > 0 ? 'Select slides to link' : 'No slides available'}
-                value={linkedSlideIds}
-                onChange={setLinkedSlideIds}
-                style={{ width: '100%' }}
-                showSearch={{ optionFilterProp: 'label' }}
-                disabled={slides.length === 0}
-                options={slides.map((slide: SlideRef) => ({
-                  value: slide.id,
-                  label: slide.title || 'Untitled',
-                }))}
-              />
-            </div>
-          </Card>
+        {isGitLab && gitlabRunner && gitlabRunner !== 'available' && (
+          <Alert
+            className="mb-4"
+            showIcon
+            type={gitlabRunner === 'unknown' ? 'info' : 'warning'}
+            title={
+              gitlabRunner === 'none'
+                ? 'No CI runner is available to this class on your Gitlab, so the tests will not run.'
+                : gitlabRunner === 'offline'
+                  ? 'The CI runners available to this class are offline right now, so tests will wait until one is back.'
+                  : 'Autograding needs a CI runner on your Gitlab. Classmoji could not check whether this class has one.'
+            }
+            description={
+              gitlabRunner === 'none'
+                ? 'Ask your Gitlab admin to enable shared runners or register a runner for your group. Classmoji adds the tests to student repositories once a runner is available (use Autograde on the repository to push them).'
+                : undefined
+            }
+          />
+        )}
+
+        <AutogradingTestsTable
+          tests={autogradingTests}
+          onEdit={openEditTest}
+          onRemove={removeTest}
+          onMove={moveTest}
+        />
+
+        {/* Linked Content */}
+        <SectionRule step={linkedContentStep} title="Linked Content" className="mt-6 mb-4" />
+
+        <div className="mb-4">
+          <p className="block text-sm font-medium text-ink-1 mb-2">Pages</p>
+          <Select
+            mode="multiple"
+            placeholder={pages.length > 0 ? 'Select pages to link' : 'No pages available'}
+            value={linkedPageIds}
+            onChange={setLinkedPageIds}
+            style={{ width: '100%' }}
+            showSearch={{ optionFilterProp: 'label' }}
+            disabled={pages.length === 0}
+            options={pages.map((page: PageRef) => ({
+              value: page.id,
+              label: page.title || 'Untitled',
+            }))}
+          />
+        </div>
+
+        <div>
+          <p className="block text-sm font-medium text-ink-1 mb-2">Slides</p>
+          <Select
+            mode="multiple"
+            placeholder={slides.length > 0 ? 'Select slides to link' : 'No slides available'}
+            value={linkedSlideIds}
+            onChange={setLinkedSlideIds}
+            style={{ width: '100%' }}
+            showSearch={{ optionFilterProp: 'label' }}
+            disabled={slides.length === 0}
+            options={slides.map((slide: SlideRef) => ({
+              value: slide.id,
+              label: slide.title || 'Untitled',
+            }))}
+          />
         </div>
 
         {/* Modal for adding/editing autograding tests */}
