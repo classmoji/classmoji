@@ -1,5 +1,6 @@
 import dayjs from 'dayjs';
 import { Link } from 'react-router';
+import { IconExternalLink } from '@tabler/icons-react';
 import { Pill, type PillHue } from '@classmoji/ui-components';
 
 import { useGitWeb } from '~/hooks';
@@ -172,13 +173,21 @@ const SubmissionDetail = ({
 
       <Section label="Submission">
         <div className="flex flex-col gap-1.5 rounded-lg ring-1 ring-line p-3 text-sm">
-          {!isPush && issueNumber != null ? (
-            <ExternalLink href={web.issue(submission.repo_name, issueNumber)}>
-              {web.terms.Issue} #{issueNumber} · {submission.repo_name}
-            </ExternalLink>
-          ) : (
-            <ExternalLink href={repoUrl}>{submission.repo_name}</ExternalLink>
-          )}
+          <span className="inline-flex min-w-0 items-center gap-1">
+            {!isPush && issueNumber != null ? (
+              <ExternalLink href={web.issue(submission.repo_name, issueNumber)}>
+                <span className="inline-flex items-center gap-1">
+                  {submission.repo_name} · Issue #{issueNumber}
+                  <IconExternalLink size={12} className="shrink-0 text-ink-4" />
+                </span>
+              </ExternalLink>
+            ) : (
+              <ExternalLink href={repoUrl}>{submission.repo_name}</ExternalLink>
+            )}
+            {(isPush || issueNumber == null) && (
+              <IconExternalLink size={12} className="shrink-0 text-ink-4" />
+            )}
+          </span>
           {isPush && commit && (
             <span className="flex items-baseline gap-2 min-w-0 text-xs">
               <a
@@ -248,12 +257,11 @@ const SubmissionDetail = ({
       )}
       {assignment.feedback_place === 'ISSUE' && issueNumber != null && (
         <Section label="Feedback">
-          <div className="flex flex-col gap-1.5 rounded-lg ring-1 ring-line p-3 text-sm">
+          <div className="rounded-lg ring-1 ring-line p-3 text-sm">
             <IssueFeedbackLink
               href={web.issue(submission.repo_name, issueNumber)}
               label={`${web.terms.Issue} #${issueNumber} comments`}
             />
-            <span className="text-xs text-ink-3">{submission.repo_name}</span>
           </div>
         </Section>
       )}

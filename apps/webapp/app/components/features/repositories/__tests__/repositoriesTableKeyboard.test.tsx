@@ -32,6 +32,9 @@ vi.mock('~/hooks', () => ({
 vi.mock('~/components/features/assignments/AssignmentFormModal', () => ({
   default: () => null,
 }));
+vi.mock('~/components/features/repositories/RepositoryFormDrawer', () => ({
+  default: () => null,
+}));
 
 const { default: RepositoriesTable } = await import('../RepositoriesTable');
 

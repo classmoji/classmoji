@@ -84,6 +84,7 @@ const AsyncAutocomplete = ({
             label={`Search template ${terms.repos}`}
             className="w-full"
             control={control}
+            required
           >
             <Select
               className="w-full"
@@ -124,7 +125,7 @@ const AsyncAutocomplete = ({
       )}
 
       {isPublished && (
-        <p className="text-sm text-blue-500 pt-1">
+        <p className="text-sm text-indigo-ink pt-1">
           NOTE: Template {web.isGitLab ? terms.repo : 'repo'} cannot be changed for published
           assignments.
         </p>

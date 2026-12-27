@@ -1468,3 +1468,16 @@ label {
   border-radius: inherit;
   pointer-events: none;
 }
+/* antd transitions a sortable header's `all` (for its hover background),
+   with `left 0s` added so a column fixed left does not visibly slide when
+   a sibling column's width moves it (ant-design/ant-design#50588) — but
+   not `right`/`inset-inline-end`, so our own Total column (fixed right,
+   sortable) still slides when the Override column opens or closes beside
+   it and shifts its offset. */
+.cm-table-surface .ant-table-thead th.ant-table-column-has-sorters {
+  transition:
+    all 0.3s,
+    left 0s,
+    right 0s,
+    inset-inline-end 0s;
+}

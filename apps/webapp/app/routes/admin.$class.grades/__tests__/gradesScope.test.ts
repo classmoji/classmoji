@@ -51,6 +51,7 @@ const mocks = vi.hoisted(() => ({
   listResponsesByFormId: vi.fn(),
   submittedUserIdsByFormIds: vi.fn(),
   openForGradebook: vi.fn(),
+  approvedForGradebook: vi.fn(),
   findTeamsByClassroomId: vi.fn(),
   requestImpersonator: vi.fn(),
   recordRefusal: vi.fn(),
@@ -133,6 +134,7 @@ vi.mock('@classmoji/services', () => ({
     },
     regradeRequest: {
       openForGradebook: (...a: unknown[]) => mocks.openForGradebook(...a),
+      approvedForGradebook: (...a: unknown[]) => mocks.approvedForGradebook(...a),
     },
     team: {
       findMemberIdsByClassroomId: (...a: unknown[]) => mocks.findTeamsByClassroomId(...a),
@@ -262,6 +264,7 @@ beforeEach(() => {
   mocks.listResponsesByFormId.mockResolvedValue([]);
   mocks.submittedUserIdsByFormIds.mockResolvedValue(new Map());
   mocks.openForGradebook.mockResolvedValue({ submissions: {} });
+  mocks.approvedForGradebook.mockResolvedValue({ submissions: {} });
   mocks.findTeamsByClassroomId.mockResolvedValue([]);
   mocks.hasCourseLink.mockResolvedValue(false);
 });
@@ -1150,14 +1153,15 @@ describe('grades action — releasing final grades', () => {
 // ─── Loader: open regrade requests and teams ─────────────────────────────────
 
 describe('grades loader — open regrade requests and teams', () => {
-  /** The payload slots after the columns: open requests, teams, then activity. */
+  /** The payload slots after the columns: open requests, approved requests, teams, then activity. */
   const resolveExtras = async () => {
     const { allData } = await route.loader(loaderArgs());
     const resolved = (await allData) as unknown[];
     return {
       assignments: resolved[6] as Array<Record<string, unknown>>,
       openRegrades: resolved[7] as { submissions: Record<string, string> },
-      teams: resolved[8] as Array<Record<string, unknown>>,
+      approvedRegrades: resolved[8] as { submissions: Record<string, string> },
+      teams: resolved[9] as Array<Record<string, unknown>>,
     };
   };
 
@@ -1168,6 +1172,15 @@ describe('grades loader — open regrade requests and teams', () => {
 
     expect(mocks.openForGradebook).toHaveBeenCalledWith('class-1');
     expect(openRegrades).toEqual({ submissions: { 'sub-1': 'req-1' } });
+  });
+
+  it('reads resolved-and-accepted repo-assignment requests for the gated classroom', async () => {
+    mocks.approvedForGradebook.mockResolvedValue({ submissions: { 'sub-2': 'req-2' } });
+
+    const { approvedRegrades } = await resolveExtras();
+
+    expect(mocks.approvedForGradebook).toHaveBeenCalledWith('class-1');
+    expect(approvedRegrades).toEqual({ submissions: { 'sub-2': 'req-2' } });
   });
 
   it('sends each team with its rostered members only, and drops teams without one', async () => {

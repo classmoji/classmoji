@@ -36,6 +36,9 @@ vi.mock('~/components/features/assignments/AssignmentsTable', () => ({
   assignmentTarget: () => null,
 }));
 vi.mock('../AddContentItemModal', () => ({ default: () => null }));
+vi.mock('~/components/features/repositories/RepositoryFormDrawer', () => ({
+  default: () => null,
+}));
 vi.mock('~/components/features/assignments/useOrphanedRepositoryPrompt', () => ({
   useOrphanedRepositoryPrompt: () => {},
 }));
@@ -44,6 +47,9 @@ vi.mock('~/components/features/repositories/useRepositoryActions', () => ({
     confirmPublishAssignment: vi.fn(),
     confirmSync: vi.fn(),
     pending: null,
+    editRepository: vi.fn(),
+    editingRepositoryTitle: null,
+    closeRepositoryForm: vi.fn(),
   }),
 }));
 

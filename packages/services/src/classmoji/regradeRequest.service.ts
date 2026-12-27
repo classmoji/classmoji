@@ -459,6 +459,26 @@ export const openForGradebook = async (
 };
 
 /**
+ * The resolved-and-accepted (APPROVED) repo-assignment requests of a
+ * classroom, by submission id — same scope and shape as `openForGradebook`,
+ * for the gradebook's own "Adjusted" marker on a grade a regrade changed.
+ */
+export const approvedForGradebook = async (
+  classroomId: string
+): Promise<{ submissions: Record<string, string> }> => {
+  const rows = await getPrisma().regradeRequest.findMany({
+    where: { classroom_id: classroomId, status: 'APPROVED', quiz_attempt_id: null },
+    select: { id: true, git_repo_assignment_id: true },
+    orderBy: { created_at: 'asc' },
+  });
+  const submissions: Record<string, string> = {};
+  for (const row of rows) {
+    if (row.git_repo_assignment_id) submissions[row.git_repo_assignment_id] = row.id;
+  }
+  return { submissions };
+};
+
+/**
  * The attempts of one quiz in a classroom that have an open (IN_REVIEW)
  * regrade request: their ids only, for a list that marks them.
  */

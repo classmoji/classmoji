@@ -70,6 +70,10 @@ const REPO_LATE: AssignmentRow = {
   suggestedExtensionHours: 5,
   tokensPerHour: 2,
   extend: { kind: 'REPO', gitRepoAssignmentId: 'gra-1' },
+  // Set on the row itself (not just inside `repo`), as the real service does
+  // now — known as soon as the assignment is, not only once a repo exists.
+  repositoryType: 'GROUP',
+  teamFormationMode: 'SELF_FORMED',
   repo: {
     gitRepoAssignmentId: 'gra-1',
     repositoryTitle: 'lab-ada',
@@ -77,6 +81,7 @@ const REPO_LATE: AssignmentRow = {
     commitCount: 9,
     issueUrl: 'https://github.com/org/lab-ada/issues/3',
     moduleType: 'GROUP',
+    teamFormationMode: 'SELF_FORMED',
     gradesReleased: false,
     grades: [],
     graders: [{ id: 'g1', name: 'Grace' }],
@@ -170,7 +175,6 @@ describe('AssignmentsTabsCard', () => {
   it('keeps a repo row’s own fields, keyed on the submission id', () => {
     const html = render([REPO_LATE]);
 
-    // No Type column: a REPO row's type shows as the folder icon beside its title.
     expect(html).toContain('tabler-icon-folder');
     expect(html).toContain('href="/student/intro-101/assignments/a-repo"');
     expect(html).toContain('Grace');
@@ -178,16 +182,39 @@ describe('AssignmentsTabsCard', () => {
     expect(html).toContain('5h late');
     expect(html).toContain('overdue');
     expect(html).toContain('data-extend-for="gra-1"');
+    // The Type column: the row's own `repositoryType`/`teamFormationMode`
+    // (set alongside `repo` once it exists; a PREPARING row with no repo yet
+    // carries the same two fields on its own, below).
+    expect(html).toContain('Group · self-formed');
   });
 
-  it('shows a REPO row’s module name only, under the title — no repo link, commit count or Individual/Group', () => {
+  it('shows the Type column before this student has a repo (PREPARING), since the repository type is known as soon as the assignment is', () => {
+    const html = render([
+      {
+        ...base,
+        assignmentId: 'a-repo',
+        type: 'REPO',
+        title: 'Group Project',
+        status: 'PREPARING',
+        done: false,
+        href: null,
+        external: false,
+        action: null,
+        repositoryType: 'GROUP',
+        teamFormationMode: 'SELF_FORMED',
+      },
+    ]);
+
+    expect(html).toContain('Group · self-formed');
+  });
+
+  it('shows a REPO row’s module name only, under the title — no repo link or commit count (its type is the Type column now)', () => {
     const html = render([REPO_LATE]);
 
     expect(html).toContain('>Week 1</span>');
     expect(html).not.toContain('href="https://github.com/org/lab-ada"');
     expect(html).not.toContain('lab-ada');
     expect(html).not.toContain('data-commits');
-    expect(html).not.toContain('Group');
   });
 
   it('vertically centers the icon+title and caption together as one block (CenteredCell)', () => {

@@ -2,11 +2,12 @@
 /**
  * The quiz form's Assignment panel, MOUNTED in jsdom (boards I1 and I3).
  *
- *   owner/teacher: the panel is editable (Module, Opens, Due, Closes with
- *                  "Close now", Weight, Tokens per hour, Published, "Students
- *                  see it in"); the
- *                  quiz cannot be saved until a module is chosen. A module
- *                  card's "Add → Quiz" opens the form with its module chosen.
+ *   owner/teacher: the panel is editable (Module, Opens, Due, Closes, Weight,
+ *                  Tokens per hour, "Students see it in"); publishing and
+ *                  closing now are the quiz list's own row actions, not this
+ *                  panel's; the quiz cannot be saved until a module is chosen.
+ *                  A module card's "Add → Quiz" opens the form with its
+ *                  module chosen.
  *   no modules:    the owner is pointed at the modules page; a teacher is told
  *                  the owner has to add one. Save stays disabled either way.
  *   assistant:     the panel is read-only, as are the number of questions,
@@ -211,8 +212,6 @@ const byTestId = (id: string) => container.querySelector<HTMLElement>(`[data-tes
 const saveButton = () => byTestId('quiz-form-save') as HTMLButtonElement;
 const editablePanel = () => byTestId('quiz-assignment-panel');
 const readOnlyPanel = () => byTestId('quiz-assignment-panel-readonly');
-const deleteButton = () =>
-  [...container.querySelectorAll('button')].find(b => b.textContent?.trim() === 'Delete');
 // The module select's shown value: -selection-item in antd 5,
 // -content-has-value in antd 6.
 const chosenModule = () =>
@@ -309,28 +308,20 @@ describe('the owner or a teacher creating a quiz', () => {
     expect(options).toMatchObject({ method: 'POST', action: `/admin/${CLASS_SLUG}/quizzes` });
   });
 
-  it('offers Module, Opens, Due, Closes with Close now, Weight, Tokens per hour and Published', async () => {
+  it('offers Module, Opens, Due, Closes, Weight and Tokens per hour, with no Published control or Close now button', async () => {
     await render({ viewer: OWNER });
 
     const text = editablePanel()!.textContent!;
-    for (const label of [
-      'Module',
-      'Opens',
-      'Due',
-      'Closes',
-      'Close now',
-      'Weight',
-      'Tokens per hour',
-      'Published',
-    ]) {
+    for (const label of ['Module', 'Opens', 'Due', 'Closes', 'Weight', 'Tokens per hour']) {
       expect(text).toContain(label);
     }
     // Empty means the classroom's rate, which the field names.
     expect(
       editablePanel()!.querySelector('input[placeholder="Classroom rate (3)"]')
     ).not.toBeNull();
-    expect(byTestId('quiz-close-now')).not.toBeNull();
-    expect(byTestId('quiz-published-switch')).not.toBeNull();
+    // Publishing and closing now are the quiz list's own row actions.
+    expect(byTestId('quiz-published-switch')).toBeNull();
+    expect(byTestId('quiz-close-now')).toBeNull();
     // Nothing students see while the quiz is unpublished.
     expect(byTestId('quiz-students-see-it-in')).toBeNull();
   });
@@ -350,7 +341,6 @@ describe('editing a quiz as the owner or a teacher', () => {
 
     expect(chosenModule()).toBe('Week 1');
     expect(chips()).toEqual(['Assignments', 'Week 1', 'Calendar', 'Dashboard', 'Grades']);
-    expect(deleteButton()).toBeDefined();
 
     await vi.waitFor(() => expect(saveButton().disabled).toBe(false));
     await type('input#name', 'Recursion check-in, revised');
@@ -402,44 +392,6 @@ describe('editing a quiz as the owner or a teacher', () => {
     expect(mocks.submit.mock.calls[0][0].assignment).toEqual({ tokensPerHour: null });
   });
 
-  it('Close now sets Closes to now, and the save carries it, even before Due', async () => {
-    // Due is still ahead: closing a quiz early is allowed.
-    const dueAhead = emptyPanel({ ...assigned, dueDate: dayjs().add(7, 'day').toISOString() });
-    await render({ viewer: OWNER, quiz: formQuiz(), panel: dueAhead });
-    expect(byTestId('quiz-assignment-status')?.textContent).toContain('Published');
-
-    const before = Date.now();
-    await click(byTestId('quiz-close-now')!);
-    expect(byTestId('quiz-assignment-status')?.textContent).toBe('Closed');
-    expect(editablePanel()!.textContent).not.toContain('can’t be before');
-    expect(saveButton().disabled).toBe(false);
-
-    await click(saveButton());
-    await vi.waitFor(() => expect(mocks.submit).toHaveBeenCalledTimes(1));
-    const sent = mocks.submit.mock.calls[0][0].assignment;
-    expect(Object.keys(sent)).toEqual(['closesAt']);
-    const closesAt = Date.parse(sent.closesAt);
-    expect(closesAt).toBeGreaterThanOrEqual(before - 1000);
-    expect(closesAt).toBeLessThanOrEqual(Date.now());
-  });
-
-  it('refuses Close now on a quiz that opens later: an inline error, and Save is disabled', async () => {
-    await render({
-      viewer: OWNER,
-      quiz: formQuiz(),
-      panel: emptyPanel({ ...assigned, releaseAt: dayjs().add(7, 'day').toISOString() }),
-    });
-    await vi.waitFor(() => expect(saveButton().disabled).toBe(false));
-
-    // Opens is next week; closing now comes before it.
-    await click(byTestId('quiz-close-now')!);
-
-    expect(editablePanel()!.textContent).toContain('Closes can’t be before Opens');
-    expect(saveButton().disabled).toBe(true);
-    await click(saveButton());
-    expect(mocks.submit).not.toHaveBeenCalled();
-  });
-
   it('does not hold up a content save over dates it did not change', async () => {
     // Saved before the rule: closes before it opens.
     await render({
@@ -467,41 +419,14 @@ describe('editing a quiz as the owner or a teacher', () => {
     expect(byTestId('quiz-students-see-it-in')).toBeNull();
   });
 
-  it('asks before Delete, saying the quiz leaves its module, and deletes on Delete', async () => {
-    await render({ viewer: OWNER, quiz: formQuiz(), panel: assigned });
-
-    await click(deleteButton()!);
-    expect(mocks.submit).not.toHaveBeenCalled();
-    const dialog = await vi.waitFor(() => {
-      const found = document.querySelector<HTMLElement>('.ant-modal-confirm');
-      expect(found).not.toBeNull();
-      return found!;
-    });
-    expect(dialog.textContent).toContain('Delete quiz');
-    expect(dialog.textContent).toContain(
-      'This deletes the quiz and every attempt at it, and removes it from Week 1.'
-    );
-
-    const confirm = [...dialog.querySelectorAll('button')].find(
-      b => b.textContent?.trim() === 'Delete'
-    )!;
-    await click(confirm);
-    await vi.waitFor(() =>
-      expect(mocks.submit).toHaveBeenCalledWith(
-        { _action: 'deleteQuiz', id: 'quiz-1' },
-        expect.objectContaining({ method: 'POST', action: `/admin/${CLASS_SLUG}/quizzes` })
-      )
-    );
-  });
-
-  it('puts the panel before the quiz fields in the page, and last on a wide screen', async () => {
+  it('puts the panel after the quiz fields in the page, under its own section divider', async () => {
     await render({ viewer: OWNER, quiz: formQuiz(), panel: assigned });
 
     const name = container.querySelector('input#name')!;
     expect(
-      editablePanel()!.compareDocumentPosition(name) & Node.DOCUMENT_POSITION_FOLLOWING
+      name.compareDocumentPosition(editablePanel()!) & Node.DOCUMENT_POSITION_FOLLOWING
     ).toBeTruthy();
-    expect(editablePanel()!.parentElement!.className).toContain('lg:order-last');
+    expect(editablePanel()!.textContent).toContain('Assignment');
   });
 });
 
@@ -548,7 +473,7 @@ describe('a teaching assistant', () => {
     mocks.pathname = '/assistant/intro-101/quizzes/form';
   });
 
-  it('sees the panel read-only, with no Delete', async () => {
+  it('sees the panel read-only', async () => {
     await render({ viewer: ASSISTANT, quiz: formQuiz(), panel });
 
     expect(readOnlyPanel()).not.toBeNull();
@@ -562,7 +487,6 @@ describe('a teaching assistant', () => {
     expect(text).toContain('Tokens per hour');
     expect(text).toContain('Classroom rate (3)');
     expect(chips()).toEqual(['Assignments', 'Week 1', 'Calendar', 'Dashboard', 'Grades']);
-    expect(deleteButton()).toBeUndefined();
   });
 
   it('saves the content only: no assignment field in the save', async () => {

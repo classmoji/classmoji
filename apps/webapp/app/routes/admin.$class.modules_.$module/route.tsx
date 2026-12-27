@@ -25,6 +25,7 @@ import AssignmentsTable, {
   type AssignmentRowData,
 } from '~/components/features/assignments/AssignmentsTable';
 import AssignmentFormModal from '~/components/features/assignments/AssignmentFormModal';
+import QuizFormDrawer from '~/components/features/quizzes/QuizFormDrawer';
 import { requireClassroomAdmin } from '~/utils/routeAuth.server';
 import { loadQuizzesVisible } from '~/utils/classroomProFlag.server';
 import ModuleFormModal, { type ModuleFormModule } from '../admin.$class.modules/ModuleFormModal';
@@ -105,6 +106,9 @@ const ModuleDetail = ({ loaderData }: Route.ComponentProps) => {
   const [addOpen, setAddOpen] = useState(false);
   const [assignmentModalOpen, setAssignmentModalOpen] = useState(false);
   const [editingAssignment, setEditingAssignment] = useState<AssignmentRowData | null>(null);
+  // "New quiz" and "Edit quiz" open in place too, like a repository's.
+  const [creatingQuiz, setCreatingQuiz] = useState(false);
+  const [editingQuizId, setEditingQuizId] = useState<string | null>(null);
 
   // Legacy REPOSITORY items are a pre-assignment pointer nobody renders now.
   const items = module.items.filter(i => i.item_type !== 'REPOSITORY');
@@ -179,11 +183,7 @@ const ModuleDetail = ({ loaderData }: Route.ComponentProps) => {
           {quizzesVisible && (
             <Button
               variant="primary"
-              onClick={() =>
-                navigate(
-                  `/admin/${classSlug}/quizzes/form?moduleId=${encodeURIComponent(module.id)}`
-                )
-              }
+              onClick={() => setCreatingQuiz(true)}
               data-testid="module-new-quiz"
             >
               <IconPlus size={16} />
@@ -210,7 +210,7 @@ const ModuleDetail = ({ loaderData }: Route.ComponentProps) => {
           onEdit={a => {
             // A quiz's assignment is edited in the quiz form, with the quiz.
             if (a.type === 'QUIZ') {
-              if (a.quiz) navigate(`/admin/${classSlug}/quizzes/form?quizId=${a.quiz.id}`);
+              if (a.quiz) setEditingQuizId(a.quiz.id);
               return;
             }
             setEditingAssignment(a);
@@ -409,6 +409,17 @@ const ModuleDetail = ({ loaderData }: Route.ComponentProps) => {
         items={items}
         candidates={candidates}
         quizzesVisible={quizzesVisible}
+      />
+
+      <QuizFormDrawer
+        open={creatingQuiz || editingQuizId !== null}
+        onClose={() => {
+          setCreatingQuiz(false);
+          setEditingQuizId(null);
+        }}
+        classSlug={classSlug!}
+        quizId={editingQuizId}
+        presetModuleId={creatingQuiz ? module.id : undefined}
       />
     </div>
   );

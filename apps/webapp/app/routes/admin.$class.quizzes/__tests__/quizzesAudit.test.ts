@@ -80,6 +80,7 @@ vi.mock('~/components', () => ({
   EditableCell: () => null,
   ButtonNew: () => null,
 }));
+vi.mock('~/components/features/quizzes/QuizFormDrawer', () => ({ default: () => null }));
 vi.mock('antd', () => ({
   Table: () => null,
   Button: () => null,
@@ -469,6 +470,20 @@ describe('admin quizzes action — audit rows', () => {
     });
   });
 
+  it('audits closeQuiz as UPDATE, with the closesAt field it set', async () => {
+    await submit({ _action: 'closeQuiz', id: 'quiz-1' });
+
+    expect(mocks.update).toHaveBeenCalledWith('quiz-1', {
+      assignment: { closesAt: expect.any(String) },
+    });
+    expect(auditEntry()).toMatchObject({
+      action: 'UPDATE',
+      resourceType: 'QUIZ',
+      resourceId: 'quiz-1',
+      metadata: { tool: 'web:quizzes.close', fields: ['closesAt'] },
+    });
+  });
+
   it('audits updateWeight with the weight it set', async () => {
     await submit({ _action: 'updateWeight', id: 'quiz-1', weight: 25 });
 
@@ -552,6 +567,7 @@ describe('admin quizzes action — hidden quizzes', () => {
     ['updateQuiz', { _action: 'updateQuiz', id: OWN_QUIZ, name: 'Renamed' }],
     ['deleteQuiz', { _action: 'deleteQuiz', id: OWN_QUIZ }],
     ['publishQuiz', { _action: 'publishQuiz', id: OWN_QUIZ }],
+    ['closeQuiz', { _action: 'closeQuiz', id: OWN_QUIZ }],
     ['updateWeight', { _action: 'updateWeight', id: OWN_QUIZ, weight: 40 }],
     ['clearMyAttempts', { _action: 'clearMyAttempts' }],
   ])('%s answers 404 and writes nothing', async (_name, body) => {
@@ -583,6 +599,7 @@ describe('admin quizzes action — writes stay inside the authorized classroom',
     ['updateQuiz', { _action: 'updateQuiz', id: FOREIGN_QUIZ, name: 'Renamed' }],
     ['deleteQuiz', { _action: 'deleteQuiz', id: FOREIGN_QUIZ }],
     ['publishQuiz', { _action: 'publishQuiz', id: FOREIGN_QUIZ }],
+    ['closeQuiz', { _action: 'closeQuiz', id: FOREIGN_QUIZ }],
     ['updateWeight', { _action: 'updateWeight', id: FOREIGN_QUIZ, weight: 40 }],
   ];
 

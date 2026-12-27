@@ -305,6 +305,44 @@ describe('admin assignments loader', () => {
     });
   });
 
+  it("reads a REPO row's own repository type and team formation, for the Type column; a non-REPO row carries neither", async () => {
+    listForClassroomMock.mockResolvedValue([
+      assignment({ id: 'solo', repository: { is_published: true, type: 'INDIVIDUAL', slug: 'solo', team_formation_mode: null } }),
+      assignment({
+        id: 'team',
+        repository: {
+          is_published: true,
+          type: 'GROUP',
+          slug: 'team',
+          team_formation_mode: 'SELF_FORMED',
+        },
+      }),
+      assignment({
+        id: 'form-1',
+        type: 'FORM',
+        form_id: 'f-1',
+        release_at: new Date(Date.now() - 86_400_000).toISOString(),
+        repository: null,
+        form: { status: 'PUBLISHED' },
+      }),
+    ]);
+
+    const data = await loader(loaderArgs());
+
+    expect(data.rows.find(r => r.assignmentId === 'solo')).toMatchObject({
+      repositoryType: 'INDIVIDUAL',
+      teamFormationMode: null,
+    });
+    expect(data.rows.find(r => r.assignmentId === 'team')).toMatchObject({
+      repositoryType: 'GROUP',
+      teamFormationMode: 'SELF_FORMED',
+    });
+    expect(data.rows.find(r => r.assignmentId === 'form-1')).toMatchObject({
+      repositoryType: null,
+      teamFormationMode: null,
+    });
+  });
+
   it("links a row to its own admin page, never where a student does the work, with a breadcrumb back here", async () => {
     listForClassroomMock.mockResolvedValue([assignment({ id: 'a-1' })]);
 

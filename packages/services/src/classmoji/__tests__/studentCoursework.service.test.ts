@@ -450,6 +450,26 @@ describe('listForStudent — work the student cannot open yet (includeUnopened)'
     expect(mocks.formFindMany).not.toHaveBeenCalled();
   });
 
+  it("redacts the repository's type and team formation on a SCHEDULED row, title and dates only", async () => {
+    mocks.listForClassroom.mockResolvedValue([
+      assignment('r-scheduled', 'REPO', {
+        release_at: at(26),
+        repository: {
+          id: 'repo-r-scheduled',
+          is_published: true,
+          type: 'GROUP',
+          team_formation_mode: 'SELF_FORMED',
+        },
+      }),
+    ]);
+
+    const [row] = await listAll();
+
+    expect(row.status).toBe('SCHEDULED');
+    expect(row.repositoryType).toBeNull();
+    expect(row.teamFormationMode).toBeNull();
+  });
+
   it('lists nothing scheduled that is not ready besides its date', async () => {
     mocks.listForClassroom.mockResolvedValue([
       // Its repository is still a draft.
@@ -495,6 +515,27 @@ describe('listForStudent — work the student cannot open yet (includeUnopened)'
       )
     ).toBe(true);
     expect(mocks.findSelfFormedForStudent).not.toHaveBeenCalled();
+  });
+
+  it("carries the repository's own type and team formation on a PREPARING row, with no repo yet", async () => {
+    mocks.listForClassroom.mockResolvedValue([
+      assignment('r-now', 'REPO', {
+        release_at: at(-1),
+        repository: {
+          id: 'repo-r-now',
+          is_published: true,
+          type: 'GROUP',
+          team_formation_mode: 'SELF_FORMED',
+        },
+      }),
+    ]);
+
+    const [row] = await listAll();
+
+    expect(row.status).toBe('PREPARING');
+    expect(row.repo).toBeUndefined();
+    expect(row.repositoryType).toBe('GROUP');
+    expect(row.teamFormationMode).toBe('SELF_FORMED');
   });
 
   it('sends a student without a team to the team page of a self-formed group repository', async () => {
@@ -602,6 +643,7 @@ describe('listForStudent — REPO rows keep every field the page showed', () => 
       commitCount: 12,
       issueUrl: 'https://github.com/intro-101-org/lab-ra-1-ada/issues/7',
       moduleType: 'INDIVIDUAL',
+      teamFormationMode: null,
       gradesReleased: false,
       grades: [],
       graders: [{ id: 'g-1', name: 'Grace' }],

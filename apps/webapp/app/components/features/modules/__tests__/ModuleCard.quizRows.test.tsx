@@ -18,6 +18,7 @@ import type { CourseworkRow } from '../useCourseworkDrag';
 
 const router = vi.hoisted(() => ({ pathname: '/admin/cs52/modules', navigate: vi.fn() }));
 const actions = vi.hoisted(() => ({ confirmPublishAssignment: vi.fn() }));
+const quizDrawer = vi.hoisted(() => vi.fn());
 
 vi.mock('react-router', () => ({
   useFetcher: () => ({ submit: vi.fn(), state: 'idle', data: undefined }),
@@ -77,11 +78,23 @@ vi.mock('~/components/features/assignments/AssignmentsTable', () => ({
   assignmentTarget: () => null,
 }));
 vi.mock('../AddContentItemModal', () => ({ default: () => null }));
+vi.mock('~/components/features/repositories/RepositoryFormDrawer', () => ({
+  default: () => null,
+}));
+vi.mock('~/components/features/quizzes/QuizFormDrawer', () => ({
+  default: (props: unknown) => {
+    quizDrawer(props);
+    return null;
+  },
+}));
 vi.mock('~/components/features/repositories/useRepositoryActions', () => ({
   useRepositoryActions: () => ({
     confirmPublishAssignment: actions.confirmPublishAssignment,
     confirmSync: vi.fn(),
     pending: null,
+    editRepository: vi.fn(),
+    editingRepositoryTitle: null,
+    closeRepositoryForm: vi.fn(),
   }),
 }));
 
@@ -198,8 +211,8 @@ describe('ModuleCard — Add item → Quiz', () => {
     expect(quiz.textContent).toBe('Quiz');
     act(() => quiz.click());
 
-    expect(router.navigate).toHaveBeenCalledExactlyOnceWith(
-      '/admin/cs52/quizzes/form?moduleId=mod-1'
+    expect(quizDrawer).toHaveBeenLastCalledWith(
+      expect.objectContaining({ open: true, quizId: null, presetModuleId: 'mod-1' })
     );
   });
 
@@ -228,7 +241,9 @@ describe('ModuleCard — a quiz assignment row', () => {
 
     act(() => editButton(rowOf('Recursion check')).click());
 
-    expect(router.navigate).toHaveBeenCalledExactlyOnceWith('/admin/cs52/quizzes/form?quizId=q1');
+    expect(quizDrawer).toHaveBeenLastCalledWith(
+      expect.objectContaining({ open: true, quizId: 'q1' })
+    );
   });
 
   it('offers editing the quiz, and no Delete assignment', () => {
@@ -245,7 +260,9 @@ describe('ModuleCard — a quiz assignment row', () => {
     )!;
     act(() => entry.click());
 
-    expect(router.navigate).toHaveBeenCalledExactlyOnceWith('/admin/cs52/quizzes/form?quizId=q1');
+    expect(quizDrawer).toHaveBeenLastCalledWith(
+      expect.objectContaining({ open: true, quizId: 'q1' })
+    );
   });
 
   it('leaves a repository assignment its Delete assignment entry', () => {

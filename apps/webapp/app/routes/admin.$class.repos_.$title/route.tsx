@@ -1,7 +1,6 @@
 import { Button, Tooltip, Select } from 'antd';
 import { IconFolder, IconRobot, IconEyeOff, IconWorld, IconLoader2 } from '@tabler/icons-react';
 import { useParams, useNavigate, useLocation, Outlet } from 'react-router';
-import { useState } from 'react';
 import { Panel, Pill } from '@classmoji/ui-components';
 import { useRepositoryActions } from '~/components/features/repositories/useRepositoryActions';
 import { BreadcrumbTrail } from '~/components';
@@ -9,16 +8,12 @@ import { BreadcrumbTrail } from '~/components';
 import { useGlobalFetcher } from '~/hooks';
 import { useGitWeb } from '~/hooks/useGitWeb';
 import Menu from './Menu';
+import RepositoryFormDrawer from '~/components/features/repositories/RepositoryFormDrawer';
 import { action } from './action';
 import { adminLoader } from './loader.server';
 import SubmissionsTable, { type SubmissionsRepo } from './SubmissionsTable';
 import AssignmentsCard from './AssignmentsCard';
-import AssignmentFormModal from '~/components/features/assignments/AssignmentFormModal';
 import type { AssignmentRowData } from '~/components/features/assignments/AssignmentsTable';
-import {
-  pendingGradeRelease,
-  type GradeReleaseChange,
-} from '~/components/features/grading/GradesReleasedControl';
 import LinkedPages from './LinkedPages';
 import type { Route } from './+types/route';
 
@@ -28,18 +23,9 @@ const SingleRepository = ({ loaderData }: Route.ComponentProps) => {
     repos,
     contributors,
     assignments,
-    assistants,
-    emojiMappings,
-    latePenaltyPointsPerHour,
-    canWriteFeedback,
-    classroom,
     linkedPages,
     autogradingTestCount,
     studentCount,
-    modules,
-    repositories,
-    candidates,
-    boundFormIds,
   } = loaderData;
   const { fetcher, notify } = useGlobalFetcher();
   const { class: classSlug } = useParams();
@@ -47,7 +33,6 @@ const SingleRepository = ({ loaderData }: Route.ComponentProps) => {
   const web = useGitWeb();
   const { terms } = web;
   const location = useLocation();
-  const [editing, setEditing] = useState<AssignmentRowData | null>(null);
   // The assistant section serves this same page read-only. /admin is OWNER-gated
   // in the loader, so being under it is the permission.
   const canEdit = location.pathname.split('/')[1] === 'admin';
@@ -55,22 +40,17 @@ const SingleRepository = ({ loaderData }: Route.ComponentProps) => {
   // Publish and unpublish are the Repositories list's own: same action, same
   // confirmation, same audit rows. Publishing provisions the student repos in
   // the background, so `pending` covers the job, not just the request.
-  const { confirmPublish, confirmUnpublish, pending } = useRepositoryActions(
-    `/admin/${classSlug}/repos`
-  );
+  const {
+    confirmPublish,
+    confirmUnpublish,
+    pending,
+    editRepository,
+    editingRepositoryTitle,
+    closeRepositoryForm,
+  } = useRepositoryActions(`/admin/${classSlug}/repos`);
 
-  const gitOrgLogin = classroom.git_organization?.login;
   const rows = repos as unknown as SubmissionsRepo[];
   const assignmentRows = assignments as unknown as AssignmentRowData[];
-
-  // Submitted per assignment, from the student repos' rows.
-  const submittedById: Record<string, number> = {};
-  for (const repo of rows) {
-    for (const ra of repo.assignments ?? []) {
-      if (ra.status === 'CLOSED')
-        submittedById[ra.assignment_id] = (submittedById[ra.assignment_id] ?? 0) + 1;
-    }
-  }
 
   // Scope the loading state to the autograde request (the fetcher is shared).
   const isAutograding =
@@ -82,20 +62,6 @@ const SingleRepository = ({ loaderData }: Route.ComponentProps) => {
       { repositoryId: repository!.id, classroomSlug: classSlug! },
       {
         action: `/api/gitRepoAssignment/${classSlug}?/autograde`,
-        method: 'post',
-        encType: 'application/json',
-      }
-    );
-  };
-
-  const handleGradeRelease = (
-    assignmentId: string,
-    { released, emailStudents }: GradeReleaseChange
-  ) => {
-    fetcher!.submit(
-      { assignment_id: assignmentId, grades_released: released, email_students: emailStudents },
-      {
-        action: `/api/gitRepoAssignment/${classSlug}?/updateGradeRelease`,
         method: 'post',
         encType: 'application/json',
       }
@@ -146,7 +112,7 @@ const SingleRepository = ({ loaderData }: Route.ComponentProps) => {
             }
             <Menu
               repository={repository as Parameters<typeof Menu>[0]['repository']}
-              assistants={assistants as Parameters<typeof Menu>[0]['assistants']}
+              onEdit={() => editRepository(repository!)}
             />
           </div>
         )}
@@ -223,12 +189,8 @@ const SingleRepository = ({ loaderData }: Route.ComponentProps) => {
 
         <AssignmentsCard
           assignments={assignmentRows}
-          submittedById={submittedById}
-          totalRepos={rows.length}
-          onEdit={setEditing}
-          onToggleGradesReleased={handleGradeRelease}
-          pendingRelease={pendingGradeRelease(fetcher)}
-          canEdit={canEdit}
+          classSlug={classSlug!}
+          rolePrefix={rolePrefix}
         />
 
         <Panel className="p-2 sm:p-3">
@@ -236,12 +198,7 @@ const SingleRepository = ({ loaderData }: Route.ComponentProps) => {
             repositoryType={repository!.type}
             assignments={assignmentRows}
             repos={rows}
-            assistants={assistants as Parameters<typeof SubmissionsTable>[0]['assistants']}
             canEdit={canEdit}
-            emojiMappings={emojiMappings as Record<string, unknown>}
-            latePenaltyPointsPerHour={latePenaltyPointsPerHour}
-            canWriteFeedback={canWriteFeedback}
-            org={gitOrgLogin ?? ''}
             contributors={contributors}
           />
         </Panel>
@@ -249,17 +206,11 @@ const SingleRepository = ({ loaderData }: Route.ComponentProps) => {
 
       <LinkedPages classSlug={classSlug} pages={linkedPages} />
 
-      <AssignmentFormModal
-        open={editing !== null}
-        onClose={() => setEditing(null)}
+      <RepositoryFormDrawer
+        open={editingRepositoryTitle !== null}
+        onClose={closeRepositoryForm}
         classSlug={classSlug!}
-        modules={modules}
-        repositories={repositories}
-        forms={candidates.forms}
-        pages={candidates.pages}
-        slides={candidates.slides}
-        boundFormIds={new Set(boundFormIds)}
-        assignment={editing}
+        repositoryTitle={editingRepositoryTitle}
       />
 
       <Outlet />

@@ -113,6 +113,9 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
       gradesReleasedState: !a.is_published ? null : a.grades_released ? 'RELEASED' : 'HIDDEN',
       // REPO only: what the Sync action in the Actions column acts on.
       repositoryId: a.type === 'REPO' ? (a.repository_id ?? null) : null,
+      // REPO only: this assignment's own repository type, for the Type column.
+      repositoryType: a.type === 'REPO' ? ((a.repository?.type ?? null) as 'INDIVIDUAL' | 'GROUP' | null) : null,
+      teamFormationMode: a.type === 'REPO' ? (a.repository?.team_formation_mode ?? null) : null,
       scoredAt: null,
       numLateHours: 0,
       isLateOverride: false,

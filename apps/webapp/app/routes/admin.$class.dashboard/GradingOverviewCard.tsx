@@ -75,7 +75,7 @@ const NeedsGradingPanel = ({
               action={
                 <Link to={item.href} className={rowActionLinkClass}>
                   <IconChecklist size={17} />
-                  <span>Grade</span>
+                  <span>Open Grading</span>
                 </Link>
               }
             />
