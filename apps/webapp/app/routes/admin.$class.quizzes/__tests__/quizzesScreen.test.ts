@@ -221,8 +221,11 @@ describe.each(['OWNER', 'TEACHER'])('the quiz list for the %s', role => {
       expect(count(html, 'data-testid="weight-editable"')).toBe(ROWS_WITH_A_MODULE);
     });
 
-    it('offers Publish on the draft only', () => {
+    it('offers Publish on the draft only, and Close now on the open one only', () => {
+      // Publish and Close now are mutually exclusive (DRAFT vs PUBLISHED): a
+      // plain swap beside Edit and Delete, never both at once on one row.
       expect(count(html, 'tabler-icon-send')).toBe(1);
+      expect(count(html, 'tabler-icon-lock')).toBe(1);
     });
   });
 });

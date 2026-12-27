@@ -1,5 +1,5 @@
 /**
- * The staff detail loader's VIEW row through the REAL audit funnel
+ * The staff report loader's VIEW row through the REAL audit funnel
  * (`~/utils/helpers`): it names its surface (`web:staff.view`) and, while a
  * platform admin is viewing as the owner, the admin (`impersonated_by`). The
  * session, the gate and the database are faked; the funnel is not.
@@ -57,14 +57,14 @@ vi.mock('@classmoji/services', () => ({
 vi.mock('@trigger.dev/sdk', () => ({ runs: { retrieve: vi.fn(), subscribeToRun: vi.fn() } }));
 
 // The loader is what is under test; the view layer only needs to be importable.
-vi.mock('~/hooks', () => ({
-  useRouteDrawer: () => ({ close: () => {}, opened: true, width: 600 }),
-  useDarkMode: () => ({ isDarkMode: false }),
-}));
-vi.mock('~/components', () => ({ StatsCard: () => null, Emoji: () => null }));
+vi.mock('~/components', () => ({ BreadcrumbTrail: () => null, Eyebrow: () => null }));
 vi.mock('@classmoji/ui-components', () => ({
   useCallout: () => ({ show: () => {} }),
   Avatar: () => null,
+  avatarSeed: () => '',
+  Button: () => null,
+  Pill: () => null,
+  RolePill: () => null,
 }));
 vi.mock('@classmoji/auth/client', () => ({
   authClient: { admin: { impersonateUser: () => {} } },

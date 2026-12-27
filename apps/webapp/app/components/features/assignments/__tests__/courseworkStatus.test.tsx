@@ -124,7 +124,7 @@ describe('the Assignments table, read as a table however it is laid out', () => 
     expect(count('table')).toBe(1);
     expect(count('rowgroup')).toBe(2);
     expect(count('row')).toBe(2);
-    expect(count('columnheader')).toBe(6);
-    expect(count('cell')).toBe(6);
+    expect(count('columnheader')).toBe(7);
+    expect(count('cell')).toBe(7);
   });
 });

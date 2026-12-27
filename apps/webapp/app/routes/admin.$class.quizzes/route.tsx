@@ -1,10 +1,11 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { useFetcher, useLocation, useNavigate, useParams, Outlet } from 'react-router';
 import { useCallout, Pill, Button, type PillHue } from '@classmoji/ui-components';
+import QuizFormDrawer from '~/components/features/quizzes/QuizFormDrawer';
 import { Table, Typography, Space, Popconfirm } from 'antd';
 import dayjs from 'dayjs';
 import type { ColumnsType } from 'antd/es/table';
-import { IconSend, IconTrash } from '@tabler/icons-react';
+import { IconSend, IconTrash, IconLock } from '@tabler/icons-react';
 import {
   TableActionButtons,
   RowActionButton,
@@ -26,6 +27,7 @@ import {
 import Emoji from '~/components/ui/display/Emoji';
 import {
   QUIZ_AUTHOR_ONLY,
+  CLOSE_QUIZ_COPY,
   deleteQuizCopy,
   publishQuizCopy,
   quizListStatus,
@@ -262,6 +264,7 @@ const QUIZ_ACTIONS = [
   'updateQuiz',
   'deleteQuiz',
   'publishQuiz',
+  'closeQuiz',
   'updateWeight',
   'clearMyAttempts',
 ] as const;
@@ -548,6 +551,28 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
       });
     },
 
+    async closeQuiz() {
+      if (!canAuthor) return authorOnly();
+      if (!(await loadQuizInClassroom(data.id))) return notFound();
+      // Sets the assignment's closesAt to now: no new attempt starts from
+      // here on, but one already under way may still finish (the attempt
+      // service's own gate, not this route's).
+      try {
+        await ClassmojiService.quiz.update(data.id, {
+          assignment: { closesAt: new Date().toISOString() },
+        });
+      } catch (error) {
+        if (isStatusChangeRefusal(error)) return statusChangeRefused(error);
+        if (isAssignmentRefusal(error)) return assignmentRefused(error);
+        throw error;
+      }
+      await audit('UPDATE', data.id, { tool: 'web:quizzes.close', fields: ['closesAt'] });
+      return new Response(JSON.stringify({ success: 'Quiz closed successfully' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    },
+
     async updateWeight() {
       if (!canAuthor) return authorOnly();
       if (!(await loadQuizInClassroom(data.id))) return notFound();
@@ -637,8 +662,18 @@ export default function AdminQuizzes({ loaderData }: Route.ComponentProps) {
   // edit (an assistant's edit saves content only).
   const rolePrefix = useLocation().pathname.split('/')[1];
 
+  // "New quiz" and "Edit" open in place, in the drawer below, rather than
+  // navigating away to the quiz-form route (still reachable directly, for a
+  // bookmarked link).
+  const [creatingQuiz, setCreatingQuiz] = useState(false);
+  const [editingQuizId, setEditingQuizId] = useState<string | null>(null);
+  const closeQuizForm = () => {
+    setCreatingQuiz(false);
+    setEditingQuizId(null);
+  };
+
   const handleEditQuiz = (quiz: AdminQuiz) => {
-    navigate(`/${rolePrefix}/${classSlug}/quizzes/form?quizId=${quiz.id}`);
+    setEditingQuizId(quiz.id);
   };
 
   const handleDeleteQuiz = (quizId: string) => {
@@ -665,6 +700,13 @@ export default function AdminQuizzes({ loaderData }: Route.ComponentProps) {
   const handlePublishQuiz = (quizId: string) => {
     fetcher.submit(
       { _action: 'publishQuiz', id: quizId },
+      { method: 'POST', encType: 'application/json' }
+    );
+  };
+
+  const handleCloseQuiz = (quizId: string) => {
+    fetcher.submit(
+      { _action: 'closeQuiz', id: quizId },
       { method: 'POST', encType: 'application/json' }
     );
   };
@@ -794,9 +836,12 @@ export default function AdminQuizzes({ loaderData }: Route.ComponentProps) {
         <TableActionButtons
           onEdit={() => handleEditQuiz(record)}
           onDelete={canAuthor ? () => handleDeleteQuiz(record.id) : undefined}
-          deleteConfirmTitle="Delete quiz"
+          deleteConfirmTitle="Delete Quiz"
           deleteConfirmDescription={deleteQuizCopy(record.moduleTitle)}
         >
+          {/* Publish and Close now are mutually exclusive (DRAFT vs PUBLISHED),
+              so a row never shows more than one of them: a plain swap, not an
+              overflow menu, beside Edit and Delete. */}
           {canAuthor && record.status === 'DRAFT' && (
             <RowActionButton
               icon={IconSend}
@@ -809,6 +854,22 @@ export default function AdminQuizzes({ loaderData }: Route.ComponentProps) {
                   handlePublishQuiz(record.id);
                 },
                 okText: 'Publish',
+                cancelText: 'Cancel',
+              }}
+            />
+          )}
+          {canAuthor && record.status === 'PUBLISHED' && (
+            <RowActionButton
+              icon={IconLock}
+              label="Close now"
+              popconfirmProps={{
+                title: 'Close Quiz Now',
+                description: CLOSE_QUIZ_COPY,
+                onConfirm: (e?: React.MouseEvent) => {
+                  e?.stopPropagation();
+                  handleCloseQuiz(record.id);
+                },
+                okText: 'Close now',
                 cancelText: 'Cancel',
               }}
             />
@@ -842,13 +903,16 @@ export default function AdminQuizzes({ loaderData }: Route.ComponentProps) {
             </Button>
           </Popconfirm>
 
-          {canAuthor && (
-            <ButtonNew action={() => navigate(`/${rolePrefix}/${classSlug}/quizzes/form`)}>
-              New quiz
-            </ButtonNew>
-          )}
+          {canAuthor && <ButtonNew action={() => setCreatingQuiz(true)}>New quiz</ButtonNew>}
         </Space>
       </div>
+
+      <QuizFormDrawer
+        open={creatingQuiz || editingQuizId !== null}
+        onClose={closeQuizForm}
+        classSlug={classSlug!}
+        quizId={editingQuizId}
+      />
 
       <div className="rounded-2xl overflow-hidden bg-panel ring-1 ring-line min-h-[calc(100vh-10rem)] p-5 sm:p-6">
         {/* Quiz Name keeps a generous share (ellipsis past it) — collapsing

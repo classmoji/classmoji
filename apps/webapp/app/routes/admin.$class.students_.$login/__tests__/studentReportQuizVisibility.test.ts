@@ -479,7 +479,7 @@ describe('student report loader — quiz grade items', () => {
     ...over,
   });
 
-  it("loads this student's quiz late waivers in this classroom, for the pill and shield", async () => {
+  it("loads this student's quiz late waivers in this classroom, for the pill", async () => {
     mocks.waivedAssignmentIdsForStudent.mockResolvedValue(new Set(['a-quiz']));
     mocks.findStudentByLoginInClassroom.mockResolvedValue(acceptedEnrollment());
 
@@ -491,37 +491,6 @@ describe('student report loader — quiz grade items', () => {
       assignmentIds: ['a-quiz'],
     });
     expect(data.quizWaivedIds).toEqual(['a-quiz']);
-    // A teacher in an ACTIVE classroom may flip the quiz shield.
-    expect(data.canWaiveQuizLate).toBe(true);
-  });
-
-  it('offers no quiz shield for a student who has not accepted their invite', async () => {
-    mocks.findStudentByLoginInClassroom.mockResolvedValue(
-      acceptedEnrollment({ has_accepted_invite: false })
-    );
-    expect((await load()).canWaiveQuizLate).toBe(false);
-  });
-
-  it("offers no quiz shield on the viewer's own report", async () => {
-    mocks.findStudentByLoginInClassroom.mockResolvedValue(
-      acceptedEnrollment({
-        user: { id: 'staff-1', name: 'Self', login: 'self', school_id: null, image: null },
-      })
-    );
-    expect((await load()).canWaiveQuizLate).toBe(false);
-  });
-
-  it('offers no quiz shield where the classroom takes no changes from the viewer', async () => {
-    mocks.findStudentByLoginInClassroom.mockResolvedValue(acceptedEnrollment());
-    mocks.requireClassroomStaff.mockResolvedValue({
-      userId: 'staff-1',
-      classroom: { id: 'c-1', slug: 'cs101', status: 'LOCKED', git_organization: null },
-      membership: { role: 'TEACHER' },
-    });
-
-    const data = await load();
-
-    expect(data.canWaiveQuizLate).toBe(false);
   });
 
   it('errors instead of dropping quizzes when the visibility lookup fails', async () => {

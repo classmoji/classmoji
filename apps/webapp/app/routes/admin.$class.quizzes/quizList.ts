@@ -44,3 +44,6 @@ export const publishQuizCopy = (releaseAt: string | Date | null, now: Date = new
   releaseAt && dayjs(releaseAt).isAfter(now)
     ? `Students get this quiz on ${dayjs(releaseAt).format('ddd MMM D · h:mm A')}.`
     : 'This will make the quiz available to all students.';
+
+/** The list's close confirm: an attempt already under way may still finish. */
+export const CLOSE_QUIZ_COPY = 'This takes no new attempts. One already under way may finish.';

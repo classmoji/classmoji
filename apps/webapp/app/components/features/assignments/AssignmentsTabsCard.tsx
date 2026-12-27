@@ -26,8 +26,31 @@ import { formatDeadline } from './formatDeadline';
 import { useGitWeb } from '~/hooks/useGitWeb';
 import { extensionNote } from './extensionNote';
 import { NEEDS_GIT_ACCOUNT_MESSAGE } from '~/utils/repoAccess';
+import { proportionalColumnWidths } from '~/utils/proportionalColumns';
 
 const NOTE_HUE = { info: 'indigo', good: 'mint' } as const;
+
+type AssignmentColumnKey = 'assignment' | 'type' | 'status' | 'grade' | 'graders' | 'due' | 'actions';
+
+/**
+ * Each column's rough weight, as `proportionalColumnWidths` turns into plain
+ * percentages — so every column grows and shrinks together with the table's
+ * own width (a wide window no longer just hands all the extra room to
+ * Assignment while the rest sit pinned at one pixel width, leaving a long
+ * empty gap down the middle). Not the full `useProportionalTable` hook: no
+ * sticky first column, no floor-width horizontal scroll — this table's
+ * narrow-width handling is still the `hidden lg:/sm:table-cell` breakpoints
+ * below plus, on the student page, `cm-stacked-rows`.
+ */
+const ASSIGNMENT_COLUMN_WEIGHTS: Record<AssignmentColumnKey, number> = {
+  assignment: 2.3,
+  type: 1.6,
+  status: 1.1,
+  grade: 1.0,
+  graders: 1,
+  due: 1.7,
+  actions: 1.5,
+};
 
 /** The Current / Completed split: a done row is submitted, completed or closed. */
 export type AssignmentStatus = 'current' | 'completed';
@@ -141,6 +164,13 @@ const emptyCopy: Record<TabKey, string> = {
 
 const Dash = () => <span className="text-ink-3">—</span>;
 
+/** "Individual" or "Group · self-formed" / "Group · instructor teams", as the Repositories table shows it. */
+const repositoryTypeLabel = (row: AssignmentRow) => {
+  if (!row.repositoryType) return null;
+  if (row.repositoryType !== 'GROUP') return 'Individual';
+  return `Group · ${row.teamFormationMode === 'SELF_FORMED' ? 'self-formed' : 'instructor teams'}`;
+};
+
 const attemptsLine = (row: CourseworkRow) => {
   if (row.attemptsUsed === null) return null;
   const used = row.attemptsUsed;
@@ -205,6 +235,21 @@ const AssignmentsTabsCard = ({
   const reducedMotion = useReducedMotion();
   const { class: classSlug } = useParams();
   const navigate = useNavigate();
+
+  // Only the columns this render actually shows get a share — Graders and
+  // Actions are each conditional, and a column left out here (rather than
+  // merely given a weight of 0) doesn't skew the rest (proportionalColumnWidths).
+  const columnWidths = proportionalColumnWidths({
+    assignment: ASSIGNMENT_COLUMN_WEIGHTS.assignment,
+    type: ASSIGNMENT_COLUMN_WEIGHTS.type,
+    status: ASSIGNMENT_COLUMN_WEIGHTS.status,
+    grade: ASSIGNMENT_COLUMN_WEIGHTS.grade,
+    ...(showGraders && { graders: ASSIGNMENT_COLUMN_WEIGHTS.graders }),
+    // narrowDue's longest case ("due tomorrow, h:mm A") needs a bit more
+    // room than the student page's own Due column ever has to fit.
+    due: narrowDue ? ASSIGNMENT_COLUMN_WEIGHTS.due + 0.2 : ASSIGNMENT_COLUMN_WEIGHTS.due,
+    ...(showActions && { actions: ASSIGNMENT_COLUMN_WEIGHTS.actions }),
+  });
 
   // A scheduled row (published, opening later) has its own tab, and so does
   // a draft one (not published at all, classroom-wide viewer only): neither
@@ -306,12 +351,14 @@ const AssignmentsTabsCard = ({
           // rest under it (`cm-stacked-rows`, in global.css).
           <div className={`overflow-x-auto ${stacksWhenNarrow ? 'cm-stacked-rows' : ''}`}>
             {/*
-              Fixed layout + an explicit width on every column but
-              Assignment: that one column absorbs whatever is left, so
-              widths stay put when a tab change swaps which rows (and so
-              which content) are in the table — auto layout re-measures
-              every visible row's content and visibly resizes columns on
-              every tab switch otherwise.
+              Fixed layout + a percentage width on every column (`columnWidths`,
+              from ASSIGNMENT_COLUMN_WEIGHTS): the whole row scales together as
+              the table's own width changes, rather than Assignment alone
+              absorbing every bit of extra room while the rest stay pinned at
+              one pixel width. Widths still stay put when a tab change swaps
+              which rows (and so which content) are in the table — auto layout
+              re-measures every visible row's content and visibly resizes
+              columns on every tab switch otherwise.
             */}
             <table role="table" className="w-full text-sm [table-layout:fixed]">
               <thead
@@ -319,34 +366,56 @@ const AssignmentsTabsCard = ({
                 className="text-xs font-semibold tracking-[0.08em] uppercase text-ink-3"
               >
                 <tr role="row" className="border-b border-line">
-                  <th role="columnheader" className="text-left px-4 py-3 font-semibold">
+                  <th
+                    role="columnheader"
+                    className="text-left px-4 py-3 font-semibold"
+                    style={{ width: columnWidths.assignment }}
+                  >
                     Assignment
                   </th>
-                  <th role="columnheader" className="text-left px-4 py-3 font-semibold w-48">
+                  <th
+                    role="columnheader"
+                    className="text-left px-4 py-3 font-semibold hidden lg:table-cell"
+                    style={{ width: columnWidths.type }}
+                  >
+                    Type
+                  </th>
+                  <th
+                    role="columnheader"
+                    className="text-left px-4 py-3 font-semibold"
+                    style={{ width: columnWidths.status }}
+                  >
                     Status
                   </th>
                   <th
                     role="columnheader"
-                    className="text-left px-4 py-3 font-semibold hidden lg:table-cell w-40"
+                    className="text-left px-4 py-3 font-semibold hidden lg:table-cell"
+                    style={{ width: columnWidths.grade }}
                   >
                     {gradeColumnLabel}
                   </th>
                   {showGraders && (
                     <th
                       role="columnheader"
-                      className="text-left px-4 py-3 font-semibold hidden lg:table-cell w-28"
+                      className="text-left px-4 py-3 font-semibold hidden lg:table-cell"
+                      style={{ width: columnWidths.graders }}
                     >
                       Graders
                     </th>
                   )}
                   <th
                     role="columnheader"
-                    className={`text-left px-4 py-3 font-semibold hidden sm:table-cell ${narrowDue ? 'w-48' : 'w-44'}`}
+                    className="text-left px-4 py-3 font-semibold hidden sm:table-cell"
+                    style={{ width: columnWidths.due }}
                   >
                     Due
                   </th>
                   {showActions && (
-                    <th role="columnheader" className="text-left pl-4 pr-6 py-3 font-semibold w-44">
+                    <th
+                      role="columnheader"
+                      className="text-left pl-4 pr-6 py-3 font-semibold"
+                      style={{ width: columnWidths.actions }}
+                    >
                       Actions
                     </th>
                   )}
@@ -441,6 +510,14 @@ const AssignmentsTabsCard = ({
                             </div>
                           }
                         />
+                      </td>
+                      <td
+                        role="cell"
+                        className="px-4 py-3 hidden lg:table-cell text-ink-2"
+                        data-stacked-label="Type"
+                        data-stacked-empty={repositoryTypeLabel(row) ? undefined : ''}
+                      >
+                        {repositoryTypeLabel(row) ?? <Dash />}
                       </td>
                       <td role="cell" className="px-4 py-3">
                         {row.needsGitAccount ? (

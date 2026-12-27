@@ -7,6 +7,10 @@
  *   - Students | Teams: Teams shows one row per team (members under the
  *     name) over the group repository columns only, with no totals and no
  *     letter.
+ *   - Show overrides | Hide overrides: the Override column is closed by
+ *     default (only useful once, at the end of the term), opens from its
+ *     own caption button in the Letter header, and is remembered in this
+ *     browser like the two above.
  */
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -210,5 +214,52 @@ describe('Students | Teams', () => {
     });
     expect(container.querySelector('thead')!.textContent).toContain('Solo lab');
     expect(container.querySelector('[data-testid="gradebook-view-toggle"]')).toBeNull();
+  });
+});
+
+describe('Show overrides | Hide overrides', () => {
+  const toggle = () => container.querySelector('[data-testid="gradebook-toggle-overrides"]');
+
+  it('closes the Override column by default, with a "Show overrides" caption', async () => {
+    await mount();
+
+    expect(toggle()!.textContent).toBe('Show overrides');
+    expect(container.querySelector('thead')!.textContent).toContain('Letter');
+    expect(container.querySelector('thead')!.textContent).not.toContain('Override');
+  });
+
+  it('opens the Override column on click, and flips the caption to "Hide overrides"', async () => {
+    await mount();
+
+    await act(async () => (toggle() as HTMLButtonElement).click());
+
+    expect(toggle()!.textContent).toBe('Hide overrides');
+    expect(container.querySelector('thead')!.textContent).toContain('Override');
+  });
+
+  it('closes it again on a second click, back to "Show overrides"', async () => {
+    await mount();
+
+    await act(async () => (toggle() as HTMLButtonElement).click());
+    await act(async () => (toggle() as HTMLButtonElement).click());
+
+    expect(toggle()!.textContent).toBe('Show overrides');
+    expect(container.querySelector('thead')!.textContent).not.toContain('Override');
+  });
+
+  it('remembers an open choice in this browser, open again on the next mount', async () => {
+    window.localStorage.setItem('classmoji.gradebook.overrides', 'open');
+    await mount();
+
+    expect(toggle()!.textContent).toBe('Hide overrides');
+    expect(container.querySelector('thead')!.textContent).toContain('Override');
+  });
+
+  it('writes the choice to this browser on click, for the next visit to read', async () => {
+    await mount();
+
+    await act(async () => (toggle() as HTMLButtonElement).click());
+
+    expect(window.localStorage.getItem('classmoji.gradebook.overrides')).toBe('open');
   });
 });

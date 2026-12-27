@@ -262,14 +262,15 @@ describe('the Grade cell: an open regrade request', () => {
     expect(document.querySelector('textarea')).toBeNull();
   });
 
-  it('names the issue as where feedback is, not a second link, when feedback goes on the issue', async () => {
+  it('links to the issue comments, same button and label as the gradebook panel, when feedback goes on the issue', async () => {
     stubFetch(true);
     await render();
     await act(async () => regradeButton('ada')!.click());
     await flush();
 
-    expect(document.querySelector('[data-testid="issue-feedback-link"]')).toBeNull();
-    expect(document.body.textContent).toContain('On the issue');
+    const link = document.querySelector('[data-testid="issue-feedback-link"]');
+    expect(link).not.toBeNull();
+    expect(link!.textContent).toContain('Issue #998 comments');
   });
 
   it('shows the in-app feedback text in ink in its own Feedback section', async () => {

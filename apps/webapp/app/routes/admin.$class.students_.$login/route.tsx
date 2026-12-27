@@ -1,4 +1,5 @@
 import { Button, Input, Select, Tooltip } from 'antd';
+import { IconExternalLink } from '@tabler/icons-react';
 import { gitContextFor, gitWeb } from '~/utils/gitWeb';
 import dayjs from 'dayjs';
 import { Link, useFetcher, useLocation, useNavigate } from 'react-router';
@@ -8,6 +9,7 @@ import {
   Avatar,
   avatarSeed,
   Button as ClassmojiButton,
+  LetterGradePill,
   Panel,
   Pill,
 } from '@classmoji/ui-components';
@@ -18,6 +20,7 @@ import {
   calculateGrades,
   calculateLetterGrade,
   gradedItemValue,
+  gradeToEmoji,
   isLetterOverrideAllowed,
   isReleased,
   STAFF_NOTE_MAX_CHARS,
@@ -31,20 +34,14 @@ import {
   type LetterGradeMappingEntry,
   type OrganizationSettings,
 } from '@classmoji/utils';
-import {
-  BreadcrumbTrail,
-  Eyebrow,
-  LateOverrideButton,
-  QuizLateWaiverButton,
-  TextLink,
-} from '~/components';
+import { BreadcrumbTrail, Eyebrow, TextLink } from '~/components';
 import GradeBadges from '~/components/features/grading/GradeBadges';
-import QuizGradeEmoji from '~/components/features/quiz/QuizGradeEmoji';
+import QuizGradeEmoji, { CountedEmoji } from '~/components/features/quiz/QuizGradeEmoji';
 import Emoji from '~/components/ui/display/Emoji';
+import { StatItem } from '~/components/features/dashboard';
 import { ASSIGNMENT_TYPE_META } from '~/components/features/assignments/AssignmentsTable';
 import { addAuditLog, addClassroomAuditLog, type AuditMetadata } from '~/utils/helpers';
 import { requireClassroomStaff, assertClassroomMutationAllowed } from '~/utils/routeAuth.server';
-import { canMutate } from '~/utils/mutationRefusal.server';
 import { normalizeSchoolId } from '~/utils/schoolId';
 import { isLaunchOnlyUser } from '@classmoji/services/launch-only';
 import { useGitWeb } from '~/hooks/useGitWeb';
@@ -294,15 +291,6 @@ export const loader = async ({ request, params }: Route.LoaderArgs) => {
     quizItems,
     handInStatus,
     quizWaivedIds: [...quizWaived],
-    // The quiz late shield is owner or teacher (this page's gate) where the
-    // classroom takes the viewer's changes; api.quizLateWaiver re-checks. Not
-    // on the viewer's own report (nobody waives their own penalty), and not
-    // for a student who has not accepted their invite yet (the service sets
-    // waivers on accepted students only).
-    canWaiveQuizLate:
-      canMutate(classroom, viewer?.role) &&
-      String(studentId) !== String(viewerId) &&
-      enrollment.has_accepted_invite === true,
     unopenedQuizIds,
     formStatus,
     emojiMappings,
@@ -492,10 +480,36 @@ type Assignment = LoaderData['assignments'][number];
 const fmt = (value: string | Date | null | undefined, withTime = false) =>
   value ? dayjs(value).format(withTime ? 'MMM D, h:mm A' : 'MMM D') : null;
 
-const Tile = ({ label, children }: { label: string; children: React.ReactNode }) => (
-  <Panel className="px-4 py-3 flex flex-col gap-1">
-    <span className="text-xs font-medium text-ink-3">{label}</span>
-    <div className="text-xl font-bold text-ink-1 tabular-nums">{children}</div>
+/** The Total tile: the shared stat-row shell (`StatItem`'s own), but with the
+ * letter grade as a pill beside the number — a shape `StatItem` doesn't
+ * cover — and the pre-penalty grade as a second line, matching
+ * `ProgressStatsRow`'s and `GradingStatsRow`'s own bespoke tiles. */
+const TotalGradeTile = ({
+  grade,
+  letter,
+  rawGrade,
+}: {
+  grade: number | null;
+  letter: string | null;
+  rawGrade: number | null;
+}) => (
+  <Panel className="min-w-0 flex flex-col px-4 sm:px-5 py-4">
+    <div className="text-xs font-medium text-ink-3">Total</div>
+    {grade !== null ? (
+      <>
+        <div className="mt-1 flex items-baseline gap-1.5">
+          <span className="text-2xl sm:text-3xl font-semibold tracking-tight leading-tight tabular-nums text-ink-0">
+            {grade}
+          </span>
+          {letter && <LetterGradePill letter={letter} />}
+        </div>
+        {rawGrade !== null && rawGrade !== grade && (
+          <div className="mt-0.5 text-xs text-ink-3">{rawGrade} before late penalties</div>
+        )}
+      </>
+    ) : (
+      <div className="mt-1 text-sm text-ink-3">No grades yet</div>
+    )}
   </Panel>
 );
 
@@ -568,7 +582,6 @@ const StudentReport = ({ loaderData }: Route.ComponentProps) => {
     quizItems,
     handInStatus,
     quizWaivedIds,
-    canWaiveQuizLate,
     unopenedQuizIds,
     formStatus,
     emojiMappings,
@@ -645,13 +658,10 @@ const StudentReport = ({ loaderData }: Route.ComponentProps) => {
       (a.type === 'QUIZ' && !unopened.has(a.id)) ||
       (a.type === 'SUBMISSION' && isReleased(a.release_at, new Date()))
   ).length;
-  // The header's Late tile: late repo submissions and quizzes, their hours,
-  // and the points the penalty took from the repo submissions only (E1).
-  const {
-    count: lateCount,
-    hours: lateHours,
-    pointsLost: latePointsLost,
-  } = lateTileSummary(repoAssignments, quizItems, ra => repoPointsLost(ra, mappings, orgSettings));
+  // The header's Late tile: late repo submissions and quizzes.
+  const { count: lateCount } = lateTileSummary(repoAssignments, quizItems, ra =>
+    repoPointsLost(ra, mappings, orgSettings)
+  );
 
   const computedLetter =
     totals.finalNumericGrade >= 0 ? calculateLetterGrade(totals.finalNumericGrade, letters) : null;
@@ -705,10 +715,7 @@ const StudentReport = ({ loaderData }: Route.ComponentProps) => {
     if (due) parts.push(`due ${due}`);
 
     let status: React.ReactNode = null;
-    let actions: React.ReactNode = null;
     let grade: React.ReactNode = <span className="text-sm text-ink-3">–</span>;
-    let view: React.ReactNode = null;
-    let href = `${base}/assignments/${a.id}`;
 
     if (a.type === 'REPO') {
       const ra = byAssignment[a.id];
@@ -721,7 +728,6 @@ const StudentReport = ({ loaderData }: Route.ComponentProps) => {
         );
       } else {
         const submitted = ra.status === 'CLOSED';
-        const graded = (ra.grades?.length ?? 0) > 0;
         const late = ra.is_late && !ra.is_late_override;
         if (!submitted)
           status = ra.should_be_zero ? (
@@ -741,73 +747,30 @@ const StudentReport = ({ loaderData }: Route.ComponentProps) => {
           // Orchid — the same hue as the quiz system's LateWaivedChip.
           status = <Pill hue="orchid">Late waived</Pill>;
         else status = <Pill hue="mint">Submitted {fmt(ra.closed_at) ?? ''}</Pill>;
-        if (submitted && !graded)
-          status = (
-            <span className="inline-flex gap-1.5">
-              {status}
-              <Pill hue="indigo">To grade</Pill>
-            </span>
-          );
 
         const numeric = calculateAssignmentGrade(ra, mappings, orgSettings);
         const raw = calculateAssignmentGrade(ra, mappings, orgSettings, false);
+        // Same as SubmissionGradeCell's newGrade: the grade badges, and — only
+        // when a late penalty changed what it counts for — the counted emoji.
+        // No number is ever shown (E1).
+        const countedEmoji =
+          numeric !== null && raw !== null && raw !== numeric
+            ? gradeToEmoji(numeric, mappings)
+            : null;
         grade = (
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-1.5">
             <GradeBadges
               grades={ra.grades}
               emojiMappings={emojiMappings as Record<string, unknown>}
             />
-            {numeric !== null && (
-              <Tooltip
-                title={
-                  raw !== null && raw !== numeric ? `${raw} before the late penalty` : undefined
-                }
-              >
-                <span className="inline-flex items-center justify-center min-w-9 h-8 px-2 rounded-lg bg-[#6c8fae] text-white text-sm font-bold tabular-nums">
-                  {Math.round(numeric * 10) / 10}
-                </span>
-              </Tooltip>
-            )}
+            <CountedEmoji emoji={countedEmoji} size={18} arrowSize={12} />
           </div>
         );
-        const repoWeb = gitWeb(classroom.git);
-        const repoUrl = classroom.gitOrgLogin
-          ? ra.provider_issue_number
-            ? repoWeb.issue(ra.git_repo.name, ra.provider_issue_number)
-            : repoWeb.repo(ra.git_repo.name)
-          : null;
-        actions = (
-          <div className="flex items-center gap-2">
-            {(ra.is_late || ra.is_late_override) && (
-              <LateOverrideButton
-                repositoryAssignment={
-                  ra as unknown as Parameters<typeof LateOverrideButton>[0]['repositoryAssignment']
-                }
-              />
-            )}
-            {submitted && !graded && (
-              <TextLink to={`${base}/assignments/${a.id}`} className="text-xs" important>
-                Grade now
-              </TextLink>
-            )}
-          </div>
-        );
-        view = repoUrl ? (
-          <a
-            href={repoUrl}
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex items-center h-7 px-2.5 rounded-md ring-1 ring-line bg-panel text-xs font-medium text-ink-2 hover:text-ink-1 hover:bg-panel-hover"
-          >
-            View
-          </a>
-        ) : null;
       }
     } else if (a.type === 'QUIZ') {
       const q = quizStatus[a.id];
       const item = quizItemByAssignment.get(a.id);
       const value = item ? gradedItemValue(item) : null;
-      href = a.quiz ? `${base}/quizzes/${a.quiz.id}` : href;
       const waived = quizWaived.has(a.id) || item?.late_waived === true;
       if (item?.counts_as_zero) {
         // Counts 0, whether or not an attempt is still running.
@@ -833,20 +796,6 @@ const StudentReport = ({ loaderData }: Route.ComponentProps) => {
         ) : (
           // Only unfinished attempts from the retired ai-agent runtime.
           <Pill hue="neutral">Not finished</Pill>
-        );
-      }
-      // The late shield (#813): offered where the counting attempt is late,
-      // and wherever it is already waived (to restore it). Never on a Missing
-      // or not-attempted row: there is no late penalty to waive.
-      const lateNow = (item?.late_hours ?? 0) > 0;
-      if (canWaiveQuizLate && (waived || lateNow)) {
-        actions = (
-          <QuizLateWaiverButton
-            assignmentId={a.id}
-            studentId={student.id}
-            waived={waived}
-            visible={lateNow}
-          />
         );
       }
       if (item && value !== null) {
@@ -888,7 +837,6 @@ const StudentReport = ({ loaderData }: Route.ComponentProps) => {
       const h = handInStatus[a.id];
       const item = quizItemByAssignment.get(a.id);
       const value = item ? gradedItemValue(item) : null;
-      href = `${base}/handins/${a.id}`;
       if (item?.counts_as_zero) status = <Pill hue="rose">Missing</Pill>;
       else if (h && h.lateHours > 0)
         status = <Pill hue="amber">{latePillText(h.lateHours, 0)}</Pill>;
@@ -908,7 +856,6 @@ const StudentReport = ({ loaderData }: Route.ComponentProps) => {
       }
     } else if (a.type === 'FORM') {
       const f = formStatus[a.id];
-      href = `${base}/forms${a.form?.slug ? `/${encodeURIComponent(a.form.slug)}` : ''}`;
       status = f?.responded ? (
         <Pill hue="mint">Responded</Pill>
       ) : f?.draft ? (
@@ -922,25 +869,18 @@ const StudentReport = ({ loaderData }: Route.ComponentProps) => {
     return (
       <li
         key={a.id}
-        // Fixed grid tracks so the status, grade and view columns sit at the
-        // same x on every row; in a flex row the title column shrank by however
-        // much the right side needed, and the pills drifted.
-        className="grid grid-cols-[18px_minmax(0,1fr)_16rem_auto_10rem_3.5rem] items-center gap-4 px-4 py-3 rounded-xl bg-panel ring-1 ring-line"
+        // Fixed grid tracks so the status and grade columns sit at the same x
+        // on every row; in a flex row the title column shrank by however much
+        // the right side needed, and the pills drifted.
+        className="grid grid-cols-[18px_minmax(0,1fr)_11rem_7rem] items-center gap-4 px-4 py-3 rounded-xl bg-panel ring-1 ring-line"
       >
         {Icon ? <Icon size={18} className="text-ink-3" /> : <span />}
         <div className="flex flex-col gap-0.5 min-w-0">
-          <Link
-            to={href}
-            className="font-semibold text-ink-1 truncate hover:underline underline-offset-2"
-          >
-            {a.title}
-          </Link>
+          <span className="font-semibold text-ink-1 truncate">{a.title}</span>
           <span className="text-xs text-ink-3 truncate">{parts.join(' · ')}</span>
         </div>
-        <div>{status}</div>
-        <div className="flex justify-end">{actions}</div>
+        <div className="flex justify-end">{status}</div>
         <div className="flex justify-end">{grade}</div>
-        <div className="flex justify-end">{view}</div>
       </li>
     );
   };
@@ -989,50 +929,35 @@ const StudentReport = ({ loaderData }: Route.ComponentProps) => {
         </div>
       </div>
 
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-5">
-        <Tile label="Total">
-          {totals.finalNumericGrade >= 0 ? (
-            <>
-              {Math.round(totals.finalNumericGrade * 10) / 10}
-              {shownLetter && (
-                <Pill hue="mint" className="align-middle ml-2.5">
-                  {shownLetter}
-                </Pill>
-              )}
-            </>
-          ) : (
-            <span className="text-ink-3">No grades yet</span>
-          )}
-          {totals.rawNumericGrade >= 0 && totals.rawNumericGrade !== totals.finalNumericGrade && (
-            <div className="text-xs font-medium text-ink-3">
-              {Math.round(totals.rawNumericGrade * 10) / 10} before late penalties
-            </div>
-          )}
-        </Tile>
-        <Tile label="Graded so far">
-          {gradedCount}{' '}
-          <span className="text-sm font-medium text-ink-3">
-            of {gradableCount} · {Math.round(gradedWeight)}% weight
-          </span>
-        </Tile>
-        <Tile label="Late">
-          <span className={lateCount ? 'text-amber-600 dark:text-amber-400' : undefined}>
-            {lateCount}
-          </span>{' '}
-          {lateCount > 0 && (
-            <span className="text-sm font-medium text-ink-3">
-              · {lateHours}h{latePointsLost > 0 ? `, −${latePointsLost} pts` : ''}
-            </span>
-          )}
-        </Tile>
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-5">
+        <TotalGradeTile
+          grade={totals.finalNumericGrade >= 0 ? Math.round(totals.finalNumericGrade * 10) / 10 : null}
+          letter={shownLetter}
+          rawGrade={
+            totals.rawNumericGrade >= 0 ? Math.round(totals.rawNumericGrade * 10) / 10 : null
+          }
+        />
+        <StatItem
+          statKey="graded"
+          label="Graded so far"
+          value={gradedCount}
+          subtitle={`of ${gradableCount} · ${Math.round(gradedWeight)}% weight`}
+        />
+        <StatItem
+          statKey="late"
+          label="Late"
+          value={lateCount}
+          valueColor={lateCount ? 'var(--amber-ink)' : undefined}
+        />
         {!membership.isViewer && (
-          <Panel className="px-4 py-3 flex flex-col gap-1">
+          <Panel className="min-w-0 flex flex-col px-4 sm:px-5 py-4">
             <label htmlFor="letter-override" className="text-xs font-medium text-ink-3">
               Final letter override
             </label>
             <Select
               id="letter-override"
               size="small"
+              className="mt-1"
               value={membership.letter_grade ?? ''}
               onChange={saveLetter}
               loading={letterFetcher.state !== 'idle'}
@@ -1047,7 +972,7 @@ const StudentReport = ({ loaderData }: Route.ComponentProps) => {
                 ...letters.map(l => ({ value: l.letter_grade, label: l.letter_grade })),
               ]}
             />
-            <span className="text-[11px] text-ink-3">
+            <span className="mt-1 text-[11px] text-ink-3">
               {finalGradesReleased
                 ? 'Students see this as their final grade'
                 : 'Hidden from students until final grades are released'}
@@ -1056,129 +981,128 @@ const StudentReport = ({ loaderData }: Route.ComponentProps) => {
         )}
       </div>
 
-      <div
-        className={`grid grid-cols-1 gap-5 lg:items-start ${teams.length > 0 ? 'lg:grid-cols-[minmax(0,1fr)_18rem]' : ''}`}
-      >
-        {/* The teams this student is in, beside the assignments (above them on
-            narrow screens). No card when they are in none. */}
-        {teams.length > 0 && (
-          <Panel
-            as="aside"
-            aria-labelledby="teams-heading"
-            className="px-4 py-3 flex flex-col gap-3 lg:order-last lg:mt-8"
-          >
-            <Eyebrow as="h2" id="teams-heading">
-              Teams
-            </Eyebrow>
-            {teams.map((team, i) => (
-              <div
-                key={team.id}
-                className={`flex flex-col gap-1 min-w-0 ${i > 0 ? 'border-t border-line pt-3' : ''}`}
+      <div className="min-w-0">
+        <div className="flex flex-col gap-2 mb-5">
+          {/* The teams this student is in, same row shape as the assignment
+              sections below: an eyebrow header over one row per team. */}
+          {teams.length > 0 && (
+            <div className="flex flex-col gap-2">
+              <Eyebrow as="h2" className="pt-3 pb-1">
+                Teams
+              </Eyebrow>
+              <ul className="flex flex-col gap-2">
+                {teams.map(team => (
+                  <li
+                    key={team.id}
+                    className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-4 px-4 py-3 rounded-xl bg-panel ring-1 ring-line"
+                  >
+                    <div className="flex flex-col gap-0.5 min-w-0">
+                      <div className="text-sm font-semibold text-ink-1">
+                        {team.name}
+                        {team.teamSets.map(set => (
+                          <span key={set} className="text-xs font-normal text-indigo-ink">
+                            {' '}
+                            · {set}
+                          </span>
+                        ))}
+                      </div>
+                      {team.teammates.length > 0 && (
+                        <div className="text-xs text-ink-3 truncate">
+                          {team.teammates.map((mate, j) => (
+                            <span key={mate.id}>
+                              {j > 0 && ', '}
+                              <Link
+                                to={`${base}/students/${memberPathKey(mate)}`}
+                                className="!text-ink-3 hover:!text-ink-1 hover:underline"
+                              >
+                                {mate.name ?? mate.login ?? 'Unnamed'}
+                              </Link>
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-3">
+                      {team.repositories.map(repo =>
+                        classroom.gitOrgLogin ? (
+                          <TextLink
+                            key={repo.name}
+                            href={gitWeb(classroom.git).repo(repo.name)}
+                            target="_blank"
+                            rel="noreferrer"
+                            title={repo.title ?? undefined}
+                            className="inline-flex items-center gap-1 text-sm"
+                            important
+                          >
+                            <span className="truncate">{repo.name}</span>
+                            <IconExternalLink size={14} className="shrink-0 text-ink-3" />
+                          </TextLink>
+                        ) : (
+                          <span key={repo.name} className="text-sm text-ink-2 truncate">
+                            {repo.name}
+                          </span>
+                        )
+                      )}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {sections.length === 0 && (
+            <div className="text-center py-12 text-ink-3">
+              <div className="font-medium">No published assignments yet</div>
+            </div>
+          )}
+          {sections.map(section => (
+            <div key={section.key} className="flex flex-col gap-2">
+              <Eyebrow as="h2" className="pt-3 pb-1">
+                {section.title}
+              </Eyebrow>
+              <ul className="flex flex-col gap-2">{section.items.map(renderLine)}</ul>
+            </div>
+          ))}
+        </div>
+
+        {!membership.isViewer && (
+          <Panel className="px-4 py-3 flex flex-col gap-2">
+            <label htmlFor="staff-note" className="text-xs font-semibold text-ink-3">
+              Private note (staff only)
+            </label>
+            <Input.TextArea
+              id="staff-note"
+              rows={3}
+              maxLength={STAFF_NOTE_MAX_CHARS}
+              value={note}
+              onChange={e => setNote(e.target.value)}
+              placeholder="Extensions agreed, conversations had, anything the next grader should know."
+            />
+            <div className="flex items-center gap-3">
+              <Button
+                type="primary"
+                size="small"
+                onClick={saveNote}
+                loading={noteFetcher.state !== 'idle'}
+                disabled={note === (membership.comment ?? '')}
               >
-                <div className="text-sm">
-                  <span className="font-semibold text-ink-1">{team.name}</span>
-                  {team.teamSets.map(set => (
-                    <span key={set} className="text-xs text-indigo-ink">
-                      {' '}
-                      · {set}
-                    </span>
-                  ))}
-                </div>
-                {team.teammates.length > 0 && (
-                  <div className="text-sm text-ink-2">
-                    {team.teammates.map((mate, j) => (
-                      <span key={mate.id}>
-                        {j > 0 && ', '}
-                        <Link
-                          to={`${base}/students/${memberPathKey(mate)}`}
-                          className="!text-ink-2 hover:!text-ink-1 hover:underline"
-                        >
-                          {mate.name ?? mate.login ?? 'Unnamed'}
-                        </Link>
-                      </span>
-                    ))}
-                  </div>
-                )}
-                {team.repositories.map(repo =>
-                  classroom.gitOrgLogin ? (
-                    <TextLink
-                      key={repo.name}
-                      href={gitWeb(classroom.git).repo(repo.name)}
-                      target="_blank"
-                      rel="noreferrer"
-                      title={repo.title ?? undefined}
-                      className="text-sm truncate"
-                      important
-                    >
-                      {repo.name} ↗
-                    </TextLink>
-                  ) : (
-                    <span key={repo.name} className="text-sm text-ink-2 truncate">
-                      {repo.name}
-                    </span>
-                  )
-                )}
-              </div>
-            ))}
+                Save note
+              </Button>
+              {noteFetcher.data?.ok && noteFetcher.state === 'idle' && (
+                <span className="text-xs text-ink-3">Saved</span>
+              )}
+              {noteFetcher.data?.error && (
+                <span className="text-xs text-red-500">{noteFetcher.data.error}</span>
+              )}
+              <span className="flex-1" />
+              <span className="text-xs text-ink-3">
+                {pathname.startsWith('/teacher')
+                  ? 'Teachers and the owner see this.'
+                  : 'Only owners and teachers see this.'}
+              </span>
+            </div>
           </Panel>
         )}
-
-        <div className="min-w-0">
-          <div className="flex flex-col gap-2 mb-5">
-            {sections.length === 0 && (
-              <div className="text-center py-12 text-ink-3">
-                <div className="font-medium">No published assignments yet</div>
-              </div>
-            )}
-            {sections.map(section => (
-              <div key={section.key} className="flex flex-col gap-2">
-                <Eyebrow as="h2" className="pt-3 pb-1">
-                  {section.title}
-                </Eyebrow>
-                <ul className="flex flex-col gap-2">{section.items.map(renderLine)}</ul>
-              </div>
-            ))}
-          </div>
-
-          {!membership.isViewer && (
-            <Panel className="px-4 py-3 flex flex-col gap-2">
-              <label htmlFor="staff-note" className="text-xs font-semibold text-ink-3">
-                Private note (staff only)
-              </label>
-              <Input.TextArea
-                id="staff-note"
-                rows={3}
-                maxLength={STAFF_NOTE_MAX_CHARS}
-                value={note}
-                onChange={e => setNote(e.target.value)}
-                placeholder="Extensions agreed, conversations had, anything the next grader should know."
-              />
-              <div className="flex items-center gap-3">
-                <Button
-                  type="primary"
-                  size="small"
-                  onClick={saveNote}
-                  loading={noteFetcher.state !== 'idle'}
-                  disabled={note === (membership.comment ?? '')}
-                >
-                  Save note
-                </Button>
-                {noteFetcher.data?.ok && noteFetcher.state === 'idle' && (
-                  <span className="text-xs text-ink-3">Saved</span>
-                )}
-                {noteFetcher.data?.error && (
-                  <span className="text-xs text-red-500">{noteFetcher.data.error}</span>
-                )}
-                <span className="flex-1" />
-                <span className="text-xs text-ink-3">
-                  {pathname.startsWith('/teacher')
-                    ? 'Teachers and the owner see this.'
-                    : 'Only owners and teachers see this.'}
-                </span>
-              </div>
-            </Panel>
-          )}
-        </div>
       </div>
     </div>
   );

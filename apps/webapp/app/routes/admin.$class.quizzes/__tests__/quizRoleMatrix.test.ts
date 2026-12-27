@@ -6,8 +6,8 @@
  * admits the teaching team (OWNER, TEACHER, ASSISTANT) and refuses a student;
  * past it, the action decides per intent:
  *
- *   - createQuiz, publishQuiz, updateWeight, deleteQuiz: the owner and
- *     teachers only. A teaching assistant gets 403 with fixed copy.
+ *   - createQuiz, publishQuiz, closeQuiz, updateWeight, deleteQuiz: the owner
+ *     and teachers only. A teaching assistant gets 403 with fixed copy.
  *   - updateQuiz: everyone on the teaching team for the quiz's content and
  *     name; a save that carries any assignment field (module, opens, due,
  *     closes, weight, tokens per hour, published, or the old flat due date,
@@ -76,6 +76,7 @@ vi.mock('~/components', () => ({
   EditableCell: () => null,
   ButtonNew: () => null,
 }));
+vi.mock('~/components/features/quizzes/QuizFormDrawer', () => ({ default: () => null }));
 vi.mock('antd', () => ({
   Table: () => null,
   Button: () => null,
@@ -218,6 +219,12 @@ const INTENTS: Intent[] = [
     name: 'publishQuiz',
     body: { _action: 'publishQuiz', id: 'quiz-1' },
     write: () => mocks.publish,
+    allowed: AUTHORS,
+  },
+  {
+    name: 'closeQuiz',
+    body: { _action: 'closeQuiz', id: 'quiz-1' },
+    write: () => mocks.update,
     allowed: AUTHORS,
   },
   {

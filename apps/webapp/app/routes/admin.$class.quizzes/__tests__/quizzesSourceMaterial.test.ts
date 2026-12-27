@@ -63,6 +63,7 @@ vi.mock('~/components', () => ({
   EditableCell: () => null,
   ButtonNew: () => null,
 }));
+vi.mock('~/components/features/quizzes/QuizFormDrawer', () => ({ default: () => null }));
 vi.mock('antd', () => ({
   Table: () => null,
   Button: () => null,

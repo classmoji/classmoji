@@ -56,7 +56,7 @@ describe('GradingOverviewCard', () => {
       el => el.textContent
     );
     expect(titles[0]).toContain('Barely started');
-    const link = [...container.querySelectorAll('a')].find(a => a.textContent === 'Grade');
+    const link = [...container.querySelectorAll('a')].find(a => a.textContent === 'Open Grading');
     expect(link?.getAttribute('href')).toBe('/admin/cs31/grading');
   });
 
@@ -72,7 +72,7 @@ describe('GradingOverviewCard', () => {
         }),
       ],
     });
-    const link = [...container.querySelectorAll('a')].find(a => a.textContent === 'Grade');
+    const link = [...container.querySelectorAll('a')].find(a => a.textContent === 'Open Grading');
     expect(link?.getAttribute('href')).toBe('/admin/cs31/handins/h1');
   });
 

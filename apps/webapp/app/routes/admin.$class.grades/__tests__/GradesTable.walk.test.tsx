@@ -16,13 +16,7 @@ import { Link, MemoryRouter, Route, Routes, useOutletContext } from 'react-route
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SubmissionPanelOutletContext } from '../gradingWalk';
 
-const graderRenders = vi.hoisted(() => ({ count: 0 }));
-vi.mock('~/components/features/grading/EmojiGrader', () => ({
-  default: () => {
-    graderRenders.count += 1;
-    return null;
-  },
-}));
+const emojiRenders = vi.hoisted(() => ({ count: 0 }));
 vi.mock('~/components', () => ({
   UserThumbnailView: ({ user }: { user: { name: string | null } }) => <span>{user.name}</span>,
   DisclosureChevronButton: () => null,
@@ -30,7 +24,10 @@ vi.mock('~/components', () => ({
 }));
 vi.mock('~/hooks', () => ({ useDarkMode: () => ({ isDarkMode: false }) }));
 vi.mock('~/components/ui/display/Emoji', () => ({
-  default: ({ emoji }: { emoji: string }) => <span data-emoji={emoji} />,
+  default: ({ emoji }: { emoji: string }) => {
+    emojiRenders.count += 1;
+    return <span data-emoji={emoji} />;
+  },
 }));
 vi.mock('../GradeSettings', () => ({ default: () => null }));
 
@@ -220,7 +217,7 @@ describe('walking the panel', () => {
     await render([student('xia', 'star'), student('yan', 'ok'), student('zed', 'meh')]);
     const style = () => container.querySelector('style')?.textContent ?? '';
     expect(style()).toContain('[data-gradebook-cell="yan-a1"]');
-    const before = graderRenders.count;
+    const before = emojiRenders.count;
     expect(before).toBeGreaterThan(0);
 
     await act(async () => {
@@ -228,6 +225,6 @@ describe('walking the panel', () => {
     });
 
     expect(style()).toContain('[data-gradebook-cell="zed-a1"]');
-    expect(graderRenders.count).toBe(before);
+    expect(emojiRenders.count).toBe(before);
   });
 });

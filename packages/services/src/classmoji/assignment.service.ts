@@ -175,7 +175,15 @@ const LIST_INCLUDE = {
   slides: { select: { slide: { select: { id: true } } } },
   module: { select: { id: true, title: true, slug: true, position: true } },
   repository: {
-    select: { id: true, title: true, slug: true, type: true, template: true, is_published: true },
+    select: {
+      id: true,
+      title: true,
+      slug: true,
+      type: true,
+      template: true,
+      is_published: true,
+      team_formation_mode: true,
+    },
   },
   // A quiz's schedule and publish state are this row's own columns.
   quiz: { select: { id: true, name: true } },

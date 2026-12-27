@@ -12,7 +12,6 @@ import type { Route } from './+types/route';
 import { recordMutationRefusal } from '@classmoji/auth/refusal-audit';
 
 const REPO_NOT_FOUND = 'Repository not found.';
-const SUBMISSION_NOT_FOUND = 'Submission not found.';
 
 /**
  * The repository page's writes. The request body names things only by id; each
@@ -85,64 +84,6 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
         action: ActionTypes.DELETE_REPO,
         ...repoDeleteMessage(providerSkipped, isGitLab, `${gitTerms(isGitLab).Repo} deleted`),
         providerSkipped,
-      };
-    },
-
-    async addGrader() {
-      const pageRepository = await loadPageRepository();
-      if (!pageRepository) return { action: ActionTypes.ADD_GRADER, error: SUBMISSION_NOT_FOUND };
-
-      const result = await HelperService.addGraderInClassroom({
-        classroomId: classroom.id,
-        gitOrganization: classroom.git_organization,
-        gitRepoAssignmentId: data?.repoAssignmentId,
-        graderId: data?.graderId,
-        repositoryId: pageRepository.id,
-        actor: await auditActor(request, gate, 'web:graders.add'),
-      });
-      if (result.status === 'submission_not_found') {
-        return { action: ActionTypes.ADD_GRADER, error: SUBMISSION_NOT_FOUND };
-      }
-      if (result.status === 'grader_not_eligible') {
-        return {
-          action: ActionTypes.ADD_GRADER,
-          error: 'That person is not a grader in this classroom.',
-        };
-      }
-
-      return {
-        action: ActionTypes.ADD_GRADER,
-        success: result.status === 'already_assigned' ? 'Already assigned' : 'Grader added',
-      };
-    },
-
-    async removeGrader() {
-      const pageRepository = await loadPageRepository();
-      if (!pageRepository) {
-        return { action: ActionTypes.REMOVE_GRADER, error: SUBMISSION_NOT_FOUND };
-      }
-
-      const result = await HelperService.removeGraderInClassroom({
-        classroomId: classroom.id,
-        gitOrganization: classroom.git_organization,
-        gitRepoAssignmentId: data?.repoAssignmentId,
-        graderId: data?.graderId,
-        repositoryId: pageRepository.id,
-        actor: await auditActor(request, gate, 'web:graders.remove'),
-      });
-      if (result.status === 'submission_not_found') {
-        return { action: ActionTypes.REMOVE_GRADER, error: SUBMISSION_NOT_FOUND };
-      }
-      if (result.status === 'grader_not_assigned') {
-        return {
-          action: ActionTypes.REMOVE_GRADER,
-          error: 'That grader is not assigned to this submission.',
-        };
-      }
-
-      return {
-        action: ActionTypes.REMOVE_GRADER,
-        success: 'Grader removed',
       };
     },
 

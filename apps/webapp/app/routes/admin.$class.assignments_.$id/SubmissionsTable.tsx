@@ -644,7 +644,7 @@ const SubmissionsTable = ({
           </div>
         );
         const extra = isClosed && isLate && extensionHours > 0 && (
-          <p className="text-xs italic text-blue-500">
+          <p className="text-xs italic text-indigo-ink">
             {extensionHours} extension hour{extensionHours !== 1 ? 's' : ''}
           </p>
         );

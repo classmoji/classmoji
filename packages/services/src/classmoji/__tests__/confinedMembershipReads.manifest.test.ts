@@ -206,7 +206,7 @@ const STAFF_ONLY: Record<string, Entry> = {
   'apps/webapp/app/routes/admin.$class.repos_.$title/loader.server.ts':
     'requireClassroomAdmin or requireClassroomTeachingTeam',
   'apps/webapp/app/routes/admin.$class.staff/route.tsx': 'requireClassroomTeachingTeam',
-  'apps/webapp/app/routes/admin.$class.staff.$login/route.tsx': 'requireClassroomAdmin',
+  'apps/webapp/app/routes/admin.$class.staff_.$login/route.tsx': 'requireClassroomAdmin',
   'apps/webapp/app/routes/admin.$class.students/route.tsx':
     'requireClassroomTeachingTeam (loader), requireClassroomAdmin (action)',
   'apps/webapp/app/routes/admin.$class.students.add/route.tsx': 'requireClassroomAdmin',

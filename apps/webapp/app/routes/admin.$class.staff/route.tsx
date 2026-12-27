@@ -1,6 +1,6 @@
 import useStore from '~/store';
 import { studentsWithoutGit } from '@classmoji/utils';
-import { useNavigate, useParams, Outlet } from 'react-router';
+import { useNavigate, useParams } from 'react-router';
 import { useState } from 'react';
 
 import dayjs from 'dayjs';
@@ -281,7 +281,7 @@ const AdminStaff = ({ loaderData }: Route.ComponentProps) => {
   // staff — left out of `activeKeys` entirely rather than rendered empty, so
   // that width goes back to the other columns.
   // Graders are assigned to repository submissions: no column, and no
-  // grading-progress drawer, where the class has no student repositories.
+  // grading-progress page, where the class has no student repositories.
   const noRepos = useStore(state => studentsWithoutGit(state.classroom));
   const activeStaffColumnKeys: StaffColumnKey[] = (
     canManage
@@ -431,7 +431,7 @@ const AdminStaff = ({ loaderData }: Route.ComponentProps) => {
             </div>
           );
         }
-        // The detail drawer is a grading-progress view, offered for the
+        // The detail page is a grading-progress view, offered for the
         // roles that grade only, and only to someone who can manage staff.
         return (
           <UserThumbnailView
@@ -599,8 +599,6 @@ const AdminStaff = ({ loaderData }: Route.ComponentProps) => {
 
   return (
     <div className="min-h-full relative">
-      <Outlet />
-
       <div className="flex items-center justify-between gap-3 mt-2 mb-4">
         <PageTitle className="shrink-0">Teaching Staff</PageTitle>
 

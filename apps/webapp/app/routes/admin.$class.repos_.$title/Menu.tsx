@@ -11,19 +11,14 @@ interface MenuProps {
     assignments?: unknown[];
     [key: string]: unknown;
   };
-  /**
-   * The grader pool for this classroom: the grader-flagged ASSISTANT and
-   * TEACHER memberships, the same pair the bulk RANDOM distribution draws from.
-   * Supplied by the route loader, so this and the per-repo grader picker offer
-   * the same people.
-   */
-  assistants: Array<{ id: string }>;
+  /** Opens the repository form drawer. */
+  onEdit: () => void;
   repos?: unknown;
   fetcher?: unknown;
   notify?: unknown;
 }
 
-const Menu = ({ repository, assistants }: MenuProps) => {
+const Menu = ({ repository, onEdit }: MenuProps) => {
   const navigate = useNavigate();
   const { class: classSlug, title: repositoryTitle } = useParams();
   const { fetcher, notify } = useGlobalFetcher();
@@ -52,37 +47,7 @@ const Menu = ({ repository, assistants }: MenuProps) => {
   const items = [
     {
       key: 'edit',
-      label: (
-        <button
-          onClick={() => {
-            navigate(`/admin/${classSlug}/repos/form?title=${repositoryTitle}`);
-          }}
-        >
-          Edit {web.terms.repo}
-        </button>
-      ),
-    },
-    {
-      key: 'assign-graders',
-      label: (
-        <button
-          onClick={() => {
-            if (!repository.assignments || repository.assignments.length === 0) {
-              callout.show({ variant: 'error', title: 'No assignments to assign graders' });
-              return;
-            }
-
-            if (assistants.length === 0) {
-              callout.show({ variant: 'error', title: 'No graders found' });
-              return;
-            }
-
-            navigate(`/admin/${classSlug}/repos/${repositoryTitle}/assign-graders`);
-          }}
-        >
-          Assign graders
-        </button>
-      ),
+      label: <button onClick={onEdit}>Edit {web.terms.repo}</button>,
     },
     // Gitlab classrooms can't push template updates yet.
     !web.isGitLab && {

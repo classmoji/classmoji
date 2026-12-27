@@ -202,6 +202,9 @@ export const loader = async ({ request, params }: Route.LoaderArgs) => {
     // Open repo-assignment regrade requests, ids only, by submission id (the
     // cell and the grading walk) — the only ones the gradebook shows.
     openRegrades: ClassmojiService.regradeRequest.openForGradebook(classroom.id),
+    // Resolved-and-accepted repo-assignment requests, same shape: the cell's
+    // own "Adjusted" marker on a grade a regrade changed.
+    approvedRegrades: ClassmojiService.regradeRequest.approvedForGradebook(classroom.id),
     // The Teams view's rows: each team by id and name, with the ids of its
     // members on the student roster (no one else's id is sent), and only
     // teams that have such a member. Names come from the student rows above.
@@ -388,6 +391,7 @@ const Grades = ({ loaderData }: Route.ComponentProps) => {
             resolvedMemberships,
             resolvedAssignments,
             resolvedOpenRegrades,
+            resolvedApprovedRegrades,
             resolvedTeams,
             resolvedActivity,
           ]) => (
@@ -410,6 +414,9 @@ const Grades = ({ loaderData }: Route.ComponentProps) => {
               activity={resolvedActivity as Parameters<typeof GradesTable>[0]['activity']}
               openRegrades={
                 resolvedOpenRegrades as Parameters<typeof GradesTable>[0]['openRegrades']
+              }
+              approvedRegrades={
+                resolvedApprovedRegrades as Parameters<typeof GradesTable>[0]['approvedRegrades']
               }
               teams={resolvedTeams as Parameters<typeof GradesTable>[0]['teams']}
               finalGradesReleased={finalGradesReleased}
