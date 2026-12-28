@@ -385,6 +385,8 @@ jobs:
       # pushed when set and never required: the check is on only with both,
       # and without them the form sends as it did before Turnstile, so a deploy
       # ahead of the keys loses no message. The job warns until both are set.
+      # A deploy never deletes a Worker secret, so clearing a key in Infisical
+      # does not turn the check off: `wrangler secret delete` does.
       # Names only in logs, never values (wrangler lists secrets as "(hidden)").
       - name: Deploy site Worker with its secrets from Infisical
         id: deploy
@@ -459,7 +461,7 @@ jobs:
             }
 
             const unset = optional.filter(key => !isSet(key));
-            if (unset.length) console.log(`::warning::Infisical / (sta) has no ${unset.join(" or ")}: the contact form runs WITHOUT its Turnstile bot check until both TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY are set.`);
+            if (unset.length) console.log(`::warning::Infisical / (sta) has no ${unset.join(" or ")}, so this deploy pushes none for it. The contact form has its Turnstile bot check only with both TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY on the Worker. A deploy never deletes a secret: one pushed earlier stays until `wrangler secret delete`.`);
 
             writeFileSync(out, JSON.stringify(Object.fromEntries(pushed.map(key => [key, secrets[key]]))));
             console.log(`Verified ${pushed.length} secret(s) from Infisical (${pushed.join(", ")}).`);

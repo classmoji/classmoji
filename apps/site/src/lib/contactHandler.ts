@@ -59,11 +59,12 @@ function reply(
 /**
  * GET: what the (prebuilt) contact page needs to know at run time: the
  * Turnstile site key when the check is on, null when it is off. The site key
- * is public; the secret never leaves the server.
+ * is public; the secret never leaves the server. Nothing is logged here (the
+ * POST reports a half-set pair): this answers anyone, without a limit.
  */
-export function contactConfig({ env, log }: Pick<ContactContext, 'env' | 'log'>): Response {
+export function contactConfig({ env }: Pick<ContactContext, 'env'>): Response {
   return Response.json(
-    { turnstileSiteKey: turnstileKeys(env, log)?.siteKey ?? null },
+    { turnstileSiteKey: turnstileKeys(env, () => {})?.siteKey ?? null },
     { headers: { 'Cache-Control': 'no-store' } }
   );
 }
@@ -129,7 +130,10 @@ export async function handleContact(request: Request, context: ContactContext): 
   const ip = clientIp(runtime, request.headers, context.clientAddress);
   const limited = await overLimit({ runtime, key: limiterKey(ip), memory, bindings, log });
   if (limited) {
-    return reply(request, 429, { ok: false, error: 'Too many messages. Try again later.' });
+    return reply(request, 429, {
+      ok: false,
+      error: `Too many messages. Try again later, or email ${TO}.`,
+    });
   }
 
   const apiKey = env.RESEND_API_KEY;

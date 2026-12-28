@@ -361,6 +361,14 @@ describe('verifyTurnstile', () => {
     });
   });
 
+  it('accepts only a token made for this form, when Cloudflare names the action', async () => {
+    expect(await verify(answer({ success: true, action: 'contact' }) as typeof fetch)).toBe('ok');
+    expect(await verify(answer({ success: true, action: '' }) as typeof fetch)).toBe('ok');
+    expect(await verify(answer({ success: true, action: 'signup' }) as typeof fetch)).toBe(
+      'invalid'
+    );
+  });
+
   it("leaves the address out when it is 'unknown'", async () => {
     const send = answer({ success: true });
     await verify(send as typeof fetch, { ip: 'unknown' });

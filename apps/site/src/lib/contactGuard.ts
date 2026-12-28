@@ -217,6 +217,9 @@ export function parseForm(
 /** The form field Turnstile's widget adds, holding the token. */
 export const TURNSTILE_FIELD = 'cf-turnstile-response';
 
+/** The action the contact page's widget is rendered with, which siteverify reports back. */
+export const TURNSTILE_ACTION = 'contact';
+
 const TURNSTILE_VERIFY_URL = 'https://challenges.cloudflare.com/turnstile/v0/siteverify';
 /** Cloudflare's stated maximum length of a token. */
 const TURNSTILE_TOKEN_MAX = 2048;
@@ -282,7 +285,7 @@ export async function verifyTurnstile({
   const body = new URLSearchParams({ secret: secretKey, response: token });
   if (ip && ip !== 'unknown') body.set('remoteip', ip);
 
-  let result: { success?: unknown; 'error-codes'?: unknown };
+  let result: { success?: unknown; action?: unknown; 'error-codes'?: unknown };
   try {
     const response = await send(TURNSTILE_VERIFY_URL, {
       method: 'POST',
@@ -299,7 +302,12 @@ export async function verifyTurnstile({
     return 'unavailable';
   }
 
-  if (result?.success === true) return 'ok';
+  if (result?.success === true) {
+    // A token from another form on the same widget is not one for this form.
+    // (Cloudflare's test keys report no action.)
+    const action = typeof result.action === 'string' ? result.action : '';
+    return action && action !== TURNSTILE_ACTION ? 'invalid' : 'ok';
+  }
   const codes = Array.isArray(result?.['error-codes']) ? result['error-codes'].map(String) : [];
   // Our side, not the visitor's: a wrong or missing secret, or Cloudflare's own failure.
   if (codes.some(code => code.endsWith('-input-secret') || code === 'internal-error')) {

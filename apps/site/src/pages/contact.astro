@@ -85,7 +85,8 @@ const label = 'text-[0.875rem] font-medium text-ink-1';
             {/* Turnstile's widget, when the server says the check is on (the script below). */}
             <div id="contact-turnstile" class="hidden sm:col-span-2"></div>
             <noscript class="text-[0.875rem] text-ink-3 sm:col-span-2">
-              This form needs JavaScript to confirm you are a person. Without it, email us at{' '}
+              With JavaScript off, this form may not be able to confirm you are a person. If your message does not
+              send, email us at{' '}
               <a href={`mailto:${EMAIL}`} class="font-medium text-accent">{EMAIL}</a>.
             </noscript>
 
@@ -196,7 +197,7 @@ const label = 'text-[0.875rem] font-medium text-ink-1';
       document.head.appendChild(script);
     });
 
-  (async () => {
+  const turnstileReady = (async () => {
     if (!form || !turnstileBox) return;
     const config = (await fetch(form.action, { headers: { Accept: 'application/json' } })
       .then(response => (response.ok ? response.json() : null))
@@ -210,7 +211,8 @@ const label = 'text-[0.875rem] font-medium text-ink-1';
       // The theme follows the OS setting, as the page does.
       widgetId = turnstile.render(turnstileBox, {
         sitekey: config.turnstileSiteKey,
-        action: 'contact',
+        action: 'contact', // TURNSTILE_ACTION in src/lib/contactGuard.ts
+        size: 'flexible', // the card's width: the fixed 300px overflows it on a phone
         'error-callback': () => {
           show(false, UNVERIFIED);
           return true;
@@ -224,6 +226,8 @@ const label = 'text-[0.875rem] font-medium text-ink-1';
   form?.addEventListener('submit', async event => {
     event.preventDefault();
     const button = form.querySelector('button[type=submit]') as HTMLButtonElement;
+    // A send right after the page opened waits to learn whether the check is on.
+    await turnstileReady;
     if (checkOn && !(turnstile && widgetId && turnstile.getResponse(widgetId))) {
       show(
         false,

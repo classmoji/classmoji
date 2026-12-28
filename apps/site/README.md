@@ -89,8 +89,9 @@ cloudflare/              install.sh, build.sh, check-build.mjs
 ## Contact form
 
 `/api/contact` checks, in order: the body cap, the honeypot field, the fields,
-the rate limits, then [Cloudflare Turnstile](https://developers.cloudflare.com/turnstile/),
-and only then sends through Resend.
+a [Cloudflare Turnstile](https://developers.cloudflare.com/turnstile/) token
+being there at all, the rate limits, Cloudflare's verdict on the token, and
+only then sends through Resend.
 
 Turnstile is on only when both `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY`
 are set (Worker secrets, pushed from Infisical by the deploy when present; Fly
@@ -99,7 +100,11 @@ for the site key and shows the widget only when the check is on. With the check
 on, a message with no token or a refused one is not sent, and neither is one
 Cloudflare gives no verdict on (unreachable, or our secret refused); the
 visitor is told each time, with the email address to write to. With a key
-missing, the form sends without the check and the deploy job warns.
+missing on the Worker, the form sends without the check. The deploy job warns
+when Infisical lacks a key, but it never deletes a Worker secret: to turn the
+check off, `wrangler secret delete` a key. Keys added to Infisical reach the
+Worker at the next site deploy (a change under `apps/site/`, or the deploy
+workflow run by hand).
 
 Locally, Cloudflare's test keys always pass: site `1x00000000000000000000AA`,
 secret `1x0000000000000000000000000000000AA` (in the shell for `astro dev`, in

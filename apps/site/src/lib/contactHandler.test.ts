@@ -46,7 +46,7 @@ const post = (fields: Record<string, string>, json = true) =>
 
 describe('contactConfig', () => {
   it('gives the page the site key, never the secret, when the check is on', async () => {
-    const response = contactConfig({ env: KEYS, log: vi.fn() });
+    const response = contactConfig({ env: KEYS });
     const text = await response.text();
     expect(JSON.parse(text)).toEqual({ turnstileSiteKey: 'site' });
     expect(text).not.toContain('secret');
@@ -55,7 +55,7 @@ describe('contactConfig', () => {
 
   it('says the check is off when a key is missing', async () => {
     for (const env of [{}, { TURNSTILE_SITE_KEY: 'site' }, { TURNSTILE_SECRET_KEY: 'secret' }]) {
-      const response = contactConfig({ env, log: vi.fn() });
+      const response = contactConfig({ env });
       expect(await response.json()).toEqual({ turnstileSiteKey: null });
     }
   });
