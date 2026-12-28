@@ -208,6 +208,15 @@ Optional. Each token is narrowly scoped; the comments in `.env.example` say how 
 | `CLOUDFLARE_WORKERS_AI_EMBED_MAX_TOKENS` | No | `8192` | Per-document input ceiling of the embedding model. Change it only if Cloudflare's limit changes. |
 | `CLOUDFLARE_WORKERS_AI_BASE_URL` | No | Cloudflare | **Tests only.** Points the embedding client at a stub. Never set it on a deployed environment: course text would go wherever it points. |
 
+### Contact form bot check
+
+Only the marketing site (`apps/site`) reads these, for its contact form. A self-hosted Classmoji does not need them.
+
+| Name | Required | Default | Description |
+|------|----------|---------|-------------|
+| `TURNSTILE_SITE_KEY` | No | | Site key of a [Cloudflare Turnstile](https://developers.cloudflare.com/turnstile/) widget. Public: the contact page sends it to browsers. |
+| `TURNSTILE_SECRET_KEY` | No | | Secret key of the same widget, which the server verifies each message's token with. The check is on only with both keys set; otherwise the form sends without it. |
+
 ### Database backups
 
 Optional. The `db-backup` background job dumps the database daily to its own R2 bucket. It runs only in the production Trigger.dev environment, where a missing value fails the run. Runbook: [docs/db-backups.md](https://github.com/classmoji/classmoji/blob/main/docs/db-backups.md).

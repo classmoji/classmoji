@@ -82,6 +82,13 @@ const label = 'text-[0.875rem] font-medium text-ink-1';
               <input id="contact-website" name="website" tabindex="-1" autocomplete="off" />
             </div>
 
+            {/* Turnstile's widget, when the server says the check is on (the script below). */}
+            <div id="contact-turnstile" class="hidden sm:col-span-2"></div>
+            <noscript class="text-[0.875rem] text-ink-3 sm:col-span-2">
+              This form needs JavaScript to confirm you are a person. Without it, email us at{' '}
+              <a href={`mailto:${EMAIL}`} class="font-medium text-accent">{EMAIL}</a>.
+            </noscript>
+
             <div class="flex items-center gap-4 sm:col-span-2">
               <button
                 type="submit"
@@ -152,13 +159,80 @@ const label = 'text-[0.875rem] font-medium text-ink-1';
   };
 
   // Without JavaScript the form posts and the server redirects back here.
+  const EMAIL = 'hello@classmoji.io';
+  const UNVERIFIED = `We could not confirm you are a person. Reload the page and try again, or email ${EMAIL}.`;
   const params = new URLSearchParams(window.location.search);
+  const failure = params.get('error');
   if (params.has('sent')) show(true, SENT);
-  else if (params.has('error')) show(false, 'Could not send your message. Check the fields and try again.');
+  else if (failure === 'verify') show(false, UNVERIFIED);
+  else if (failure === 'unavailable') show(false, `The form is not available right now. Email ${EMAIL} instead.`);
+  else if (failure !== null) show(false, 'Could not send your message. Check the fields and try again.');
+
+  // Cloudflare Turnstile. The page is prebuilt, so it asks the server whether
+  // the check is on and for the site key (GET /api/contact). The widget adds
+  // its token to the form as `cf-turnstile-response`; the server verifies it.
+  type Turnstile = {
+    render(container: HTMLElement, options: Record<string, unknown>): string;
+    reset(widgetId: string): void;
+    getResponse(widgetId: string): string | undefined;
+  };
+  const turnstileBox = document.getElementById('contact-turnstile');
+  let turnstile: Turnstile | null = null;
+  let widgetId: string | null = null;
+  /** True once the server said the check is on: a send then waits for a token. */
+  let checkOn = false;
+
+  const loadTurnstile = () =>
+    new Promise<Turnstile>((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
+      script.async = true;
+      script.onload = () => {
+        const api = (window as unknown as { turnstile?: Turnstile }).turnstile;
+        if (api) resolve(api);
+        else reject(new Error('Turnstile did not load'));
+      };
+      script.onerror = () => reject(new Error('Turnstile did not load'));
+      document.head.appendChild(script);
+    });
+
+  (async () => {
+    if (!form || !turnstileBox) return;
+    const config = (await fetch(form.action, { headers: { Accept: 'application/json' } })
+      .then(response => (response.ok ? response.json() : null))
+      .catch(() => null)) as { turnstileSiteKey?: string | null } | null;
+    // Off, or unknown: the server decides anyway, and says so if it refuses.
+    if (!config?.turnstileSiteKey) return;
+    checkOn = true;
+    turnstileBox.classList.remove('hidden');
+    try {
+      turnstile = await loadTurnstile();
+      // The theme follows the OS setting, as the page does.
+      widgetId = turnstile.render(turnstileBox, {
+        sitekey: config.turnstileSiteKey,
+        action: 'contact',
+        'error-callback': () => {
+          show(false, UNVERIFIED);
+          return true;
+        },
+      });
+    } catch {
+      show(false, `The check that you are a person could not load. Reload the page, or email ${EMAIL}.`);
+    }
+  })();
 
   form?.addEventListener('submit', async event => {
     event.preventDefault();
     const button = form.querySelector('button[type=submit]') as HTMLButtonElement;
+    if (checkOn && !(turnstile && widgetId && turnstile.getResponse(widgetId))) {
+      show(
+        false,
+        turnstile && widgetId
+          ? 'Still checking that you are a person. Wait for the check above the button, then send again.'
+          : `The check that you are a person could not load. Reload the page, or email ${EMAIL}.`
+      );
+      return;
+    }
     button.disabled = true;
     button.textContent = 'Sending…';
     try {
@@ -178,6 +252,8 @@ const label = 'text-[0.875rem] font-medium text-ink-1';
     } catch {
       show(false, 'Could not send your message. Check your connection and try again.');
     } finally {
+      // A token is good for one attempt: ask for a new one, sent or not.
+      if (turnstile && widgetId) turnstile.reset(widgetId);
       button.disabled = false;
       button.textContent = 'Send message';
     }

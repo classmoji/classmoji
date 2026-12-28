@@ -249,7 +249,8 @@ List and index pages (a header over a table or list) copy the reference route, `
 - **apps/site** (marketing site and docs) runs as a Worker on `classmoji.io` and `site.staging.classmoji.io` (noindex on staging); the Fly app `classmoji-site`, scaled to zero, is the way back; `www.classmoji.io` is not attached.
   - The Worker build is opt-in (`BUILD_TARGET=cloudflare`, `CLOUDFLARE_ENV`). Its packages (`@astrojs/cloudflare`, `@cloudflare/vite-plugin`, `wrangler`) are not in `apps/site/package.json`: `apps/site/cloudflare/install.sh` installs them, pinned, into a standalone copy of the site (`npm run build:cf` in apps/site).
   - Never `npm install` inside apps/site in the checkout: it acts on the workspace root and its lockfile.
-  - The contact form's guards live in `apps/site/src/lib/contactGuard.ts` (`npm run test -w apps/site`).
+  - The contact form's route is `apps/site/src/lib/contactHandler.ts` and its guards `contactGuard.ts` beside it (`npm run test -w apps/site`). In order: the honeypot, the rate limits, then Cloudflare Turnstile, whose token the server verifies before anything is sent.
+    - Turnstile is on only with both `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY` set (Infisical; the deploy pushes them when set and never requires them). Without both the form sends unchecked, as before Turnstile. With them, a missing or refused token, or no verdict from Cloudflare, sends nothing and tells the visitor.
 
 ### Trigger.dev
 - The worker deploys from CI (`deploy-fly-staging.yml`, `deploy-fly-prod.yml`) whenever anything it bundles changes (the `tasks` path filter; an `apps/ai-agent` pointer bump and a lockfile-only change count). It waits for the webapp deploy, whose `release_command` runs the migrations, so a worker never runs against a database without its columns, and a contract change in `utils` reaches the live worker in the same deploy.

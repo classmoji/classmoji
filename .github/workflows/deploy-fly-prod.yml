@@ -327,12 +327,16 @@ jobs:
       # the deploy makes ONE version and its `Current Version ID` is the one
       # the smoke check must see (deploy-admin-worker explains why a separate
       # `secret bulk` could not be checked reliably).
-      # The site reads ONE secret, RESEND_API_KEY (the contact form; the
+      # The site requires ONE secret, RESEND_API_KEY (the contact form; the
       # production key, which platform mail shares). Infisical `prod` holds every
       # service's secrets, so only that key is pushed. Without it the form
-      # answers 503 ("email us instead"), so it is required. Names only in
-      # logs, never values (wrangler lists secrets as "(hidden)").
-      - name: Deploy site Worker with its secret from Infisical
+      # answers 503 ("email us instead"), so it is required.
+      # TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY (the form's bot check) are
+      # pushed when set and never required: the check is on only with both,
+      # and without them the form sends as it did before Turnstile, so a deploy
+      # ahead of the keys loses no message. The job warns until both are set.
+      # Names only in logs, never values (wrangler lists secrets as "(hidden)").
+      - name: Deploy site Worker with its secrets from Infisical
         id: deploy
         working-directory: ${{ runner.temp }}/site
         env:
@@ -371,6 +375,7 @@ jobs:
             import { readFileSync, writeFileSync } from "node:fs";
             const [raw, out, configPath] = process.argv.slice(1);
             const required = ["RESEND_API_KEY"];
+            const optional = ["TURNSTILE_SITE_KEY", "TURNSTILE_SECRET_KEY"];
 
             const text = readFileSync(raw, "utf8");
             const start = Math.min(...["[", "{"].map(c => text.indexOf(c)).filter(i => i >= 0));
@@ -391,9 +396,10 @@ jobs:
 
             const vars = Object.keys(JSON.parse(readFileSync(configPath, "utf8")).vars ?? {});
             const problems = [];
-            const clashing = required.filter(key => vars.includes(key));
+            const pushed = [...required, ...optional.filter(key => isSet(key))];
+            const clashing = pushed.filter(key => vars.includes(key));
             const missing = required.filter(key => !isSet(key));
-            const unexpanded = required.filter(key => isSet(key) && /\$\{/.test(valueOf(key)));
+            const unexpanded = pushed.filter(key => /\$\{/.test(valueOf(key)));
             if (clashing.length) problems.push(`names also set as wrangler vars: ${clashing.join(", ")}.`);
             if (missing.length) problems.push(`is missing or blank: ${missing.join(", ")}. The contact form would answer 503.`);
             if (unexpanded.length) problems.push(`has unexpanded references: ${unexpanded.join(", ")}.`);
@@ -402,8 +408,11 @@ jobs:
               process.exit(1);
             }
 
-            writeFileSync(out, JSON.stringify(Object.fromEntries(required.map(key => [key, secrets[key]]))));
-            console.log(`Verified ${required.length} secret(s) from Infisical (${required.join(", ")}).`);
+            const unset = optional.filter(key => !isSet(key));
+            if (unset.length) console.log(`::warning::Infisical / (prod) has no ${unset.join(" or ")}: the contact form runs WITHOUT its Turnstile bot check until both TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY are set.`);
+
+            writeFileSync(out, JSON.stringify(Object.fromEntries(pushed.map(key => [key, secrets[key]]))));
+            console.log(`Verified ${pushed.length} secret(s) from Infisical (${pushed.join(", ")}).`);
           ' "$RAW_SECRETS" "$BULK_SECRETS" dist/server/wrangler.json
 
           npx wrangler deploy -c dist/server/wrangler.json --secrets-file "$BULK_SECRETS" | tee deploy.log

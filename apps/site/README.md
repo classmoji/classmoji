@@ -47,7 +47,8 @@ the environment is fixed at build time by `CLOUDFLARE_ENV`.
 The `deploy-site-worker` job in `.github/workflows/deploy-fly-staging.yml`
 (push to `staging`) and `deploy-fly-prod.yml` (push to `main`) runs when
 `apps/site/**` changes: standalone install, tests, Worker build, deploy with
-`RESEND_API_KEY` from Infisical, then a smoke check. Staging is served
+`RESEND_API_KEY` (and the Turnstile keys, when set) from Infisical, then a
+smoke check. Staging is served
 `noindex`. `www.classmoji.io` is not attached.
 
 ## Layout
@@ -60,7 +61,8 @@ src/
   content.config.ts      the blog and docs collections
   components/, layouts/, styles/, assets/
   components/docs/       Starlight component overrides (sidebar, header, footer)
-  lib/contactGuard.ts    the contact form's guards
+  lib/contactHandler.ts  the contact form's route (GET: page config, POST: a message)
+  lib/contactGuard.ts    the contact form's guards (address, limits, body cap, Turnstile)
   cloudflare/            Worker-only modules (health.ts)
   middleware.ts
 cloudflare/              install.sh, build.sh, check-build.mjs
@@ -81,7 +83,27 @@ cloudflare/              install.sh, build.sh, check-build.mjs
 
 ## Tests
 
-`npm run test -w apps/site` (Vitest; `src/lib/contactGuard.test.ts`).
+`npm run test -w apps/site` (Vitest; `src/lib/contactGuard.test.ts`,
+`src/lib/contactHandler.test.ts`).
+
+## Contact form
+
+`/api/contact` checks, in order: the body cap, the honeypot field, the fields,
+the rate limits, then [Cloudflare Turnstile](https://developers.cloudflare.com/turnstile/),
+and only then sends through Resend.
+
+Turnstile is on only when both `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY`
+are set (Worker secrets, pushed from Infisical by the deploy when present; Fly
+secrets on the Fly app). The page is prebuilt, so it asks `GET /api/contact`
+for the site key and shows the widget only when the check is on. With the check
+on, a message with no token or a refused one is not sent, and neither is one
+Cloudflare gives no verdict on (unreachable, or our secret refused); the
+visitor is told each time, with the email address to write to. With a key
+missing, the form sends without the check and the deploy job warns.
+
+Locally, Cloudflare's test keys always pass: site `1x00000000000000000000AA`,
+secret `1x0000000000000000000000000000000AA` (in the shell for `astro dev`, in
+`dist/server/.dev.vars` for `wrangler dev`).
 
 ## Constraints
 
