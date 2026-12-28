@@ -122,6 +122,14 @@ const GITLAB_CLASSROOM = {
   },
 };
 
+/**
+ * A classroom that has already synced once — the delete pass only ever runs
+ * on a classroom like this. `CLASSROOM`'s own null `content_assets_synced_commit`
+ * is a BOOTSTRAP run, which never deletes (see 'a bootstrap run never deletes'
+ * below): tests of ordinary delete behaviour use this one instead.
+ */
+const SYNCED_CLASSROOM = { ...CLASSROOM, content_assets_synced_commit: 'prev-commit' };
+
 /** A classroom whose last tree sync finished `ms` ago. */
 const syncedAgo = (ms: number) => ({
   ...CLASSROOM,
@@ -172,6 +180,7 @@ describe('contentAssets.service', () => {
 
   describe('tree sync', () => {
     it('reads the whole tree at the head and writes blob AND tree rows in one statement', async () => {
+      classroomFindUnique.mockResolvedValue(SYNCED_CLASSROOM);
       getTree.mockResolvedValue(
         tree([
           { path: 'images', sha: 'sha-dir', type: 'tree' },
@@ -238,6 +247,7 @@ describe('contentAssets.service', () => {
       // Unchanged rows are not restamped, so "older than this run" no longer
       // means "gone from the repo". The delete keeps every path the tree holds
       // and only considers rows stamped before the run.
+      classroomFindUnique.mockResolvedValue(SYNCED_CLASSROOM);
       getTree.mockResolvedValue(
         tree([
           { path: 'images', sha: 'd', type: 'tree' },
@@ -257,6 +267,7 @@ describe('contentAssets.service', () => {
     });
 
     it('deletes everything older for an emptied repo, and writes nothing', async () => {
+      classroomFindUnique.mockResolvedValue(SYNCED_CLASSROOM);
       getTree.mockResolvedValue(tree([]));
 
       await syncContentAssets('class-1');
@@ -287,9 +298,28 @@ describe('contentAssets.service', () => {
       warn.mockRestore();
     });
 
+    it('a bootstrap run (never synced before) never deletes, even for an empty tree', async () => {
+      // `CLASSROOM`'s content_assets_synced_commit is null — the classroom's
+      // first-ever sync, which has no prior state a row could be stale
+      // against: anything already in the map at this point was write-through'd
+      // moments ago and must be trusted over a read that cannot have caught up
+      // to it yet (see the doc comment on treeSync). An EMPTY tree is the
+      // sharpest case: a steady-state sync would call this "every row is gone".
+      getTree.mockResolvedValue(tree([]));
+      setupTransaction({ upserted: 0 });
+
+      const result = await syncContentAssets('class-1');
+
+      expect(result).toEqual({ mode: 'full', upserted: 0, deleted: 0, truncated: false });
+      expect(deleteCall()).toBeUndefined();
+      expect(contentAssetDeleteMany).not.toHaveBeenCalled();
+      expect(stampCommitOf()).toBe(HEAD_COMMIT);
+    });
+
     it('takes its stamp BEFORE the head read, so a row written during the read survives', async () => {
       // A row a save writes while the tree read is in flight is stamped above
       // the run: the upsert skips it and the delete never considers it.
+      classroomFindUnique.mockResolvedValue(SYNCED_CLASSROOM);
       vi.useFakeTimers();
       try {
         let midRead = 0;
@@ -309,6 +339,7 @@ describe('contentAssets.service', () => {
     });
 
     it('stamps the classroom inside the same transaction, moving the stamp only forward', async () => {
+      classroomFindUnique.mockResolvedValue(SYNCED_CLASSROOM);
       getTree.mockResolvedValue(tree([{ path: 'a.png', sha: 'a', type: 'blob', size: 1 }]));
 
       await syncContentAssets('class-1');

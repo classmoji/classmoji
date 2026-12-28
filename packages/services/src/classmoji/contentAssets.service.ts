@@ -363,6 +363,23 @@ function upsertKnownOp(classroomId: string, entry: TreeEntry, syncedAt: Date) {
  * all it could at that commit, and refusing would re-read a too-big repo on
  * every push for nothing.
  *
+ * A BOOTSTRAP run (`classroom.syncedCommit` null — this classroom has never
+ * synced) does not delete either, for a different reason: there is nothing
+ * legitimate to delete. Every row that could exist at this point was written
+ * moments ago by a write-through (`recordContentAsset`/`recordContentAssets`/
+ * `recordFolderTreesAfterCommit`), never by a prior sync. The stamp guard
+ * above protects a write-through that lands WHILE this run's tree read is in
+ * flight; it does not protect one that landed just BEFORE this run started,
+ * if the read this run gets back is behind that write — which is exactly
+ * what a `getDefaultBranch` / `getLatestCommitSHA` read that has not yet
+ * caught up to an upload's own commit looks like, and a classroom's first
+ * page render is the one moment an upload and its classroom's first-ever
+ * sync are likely to land this close together. Treating "absent from this
+ * one read" as "gone from the repo" then throws away a row nothing else
+ * will rewrite: the classroom now looks freshly synced, so the next read is
+ * the next real push or the 24h sweep. Skipping the delete here costs
+ * nothing a bootstrap run could otherwise collect.
+ *
  * `Classroom.content_assets_synced_at` is what `ensureContentAssets` measures
  * its refresh against; only this writes it.
  */
@@ -372,6 +389,7 @@ async function treeSync(
 ): Promise<SyncContentAssetsResult> {
   // Before the head read, not after — see above.
   const syncedAt = new Date();
+  const isBootstrap = classroom.syncedCommit === null;
   const { provider, owner, commit } = await readHead(classroom);
 
   if (!force && classroom.syncedCommit === commit) {
@@ -401,7 +419,7 @@ async function treeSync(
       AND (content_assets_synced_at IS NULL OR content_assets_synced_at < ${syncedAt})
   `;
   const upsertOp = upsertChangedOp(classroom.id, entries, syncedAt);
-  const deleteOp = truncated
+  const deleteOp = truncated || isBootstrap
     ? null
     : prisma.$executeRaw`
         DELETE FROM content_assets
