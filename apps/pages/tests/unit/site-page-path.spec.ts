@@ -2,6 +2,7 @@ import * as path from 'path';
 import { fileURLToPath } from 'url';
 
 import { test, expect } from '@playwright/test';
+import { isSlugOrId } from '@classmoji/utils';
 import { matchRoutes, type RouteObject } from 'react-router';
 
 import { importTreeWithStubs, routerArgs, stubModule } from '../helpers/dataRequest.helpers.ts';
@@ -64,7 +65,8 @@ const PAGES = [
   // and the client build), from pages made before the reservation.
   { id: 'p-health', classroom_id: X, slug: 'health', is_public: true, is_draft: false },
   { id: 'p-assets', classroom_id: X, slug: 'assets', is_public: false, is_draft: false },
-  // Characters a `Location` header must not carry raw.
+  // A slug no writer makes now, with characters a `Location` header must not
+  // carry raw: never a page's address (`isSlugOrId`), so served at its id.
   { id: 'p-odd', classroom_id: X, slug: 'a b/c?d#e\\f%', is_public: true, is_draft: false },
   // A slug shaped like a page id (a title that is a uuid), which no page may
   // hold: never a page's address.
@@ -119,6 +121,10 @@ export const getAuthSession = async request => {
   const m = /classmoji\\.session_token=([\\w-]+)/.exec(request.headers.get('cookie') || '');
   return m ? { userId: m[1], session: { session: {} } } : null;
 };
+// Postgres refuses text with a NUL in it, so a read by one fails.
+const refuseNul = text => {
+  if (text.includes('\\0')) throw new Error('invalid byte sequence for encoding "UTF8": 0x00');
+};
 export const prisma = {
   user: { findUnique: async ({ where }) => ({ id: where.id, name: 'Name ' + where.id, image: null, accounts: [] }) },
   classroomMembership: {
@@ -131,6 +137,7 @@ export const prisma = {
     // honoured when the where clause names it.
     findFirst: async ({ where, select }) => {
       f().pageReads.push(where);
+      refuseNul(where.id);
       const row = d().PAGES.find(p => 'classroom_id' in where && p.id === where.id && p.classroom_id === where.classroom_id
         && (!('is_draft' in where) || p.is_draft === where.is_draft));
       if (!row) return null;
@@ -149,6 +156,7 @@ export const ClassmojiService = {
     // The service's rule: slug first, then id, within the classroom.
     getPageBySlugForSite: async (classroomId, slugOrId) => {
       f().slugReads.push([classroomId, slugOrId]);
+      refuseNul(slugOrId);
       const own = d().PAGES.filter(p => p.classroom_id === classroomId);
       return own.find(p => p.slug === slugOrId) ?? own.find(p => p.id === slugOrId) ?? null;
     },
@@ -346,17 +354,15 @@ test.describe('a page this site serves: redirected to its site address', () => {
     await expectRedirect(`/${CLASS}/pages/p-noslug`, '/p-noslug');
   });
 
-  test('a slug that needs encoding is encoded, and the page route reads it back', async () => {
-    const response = await expectRedirect(
-      `/${CLASS}/pages/p-odd?q=1`,
-      '/a%20b%2Fc%3Fd%23e%5Cf%25?q=1'
-    );
-    const location = response.headers.get('Location')!;
-    // The path React Router matches for that address is the page route's,
-    // with the stored slug as its param.
-    const match = matchRoutes(routes, `/_site/cs52${location.split('?')[0]}`)?.at(-1);
-    expect(match?.route.id).toBe('site/page.tsx');
-    expect(match?.params.pageSlug).toBe('a b/c?d#e\\f%');
+  test('a page whose slug cannot be an address goes to its id, which serves it', async () => {
+    await expectRedirect(`/${CLASS}/pages/p-odd?q=1`, '/p-odd?q=1');
+    const { route, result } = await visit('/p-odd');
+    expect(route).toBe('site/page.tsx');
+    expect(result).toEqual({ served: 'p-odd' });
+    // Its slug is no address.
+    const atSlug = await visit('/a%20b%2Fc%3Fd%23e%5Cf%25');
+    expect(atSlug.route).toBe('site/page.tsx');
+    expect(await snapshot(atSlug.result)).toEqual(await notFoundFor());
   });
 
   test('the classroom slug is compared as React Router decodes it', async () => {
@@ -394,9 +400,11 @@ test.describe('the redirect lands where the page route answers the same', () => 
       test(`${pageId} for ${label}`, async () => {
         const slugPath = page.slug ? `/${encodeURIComponent(page.slug)}` : null;
         // A slug the site answers with one of its own routes (schedule,
-        // sign-in, ...) is no address of the page.
+        // sign-in, ...), or never looks up (`isSlugOrId`), is no address of
+        // the page.
         const slugIsPageAddress =
           slugPath !== null &&
+          isSlugOrId(page.slug) &&
           matchRoutes(routes, `/_site/cs52${slugPath}`)?.at(-1)?.route.id === 'site/page.tsx';
         // What the page route answers at the page's slug and at its id,
         // reached directly.
@@ -594,6 +602,36 @@ test.describe('everything else: the site 404, identical to not-found.tsx', () =>
     const signedIn = await visit('/no-such-slug', { who: 'student-x' });
     expect(await snapshot(signedIn.result)).toEqual(await notFoundFor({ who: 'student-x' }));
     await expect404(`/${CLASS}/pages/no-such-page`, { who: 'student-x' });
+  });
+
+  test('what can be neither a slug nor an id: no page, and no read', async () => {
+    for (const visitor of [{}, { who: 'student-x' }, { customDomain: 'course.example.edu' }]) {
+      const notFound = await notFoundFor(visitor);
+      for (const segment of [
+        '%00',
+        'week-1%00',
+        '%00p-pub',
+        'week-1%0A',
+        'week-1%7F',
+        'week-1%C2%85',
+        'Week-1',
+        'week_1',
+        'week%201',
+        'caf%C3%A9',
+        '%E6%97%A5%E6%9C%AC%E8%AA%9E',
+        // Malformed encoding, which React Router leaves as it is.
+        '%E0%A4%A',
+        '%ZZ',
+        'a'.repeat(2001),
+      ]) {
+        const { route, result } = await visit(`/${segment}`, visitor);
+        expect(route, segment).toBe('site/page.tsx');
+        expect(await snapshot(result), segment).toEqual(notFound);
+        await expect404(`/${CLASS}/pages/${segment}`, visitor);
+      }
+    }
+    expect(fakes.pageReads).toEqual([]);
+    expect(fakes.slugReads).toEqual([]);
   });
 
   test('a static segment in the classroom position is the same 404', async () => {

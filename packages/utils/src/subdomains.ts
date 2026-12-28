@@ -12,6 +12,7 @@
  *   RESERVED_PAGE_SLUGS  — first path segments inside a live site that belong
  *                          to the platform, not to authored content.
  */
+import { isSlugOrId } from './slugOrId.ts';
 
 /**
  * One RFC 1123 DNS label: alphanumeric at both ends, hyphens allowed inside,
@@ -222,7 +223,8 @@ export function isReservedSubdomain(subdomain: string | null | undefined): boole
 /**
  * Is this page slug a platform-owned path inside a course site? Exact case:
  * expects a lowercased slug. To decide whether a slug may be a page's address,
- * use `isUsableSitePageSlug`, which lowercases and also refuses id-shaped ones.
+ * use `isUsableSitePageSlug`, which also refuses id-shaped ones and what is no
+ * slug at all.
  */
 export function isReservedPageSlug(slug: string | null | undefined): boolean {
   return RESERVED_PAGE_SLUGS.has(String(slug ?? ''));
@@ -249,12 +251,12 @@ export function isIdShapedSlug(slug: string | null | undefined): boolean {
 }
 
 /**
- * May this slug be a page's address on a class site? Not empty, not one of the
- * site's own paths (`RESERVED_PAGE_SLUGS`, compared lowercased because the
- * site's static segments match in any case) and not id-shaped.
+ * May this slug be a page's address on a class site? Only one the site looks up
+ * (`isSlugOrId`: not empty, nothing but lowercase letters, digits and hyphens),
+ * not one of the site's own paths (`RESERVED_PAGE_SLUGS`) and not id-shaped.
  */
 export function isUsableSitePageSlug(slug: string | null | undefined): slug is string {
-  return !!slug && !isReservedPageSlug(slug.toLowerCase()) && !isIdShapedSlug(slug);
+  return isSlugOrId(slug) && !isReservedPageSlug(slug) && !isIdShapedSlug(slug);
 }
 
 /**

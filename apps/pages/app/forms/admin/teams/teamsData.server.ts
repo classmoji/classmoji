@@ -17,6 +17,7 @@ import type {
   TeamSetSummary,
 } from '@classmoji/services';
 import { normalizeTeamSetName, numberedTeamSetName } from '@classmoji/services/team-set-config';
+import { isSlugOrId } from '@classmoji/utils';
 import type {
   ClosedProvenanceView,
   CoreItem as ServiceCoreItem,
@@ -378,7 +379,7 @@ function formContextOf(access: FormAdminContext, form: FormRow): TeamsFormContex
 
 /** The form named by the URL, inside the classroom the caller was authorized for; 404 when there is none. */
 async function formFor(access: FormAdminContext, formSlug: string | undefined) {
-  const form = formSlug
+  const form = isSlugOrId(formSlug)
     ? await ClassmojiService.form.findBySlug(access.classroom.id, formSlug)
     : null;
   return form ? formContextOf(access, form) : null;

@@ -251,8 +251,8 @@ export async function publicFormUrlFor(
  *
  * - On a serving site, a public page with a slug: `{siteOrigin}/{slug}`.
  * - On a serving site, any other page (members-only, no slug, or a slug no page
- *   may be addressed by: one of the site's own paths or a page id,
- *   `sitePageSegment`): `{siteOrigin}/{pageId}`.
+ *   may be addressed by: one of the site's own paths, a page id, or characters
+ *   no slug has, `sitePageSegment`): `{siteOrigin}/{pageId}`.
  *   A members-only link may reach someone outside the class, and its id names
  *   nothing; the site answers sign-in or 403 there for anyone who may not read
  *   the page, as at the slug.

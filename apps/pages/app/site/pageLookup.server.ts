@@ -1,4 +1,4 @@
-import { sitePageSegment } from '@classmoji/utils';
+import { isSlugOrId, sitePageSegment } from '@classmoji/utils';
 
 import { ClassmojiService, prisma } from '~/utils/db.server.ts';
 import type { SitePageRow } from './pageRender.server.ts';
@@ -21,12 +21,15 @@ import { siteReadRole, type SiteViewer } from './tenant.server.ts';
  * sign-in redirect or a 403); that is the page route's next decision
  * (`mayReadOnSite`), not a 404.
  *
- * Slug first, then id (`getPageBySlugForSite`).
+ * Slug first, then id (`getPageBySlugForSite`). A segment that can be neither
+ * (`isSlugOrId`) names no page, unread.
  */
 export async function findSitePage(
   classroomId: string,
   slugOrId: string
 ): Promise<SitePageRow | null> {
+  if (!isSlugOrId(slugOrId)) return null;
+
   const page = (await ClassmojiService.site.getPageBySlugForSite(
     classroomId,
     slugOrId
@@ -52,7 +55,8 @@ export function mayReadOnSite(
  *
  *  - `/{slug}` when the viewer may read the page (`mayReadOnSite`) and the slug
  *    is a page address: not one of the site's own paths (answered by a static
- *    route, never by the page) and not id-shaped;
+ *    route, never by the page), not id-shaped, and one the site looks up
+ *    (`isSlugOrId`);
  *  - `/{id}` otherwise, and for a page with no slug. A visitor who may not read
  *    the page is sent to its id address, not its slug; the page route answers
  *    sign-in or 403 there as it does at the slug.
@@ -71,6 +75,8 @@ export async function sitePageAddress(
   pageId: string,
   viewer: Pick<SiteViewer, 'role' | 'pendingRole'>
 ): Promise<string | null> {
+  if (!isSlugOrId(pageId)) return null;
+
   const row = await prisma.page.findFirst({
     where: { id: pageId, classroom_id: classroomId, is_draft: false },
     select: { id: true, slug: true, is_draft: true, is_public: true },

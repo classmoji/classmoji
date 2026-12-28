@@ -21,8 +21,8 @@ import { resolveSiteContext } from './tenant.server.ts';
  *
  *  - `/{pageSlug}` when this visitor may read the page on the site (the page
  *    route's own rule, `mayReadOnSite`) and the slug is a page address: not one
- *    of the site's own paths (`/schedule` and the like answer before any page)
- *    and not id-shaped;
+ *    of the site's own paths (`/schedule` and the like answer before any page),
+ *    not id-shaped, and one the site looks up (`isSlugOrId`);
  *  - `/{pageId}` otherwise. A visitor who may not read the page is sent to its
  *    id address, not its slug; the page route there asks them to sign in, or
  *    answers 403, as it does for anyone who types that address. A custom

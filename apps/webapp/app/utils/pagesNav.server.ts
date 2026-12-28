@@ -70,8 +70,8 @@ export async function loadPagesNav(classroomId: string): Promise<PagesNavData> {
   if (siteOrigin) {
     for (const page of pages) {
       // A page with no slug, or a slug no page may be addressed by (one of
-      // the site's own paths, or a page id: `isUsableSitePageSlug`), gets no
-      // entry and opens in the app.
+      // the site's own paths, a page id, or characters no slug has:
+      // `isUsableSitePageSlug`), gets no entry and opens in the app.
       if (page.is_public && isUsableSitePageSlug(page.slug)) {
         siteSlugByPageId[page.id] = page.slug;
       }

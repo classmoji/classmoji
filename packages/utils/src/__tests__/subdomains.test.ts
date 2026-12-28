@@ -121,6 +121,12 @@ describe('isUsableSitePageSlug', () => {
     expect(isUsableSitePageSlug(`${PAGE_ID}-2`)).toBe(true);
   });
 
+  it('refuses a slug the site would not look up', () => {
+    for (const slug of ['Week-1', 'week_1', 'week 1', 'week.1', 'week-1\0', 'semaine-é']) {
+      expect(isUsableSitePageSlug(slug), slug).toBe(false);
+    }
+  });
+
   it('refuses no slug, a reserved one in any case, and an id-shaped one', () => {
     expect(isUsableSitePageSlug(null)).toBe(false);
     expect(isUsableSitePageSlug(undefined)).toBe(false);
@@ -138,7 +144,6 @@ describe('sitePageSegment', () => {
 
   it('is the slug when the caller allows it and the slug is usable', () => {
     expect(sitePageSegment(page('week-1'), true)).toBe('week-1');
-    expect(sitePageSegment(page('Week-1'), true)).toBe('Week-1');
     expect(sitePageSegment(page(`${PAGE_ID}-2`), true)).toBe(`${PAGE_ID}-2`);
   });
 
@@ -151,6 +156,9 @@ describe('sitePageSegment', () => {
     expect(sitePageSegment(page(''), true)).toBe('p-1');
     expect(sitePageSegment(page('health'), true)).toBe('p-1');
     expect(sitePageSegment(page('Schedule'), true)).toBe('p-1');
+    // A slug the site would not look up (`isSlugOrId`): the id serves the page.
+    expect(sitePageSegment(page('Week-1'), true)).toBe('p-1');
+    expect(sitePageSegment(page('week_1'), true)).toBe('p-1');
     expect(sitePageSegment(page(PAGE_ID), true)).toBe('p-1');
   });
 });

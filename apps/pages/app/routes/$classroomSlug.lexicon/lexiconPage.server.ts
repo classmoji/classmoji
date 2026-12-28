@@ -33,6 +33,7 @@
  * drives every role and status with fakes.
  */
 import type { RefusedCaller, RefusalRow } from '@classmoji/auth/refusal-audit';
+import { isSlugOrId } from '@classmoji/utils';
 
 import type { LexiconApiViewer } from '~/utils/lexiconApi.server.ts';
 import { canDefineTerms, canKnowTerms } from '~/utils/lexiconApi.server.ts';
@@ -106,7 +107,7 @@ export async function loadLexiconPage(
   { request, url, classroomSlug }: { request: Request; url: URL; classroomSlug: string },
   deps: LexiconPageDeps
 ): Promise<LexiconPageData> {
-  const classroom = await deps.findClassroom(classroomSlug);
+  const classroom = isSlugOrId(classroomSlug) ? await deps.findClassroom(classroomSlug) : null;
   if (!classroom) throw new Response('Classroom not found', { status: 404 });
 
   const session = await deps.getSession(request);

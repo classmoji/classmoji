@@ -5,7 +5,7 @@ import {
   type RefusedCaller,
 } from '@classmoji/auth/refusal-audit';
 import { redirect } from 'react-router';
-import { gitWeb, lexiconViewerFromSection, type LexiconCard } from '@classmoji/utils';
+import { gitWeb, isSlugOrId, lexiconViewerFromSection, type LexiconCard } from '@classmoji/utils';
 import type { PageCoverImage } from '@classmoji/page-schema';
 import {
   DOCUMENT_SAVE_MAX_BYTES,
@@ -206,9 +206,9 @@ export const loader = async ({
   const pageId = params.pageId!;
 
   // Fetch page with classroom
-  const page = await ClassmojiService.page.findById(pageId, {
-    includeClassroom: true,
-  });
+  const page = isSlugOrId(pageId)
+    ? await ClassmojiService.page.findById(pageId, { includeClassroom: true })
+    : null;
 
   if (!page) {
     throw new Response('Page not found', { status: 404 });
@@ -919,9 +919,9 @@ const reportActionFailure = (error: unknown, intent: string, pageId: string) =>
 async function pageAction({ params, request }: PageActionArgs, slot: { held: boolean }) {
   const pageId = params.pageId!;
 
-  const page = await ClassmojiService.page.findById(pageId, {
-    includeClassroom: true,
-  });
+  const page = isSlugOrId(pageId)
+    ? await ClassmojiService.page.findById(pageId, { includeClassroom: true })
+    : null;
 
   if (!page) {
     return Response.json({ error: 'Page not found' }, { status: 404 });
