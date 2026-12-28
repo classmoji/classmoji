@@ -7,6 +7,8 @@ import {
   overLimit,
   parseForm,
   readCappedBody,
+  turnstileKeys,
+  verifyTurnstile,
   type RateLimitBinding,
 } from './contactGuard';
 
@@ -311,5 +313,110 @@ describe('parseForm', () => {
 
   it('rejects a body with no form content type', async () => {
     await expect(parseForm(new TextEncoder().encode('name=a'), null)).rejects.toThrow();
+  });
+});
+
+describe('turnstileKeys', () => {
+  it('is on only with both keys, trimmed', () => {
+    expect(
+      turnstileKeys({ TURNSTILE_SITE_KEY: ' site ', TURNSTILE_SECRET_KEY: 'secret\n' }, vi.fn())
+    ).toEqual({ siteKey: 'site', secretKey: 'secret' });
+  });
+
+  it('is off, without a log line, when neither key is set', () => {
+    const log = vi.fn();
+    expect(turnstileKeys({}, log)).toBeNull();
+    expect(turnstileKeys({ TURNSTILE_SITE_KEY: '', TURNSTILE_SECRET_KEY: '  ' }, log)).toBeNull();
+    expect(log).not.toHaveBeenCalled();
+  });
+
+  it('is off and names the missing key when only one is set, never logging a value', () => {
+    const log = vi.fn();
+    expect(turnstileKeys({ TURNSTILE_SITE_KEY: 'site-value' }, log)).toBeNull();
+    expect(turnstileKeys({ TURNSTILE_SECRET_KEY: 'secret-value' }, log)).toBeNull();
+    const lines = log.mock.calls.map(call => call.join(' '));
+    expect(lines[0]).toContain('TURNSTILE_SECRET_KEY is not set');
+    expect(lines[1]).toContain('TURNSTILE_SITE_KEY is not set');
+    expect(lines.join(' ')).not.toMatch(/site-value|secret-value/);
+  });
+});
+
+describe('verifyTurnstile', () => {
+  const answer = (body: unknown, status = 200) =>
+    vi.fn(async (_url: unknown, _init?: RequestInit) => Response.json(body, { status }));
+  const verify = (send: typeof fetch, extra: { token?: string; ip?: string } = {}) =>
+    verifyTurnstile({ secretKey: 'secret', token: 'token', fetch: send, log: vi.fn(), ...extra });
+
+  it('posts the secret, the token and the address to siteverify and accepts success', async () => {
+    const send = answer({ success: true });
+    expect(await verify(send as typeof fetch, { ip: '203.0.113.7' })).toBe('ok');
+    expect(send).toHaveBeenCalledTimes(1);
+    const [url, init] = send.mock.calls[0];
+    expect(url).toBe('https://challenges.cloudflare.com/turnstile/v0/siteverify');
+    expect(init?.method).toBe('POST');
+    expect(Object.fromEntries(init?.body as URLSearchParams)).toEqual({
+      secret: 'secret',
+      response: 'token',
+      remoteip: '203.0.113.7',
+    });
+  });
+
+  it('accepts only a token made for this form, when Cloudflare names the action', async () => {
+    expect(await verify(answer({ success: true, action: 'contact' }) as typeof fetch)).toBe('ok');
+    expect(await verify(answer({ success: true, action: '' }) as typeof fetch)).toBe('ok');
+    expect(await verify(answer({ success: true, action: 'signup' }) as typeof fetch)).toBe(
+      'invalid'
+    );
+  });
+
+  it("leaves the address out when it is 'unknown'", async () => {
+    const send = answer({ success: true });
+    await verify(send as typeof fetch, { ip: 'unknown' });
+    const init = send.mock.calls[0][1] as RequestInit;
+    expect((init.body as URLSearchParams).has('remoteip')).toBe(false);
+  });
+
+  it('answers missing or invalid without calling Cloudflare for an empty or oversized token', async () => {
+    const send = answer({ success: true });
+    expect(await verify(send as typeof fetch, { token: '' })).toBe('missing');
+    expect(await verify(send as typeof fetch, { token: 'x'.repeat(2049) })).toBe('invalid');
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('refuses a token Cloudflare refuses (forged, expired, used before)', async () => {
+    for (const code of ['invalid-input-response', 'timeout-or-duplicate']) {
+      const send = answer({ success: false, 'error-codes': [code] });
+      expect(await verify(send as typeof fetch)).toBe('invalid');
+    }
+    // No error code at all, or a body that is not the documented shape: still refused.
+    expect(await verify(answer({ success: false }) as typeof fetch)).toBe('invalid');
+    expect(await verify(answer({ success: 'true' }) as typeof fetch)).toBe('invalid');
+    expect(await verify(answer(null) as typeof fetch)).toBe('invalid');
+  });
+
+  it("reports no verdict, never 'ok', when our secret is refused or Cloudflare fails", async () => {
+    for (const code of ['invalid-input-secret', 'missing-input-secret', 'internal-error']) {
+      const send = answer({ success: false, 'error-codes': [code] });
+      expect(await verify(send as typeof fetch)).toBe('unavailable');
+    }
+    expect(await verify(answer({ success: true }, 503) as typeof fetch)).toBe('unavailable');
+    const down = vi.fn(async () => {
+      throw new Error('network');
+    });
+    expect(await verify(down as unknown as typeof fetch)).toBe('unavailable');
+    const notJson = vi.fn(async () => new Response('<html>'));
+    expect(await verify(notJson as unknown as typeof fetch)).toBe('unavailable');
+  });
+
+  it('never logs the secret or the token', async () => {
+    const log = vi.fn();
+    await verifyTurnstile({
+      secretKey: 'the-secret',
+      token: 'the-token',
+      fetch: answer({ success: false, 'error-codes': ['invalid-input-secret'] }) as typeof fetch,
+      log,
+    });
+    expect(log).toHaveBeenCalled();
+    expect(JSON.stringify(log.mock.calls)).not.toMatch(/the-secret|the-token/);
   });
 });
