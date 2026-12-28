@@ -34,7 +34,7 @@ vi.mock('../../git/index.ts', () => ({
 }));
 
 const getPrisma = (await import('@classmoji/database')).default;
-const { syncContentAssets, recordFolderTreesAfterCommit } =
+const { syncContentAssets, recordFolderTreesAfterCommit, recordContentAsset } =
   await import('../contentAssets.service.ts');
 
 const C1 = '1'.repeat(40);
@@ -166,6 +166,34 @@ describe.skipIf(!RUN)('contentAssets (integration)', () => {
     expect(after.has('images/logo.png')).toBe(false);
     // Unchanged, old-stamped rows still in the tree are kept.
     expect(after.has('slides/intro/deck.json')).toBe(true);
+  });
+
+  it('a bootstrap sync does not delete an upload its own write-through just recorded', async () => {
+    // The classroom has never synced (content_assets_synced_commit is null,
+    // from beforeEach) — a brand-new classroom's first page render. An upload
+    // just committed to the content repo and its write-through already
+    // recorded the row, exactly as uploadPageAsset does right after the
+    // commit succeeds.
+    await recordContentAsset(classroomId, { path: 'images/new-upload.png', sha: 'new-1', size: 42 });
+
+    // The classroom's first-ever sync runs next. Its tree read reports the
+    // repo as it stood a moment ago — BASE, which has no images/new-upload.png
+    // — the shape a GitHub API read that has not yet caught up to the
+    // upload's own commit would have. The file is already on GitHub and
+    // already in the map; this run just does not know it yet.
+    repoAt(C1, BASE);
+
+    const result = await syncContentAssets(classroomId);
+
+    // A bootstrap run deletes nothing: there was no prior sync for a row to
+    // have survived from, so everything it finds was write-through'd just now
+    // and must be trusted over a read that cannot have caught up to it yet.
+    expect(result.mode).toBe('full');
+    expect(result.deleted).toBe(0);
+    const after = await rows();
+    expect(after.get('images/new-upload.png')?.sha).toBe('new-1');
+    // The rest of BASE still upserts normally.
+    expect(after.get('images/logo.png')?.sha).toBe('logo-1');
   });
 
   it('skips when the head is the recorded commit', async () => {
