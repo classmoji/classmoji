@@ -24,16 +24,18 @@
   // supports, or local runs warn and fall back.
   "compatibility_date": "2026-10-19",
   // process.env is populated from vars and secrets (on by default with
-  // nodejs_compat at this date): the contact route reads RESEND_API_KEY there.
+  // nodejs_compat at this date): the contact route reads RESEND_API_KEY and the
+  // TURNSTILE_* keys there.
   "compatibility_flags": ["nodejs_compat"],
   "workers_dev": false,
   "observability": {
     "enabled": true
   },
 
-  // Secrets are not declared here. CI pushes RESEND_API_KEY from Infisical
-  // (`sta` for staging) with each deploy (`wrangler deploy --secrets-file`,
-  // the deploy-site-worker job). Locally, wrangler reads .dev.vars next to the
+  // Secrets are not declared here. CI pushes RESEND_API_KEY and, when set,
+  // TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY (the contact form's bot check)
+  // from Infisical (`sta` for staging) with each deploy (`wrangler deploy
+  // --secrets-file`, the deploy-site-worker job). Locally, wrangler reads .dev.vars next to the
   // config it runs, i.e. dist/server/.dev.vars (gitignored with dist/; a
   // rebuild removes it), if you want the form to send.
   //

@@ -1,5 +1,5 @@
-// The contact form's guards (src/pages/api/contact.ts): who is asking, how
-// often, and how much they may send. No Astro or Cloudflare imports, so the
+// The contact form's guards (src/lib/contactHandler.ts): who is asking, how
+// often, how much they may send, and whether Turnstile says a person sent it. No Astro or Cloudflare imports, so the
 // tests run them directly; the route passes in its runtime and bindings.
 
 /** Where the route runs: Fly's Node server, or a Cloudflare Worker (workerd). */
@@ -212,4 +212,107 @@ export function parseForm(
   return new Response(bytes, {
     headers: contentType ? { 'content-type': contentType } : {},
   }).formData();
+}
+
+/** The form field Turnstile's widget adds, holding the token. */
+export const TURNSTILE_FIELD = 'cf-turnstile-response';
+
+/** The action the contact page's widget is rendered with, which siteverify reports back. */
+export const TURNSTILE_ACTION = 'contact';
+
+const TURNSTILE_VERIFY_URL = 'https://challenges.cloudflare.com/turnstile/v0/siteverify';
+/** Cloudflare's stated maximum length of a token. */
+const TURNSTILE_TOKEN_MAX = 2048;
+
+export interface TurnstileKeys {
+  siteKey: string;
+  secretKey: string;
+}
+
+/**
+ * The Turnstile keys, or null when the check is off.
+ *
+ * The check is on only with BOTH keys set: the page needs the site key to show
+ * the widget and the server the secret to verify its token. With neither (a
+ * deploy before the keys exist) or only one (a half-finished setup), no visitor
+ * could pass a check, so the form works as it did without Turnstile, and a
+ * half-set pair is logged each time it is read.
+ */
+export function turnstileKeys(
+  env: Record<string, string | undefined>,
+  log: (...args: unknown[]) => void = console.error
+): TurnstileKeys | null {
+  const siteKey = env.TURNSTILE_SITE_KEY?.trim() ?? '';
+  const secretKey = env.TURNSTILE_SECRET_KEY?.trim() ?? '';
+  if (siteKey && secretKey) return { siteKey, secretKey };
+  if (siteKey || secretKey) {
+    const missing = siteKey ? 'TURNSTILE_SECRET_KEY' : 'TURNSTILE_SITE_KEY';
+    log(`[contact] ${missing} is not set, so the Turnstile check is OFF. Set both keys.`);
+  }
+  return null;
+}
+
+/**
+ * What Turnstile says about a token:
+ * - 'ok': a person passed the challenge, and the token had not been used.
+ * - 'missing': the form carried no token.
+ * - 'invalid': Cloudflare refused it (forged, expired, or used before).
+ * - 'unavailable': no verdict (Cloudflare unreachable or failing, or it
+ *   refused OUR secret). The message is not sent, and the visitor is told.
+ */
+export type TurnstileVerdict = 'ok' | 'missing' | 'invalid' | 'unavailable';
+
+/** Asks Cloudflare whether a Turnstile token is good. Never throws. */
+export async function verifyTurnstile({
+  secretKey,
+  token,
+  ip,
+  fetch: send = fetch,
+  log = console.error,
+  timeoutMs = 8000,
+}: {
+  secretKey: string;
+  token: string;
+  /** The visitor's address (clientIp); 'unknown' is left out. */
+  ip?: string;
+  fetch?: typeof fetch;
+  log?: (...args: unknown[]) => void;
+  timeoutMs?: number;
+}): Promise<TurnstileVerdict> {
+  if (!token) return 'missing';
+  if (token.length > TURNSTILE_TOKEN_MAX) return 'invalid';
+
+  const body = new URLSearchParams({ secret: secretKey, response: token });
+  if (ip && ip !== 'unknown') body.set('remoteip', ip);
+
+  let result: { success?: unknown; action?: unknown; 'error-codes'?: unknown };
+  try {
+    const response = await send(TURNSTILE_VERIFY_URL, {
+      method: 'POST',
+      body,
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (response.status >= 500) {
+      log('[contact] Turnstile siteverify answered', response.status);
+      return 'unavailable';
+    }
+    result = (await response.json()) as typeof result;
+  } catch (error) {
+    log('[contact] Turnstile siteverify could not be reached:', error);
+    return 'unavailable';
+  }
+
+  if (result?.success === true) {
+    // A token from another form on the same widget is not one for this form.
+    // (Cloudflare's test keys report no action.)
+    const action = typeof result.action === 'string' ? result.action : '';
+    return action && action !== TURNSTILE_ACTION ? 'invalid' : 'ok';
+  }
+  const codes = Array.isArray(result?.['error-codes']) ? result['error-codes'].map(String) : [];
+  // Our side, not the visitor's: a wrong or missing secret, or Cloudflare's own failure.
+  if (codes.some(code => code.endsWith('-input-secret') || code === 'internal-error')) {
+    log('[contact] Turnstile siteverify could not check the token:', codes.join(', '));
+    return 'unavailable';
+  }
+  return 'invalid';
 }
