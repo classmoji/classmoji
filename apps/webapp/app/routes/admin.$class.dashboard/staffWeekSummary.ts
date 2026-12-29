@@ -111,7 +111,7 @@ export const generateStaffWeekSummary = (
   // for a grade: those are not in the repository queue.
   // Both kinds of work share one sentence. While uploads wait, that sentence is
   // always shown (`keep`): dropped, it would read as nothing left to grade.
-  let keep: WeekSummaryClause | null = null;
+  let keep: WeekSummaryClause[] = [];
   const uploadCount = (waitingUploads ?? []).reduce((sum, item) => sum + item.waiting, 0);
   if (needsAttentionCount > 0) {
     const queue: WeekSummaryClause = {
@@ -128,7 +128,7 @@ export const generateStaffWeekSummary = (
       chip: { label: 'Open grading queue', href: gradingHref },
     };
     candidates.push(queue);
-    if (uploadCount > 0) keep = queue;
+    if (uploadCount > 0) keep = [queue];
   } else if (
     hasPastDueAssignment &&
     openRegradeRequests === 0 &&
@@ -145,7 +145,7 @@ export const generateStaffWeekSummary = (
   const uploads = needsAttentionCount > 0 ? null : waitingUploadsClause(waitingUploads ?? []);
   if (uploads) {
     candidates.push(uploads);
-    keep = uploads;
+    keep = [uploads];
   }
 
   // 4. OWNER only: due or opening this week, still unpublished.

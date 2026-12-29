@@ -168,6 +168,22 @@ describe('generateAssistantWeekSummary', () => {
     ]);
   });
 
+  it('shows both the queue and the uploads even when the sentences are long', () => {
+    const { clauses } = generate(
+      [1, 2, 3, 4, 5].map(n => queueItem({ repositoryAssignmentId: `r-${n}` })),
+      [],
+      [
+        event({ title: `Lecture 12: ${'Dynamic programming '.repeat(6)}` }),
+        event({ id: 'e2', title: 'Midterm: Trees and graphs', event_type: 'ASSESSMENT' }),
+      ],
+      true,
+      [{ ...essay, title: 'Problem set 4: recursion and trees, with a written part' }]
+    );
+    const all = clauses.map(text).join(' ');
+    expect(all).toContain('5 submissions');
+    expect(all).toContain('1 file upload is waiting');
+  });
+
   it('says nothing about grading when the queue is empty and nothing has been due yet', () => {
     const { clauses } = generate([], [], [], false);
     expect(clauses.some(c => text(c).toLowerCase().includes('caught up'))).toBe(false);

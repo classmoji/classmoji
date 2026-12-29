@@ -33,18 +33,18 @@ const clauseLength = (segments: WeekSummarySegment[]) =>
  * highest-priority clause even if it alone is over budget (a short sentence
  * never realistically is).
  *
- * `keep` is a candidate that must be shown whatever comes before it: its place
- * and length are set aside first, the others share what is left, and it stays
- * in its own position.
+ * `keep` names candidates that must be shown whatever comes before them: their
+ * places and length are set aside first, the others share what is left, and
+ * each stays in its own position.
  */
 export const chooseClauses = (
   candidates: WeekSummaryClause[],
-  keep: WeekSummaryClause | null = null
+  keep: WeekSummaryClause[] = []
 ): WeekSummaryClause[] => {
-  const chosen = new Set<WeekSummaryClause>(keep ? [keep] : []);
-  let chars = keep ? clauseLength(keep.segments) : 0;
+  const chosen = new Set<WeekSummaryClause>(keep);
+  let chars = keep.reduce((sum, clause) => sum + clauseLength(clause.segments), 0);
   for (const clause of candidates) {
-    if (clause === keep) continue;
+    if (keep.includes(clause)) continue;
     if (chosen.size >= MAX_CLAUSES) break;
     const nextChars = chars + clauseLength(clause.segments);
     if (chosen.size > 0 && nextChars > CHAR_BUDGET) break;

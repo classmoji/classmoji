@@ -71,15 +71,20 @@ export const generateAssistantWeekSummary = (
   // simply has nothing yet. An open regrade request of this grader's own
   // also blocks it, same as the owner/teacher summary, and so does any file
   // upload waiting for a grade.
+  // While file uploads wait too, both sentences are always shown (`keep`):
+  // one without the other would read as all there is to grade.
+  const keep: WeekSummaryClause[] = [];
   if (queue.length > 0) {
-    candidates.push({
+    const own: WeekSummaryClause = {
       segments: [
         plain("You've got "),
         strong(`${queue.length} submission${queue.length === 1 ? '' : 's'}`),
         plain(' to grade.'),
       ],
       chip: { label: 'Open grading queue', href: gradingHref },
-    });
+    };
+    candidates.push(own);
+    if (waitingUploads.length > 0) keep.push(own);
   } else if (
     hasPastDueAssignment &&
     openRegradeRequests.length === 0 &&
@@ -92,9 +97,12 @@ export const generateAssistantWeekSummary = (
   }
 
   // 3.5. File uploads waiting for a grade, whoever grades them. One clause: the
-  // chip opens the assignment waiting longest, and "To grade" lists them all. Always shown (`chooseClauses`' `keep`).
+  // chip opens the assignment waiting longest, and "To grade" lists them all.
   const uploads = waitingUploadsClause(waitingUploads);
-  if (uploads) candidates.push(uploads);
+  if (uploads) {
+    candidates.push(uploads);
+    keep.push(uploads);
+  }
 
   // 4. Oldest-waiting callout: the single item that has sat longest,
   // capped to one so the summary never turns into a second queue listing.
@@ -127,5 +135,5 @@ export const generateAssistantWeekSummary = (
     });
   }
 
-  return { clauses: chooseClauses(candidates, uploads) };
+  return { clauses: chooseClauses(candidates, keep) };
 };
