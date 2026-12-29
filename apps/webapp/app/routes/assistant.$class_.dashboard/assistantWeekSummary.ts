@@ -92,7 +92,7 @@ export const generateAssistantWeekSummary = (
   }
 
   // 3.5. File uploads waiting for a grade, whoever grades them. One clause: the
-  // chip opens the assignment waiting longest, and "To grade" lists them all.
+  // chip opens the assignment waiting longest, and "To grade" lists them all. Always shown (`chooseClauses`' `keep`).
   const uploads = waitingUploadsClause(waitingUploads);
   if (uploads) candidates.push(uploads);
 
@@ -127,5 +127,5 @@ export const generateAssistantWeekSummary = (
     });
   }
 
-  return { clauses: chooseClauses(candidates) };
+  return { clauses: chooseClauses(candidates, uploads) };
 };

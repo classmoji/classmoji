@@ -109,11 +109,12 @@ export const generateStaffWeekSummary = (
   // isn't "all caught up" while a request is still waiting on them, even
   // with nothing left in the regular queue. So does any file upload waiting
   // for a grade: those are not in the repository queue.
-  // Both kinds of work share one sentence, so the cap on sentences never drops
-  // the uploads and leaves the repository count reading as all there is.
+  // Both kinds of work share one sentence. While uploads wait, that sentence is
+  // always shown (`keep`): dropped, it would read as nothing left to grade.
+  let keep: WeekSummaryClause | null = null;
   const uploadCount = (waitingUploads ?? []).reduce((sum, item) => sum + item.waiting, 0);
   if (needsAttentionCount > 0) {
-    candidates.push({
+    const queue: WeekSummaryClause = {
       segments: [
         strong(`${needsAttentionCount} submission${needsAttentionCount === 1 ? '' : 's'}`),
         ...(uploadCount > 0
@@ -125,7 +126,9 @@ export const generateStaffWeekSummary = (
           : [plain(' could use a look.')]),
       ],
       chip: { label: 'Open grading queue', href: gradingHref },
-    });
+    };
+    candidates.push(queue);
+    if (uploadCount > 0) keep = queue;
   } else if (
     hasPastDueAssignment &&
     openRegradeRequests === 0 &&
@@ -140,7 +143,10 @@ export const generateStaffWeekSummary = (
 
   // 3.5. Only file uploads wait: name where, with a link.
   const uploads = needsAttentionCount > 0 ? null : waitingUploadsClause(waitingUploads ?? []);
-  if (uploads) candidates.push(uploads);
+  if (uploads) {
+    candidates.push(uploads);
+    keep = uploads;
+  }
 
   // 4. OWNER only: due or opening this week, still unpublished.
   if (unpublishedSoon && unpublishedSoon.length > 0) {
@@ -171,5 +177,5 @@ export const generateStaffWeekSummary = (
     });
   }
 
-  return { clauses: chooseClauses(candidates) };
+  return { clauses: chooseClauses(candidates, keep) };
 };

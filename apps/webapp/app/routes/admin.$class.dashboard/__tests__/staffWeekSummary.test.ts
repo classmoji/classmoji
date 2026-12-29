@@ -248,11 +248,36 @@ describe('generateStaffWeekSummary', () => {
       }
     });
 
-    it('are still named when the assignment has a very long title', () => {
-      const long = { ...essay, title: 'A very long title '.repeat(12).trim() };
-      const { clauses } = generate(0, 0, null, busyWeek, true, [draft], [long]);
-      expect(text(clauses[3])).toContain('2 file uploads are waiting for a grade in A very long');
-      expect(text(clauses[3])).toContain('….');
+    it('are still named when the sentences before them are long', () => {
+      const longWeek = [
+        event({ title: 'Lecture 12: Dynamic programming and memoization' }),
+        event({ id: 'e2', title: 'Midterm: Trees and graphs', event_type: 'ASSESSMENT' }),
+      ];
+      const longDraft = daybookEvent({
+        resources: [
+          {
+            kind: 'page',
+            id: 'p1',
+            title: 'Lecture 12 slides: dynamic programming',
+            is_draft: true,
+          },
+        ],
+      });
+      const long = { ...essay, title: 'Problem set 4: recursion and trees, with a written part' };
+      for (const submissions of [0, 5]) {
+        const { clauses } = generate(
+          submissions,
+          2,
+          null,
+          longWeek,
+          true,
+          [longDraft],
+          [long, lab]
+        );
+        // The lead sentence stays first and the uploads keep their own place, last.
+        expect(text(clauses[0])).toContain('Lecture 12');
+        expect(text(clauses.at(-1)!)).toContain('3 file uploads');
+      }
     });
 
     it('that could not be read never become "caught up"', () => {
