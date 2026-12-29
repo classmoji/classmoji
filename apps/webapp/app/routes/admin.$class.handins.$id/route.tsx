@@ -32,7 +32,15 @@ import SearchInput from '~/components/ui/inputs/SearchInput';
 import SegmentedControl from '~/components/ui/SegmentedControl';
 import FileTypeIcon from '~/components/features/handins/FileTypeIcon';
 import SubmissionComments from '~/components/features/handins/SubmissionComments';
+import { TestStudentTag } from '~/components/features/classroom/TestStudentTag';
 import { readLimitedJson } from '~/utils/limitedJson.server';
+import {
+  countedRows,
+  handInCounts,
+  matchesHandInFilter,
+  needsGrading,
+  type HandInFilter,
+} from './handInCounts';
 import type { Route } from './+types/route';
 
 /**
@@ -274,27 +282,13 @@ const fmt = (value: string | Date | null | undefined) =>
   value ? dayjs(value).format('MMM D, h:mm A') : null;
 
 type Row = Route.ComponentProps['loaderData']['rows'][number];
-type Filter = 'all' | 'ungraded' | 'late' | 'missing';
 
-const FILTERS: Array<{ key: Filter; label: string }> = [
+const FILTERS: Array<{ key: HandInFilter; label: string }> = [
   { key: 'all', label: 'All' },
   { key: 'ungraded', label: 'To grade' },
   { key: 'late', label: 'Late' },
   { key: 'missing', label: 'Not submitted' },
 ];
-
-/** Submitted, not graded, and someone this viewer grades (never their own). */
-const needsGrading = (row: Row) =>
-  !!row.submission && !row.submission.gradeEmoji && !row.submission.withheld && !row.isOwn;
-
-const matches = (row: Row, filter: Filter) =>
-  filter === 'all'
-    ? true
-    : filter === 'ungraded'
-      ? needsGrading(row)
-      : filter === 'late'
-        ? (row.submission?.lateHours ?? 0) > 0
-        : !row.submission;
 
 /** A student's (or team's) status pill. Missing once their own due date has passed. */
 const StatusPill = ({ row }: { row: Row }) => {
@@ -350,11 +344,11 @@ const HandInsPage = ({ loaderData }: Route.ComponentProps) => {
   // The student or team whose thread is open from the list, with nothing submitted yet.
   const [asking, setAsking] = useState<string | null>(null);
   const askingRow = rows.find(row => row.student.id === asking && !row.submission) ?? null;
-  const [filter, setFilter] = useState<Filter>('all');
+  const [filter, setFilter] = useState<HandInFilter>('all');
   const [query, setQuery] = useState('');
   const [fileId, setFileId] = useState<string | null>(null);
   useEffect(() => setFeedback(selected?.feedback ?? ''), [selected?.id, selected?.feedback]);
-  // A new student: back to their first file.
+  // A new student: back to their first file, the newest (the service's order).
   useEffect(() => setFileId(null), [selected?.id]);
 
   // What a write answered, said once.
@@ -397,17 +391,13 @@ const HandInsPage = ({ loaderData }: Route.ComponentProps) => {
   };
 
   const submitted = rows.filter(r => r.submission);
-  const stats = {
-    submitted: submitted.length,
-    late: submitted.filter(r => (r.submission?.lateHours ?? 0) > 0).length,
-    graded: submitted.filter(r => r.submission?.gradeEmoji).length,
-    ungraded: rows.filter(needsGrading).length,
-  };
+  // A test student is listed and opens like anyone, and counts nowhere.
+  const counts = useMemo(() => handInCounts(rows), [rows]);
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
     return rows.filter(
       row =>
-        matches(row, filter) &&
+        matchesHandInFilter(row, filter) &&
         (!q ||
           studentName(row).toLowerCase().includes(q) ||
           // A team is found by a member's name too.
@@ -420,7 +410,9 @@ const HandInsPage = ({ loaderData }: Route.ComponentProps) => {
   const previous = at > 0 ? submitted[at - 1] : null;
   const next = at >= 0 && at < submitted.length - 1 ? submitted[at + 1] : null;
   const nextUngraded =
-    [...submitted.slice(at + 1), ...submitted.slice(0, Math.max(at, 0))].find(needsGrading) ?? null;
+    countedRows([...submitted.slice(at + 1), ...submitted.slice(0, Math.max(at, 0))]).find(
+      needsGrading
+    ) ?? null;
 
   // J and K step along the roster, U jumps to the next one to grade. Not while
   // typing, and not with a modifier (the browser's own shortcuts).
@@ -471,7 +463,7 @@ const HandInsPage = ({ loaderData }: Route.ComponentProps) => {
 
   // ── The roster ────────────────────────────────────────────────────────────
   if (!selected) {
-    const first = rows.find(needsGrading);
+    const first = countedRows(rows).find(needsGrading);
     return (
       <div className="flex flex-col">
         <BreadcrumbTrail
@@ -495,21 +487,18 @@ const HandInsPage = ({ loaderData }: Route.ComponentProps) => {
               disabled={!first?.submission}
               onClick={() => first?.submission && open(first.submission.id)}
             >
-              {stats.ungraded > 0 ? `Grade ${stats.ungraded} to grade` : 'Nothing to grade'}
+              {counts.filters.ungraded > 0
+                ? `Grade ${counts.filters.ungraded} to grade`
+                : 'Nothing to grade'}
             </Button>
           </div>
         </div>
 
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-4">
-          <Stat
-            label="Submitted"
-            value={stats.submitted}
-            // Students no team has cannot submit: they are not counted.
-            of={rows.filter(row => !row.noTeam).length}
-          />
-          <Stat label="Late" value={stats.late} />
-          <Stat label="Graded" value={stats.graded} of={stats.submitted} />
-          <Stat label="To grade" value={stats.ungraded} />
+          <Stat label="Submitted" value={counts.submitted} of={counts.expected} />
+          <Stat label="Late" value={counts.filters.late} />
+          <Stat label="Graded" value={counts.graded} of={counts.submitted} />
+          <Stat label="To grade" value={counts.filters.ungraded} />
         </div>
 
         <div className="flex items-center justify-between gap-3 mb-3 flex-wrap">
@@ -517,7 +506,7 @@ const HandInsPage = ({ loaderData }: Route.ComponentProps) => {
             items={FILTERS.map(f => ({
               key: f.key,
               label: f.label,
-              count: rows.filter(row => matches(row, f.key)).length,
+              count: counts.filters[f.key],
             }))}
             activeKey={filter}
             onChange={setFilter}
@@ -589,6 +578,7 @@ const HandInsPage = ({ loaderData }: Route.ComponentProps) => {
                               </span>
                             )}
                           </span>
+                          {row.isTestStudent && <TestStudentTag />}
                           {row.isOwn && (
                             <span className="text-xs text-ink-3">
                               {row.team ? '(your team)' : '(you)'}
@@ -750,6 +740,7 @@ const HandInsPage = ({ loaderData }: Route.ComponentProps) => {
                               : fmt(s.submittedAt)}
                       </span>
                     </span>
+                    {row.isTestStudent && <TestStudentTag />}
                     {s?.gradeEmoji ? (
                       <Emoji emoji={s.gradeEmoji} fontSize={15} />
                     ) : needsGrading(row) ? (
@@ -808,6 +799,7 @@ const HandInsPage = ({ loaderData }: Route.ComponentProps) => {
             <span className="hidden lg:inline text-sm font-semibold text-ink-1">
               {studentName(selected)}
             </span>
+            {selectedRow?.isTestStudent && <TestStudentTag />}
             {selected.team && (
               <span className="hidden xl:inline max-w-64 truncate text-sm text-ink-3">
                 {memberNames(selected.team)}
@@ -893,7 +885,7 @@ const HandInsPage = ({ loaderData }: Route.ComponentProps) => {
                             <FileTypeIcon name={f.filename} size={16} />
                             <span className="truncate">{f.filename}</span>
                             <span className="text-xs text-ink-3 shrink-0">
-                              {formatBytes(f.sizeBytes)}
+                              {formatBytes(f.sizeBytes)} · {fmt(f.createdAt)}
                             </span>
                           </button>
                         );
@@ -904,6 +896,9 @@ const HandInsPage = ({ loaderData }: Route.ComponentProps) => {
                         <div className="flex items-center gap-3 border-b border-line px-3 py-2 text-sm">
                           <span className="min-w-0 flex-1 truncate font-medium text-ink-1">
                             {file.filename}
+                          </span>
+                          <span className="shrink-0 text-xs text-ink-3">
+                            Uploaded {fmt(file.createdAt)}
                           </span>
                           <a
                             href={`/api/handin-file/${classSlug}/${file.id}`}

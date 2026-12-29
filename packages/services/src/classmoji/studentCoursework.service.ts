@@ -29,8 +29,8 @@
  *   - SUBMISSION (a hand-in): their hand-in row (`assignmentSubmission`).
  *     Submitted once handed in, Not submitted before; late by its hand-in
  *     time, missing once past the due date (plus the hours bought) with none.
- *     The grade shows (`scoreEmoji`) only once the assignment's grades are
- *     released.
+ *     The grade shows (`scoreEmoji`, given at `scoredAt`) only once the
+ *     assignment's grades are released.
  *
  * A done row (submitted or closed) sits under Completed and is never Up next,
  * so a closed row never reads as overdue. A row still in progress (a running
@@ -182,7 +182,7 @@ export interface StudentCourseworkRow {
   /**
    * QUIZ: that score as the classroom's emoji (the adjustment emoji itself
    * when adjusted; a `score-N` badge on the numeric scale). Null when
-   * unscored or the classroom has no scale.
+   * unscored or the classroom has no scale. SUBMISSION: the released grade.
    */
   scoreEmoji?: string | null;
   /** QUIZ: the AI's original score as the classroom's emoji, shown beside an adjusted one. */
@@ -195,7 +195,7 @@ export interface StudentCourseworkRow {
   countedScoreEmoji?: string | null;
   /** QUIZ: the counting attempt's score was adjusted by staff. */
   adjusted?: boolean;
-  /** QUIZ: when the counting attempt completed. */
+  /** QUIZ: when the counting attempt completed. SUBMISSION: when the released grade was given. */
   scoredAt: string | null;
   /**
    * REPO and QUIZ: whole hours late after the hours bought. A repo still open
@@ -994,7 +994,8 @@ export const listForStudent = async ({
         status: state ? 'SUBMITTED' : 'NOT_SUBMITTED',
         done: Boolean(state),
         scoreEmoji: state?.gradeEmoji ?? null,
-        scoredAt: null,
+        // Null, like the emoji, until the grades are released.
+        scoredAt: iso(state?.gradedAt),
         href,
         external: false,
         action: { kind: 'OPEN', href },

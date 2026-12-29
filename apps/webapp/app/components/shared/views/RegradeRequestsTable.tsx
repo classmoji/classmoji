@@ -530,7 +530,11 @@ const RegradeRequestsTable = ({
                     <div className="font-medium">No regrade/resubmit requests yet</div>
                     <div className="text-sm">
                       {isStudent
-                        ? 'Submit your first request to get started.'
+                        ? noRepos
+                          ? // No request button here: a quiz's is on its attempt
+                            // page, and a file upload has its comments.
+                            'To ask about a quiz grade, open your attempt and request a regrade there. For a file upload, leave a comment on your submission.'
+                          : 'Submit your first request to get started.'
                         : "Students haven't submitted any requests yet."}
                     </div>
                   </div>

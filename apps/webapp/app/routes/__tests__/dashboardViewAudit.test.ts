@@ -37,7 +37,12 @@ vi.mock('@classmoji/database', () => ({
 vi.mock('@classmoji/services', () => ({
   getGitProvider: vi.fn(),
   ClassmojiService: {
-    assignmentSubmission: { gradingProgressForStaff: async () => [] },
+    assignmentSubmission: {
+      gradingProgressForStaff: async () => [],
+      waitingForStaff: async () => [
+        { id: 'h-1', title: 'Essay', waiting: 3, oldestSubmittedAt: new Date('2026-01-01') },
+      ],
+    },
     planOwner: { effectivePlanOwnerId: vi.fn(async () => 'someone-else') },
     classroomLifecycle: { allowanceFor: vi.fn() },
     helper: {
@@ -267,7 +272,16 @@ describe("the owner's dashboard", () => {
 describe('the assistant dashboard', () => {
   it('writes a GIT_REPO_ASSIGNMENT row with the count of submissions, then a REGRADE_REQUEST row', async () => {
     signedInAs('ta-1', 'ASSISTANT');
-    await load(staffDashboard.loader as AnyLoader, '/assistant/x/dashboard');
+    const data = (await load(staffDashboard.loader as AnyLoader, '/assistant/x/dashboard')) as {
+      waitingUploads: unknown[];
+    };
+    // File uploads waiting for a grade, linked under the viewer's own prefix.
+    expect(data.waitingUploads).toEqual([
+      expect.objectContaining({
+        waiting: 3,
+        href: '/assistant/x/handins/h-1?from=dashboard',
+      }),
+    ]);
     expect(rows()).toEqual([
       {
         user_id: 'ta-1',
@@ -276,7 +290,7 @@ describe('the assistant dashboard', () => {
         action: 'VIEW',
         resource_type: 'GIT_REPO_ASSIGNMENT',
         resource_id: null,
-        data: { tool: 'web:dashboard.grading', count: 2 },
+        data: { tool: 'web:dashboard.grading', count: 2, waiting_handins: 3 },
       },
       regradeRow('ta-1', 'ASSISTANT'),
     ]);

@@ -72,6 +72,28 @@ describe('FeedbackResubmitCard', () => {
     expect(el.textContent).not.toContain('Problem Set 3');
   });
 
+  it('names a file upload’s grade as one, with a link to its page', () => {
+    const el = render(
+      [
+        {
+          id: 'handin-1',
+          kind: 'SUBMISSION',
+          assignmentTitle: 'Essay',
+          closedAt: '2026-12-01T00:00:00Z',
+          graders: [],
+          grades: [],
+          issueUrl: null,
+          scoreEmoji: 'star',
+          href: '/student/x/handins/a-1',
+        },
+      ],
+      []
+    );
+    expect(el.textContent).toContain('Essay');
+    expect(el.textContent).toContain('File upload');
+    expect(el.querySelector('a')?.getAttribute('href')).toBe('/student/x/handins/a-1');
+  });
+
   it('never shows a grade-summary footer — the prop no longer exists', () => {
     const el = render(feedback, resubmits);
     expect(el.textContent).not.toContain('Final grade');

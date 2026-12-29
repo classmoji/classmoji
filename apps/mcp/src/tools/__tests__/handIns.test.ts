@@ -244,6 +244,7 @@ beforeEach(() => {
                 student: { id: STUDENT_A, name: 'Ada', image: null },
                 team: null,
                 noTeam: false,
+                isTestStudent: false,
                 isOwn: false,
                 dueAt: WHEN,
                 comments: 2,
@@ -264,10 +265,33 @@ beforeEach(() => {
                 student: { id: STUDENT_B, name: 'Bo', image: null },
                 team: null,
                 noTeam: false,
+                isTestStudent: false,
                 isOwn: false,
                 dueAt: WHEN,
                 comments: 0,
                 submission: null,
+              },
+              // The owner's own test student, who submitted: listed, not counted.
+              {
+                student: { id: 'owner-x', name: 'Olu', image: null },
+                team: null,
+                noTeam: false,
+                isTestStudent: true,
+                isOwn: false,
+                dueAt: WHEN,
+                comments: 0,
+                submission: {
+                  id: 'handin-test',
+                  submittedAt: WHEN,
+                  submitCount: 1,
+                  lateHours: 0,
+                  isLateOverride: false,
+                  fileCount: 0,
+                  bodyLength: 3,
+                  gradeEmoji: null,
+                  hasFeedback: false,
+                  withheld: false,
+                },
               },
             ],
           }
@@ -602,7 +626,12 @@ describe('the teaching team’s reads', () => {
       assignment_id: ASSIGNMENT_X,
     });
     const body = parse(result);
-    expect(body.submitted).toBe(1);
+    expect([body.submitted, body.expected]).toEqual([1, 2]);
+    expect(body.rows.map((r: { is_test_student: boolean }) => r.is_test_student)).toEqual([
+      false,
+      false,
+      true,
+    ]);
     expect(body.rows[0]).toMatchObject({
       student: { id: STUDENT_A, name: 'Ada' },
       comments: 2,

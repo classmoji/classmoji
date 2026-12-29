@@ -14,22 +14,25 @@ import {
 } from '~/components/features/dashboard/daybook/dashboardPanels';
 
 /**
- * A recent grade: a repo assignment's released emoji grades (as on the
- * Assignments page), or a quiz's counting grade as the classroom's emoji,
- * shown as soon as the attempt completes. Never a number (E1).
+ * A recent grade: a repo assignment's or a file upload's released emoji grade
+ * (as on the Assignments page), or a quiz's counting grade as the classroom's
+ * emoji, shown as soon as the attempt completes. Never a number (E1).
  */
 export interface FeedbackItem {
   id: string;
-  /** A quiz grade; absent for a repo grade. */
-  kind?: 'QUIZ';
+  /** A quiz or file upload grade; absent for a repo grade. */
+  kind?: 'QUIZ' | 'SUBMISSION';
   assignmentTitle: string;
-  /** When it was submitted (repo) or when the counting attempt completed (quiz). */
+  /**
+   * When it was submitted (repo), when the counting attempt completed (quiz),
+   * or when it was graded (file upload).
+   */
   closedAt: string | Date | null;
   graders: { id: string; name: string | null }[];
   grades: { id?: string; emoji: string }[];
   /** The issue or repo on GitHub, for a repo grade. */
   issueUrl: string | null;
-  /** A quiz's grade as the classroom's emoji (the adjustment when staff adjusted it). */
+  /** A quiz's or file upload's grade as the classroom's emoji (a quiz's adjustment when staff adjusted it). */
   scoreEmoji?: string | null;
   /** The AI's original grade, shown beside an adjusted one. */
   originalScoreEmoji?: string | null;
@@ -39,7 +42,7 @@ export interface FeedbackItem {
   countedScoreEmoji?: string | null;
   /** A quiz's late hours (its counting attempt's). */
   lateHours?: number;
-  /** In-app link for a quiz grade (the quiz list). */
+  /** In-app link: the quiz list, or the file upload's page. */
   href?: string | null;
 }
 
@@ -100,15 +103,14 @@ const FeedbackPanel = ({ items }: { items: FeedbackItem[] }) => {
     <PanelShell title="Recent feedback" subtitle={subtitle}>
       <ul className="flex flex-col">
         {items.map(item => {
-          const isQuiz = item.kind === 'QUIZ';
           // Same type icon as Modules/Assignments (ASSIGNMENT_TYPE_META),
           // plain gray rather than its colored Pill — a dashboard list row,
           // not a type column.
-          const TypeIcon = ASSIGNMENT_TYPE_META[isQuiz ? 'QUIZ' : 'REPO'].icon;
+          const TypeIcon = ASSIGNMENT_TYPE_META[item.kind ?? 'REPO'].icon;
           const caption = (
             <>
-              {isQuiz
-                ? 'Quiz'
+              {item.kind
+                ? ASSIGNMENT_TYPE_META[item.kind].label
                 : item.graders
                     .map(g => g.name)
                     .filter(Boolean)

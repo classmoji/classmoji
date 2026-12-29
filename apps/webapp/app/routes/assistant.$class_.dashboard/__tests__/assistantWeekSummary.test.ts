@@ -6,6 +6,7 @@ import {
   generateAssistantWeekSummary,
   type AssistantQueueItem,
   type AssistantRegradeRequestItem,
+  type WaitingUploadsItem,
 } from '../assistantWeekSummary';
 
 // Tuesday, so "today"/"tomorrow" land predictably.
@@ -43,10 +44,12 @@ const generate = (
   queue: AssistantQueueItem[] = [],
   openRegradeRequests: AssistantRegradeRequestItem[] = [],
   calendarEvents: WeekEvent[] = [],
-  hasPastDueAssignment = false
+  hasPastDueAssignment = false,
+  waitingUploads: WaitingUploadsItem[] = []
 ) =>
   generateAssistantWeekSummary(
     queue,
+    waitingUploads,
     openRegradeRequests,
     calendarEvents,
     GRADING_HREF,
@@ -79,7 +82,13 @@ describe('generateAssistantWeekSummary', () => {
     const { clauses } = generate(
       [],
       [],
-      [event({ title: 'Midterm: Loops', event_type: 'ASSESSMENT', start_time: '2026-12-01T14:00:00' })]
+      [
+        event({
+          title: 'Midterm: Loops',
+          event_type: 'ASSESSMENT',
+          start_time: '2026-12-01T14:00:00',
+        }),
+      ]
     );
     const clause = clauses.find(c => text(c).includes('midterm'))!;
     expect(text(clause)).toBe("Heads up — there's a midterm on Loops today in class.");
@@ -132,7 +141,31 @@ describe('generateAssistantWeekSummary', () => {
 
   it('says "all caught up" when the queue is empty but something has been due', () => {
     const { clauses } = generate([], [], [], true);
-    expect(clauses.some(c => text(c) === "You're all caught up on grading — nice job! ✨")).toBe(true);
+    expect(clauses.some(c => text(c) === "You're all caught up on grading — nice job! ✨")).toBe(
+      true
+    );
+  });
+
+  const essay: WaitingUploadsItem = {
+    assignmentId: 'a-1',
+    title: 'Essay',
+    waiting: 1,
+    oldestSubmittedAt: NOW.subtract(2, 'day').toISOString(),
+    href: '/assistant/cs31/handins/a-1?from=dashboard',
+  };
+
+  it('is not caught up while a file upload waits, and links to it', () => {
+    const { clauses } = generate([], [], [], true, [essay]);
+    expect(clauses.map(text)).toEqual(['1 file upload is waiting for a grade in Essay.']);
+    expect(clauses[0]!.chip).toEqual({ label: 'Grade Essay', href: essay.href });
+  });
+
+  it('counts the uploads of every assignment, naming the one waiting longest', () => {
+    const lab = { ...essay, assignmentId: 'a-2', title: 'Lab', waiting: 3 };
+    const { clauses } = generate([], [], [], true, [essay, lab]);
+    expect(clauses.map(text)).toEqual([
+      '4 file uploads are waiting for a grade in Essay and 1 other assignment.',
+    ]);
   });
 
   it('says nothing about grading when the queue is empty and nothing has been due yet', () => {

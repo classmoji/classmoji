@@ -45,7 +45,13 @@ const render = (props: Partial<React.ComponentProps<typeof GradingQueueCard>> = 
   act(() => {
     root.render(
       <MemoryRouter>
-        <GradingQueueCard queue={[]} regradeRequests={[]} gradingHref="/assistant/cs31/grading" {...props} />
+        <GradingQueueCard
+          queue={[]}
+          waitingUploads={[]}
+          regradeRequests={[]}
+          gradingHref="/assistant/cs31/grading"
+          {...props}
+        />
       </MemoryRouter>
     );
   });
@@ -63,6 +69,24 @@ describe('GradingQueueCard', () => {
     expect(container.textContent).toContain('Dana Student');
     const link = [...container.querySelectorAll('a')].find(a => a.textContent === 'Grade');
     expect(link?.getAttribute('href')).toBe('/assistant/cs31/grading');
+  });
+
+  it('lists every assignment with file uploads waiting, each linked, instead of caught up', () => {
+    const waiting = (id: string, title: string, count: number) => ({
+      assignmentId: id,
+      title,
+      waiting: count,
+      oldestSubmittedAt: '2026-12-01T12:00:00',
+      href: `/assistant/cs31/handins/${id}`,
+    });
+    render({ waitingUploads: [waiting('a-1', 'Essay', 2), waiting('a-2', 'Lab', 1)] });
+    expect(container.textContent).not.toContain('All caught up');
+    expect(container.textContent).toContain('3 need attention');
+    expect(container.textContent).toContain('2 file uploads');
+    expect([...container.querySelectorAll('a')].map(a => a.getAttribute('href'))).toEqual([
+      '/assistant/cs31/handins/a-1',
+      '/assistant/cs31/handins/a-2',
+    ]);
   });
 
   it('switches to the regrade-requests tab and shows its rows', () => {

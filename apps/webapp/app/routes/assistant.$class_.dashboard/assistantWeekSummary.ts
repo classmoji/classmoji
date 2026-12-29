@@ -1,8 +1,17 @@
 import dayjs, { type Dayjs } from 'dayjs';
 import { dayOf, startOfWeek } from '~/components/features/dashboard/daybook/week';
 import type { WeekEvent } from '~/components/features/dashboard/daybook/WeeklyCalendarCard';
-import type { WeekSummaryClause, WeekSummaryResult } from '~/components/features/dashboard/daybook/weekSummary';
-import { assessmentClause, chooseClauses, plain, strong, weekMeetingClause } from '~/components/features/dashboard/daybook/weekSummaryShared';
+import type {
+  WeekSummaryClause,
+  WeekSummaryResult,
+} from '~/components/features/dashboard/daybook/weekSummary';
+import {
+  assessmentClause,
+  chooseClauses,
+  plain,
+  strong,
+  weekMeetingClause,
+} from '~/components/features/dashboard/daybook/weekSummaryShared';
 
 /** One of this grader's own assigned submissions that needs attention (see `~/utils/gradingNeedsAttention`). */
 export interface AssistantQueueItem {
@@ -10,6 +19,17 @@ export interface AssistantQueueItem {
   title: string;
   /** When this item last changed hands (a grade, or its own creation) — the oldest-waiting callout's clock. */
   lastTouchedAt: string | Date;
+}
+
+/** A file upload assignment with ungraded work any assistant can grade (`waitingForStaff`). */
+export interface WaitingUploadsItem {
+  assignmentId: string;
+  title: string;
+  /** Ungraded submissions. */
+  waiting: number;
+  oldestSubmittedAt: string | Date;
+  /** Its grading page. */
+  href: string;
 }
 
 export interface AssistantRegradeRequestItem {
@@ -26,6 +46,8 @@ export interface AssistantRegradeRequestItem {
  */
 export const generateAssistantWeekSummary = (
   queue: AssistantQueueItem[],
+  /** Every assistant's: file uploads have no assigned grader. The longest waiting first. */
+  waitingUploads: WaitingUploadsItem[],
   openRegradeRequests: AssistantRegradeRequestItem[],
   calendarEvents: WeekEvent[],
   gradingHref: string,
@@ -56,7 +78,8 @@ export const generateAssistantWeekSummary = (
   // clause, but only once the class has had something due to grade — a
   // brand-new class with no past deadline hasn't earned "all caught up", it
   // simply has nothing yet. An open regrade request of this grader's own
-  // also blocks it, same as the owner/teacher summary.
+  // also blocks it, same as the owner/teacher summary, and so does any file
+  // upload waiting for a grade.
   if (queue.length > 0) {
     candidates.push({
       segments: [
@@ -66,10 +89,31 @@ export const generateAssistantWeekSummary = (
       ],
       chip: { label: 'Open grading queue', href: gradingHref },
     });
-  } else if (hasPastDueAssignment && openRegradeRequests.length === 0) {
+  } else if (
+    hasPastDueAssignment &&
+    openRegradeRequests.length === 0 &&
+    waitingUploads.length === 0
+  ) {
     candidates.push({
       segments: [plain("You're all caught up on grading — nice job! ✨")],
       chip: null,
+    });
+  }
+
+  // 3.5. File uploads waiting for a grade, whoever grades them. One clause: the
+  // chip opens the assignment waiting longest, and "To grade" lists them all.
+  if (waitingUploads.length > 0) {
+    const [first] = waitingUploads;
+    const n = waitingUploads.reduce((sum, item) => sum + item.waiting, 0);
+    const others = waitingUploads.length - 1;
+    candidates.push({
+      segments: [
+        strong(`${n} file upload${n === 1 ? '' : 's'}`),
+        plain(` ${n === 1 ? 'is' : 'are'} waiting for a grade in `),
+        strong(first!.title),
+        plain(others > 0 ? ` and ${others} other assignment${others === 1 ? '' : 's'}.` : '.'),
+      ],
+      chip: { label: `Grade ${first!.title}`, href: first!.href },
     });
   }
 

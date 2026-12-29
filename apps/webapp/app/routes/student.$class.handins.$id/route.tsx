@@ -59,7 +59,9 @@ import type { Route } from './+types/route';
  *
  * Files go from the browser straight to the media bucket: each is started at
  * `api.handin-upload.$class.$assignmentId`, put to the URL it answers, and
- * named in the submission by its upload id.
+ * named in the submission by its upload id. The student may open another page
+ * of the app meanwhile: the upload and the submission go on, and a callout says
+ * how it went. A reload or a closed tab would stop them, so the browser asks.
  *
  * Who: the student gate (STUDENT; a staff member also enrolled reaches it
  * through their STUDENT membership). Only an assignment of this classroom
@@ -252,6 +254,19 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
   }
 };
 
+/**
+ * What the last submit of each assignment answered, by assignment id. A submit
+ * outlives the page (the student may go elsewhere while files upload), and a
+ * fetcher of a page that is gone keeps no answer, so `submit` reads it here.
+ */
+const answers = new Map<string, ActionResult>();
+
+export const clientAction = async ({ params, serverAction }: Route.ClientActionArgs) => {
+  const answer = (await serverAction()) as ActionResult;
+  answers.set(params.id!, answer);
+  return answer;
+};
+
 const MB = 1024 * 1024;
 
 /**
@@ -315,6 +330,14 @@ const HandInPage = ({ loaderData }: Route.ComponentProps) => {
   };
 
   const callout = useCallout();
+  // Whether the student is still on this page: a submit goes on without it.
+  const here = useRef(true);
+  useEffect(() => {
+    here.current = true;
+    return () => {
+      here.current = false;
+    };
+  }, []);
   const status = useRef<HTMLElement>(null);
   // The answer already told to the student, so a re-render tells it once.
   const told = useRef<ActionResult | undefined>(undefined);
@@ -358,30 +381,69 @@ const HandInPage = ({ loaderData }: Route.ComponentProps) => {
     keptBytes + picked.reduce((sum, f) => sum + f.size, 0) > HANDIN_SUBMISSION_MAX_BYTES;
   const empty = text.trim() === '' && fileCount === 0;
 
+  /**
+   * Upload the files, then submit. Leaving for another page of the app stops
+   * neither: the submission is posted to this assignment's own address, never
+   * the page the student is on by then, and what came of it is told there.
+   */
   const submit = async () => {
     setUploadError(null);
-    const uploadIds: string[] = [];
+    const failed = (error: string) => {
+      setUploadError(error);
+      if (here.current) return;
+      callout.show({
+        variant: 'error',
+        title: `${assignment.title} was not submitted`,
+        message: error,
+      });
+    };
+    // Browsers ask before a reload or a closed tab while this is listening. Its
+    // own listener: another assignment's submit may be under way too.
+    const askBeforeLeaving = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener('beforeunload', askBeforeLeaving);
     try {
-      for (const [index, file] of picked.entries()) {
-        let id = uploaded.current.get(file);
-        if (!id) {
-          setUploading({ done: index, total: picked.length });
-          id = await uploadFile(classSlug, assignment.id, file);
-          uploaded.current.set(file, id);
+      const uploadIds: string[] = [];
+      try {
+        for (const [index, file] of picked.entries()) {
+          let id = uploaded.current.get(file);
+          if (!id) {
+            setUploading({ done: index, total: picked.length });
+            id = await uploadFile(classSlug, assignment.id, file);
+            uploaded.current.set(file, id);
+          }
+          uploadIds.push(id);
         }
-        uploadIds.push(id);
+      } catch (error) {
+        failed(error instanceof Error ? error.message : 'Could not upload your files.');
+        return;
+      } finally {
+        setUploading(null);
       }
-    } catch (error) {
-      setUploadError(error instanceof Error ? error.message : 'Could not upload your files.');
-      return;
+      const form = new FormData();
+      form.set('body', text);
+      for (const id of keep) form.append('keep', id);
+      for (const id of uploadIds) form.append('upload', id);
+      answers.delete(assignment.id);
+      await fetcher.submit(form, {
+        method: 'post',
+        action: `/student/${encodeURIComponent(classSlug)}/handins/${encodeURIComponent(assignment.id)}`,
+      });
+      // Still here: the page tells it (the receipt, or the error by the button).
+      if (here.current) return;
+      const answer = answers.get(assignment.id);
+      if (answer?.ok) {
+        callout.show({
+          variant: 'success',
+          title: `${assignment.title} submitted`,
+          message: answer.message,
+          autoDismissMs: 5000,
+        });
+      } else {
+        failed(answer?.error ?? 'Open the assignment and submit again.');
+      }
     } finally {
-      setUploading(null);
+      window.removeEventListener('beforeunload', askBeforeLeaving);
     }
-    const form = new FormData();
-    form.set('body', text);
-    for (const id of keep) form.append('keep', id);
-    for (const id of uploadIds) form.append('upload', id);
-    fetcher.submit(form, { method: 'post' });
   };
 
   const due = assignment.studentDeadline;
@@ -515,7 +577,7 @@ const HandInPage = ({ loaderData }: Route.ComponentProps) => {
                           {formatBytes(f.sizeBytes)}
                         </span>
                         <span className="text-xs text-ink-3 shrink-0">
-                          {kept ? 'Submitted' : 'Will be removed'}
+                          {kept ? `Uploaded ${fmt(f.createdAt)}` : 'Will be removed'}
                         </span>
                         {previewKind(f.filename) !== 'none' && (
                           <button
@@ -741,4 +803,9 @@ const HandInPage = ({ loaderData }: Route.ComponentProps) => {
   );
 };
 
-export default HandInPage;
+/** One page per assignment: files chosen for one never show on another's. */
+const HandInRoute = (props: Route.ComponentProps) => (
+  <HandInPage key={props.loaderData.own.assignment.id} {...props} />
+);
+
+export default HandInRoute;

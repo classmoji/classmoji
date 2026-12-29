@@ -13,6 +13,7 @@ import {
   TabbedCardShell,
   rowActionLinkClass,
 } from '~/components/features/dashboard/daybook/dashboardPanels';
+import type { WaitingUploadsItem } from './assistantWeekSummary';
 
 /** One of this grader's own assigned submissions that needs attention (see `~/utils/gradingNeedsAttention`). */
 export interface GradingQueueItem {
@@ -24,6 +25,8 @@ export interface GradingQueueItem {
 
 interface GradingQueueCardProps {
   queue: GradingQueueItem[];
+  /** File uploads waiting for a grade, by assignment: every assistant's, assigned to nobody. */
+  waitingUploads: WaitingUploadsItem[];
   regradeRequests: StaffRegradeRequestItem[];
   gradingHref: string;
 }
@@ -35,10 +38,19 @@ const TAB_ORDER: FolderTabDef<TabKey>[] = [
   { key: 'regrade', label: 'Regrade requests' },
 ];
 
-const QueuePanel = ({ items, gradingHref }: { items: GradingQueueItem[]; gradingHref: string }) => {
-  if (items.length === 0) {
+const QueuePanel = ({
+  items,
+  waitingUploads,
+  gradingHref,
+}: {
+  items: GradingQueueItem[];
+  waitingUploads: WaitingUploadsItem[];
+  gradingHref: string;
+}) => {
+  const total = items.length + waitingUploads.reduce((sum, item) => sum + item.waiting, 0);
+  if (total === 0) {
     return (
-      <PanelShell title="To grade" subtitle="Submissions assigned to you">
+      <PanelShell title="To grade" subtitle="File uploads and submissions assigned to you">
         <div className="h-full flex flex-col items-center justify-center text-center">
           <p className="text-sm text-ink-3">All caught up — nothing needs attention</p>
         </div>
@@ -46,11 +58,34 @@ const QueuePanel = ({ items, gradingHref }: { items: GradingQueueItem[]; grading
     );
   }
   return (
-    <PanelShell
-      title="To grade"
-      subtitle={`${items.length} need${items.length === 1 ? 's' : ''} attention`}
-    >
+    <PanelShell title="To grade" subtitle={`${total} need${total === 1 ? 's' : ''} attention`}>
       <ul className="flex flex-col">
+        {/* All of them: a file upload has no other queue to be found in. */}
+        {waitingUploads.map(item => (
+          <ListRow
+            key={item.assignmentId}
+            twoLine
+            leading={
+              <ASSIGNMENT_TYPE_META.SUBMISSION.icon
+                size={18}
+                className="text-ink-3 shrink-0 mt-px"
+              />
+            }
+            title={item.title}
+            caption={
+              <>
+                {item.waiting} file upload{item.waiting === 1 ? '' : 's'} · oldest{' '}
+                {dayjs(item.oldestSubmittedAt).fromNow()}
+              </>
+            }
+            action={
+              <Link to={item.href} className={rowActionLinkClass}>
+                <IconChecklist size={17} />
+                <span>Grade</span>
+              </Link>
+            }
+          />
+        ))}
         {items.slice(0, 8).map(item => (
           <ListRow
             key={item.repositoryAssignmentId}
@@ -77,12 +112,19 @@ const QueuePanel = ({ items, gradingHref }: { items: GradingQueueItem[]; grading
   );
 };
 
-const GradingQueueCard = ({ queue, regradeRequests, gradingHref }: GradingQueueCardProps) => {
+const GradingQueueCard = ({
+  queue,
+  waitingUploads,
+  regradeRequests,
+  gradingHref,
+}: GradingQueueCardProps) => {
   const [active, setActive] = useState<TabKey>('queue');
 
   return (
     <TabbedCardShell tabs={TAB_ORDER} activeKey={active} onChange={setActive}>
-      {active === 'queue' && <QueuePanel items={queue} gradingHref={gradingHref} />}
+      {active === 'queue' && (
+        <QueuePanel items={queue} waitingUploads={waitingUploads} gradingHref={gradingHref} />
+      )}
       {active === 'regrade' && (
         <StaffRegradeRequestsPanel
           items={regradeRequests}

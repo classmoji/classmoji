@@ -416,7 +416,9 @@ export const handInsListTool: ToolDefinition<AssignmentArgs> = {
     'assignment (then the students no team has, no_team). Each row: who, their due date ' +
     '(with the hours they bought), how many comments their thread holds, and the submission ' +
     '(handin_id, when, how late, file count, grade, whether feedback is written), or null when ' +
-    'nothing is submitted. Your own row’s grade is withheld until the grades are released. ' +
+    'nothing is submitted. is_test_student marks an owner’s own test student (or a team of ' +
+    'only those): listed, and left out of submitted and expected, the counts to quote for ' +
+    '“N of M submitted”. Your own row’s grade is withheld until the grades are released. ' +
     'Teaching team. Read one with handin_get.',
   scope: 'read',
   roles: TEACHING_TEAM,
@@ -434,6 +436,7 @@ export const handInsListTool: ToolDefinition<AssignmentArgs> = {
     });
     if (!listed) throw scopedNotFound('Assignment');
     const { assignment } = listed;
+    const counted = listed.rows.filter(row => !row.isTestStudent);
     return ok({
       assignment: {
         id: assignment.id,
@@ -444,7 +447,9 @@ export const handInsListTool: ToolDefinition<AssignmentArgs> = {
         is_published: assignment.is_published,
         is_team: assignment.team_tag_id !== null,
       },
-      submitted: listed.rows.filter(row => row.submission).length,
+      submitted: counted.filter(row => row.submission).length,
+      // Students no team has cannot submit, so they are not expected to.
+      expected: counted.filter(row => !row.noTeam).length,
       rows: listed.rows.map(row => ({
         // A team's row names the team here; `team` has its members.
         ...(row.team
@@ -457,6 +462,7 @@ export const handInsListTool: ToolDefinition<AssignmentArgs> = {
             }
           : { student: { id: row.student.id, name: row.student.name } }),
         no_team: row.noTeam,
+        is_test_student: row.isTestStudent,
         is_own: row.isOwn,
         due_at: iso(row.dueAt),
         comments: row.comments,
@@ -492,7 +498,8 @@ export const handInGetTool: ToolDefinition<HandInArgs> = {
   description:
     'One submission of a file upload assignment, as the grading panel shows it: whose it is ' +
     '(the team, its members and who submitted last on a team assignment), the notes, the ' +
-    'files (name, type and size; their contents open on the grading page, not here), when ' +
+    'files, newest first (name, type, size and when uploaded; their contents open on the ' +
+    'grading page, not here), when ' +
     'and how late, and the grade and feedback with who wrote them. Your own submission’s ' +
     'grade and feedback are withheld until the grades are released. Teaching team. Use a ' +
     'handin_id from handins_list.',

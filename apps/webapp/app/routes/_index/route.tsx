@@ -77,6 +77,7 @@ export const loader = async ({ request }: Route.LoaderArgs) => {
           gitlab: await loadGitLabSignIn(url, redirectPath),
           setupComplete: false,
           redirectPath,
+          emailFirst: isEmailFirst(url),
           oauthError: null,
         },
         { headers: signOut.headers }
@@ -91,6 +92,12 @@ export const loader = async ({ request }: Route.LoaderArgs) => {
   return signInPage(url, redirectPath);
 };
 
+/**
+ * `?email_first=1`: the visitor comes from an invite to a class whose students
+ * need no git account (`join.$code`). Only the order of the options changes.
+ */
+const isEmailFirst = (url: URL) => url.searchParams.get('email_first') === '1';
+
 const signInPage = async (url: URL, redirectPath: string | null) => ({
   isDev: process.env.NODE_ENV === 'development',
   multipleTokens: process.env.MULTIPLE_TOKENS === 'true',
@@ -98,12 +105,14 @@ const signInPage = async (url: URL, redirectPath: string | null) => ({
   gitlab: await loadGitLabSignIn(url, redirectPath),
   setupComplete: url.searchParams.get('setup') === 'complete',
   redirectPath,
+  emailFirst: isEmailFirst(url),
   // A failed sign-in comes back here with `?error=<code>` (SignInPage words it).
   oauthError: url.searchParams.get('error'),
 });
 
 const Index = ({ loaderData }: Route.ComponentProps) => {
-  const { isDev, setupComplete, multipleTokens, gitlab, redirectPath, oauthError } = loaderData;
+  const { isDev, setupComplete, multipleTokens, gitlab, redirectPath, emailFirst, oauthError } =
+    loaderData;
 
   // Use BetterAuth client for OAuth flow. `redirectPath` was validated in the
   // loader; it is null unless it is a safe relative path.
@@ -138,6 +147,7 @@ const Index = ({ loaderData }: Route.ComponentProps) => {
           oauthError={oauthError}
           gitlabSignIn={gitlabSignIn}
           backdrop={backdrop}
+          emailFirst={emailFirst}
         >
           <div className="mb-8 flex flex-col items-center">
             <div className="text-ink-3 text-sm mb-2">Development Login</div>
@@ -191,6 +201,7 @@ const Index = ({ loaderData }: Route.ComponentProps) => {
         oauthError={oauthError}
         gitlabSignIn={gitlabSignIn}
         backdrop={backdrop}
+        emailFirst={emailFirst}
       />
     </>
   );

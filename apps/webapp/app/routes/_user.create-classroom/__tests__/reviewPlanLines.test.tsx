@@ -65,6 +65,7 @@ const review = ({
   quizzesOffered = true,
   backgroundAvailable = true,
   orgId = 'org-new',
+  noRepositories = false,
 }: {
   picked: Array<[string, boolean]>;
   selections?: Partial<typeof SELECTIONS>;
@@ -72,6 +73,7 @@ const review = ({
   quizzesOffered?: boolean;
   backgroundAvailable?: boolean;
   orgId?: string;
+  noRepositories?: boolean;
 }) =>
   renderToStaticMarkup(
     createElement(StepReview, {
@@ -85,11 +87,20 @@ const review = ({
       quizzesOffered,
       backgroundAvailable,
       onPro: true,
+      noRepositories,
     })
   );
 
 /** A line as the page shows it (the markup escapes apostrophes). */
 const shown = (line: string) => line.replaceAll("'", '&#x27;');
+
+describe('create wizard Review step: classroom details', () => {
+  it('says students need no Github account when the box was ticked, and only then', () => {
+    const line = 'Students don’t need a Github account';
+    expect(review({ picked: [], noRepositories: true })).toContain(line);
+    expect(review({ picked: [] })).not.toContain(line);
+  });
+});
 
 describe('create wizard Review step: the quizzes a selection leaves behind', () => {
   it('names each cause and what would bring them, as the plan does', () => {

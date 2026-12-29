@@ -36,6 +36,8 @@
  *   - `findFileForDownload` / `openFile`: a file, for its student or the
  *     classroom's teaching team only (a current student's hand-in), streamed
  *     from the bucket.
+ *   - `gradingProgressForStaff` / `waitingForStaff`: the staff dashboards'
+ *     counts, test students left out.
  *   - `loadHandInGradeItems` / `loadGradeItems`: what the course grade counts
  *     (`handInGradeItem` in @classmoji/utils, a `GradedItem` as quizzes are).
  *
@@ -82,6 +84,7 @@ import { findScaleByClassroomId } from './emojiMapping.service.ts';
 import { learnerNamerFor } from './learnerName.ts';
 import { queueHandInSync } from './ltiGradeQueue.ts';
 import { isTestStudent } from './classroomMembership.service.ts';
+import { realStudentMembership } from './classroomStudents.ts';
 import { loadQuizGradeItems, netQuizExtensionHoursByStudent } from './quizGradeItems.service.ts';
 
 /** The SDK half, loaded on first use (the render path must not load the AWS SDK). */
@@ -194,6 +197,16 @@ const FILE_SELECT = {
   size_bytes: true,
   created_at: true,
 } satisfies Prisma.AssignmentSubmissionFileSelect;
+
+/**
+ * A grader's order: the newest upload first, so of two files with one name the
+ * latest opens. Files of one submission share a time; the name settles those.
+ */
+const NEWEST_FILE_FIRST = [
+  { created_at: 'desc' },
+  { filename: 'asc' },
+  { id: 'asc' },
+] satisfies Prisma.AssignmentSubmissionFileOrderByWithRelationInput[];
 
 export interface HandInFile {
   id: string;
@@ -357,6 +370,45 @@ const currentOwnerWhere = (classroomId: string): Prisma.AssignmentSubmissionWher
     { team: { classroom_id: classroomId } },
   ],
 });
+
+/**
+ * `currentOwnerWhere` without test students' work (a class creator's own
+ * "Student view"), for counts and grading queues: a real student's own, or a
+ * team's unless every member is a test student (`isTestOnly`).
+ */
+const realOwnerWhere = (classroomId: string): Prisma.AssignmentSubmissionWhereInput => ({
+  OR: [
+    {
+      team_id: null,
+      student: {
+        classroom_memberships: { some: realStudentMembership(classroomId) },
+      },
+    },
+    {
+      team: {
+        classroom_id: classroomId,
+        OR: [
+          { memberships: { none: {} } },
+          {
+            memberships: {
+              some: {
+                user: {
+                  classroom_memberships: {
+                    none: { classroom_id: classroomId, role: 'STUDENT', is_test_student: true },
+                  },
+                },
+              },
+            },
+          },
+        ],
+      },
+    },
+  ],
+});
+
+/** Whether a row's people are test students and nobody else (none at all is not). */
+const isTestOnly = (memberIds: readonly string[], testStudentIds: ReadonlySet<string>): boolean =>
+  memberIds.length > 0 && memberIds.every(id => testStudentIds.has(id));
 
 /**
  * Whether a team hand-in's team still carries its assignment's tag (true for
@@ -1122,7 +1174,8 @@ export const findOwn = async ({
 
 /**
  * This student's hand-in state per hand-in assignment, for their coursework
- * rows: assignment id → submission time, late hours and the released grade.
+ * rows: assignment id → submission time, late hours, and the released grade
+ * with when it was given.
  * Scoped to the classroom; a student with none on an assignment has no key.
  */
 /**
@@ -1198,6 +1251,7 @@ export const ownStatesForStudent = async ({
       lateHours: number;
       isLateOverride: boolean;
       gradeEmoji: string | null;
+      gradedAt: Date | null;
     }
   >
 > => {
@@ -1208,6 +1262,7 @@ export const ownStatesForStudent = async ({
       lateHours: number;
       isLateOverride: boolean;
       gradeEmoji: string | null;
+      gradedAt: Date | null;
     }
   >();
   if (assignments.length === 0) return out;
@@ -1243,6 +1298,7 @@ export const ownStatesForStudent = async ({
         submitted_at: true,
         is_late_override: true,
         grade_emoji: true,
+        graded_at: true,
       },
     }),
     handInHoursForStudent({ classroomId, studentId, assignmentIds: ids, teamSets, tagged }),
@@ -1265,6 +1321,8 @@ export const ownStatesForStudent = async ({
       }),
       isLateOverride: row.is_late_override,
       gradeEmoji: a.grades_released ? row.grade_emoji : null,
+      // Withheld with the grade: a date alone says the work is graded.
+      gradedAt: a.grades_released && row.grade_emoji ? row.graded_at : null,
     });
   }
   return out;
@@ -1286,6 +1344,11 @@ export interface StaffHandInRow {
   } | null;
   /** A team assignment, and no team of its set has this student. */
   noTeam: boolean;
+  /**
+   * A test student (a class creator's own "Student view"), or a team of test
+   * students only: listed and opened like any row, and left out of every count.
+   */
+  isTestStudent: boolean;
   /** The viewer is this student, or a member of this team (staff also enrolled). */
   isOwn: boolean;
   /**
@@ -1312,8 +1375,9 @@ export interface StaffHandInRow {
 
 /**
  * Every current STUDENT member of the classroom with their hand-in on one of
- * its hand-in assignments, or null when there is no such assignment. Text and
- * file bytes are never read here.
+ * its hand-in assignments, or null when there is no such assignment. A test
+ * student is listed and marked (`isTestStudent`); a caller that counts leaves
+ * those rows out. Text and file bytes are never read here.
  */
 export const listForStaff = async ({
   classroomId,
@@ -1332,9 +1396,10 @@ export const listForStaff = async ({
   const prisma = getPrisma();
   const roster = await prisma.classroomMembership.findMany({
     where: { classroom_id: classroomId, role: 'STUDENT' },
-    select: { user: { select: { id: true, name: true, image: true } } },
+    select: { is_test_student: true, user: { select: { id: true, name: true, image: true } } },
     orderBy: { user: { name: 'asc' } },
   });
+  const testStudentIds = new Set(roster.filter(m => m.is_test_student).map(m => m.user.id));
   const studentIds = [...new Set(roster.map(m => m.user.id))];
   const teams = await teamsOfAssignment(classroomId, assignment);
   const [rows, hours] = await Promise.all([
@@ -1421,6 +1486,7 @@ export const listForStaff = async ({
         student: { id: team.id, name: team.name, image: null },
         team: { id: team.id, name: team.name, members },
         noTeam: false,
+        isTestStudent: isTestOnly(team.memberIds, testStudentIds),
         isOwn,
         dueAt: effectiveDeadline(assignment.student_deadline, extensionHours),
         comments: commentsOf.get(team.id) ?? 0,
@@ -1433,6 +1499,7 @@ export const listForStaff = async ({
         student: person,
         team: null,
         noTeam: true,
+        isTestStudent: testStudentIds.has(person.id),
         isOwn: !viewerIsTestStudent && person.id === viewerId,
         dueAt: effectiveDeadline(assignment.student_deadline, hoursOf([person.id])),
         comments: 0,
@@ -1454,6 +1521,7 @@ export const listForStaff = async ({
       student: person,
       team: null,
       noTeam: false,
+      isTestStudent: testStudentIds.has(person.id),
       isOwn,
       dueAt: effectiveDeadline(assignment.student_deadline, extensionHours),
       comments: commentsOf.get(person.id) ?? 0,
@@ -1542,7 +1610,7 @@ export const findForStaff = async ({
       student: { select: { id: true, name: true, image: true } },
       team_id: true,
       assignment: { select: { student_deadline: true, grades_released: true, team_tag_id: true } },
-      files: { select: FILE_SELECT, orderBy: { created_at: 'asc' } },
+      files: { select: FILE_SELECT, orderBy: NEWEST_FILE_FIRST },
     },
   });
   if (!row || !(await teamInSet(row.team_id, row.assignment.team_tag_id))) return null;
@@ -2000,7 +2068,7 @@ export const openFile = async (
  * Each published hand-in assignment of the classroom that has work handed in,
  * with the share of it graded (a team's hand-in counts once): the staff
  * dashboard's "Needs grading". Counts only, no grade; scoped to the classroom
- * and to owners still in it.
+ * and to owners still in it, test students left out.
  */
 export const gradingProgressForStaff = async (
   classroomId: string
@@ -2014,7 +2082,7 @@ export const gradingProgressForStaff = async (
       is_published: true,
       module: { classroom_id: classroomId },
     },
-    ...currentOwnerWhere(classroomId),
+    ...realOwnerWhere(classroomId),
   };
   const [all, graded] = await Promise.all([
     prisma.assignmentSubmission.groupBy({ by: ['assignment_id'], where, _count: { _all: true } }),
@@ -2037,6 +2105,77 @@ export const gradingProgressForStaff = async (
     title: a.title,
     progress: ((gradedOf.get(a.id) ?? 0) / (total.get(a.id) ?? 1)) * 100,
   }));
+};
+
+/** A hand-in assignment with work a grader can grade now. */
+export interface WaitingHandIns {
+  id: string;
+  title: string;
+  /** Hand-ins with no grade (a team's counts once). */
+  waiting: number;
+  /** When the one waiting longest was handed in. */
+  oldestSubmittedAt: Date;
+}
+
+/**
+ * Each published hand-in assignment of the classroom with ungraded work, the
+ * longest waiting first: the assistant dashboard's "To grade". Hand-ins have no
+ * assigned grader, so every member of the teaching team gets the same list,
+ * less their own hand-in or their team's (nobody grades their own). Only work
+ * its grading page lists: owners still in the classroom, a team still in the
+ * assignment's set. Test students left out. Counts and dates only; no name, no
+ * text.
+ */
+export const waitingForStaff = async (
+  classroomId: string,
+  viewerId: string
+): Promise<WaitingHandIns[]> => {
+  if (!isId(classroomId) || !isId(viewerId)) return [];
+  const rows = await getPrisma().assignmentSubmission.findMany({
+    where: {
+      classroom_id: classroomId,
+      grade_emoji: null,
+      assignment: {
+        type: 'SUBMISSION',
+        is_published: true,
+        module: { classroom_id: classroomId },
+      },
+      ...realOwnerWhere(classroomId),
+    },
+    select: {
+      student_id: true,
+      submitted_at: true,
+      team: {
+        select: { tags: { select: { tag_id: true } }, memberships: { select: { user_id: true } } },
+      },
+      assignment: { select: { id: true, title: true, team_tag_id: true } },
+    },
+    orderBy: [{ submitted_at: 'asc' }, { id: 'asc' }],
+  });
+  const viewerIsTestStudent = await isTestStudent(classroomId, viewerId);
+  const out = new Map<string, WaitingHandIns>();
+  for (const { assignment, team, student_id, submitted_at } of rows) {
+    // As the grading page lists it: a team's on a team assignment, while its
+    // team is in the set; a student's on an individual one.
+    const listed = team
+      ? team.tags.some(t => t.tag_id === assignment.team_tag_id)
+      : assignment.team_tag_id === null;
+    const isOwn =
+      !viewerIsTestStudent &&
+      (team ? team.memberships.some(m => m.user_id === viewerId) : student_id === viewerId);
+    if (!listed || isOwn) continue;
+    const entry = out.get(assignment.id);
+    if (entry) entry.waiting += 1;
+    else {
+      out.set(assignment.id, {
+        id: assignment.id,
+        title: assignment.title,
+        waiting: 1,
+        oldestSubmittedAt: submitted_at,
+      });
+    }
+  }
+  return [...out.values()];
 };
 
 // ─── Gradebook ─────────────────────────────────────────────────────────────

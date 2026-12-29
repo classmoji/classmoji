@@ -122,7 +122,7 @@ interface Assistant {
 
 export type SubmissionFilter = 'all' | 'ungraded' | 'late' | 'missing';
 
-/** Whether a row passes the toolbar filter. Exported so the page can count. */
+/** Whether a row passes the toolbar filter. Exported so the page can count (`submissionCounts`). */
 export const matchesFilter = (repo: SubmissionsRepo, filter: SubmissionFilter) => {
   const s = repo.submission;
   switch (filter) {
@@ -164,6 +164,8 @@ interface SubmissionsTableProps {
   canWriteFeedback?: boolean;
   /** Unfiltered row count, for the footer. */
   total: number;
+  /** How many of them the page counts: a test student's row is listed, not counted. */
+  counted: number;
 }
 
 /** For a secondary row action like "Show analytics". */
@@ -243,6 +245,7 @@ const SubmissionsTable = ({
   canDeleteSubmissions,
   canWriteFeedback = false,
   total,
+  counted,
 }: SubmissionsTableProps) => {
   const { fetcher, notify } = useGlobalFetcher();
   const { modal } = App.useApp();
@@ -916,7 +919,8 @@ const SubmissionsTable = ({
         expandable={expandableConfig}
         footer={() => (
           <span className="text-xs text-ink-3">
-            Showing {repos.length} of {total} {isIndividual ? 'students' : 'teams'}
+            Showing {repos.filter(repo => !repo.is_test_student).length} of {counted}{' '}
+            {isIndividual ? 'students' : 'teams'}
           </span>
         )}
         locale={{
