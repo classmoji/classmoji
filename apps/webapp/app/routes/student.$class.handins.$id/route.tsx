@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { isRouteErrorResponse, Link, redirect, useFetcher } from 'react-router';
+import { data, isRouteErrorResponse, Link, redirect, useFetcher } from 'react-router';
 import { Input } from 'antd';
 import dayjs from 'dayjs';
 import {
@@ -262,23 +262,26 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
 const answers = new Map<string, ActionResult>();
 
 export const clientAction = async ({ params, serverAction }: Route.ClientActionArgs) => {
-  let answer: ActionResult;
   try {
-    answer = (await serverAction()) as ActionResult;
+    const answer = (await serverAction()) as ActionResult;
+    answers.set(params.id!, answer);
+    return answer;
   } catch (error) {
-    // A redirect (signed out) still goes where it points.
+    // A redirect still goes where it points.
     if (error instanceof Response && error.status >= 300 && error.status < 400) throw error;
     // Thrown on, it would replace whatever page the student is on by then.
-    answer = {
+    const answer: ActionResult = {
       ok: false,
       error:
         isRouteErrorResponse(error) && error.status === 403
           ? 'This class is not taking submissions from you right now.'
-          : 'Your submission could not be saved. Check your connection and submit again.',
+          : 'Your submission could not be saved. Check your connection and try again in a moment.',
     };
+    answers.set(params.id!, answer);
+    // An error status, so nothing reloads: offline, that would fail too and put
+    // the error page over the student's.
+    return data(answer, { status: 503 });
   }
-  answers.set(params.id!, answer);
-  return answer;
 };
 
 /**

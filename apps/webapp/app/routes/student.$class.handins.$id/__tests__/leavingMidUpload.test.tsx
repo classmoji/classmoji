@@ -68,6 +68,8 @@ let root: Root;
 const serverAnswer = vi.fn();
 const posts: { path: string; uploads: FormDataEntryValue[] }[] = [];
 let finishUpload: (ok: boolean) => void;
+/** Every loader fails while set, as with no connection. */
+let offline = false;
 
 const settle = () => act(async () => new Promise(resolve => setTimeout(resolve, 20)));
 
@@ -100,6 +102,10 @@ const start = async () => {
       },
       {
         path: '/student/:class/modules',
+        loader: () => {
+          if (offline) throw new TypeError('Failed to fetch');
+          return null;
+        },
         action: async args => {
           await record(args);
           return null;
@@ -129,6 +135,7 @@ beforeEach(() => {
   show.mockReset();
   serverAnswer.mockReset().mockReturnValue({ ok: true, message: 'Submitted' });
   posts.length = 0;
+  offline = false;
   const upload = new Promise<Response>(resolve => {
     finishUpload = ok => resolve(new Response(null, { status: ok ? 200 : 500 }));
   });
@@ -223,8 +230,9 @@ describe('leaving a file upload assignment mid-upload', () => {
     expect(container.querySelector('textarea')!.disabled).toBe(false);
   });
 
-  it('keeps the page the student is on when the submission throws, and says so there', async () => {
+  it('keeps the page the student is on when they are offline, and says so there', async () => {
     serverAnswer.mockImplementation(() => {
+      offline = true;
       throw new TypeError('Failed to fetch');
     });
     const router = await start();
@@ -240,6 +248,7 @@ describe('leaving a file upload assignment mid-upload', () => {
       })
     );
     // The assignment takes a submit again.
+    offline = false;
     await act(async () => router.navigate('/student/x/handins/a-1'));
     await settle();
     expect(container.querySelector('textarea')!.disabled).toBe(false);
