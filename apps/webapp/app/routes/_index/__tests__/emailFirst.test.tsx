@@ -35,6 +35,6 @@ describe('the sign-in options', () => {
   it('lead with email from an invite to a class that needs no git account', () => {
     const html = page(true);
     expect(order(html)).toEqual(['email', 'Github', 'Gitlab']);
-    expect(html).toContain('need a Github account');
+    expect(html).toContain('with just your email');
   });
 });

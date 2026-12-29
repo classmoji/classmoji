@@ -413,7 +413,7 @@ const SignInPage = ({
                   </h1>
                   <p className="mt-2 text-center text-sm text-ink-2">
                     {emailFirst
-                      ? "Your class doesn't need a Github account: your email is enough."
+                      ? 'You can join your class with just your email.'
                       : 'Use the account your class runs on.'}
                   </p>
 

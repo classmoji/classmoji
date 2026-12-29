@@ -270,7 +270,7 @@ describe("the owner's dashboard", () => {
 });
 
 describe('the assistant dashboard', () => {
-  it('writes a GIT_REPO_ASSIGNMENT row with the count of submissions, then a REGRADE_REQUEST row', async () => {
+  it('writes a row with the count of submissions, one of the file uploads waiting, then a REGRADE_REQUEST row', async () => {
     signedInAs('ta-1', 'ASSISTANT');
     const data = (await load(staffDashboard.loader as AnyLoader, '/assistant/x/dashboard')) as {
       waitingUploads: unknown[];
@@ -290,7 +290,16 @@ describe('the assistant dashboard', () => {
         action: 'VIEW',
         resource_type: 'GIT_REPO_ASSIGNMENT',
         resource_id: null,
-        data: { tool: 'web:dashboard.grading', count: 2, waiting_handins: 3 },
+        data: { tool: 'web:dashboard.grading', count: 2 },
+      },
+      {
+        user_id: 'ta-1',
+        classroom_id: 'class-x',
+        role: 'ASSISTANT',
+        action: 'VIEW',
+        resource_type: 'ASSIGNMENT_SUBMISSION',
+        resource_id: null,
+        data: { tool: 'web:dashboard.handins', count: 3 },
       },
       regradeRow('ta-1', 'ASSISTANT'),
     ]);

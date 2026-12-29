@@ -191,7 +191,10 @@ describe('leaving a file upload assignment mid-upload', () => {
     await settle();
     expect(posts).toHaveLength(1);
     expect(show).toHaveBeenLastCalledWith(
-      expect.objectContaining({ variant: 'error', message: 'It is graded.' })
+      expect.objectContaining({
+        variant: 'error',
+        message: expect.stringContaining('It is graded.'),
+      })
     );
   });
 
@@ -204,6 +207,42 @@ describe('leaving a file upload assignment mid-upload', () => {
     finishUpload(true);
     await settle();
     expect(posts).toEqual([{ path: '/student/x/handins/a-1', uploads: ['up-1'] }]);
+  });
+
+  it('takes no second submit from the same assignment opened again until the first is done', async () => {
+    const router = await start();
+    await act(async () => router.navigate('/student/x/modules'));
+    await act(async () => router.navigate('/student/x/handins/a-1'));
+    await settle();
+    expect(container.textContent).toContain('Your last submit is still going through');
+    expect(container.querySelector('textarea')!.disabled).toBe(true);
+    finishUpload(true);
+    await settle();
+    expect(posts).toHaveLength(1);
+    expect(container.textContent).not.toContain('still going through');
+    expect(container.querySelector('textarea')!.disabled).toBe(false);
+  });
+
+  it('keeps the page the student is on when the submission throws, and says so there', async () => {
+    serverAnswer.mockImplementation(() => {
+      throw new TypeError('Failed to fetch');
+    });
+    const router = await start();
+    await act(async () => router.navigate('/student/x/modules'));
+    finishUpload(true);
+    await settle();
+    expect(router.state.errors).toBeNull();
+    expect(container.textContent).toBe('Modules');
+    expect(show).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        variant: 'error',
+        message: expect.stringContaining('could not be saved'),
+      })
+    );
+    // The assignment takes a submit again.
+    await act(async () => router.navigate('/student/x/handins/a-1'));
+    await settle();
+    expect(container.querySelector('textarea')!.disabled).toBe(false);
   });
 
   it('asks before a reload while a submit is under way, wherever the student is', async () => {

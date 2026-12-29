@@ -274,7 +274,7 @@ const JoinPage = ({ loaderData, actionData }: Route.ComponentProps) => {
 
       <p className="mt-6 text-xs text-ink-3">
         {classroom.noGit
-          ? "You don't need a Github account for this class. You can open it as soon as you join."
+          ? `You don't need a ${platform} account for this class. You can open it as soon as you join.`
           : classroom.provider === 'GITLAB'
             ? 'Your Gitlab repositories are created as soon as you join.'
             : 'After joining, Github asks you to accept the class organization. Accept it there and come back.'}

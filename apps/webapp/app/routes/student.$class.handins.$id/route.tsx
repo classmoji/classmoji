@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
-import { Link, redirect, useFetcher } from 'react-router';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { isRouteErrorResponse, Link, redirect, useFetcher } from 'react-router';
 import { Input } from 'antd';
 import dayjs from 'dayjs';
 import {
@@ -262,10 +262,44 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
 const answers = new Map<string, ActionResult>();
 
 export const clientAction = async ({ params, serverAction }: Route.ClientActionArgs) => {
-  const answer = (await serverAction()) as ActionResult;
+  let answer: ActionResult;
+  try {
+    answer = (await serverAction()) as ActionResult;
+  } catch (error) {
+    // A redirect (signed out) still goes where it points.
+    if (error instanceof Response && error.status >= 300 && error.status < 400) throw error;
+    // Thrown on, it would replace whatever page the student is on by then.
+    answer = {
+      ok: false,
+      error:
+        isRouteErrorResponse(error) && error.status === 403
+          ? 'This class is not taking submissions from you right now.'
+          : 'Your submission could not be saved. Check your connection and submit again.',
+    };
+  }
   answers.set(params.id!, answer);
   return answer;
 };
+
+/**
+ * The assignments with a submit under way, by id. It outlives the page, and a
+ * page opened again must not start a second one: the first would land after it
+ * and put its older files and notes back.
+ */
+const underWay = new Set<string>();
+const underWayListeners = new Set<() => void>();
+const setUnderWay = (id: string, on: boolean) => {
+  if (on) underWay.add(id);
+  else underWay.delete(id);
+  for (const listener of underWayListeners) listener();
+};
+const onUnderWayChange = (listener: () => void) => {
+  underWayListeners.add(listener);
+  return () => void underWayListeners.delete(listener);
+};
+
+/** The last submission posted: the server takes one at a time per student. */
+let lastPost: Promise<void> = Promise.resolve();
 
 const MB = 1024 * 1024;
 
@@ -315,7 +349,12 @@ const HandInPage = ({ loaderData }: Route.ComponentProps) => {
   const [uploadError, setUploadError] = useState<string | null>(null);
   // Files already in the bucket, so a submission tried again uploads none twice.
   const uploaded = useRef(new Map<File, string>());
-  const busy = fetcher.state !== 'idle' || uploading !== null;
+  const submitUnderWay = useSyncExternalStore(
+    onUnderWayChange,
+    () => underWay.has(assignment.id),
+    () => false
+  );
+  const busy = fetcher.state !== 'idle' || uploading !== null || submitUnderWay;
   const [text, setText] = useState(submission?.body ?? '');
   const [keep, setKeep] = useState<string[]>(submission?.files.map(f => f.id) ?? []);
   const [picked, setPicked] = useState<File[]>([]);
@@ -387,20 +426,22 @@ const HandInPage = ({ loaderData }: Route.ComponentProps) => {
    * the page the student is on by then, and what came of it is told there.
    */
   const submit = async () => {
+    if (underWay.has(assignment.id)) return;
     setUploadError(null);
-    const failed = (error: string) => {
+    const failed = (error: string, whenAway = error) => {
       setUploadError(error);
       if (here.current) return;
       callout.show({
         variant: 'error',
         title: `${assignment.title} was not submitted`,
-        message: error,
+        message: whenAway,
       });
     };
     // Browsers ask before a reload or a closed tab while this is listening. Its
     // own listener: another assignment's submit may be under way too.
     const askBeforeLeaving = (event: BeforeUnloadEvent) => event.preventDefault();
     window.addEventListener('beforeunload', askBeforeLeaving);
+    setUnderWay(assignment.id, true);
     try {
       const uploadIds: string[] = [];
       try {
@@ -414,7 +455,9 @@ const HandInPage = ({ loaderData }: Route.ComponentProps) => {
           uploadIds.push(id);
         }
       } catch (error) {
-        failed(error instanceof Error ? error.message : 'Could not upload your files.');
+        const message = error instanceof Error ? error.message : 'Could not upload your files.';
+        // The files chosen went with the page.
+        failed(message, `${message} Open the assignment and choose your files again.`);
         return;
       } finally {
         setUploading(null);
@@ -424,10 +467,14 @@ const HandInPage = ({ loaderData }: Route.ComponentProps) => {
       for (const id of keep) form.append('keep', id);
       for (const id of uploadIds) form.append('upload', id);
       answers.delete(assignment.id);
-      await fetcher.submit(form, {
-        method: 'post',
-        action: `/student/${encodeURIComponent(classSlug)}/handins/${encodeURIComponent(assignment.id)}`,
-      });
+      const post = lastPost.then(() =>
+        fetcher.submit(form, {
+          method: 'post',
+          action: `/student/${encodeURIComponent(classSlug)}/handins/${encodeURIComponent(assignment.id)}`,
+        })
+      );
+      lastPost = post.catch(() => {});
+      await post;
       // Still here: the page tells it (the receipt, or the error by the button).
       if (here.current) return;
       const answer = answers.get(assignment.id);
@@ -439,10 +486,11 @@ const HandInPage = ({ loaderData }: Route.ComponentProps) => {
           autoDismissMs: 5000,
         });
       } else {
-        failed(answer?.error ?? 'Open the assignment and submit again.');
+        failed(answer?.error ?? 'Your submission could not be saved.');
       }
     } finally {
       window.removeEventListener('beforeunload', askBeforeLeaving);
+      setUnderWay(assignment.id, false);
     }
   };
 
@@ -569,6 +617,7 @@ const HandInPage = ({ loaderData }: Route.ComponentProps) => {
                         <FileTypeIcon name={f.filename} />
                         <a
                           href={`/api/handin-file/${classSlug}/${f.id}`}
+                          download
                           className={`min-w-0 flex-1 max-sm:basis-4/5 truncate hover:underline ${kept ? 'text-ink-1 font-medium' : 'text-ink-4 line-through'}`}
                         >
                           {f.filename}
@@ -590,6 +639,7 @@ const HandInPage = ({ loaderData }: Route.ComponentProps) => {
                         )}
                         <a
                           href={`/api/handin-file/${classSlug}/${f.id}`}
+                          download
                           className="text-ink-3 hover:text-ink-1 shrink-0"
                           aria-label={`Download ${f.filename}`}
                         >
@@ -778,6 +828,11 @@ const HandInPage = ({ loaderData }: Route.ComponentProps) => {
                           ? 'Submit again'
                           : 'Submit'}
                   </button>
+                  {submitUnderWay && uploading === null && fetcher.state === 'idle' && (
+                    <span role="status" className="text-sm text-ink-3">
+                      Your last submit is still going through. You can change it once it is done.
+                    </span>
+                  )}
                   {pastDue && (
                     <span className="text-sm text-amber-ink">
                       The due date has passed: this submission will be marked late.

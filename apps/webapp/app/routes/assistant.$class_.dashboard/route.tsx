@@ -115,11 +115,15 @@ export const loader = async ({ request, params, url }: Route.LoaderArgs) => {
     await recordView(request, gate, {
       resourceType: 'GIT_REPO_ASSIGNMENT',
       tool: 'web:dashboard.grading',
-      data: {
-        count: assignedGraderItems.length,
-        waiting_handins: waitingHandIns.reduce((sum, a) => sum + a.waiting, 0),
-      },
+      data: { count: assignedGraderItems.length },
     });
+    if (waitingHandIns.length > 0) {
+      await recordView(request, gate, {
+        resourceType: 'ASSIGNMENT_SUBMISSION',
+        tool: 'web:dashboard.handins',
+        data: { count: waitingHandIns.reduce((sum, a) => sum + a.waiting, 0) },
+      });
+    }
     const waitingUploads: WaitingUploadsItem[] = waitingHandIns.map(a => ({
       assignmentId: a.id,
       title: a.title,
