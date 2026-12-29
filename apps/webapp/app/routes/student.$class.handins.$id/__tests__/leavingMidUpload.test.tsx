@@ -7,7 +7,12 @@
  */
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { createMemoryRouter, RouterProvider, type ActionFunctionArgs } from 'react-router';
+import {
+  createMemoryRouter,
+  RouterProvider,
+  useLoaderData,
+  type ActionFunctionArgs,
+} from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const show = vi.hoisted(() => vi.fn());
@@ -85,7 +90,7 @@ const start = async () => {
             },
           } as never),
         Component: () => {
-          const data = router.state.loaderData[router.state.matches[0]!.route.id];
+          const data = useLoaderData();
           return (
             <HandInRoute
               {...({ loaderData: data } as never as Parameters<typeof HandInRoute>[0])}
