@@ -26,7 +26,7 @@ import {
  * only `issueUrl`), so it can't build a working "View grades for X" chip.
  * Build this list from the same `coursework` rows the loader already reads,
  * the same recency rule `feedback` uses (repo: submission `closedAt`; quiz and
- * file upload: `scoredAt`), keeping each row's own `assignmentId`/`href` instead.
+ * file upload: `scoredAt`, for a file upload the date its grade was released), keeping each row's own `assignmentId`/`href` instead.
  */
 export interface RecentlyGradedItem {
   assignmentId: string;

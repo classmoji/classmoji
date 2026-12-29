@@ -2,11 +2,11 @@ import { describe, it, expect } from 'vitest';
 import dayjs from 'dayjs';
 import type { WeekEvent } from '~/components/features/dashboard/daybook/WeeklyCalendarCard';
 import type { WeekSummaryClause } from '~/components/features/dashboard/daybook/weekSummary';
+import type { WaitingUploadsItem } from '~/components/features/dashboard/daybook/weekSummaryShared';
 import {
   generateAssistantWeekSummary,
   type AssistantQueueItem,
   type AssistantRegradeRequestItem,
-  type WaitingUploadsItem,
 } from '../assistantWeekSummary';
 
 // Tuesday, so "today"/"tomorrow" land predictably.

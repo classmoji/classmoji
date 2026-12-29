@@ -1423,6 +1423,10 @@ model Assignment {
   // already under way may finish). Empty = never closes. REPO ignores it.
   closes_at        DateTime?
   grades_released  Boolean        @default(false)
+  // When the grades were last released; empty while hidden. Set by the
+  // assignment service with the flag. Empty on a released row (released before
+  // the column existed): the grading date stands in.
+  grades_released_at DateTime?
   // SUBMISSION only, set at creation and never changed: the team set (tag)
   // whose teams hand in together, one hand-in per team. Empty = each student
   // hands in their own. The tag cannot be deleted while an assignment names

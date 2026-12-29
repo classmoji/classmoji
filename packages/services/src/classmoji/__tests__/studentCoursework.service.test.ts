@@ -198,14 +198,14 @@ describe('listForStudent — SUBMISSION (hand-in) rows', () => {
       student_deadline: at(deadlineOffsetHours),
     });
 
-  it('carries the released grade and when it was given, and nothing before release', async () => {
+  it('carries the released grade and since when it shows, and nothing before release', async () => {
     mocks.listForClassroom.mockResolvedValue([handIn('h-graded', -2), handIn('h-held', -2)]);
     const state = { submittedAt: at(-3), lateHours: 0, isLateOverride: false };
     mocks.ownStatesForStudent.mockResolvedValue(
       new Map([
-        ['h-graded', { ...state, gradeEmoji: 'star', gradedAt: at(-1) }],
+        ['h-graded', { ...state, gradeEmoji: 'star', gradeShownAt: at(-1) }],
         // As the hand-in service answers an unreleased grade.
-        ['h-held', { ...state, gradeEmoji: null, gradedAt: null }],
+        ['h-held', { ...state, gradeEmoji: null, gradeShownAt: null }],
       ])
     );
 
@@ -272,6 +272,7 @@ describe('listForStudent — which assignments appear', () => {
         'form_id',
         // A hand-in row shows its grade only once released.
         'grades_released',
+        'grades_released_at',
         'module',
         'repository',
         'form',

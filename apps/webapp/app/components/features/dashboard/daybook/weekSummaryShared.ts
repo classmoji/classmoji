@@ -131,7 +131,10 @@ const ASSESSMENT_BARE_LABEL_PATTERN = /^(quiz|midterm|final exam|final|exam|test
 const parseAssessmentTitle = (title: string): { article: string; topic: string | null } => {
   const labeled = title.match(ASSESSMENT_LABEL_PATTERN);
   if (labeled) {
-    return { article: ASSESSMENT_LABELS[labeled[1].toLowerCase()] ?? 'a quiz', topic: labeled[2].trim() };
+    return {
+      article: ASSESSMENT_LABELS[labeled[1].toLowerCase()] ?? 'a quiz',
+      topic: labeled[2].trim(),
+    };
   }
   const bare = title.match(ASSESSMENT_BARE_LABEL_PATTERN);
   if (bare) {
@@ -173,5 +176,39 @@ export const assessmentClause = (
       ? [plain(`Heads up — there's ${article} on `), strong(topic), plain(' today in class.')]
       : [plain(`Heads up — there's ${article} on `), strong(topic), plain(' later this week.')],
     chip: null,
+  };
+};
+
+/** A file upload assignment with ungraded work anyone on the teaching team can grade (`waitingForStaff`). */
+export interface WaitingUploadsItem {
+  assignmentId: string;
+  title: string;
+  /** Ungraded submissions. */
+  waiting: number;
+  oldestSubmittedAt: string | Date;
+  /** Its grading page. */
+  href: string;
+}
+
+/**
+ * File uploads waiting for a grade, for every teaching-team summary (they have
+ * no assigned grader). One clause for them all: `waitingUploads` comes with the
+ * longest waiting first, and the chip opens that one. Null when none waits.
+ */
+export const waitingUploadsClause = (
+  waitingUploads: WaitingUploadsItem[]
+): WeekSummaryClause | null => {
+  const [first] = waitingUploads;
+  if (!first) return null;
+  const n = waitingUploads.reduce((sum, item) => sum + item.waiting, 0);
+  const others = waitingUploads.length - 1;
+  return {
+    segments: [
+      strong(`${n} file upload${n === 1 ? '' : 's'}`),
+      plain(` ${n === 1 ? 'is' : 'are'} waiting for a grade in `),
+      strong(first.title),
+      plain(others > 0 ? ` and ${others} other assignment${others === 1 ? '' : 's'}.` : '.'),
+    ],
+    chip: { label: `Grade ${first.title}`, href: first.href },
   };
 };

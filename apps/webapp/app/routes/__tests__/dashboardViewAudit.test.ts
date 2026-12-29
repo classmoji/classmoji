@@ -3,7 +3,8 @@
  * row once its data is read: the owner/teacher dashboard (`admin.$class
  * .dashboard`, re-exported by `teacher.$class_.dashboard`) writes a GRADES
  * row (every submission read) under
- * `web:dashboard.view`, then a REGRADE_REQUEST row under
+ * `web:dashboard.view`, an ASSIGNMENT_SUBMISSION row (the file uploads waiting
+ * for a grade, when any) under `web:dashboard.handins`, then a REGRADE_REQUEST row under
  * `web:dashboard.regrade_requests`; the assistant dashboard writes a
  * GIT_REPO_ASSIGNMENT row (this grader's own queue) under
  * `web:dashboard.grading`, then the same REGRADE_REQUEST row. Counts only, in
@@ -21,6 +22,7 @@ import { routerUrl } from '../../__tests__/support/routerUrl';
 const mocks = vi.hoisted(() => ({
   gate: vi.fn(),
   auditCreate: vi.fn(),
+  waitingForStaff: vi.fn(),
 }));
 
 vi.mock('~/utils/routeAuth.server', () => ({
@@ -39,9 +41,7 @@ vi.mock('@classmoji/services', () => ({
   ClassmojiService: {
     assignmentSubmission: {
       gradingProgressForStaff: async () => [],
-      waitingForStaff: async () => [
-        { id: 'h-1', title: 'Essay', waiting: 3, oldestSubmittedAt: new Date('2026-01-01') },
-      ],
+      waitingForStaff: (...a: unknown[]) => mocks.waitingForStaff(...a),
     },
     planOwner: { effectivePlanOwnerId: vi.fn(async () => 'someone-else') },
     classroomLifecycle: { allowanceFor: vi.fn() },
@@ -177,6 +177,10 @@ beforeEach(() => {
   mocks.gate.mockReset();
   mocks.auditCreate.mockReset();
   mocks.auditCreate.mockResolvedValue({ id: 'audit-1' });
+  mocks.waitingForStaff.mockReset();
+  mocks.waitingForStaff.mockResolvedValue([
+    { id: 'h-1', title: 'Essay', waiting: 3, oldestSubmittedAt: new Date('2026-01-01') },
+  ]);
   vi.mocked(ClassmojiService.resourceView.getRecentlyEditedByUser).mockClear();
 });
 
@@ -188,6 +192,17 @@ const gradesRow = (userId: string, role: string, classroomId = 'class-x') => ({
   resource_type: 'GRADES',
   resource_id: null,
   data: { tool: 'web:dashboard.view', submissions: 2 },
+});
+
+/** Only written when file uploads wait for a grade. */
+const uploadsRow = (userId: string, role: string, classroomId = 'class-x') => ({
+  user_id: userId,
+  classroom_id: classroomId,
+  role,
+  action: 'VIEW',
+  resource_type: 'ASSIGNMENT_SUBMISSION',
+  resource_id: null,
+  data: { tool: 'web:dashboard.handins', count: 3 },
 });
 
 const regradeRow = (userId: string, role: string, classroomId = 'class-x') => ({
@@ -212,22 +227,45 @@ const recentlyViewedRow = (userId: string, role: string, classroomId = 'class-x'
 });
 
 describe("the owner's dashboard", () => {
-  it('writes a GRADES row with counts, then a REGRADE_REQUEST row, once its data is read', async () => {
+  it('writes a GRADES row with counts, one of the file uploads waiting, then a REGRADE_REQUEST row, once its data is read', async () => {
     signedInAs('owner-1', 'OWNER');
     const data = (await load(ownerDashboard.loader as AnyLoader, '/admin/x/dashboard')) as {
       needsAttentionCount: number;
       regradeRequests: unknown[];
+      waitingUploads: unknown[];
     };
     // Of the two submissions read, only the CLOSED/ungraded one needs
     // attention — the shared `needsAttention` rule, not raw ungraded.
     expect(data.needsAttentionCount).toBe(1);
     expect(data.regradeRequests).toEqual([]);
-    expect(rows()).toEqual([gradesRow('owner-1', 'OWNER'), regradeRow('owner-1', 'OWNER')]);
+    expect(data.waitingUploads).toEqual([
+      expect.objectContaining({ waiting: 3, href: '/admin/x/handins/h-1?from=dashboard' }),
+    ]);
+    expect(mocks.waitingForStaff).toHaveBeenCalledWith('class-x', 'owner-1');
+    expect(rows()).toEqual([
+      gradesRow('owner-1', 'OWNER'),
+      uploadsRow('owner-1', 'OWNER'),
+      regradeRow('owner-1', 'OWNER'),
+    ]);
     // The owner-only "Recently edited" tab's own data fetch: pinned here so a
     // regression dropping the loader's `isOwner &&` guard (making it fire for
     // every role, or never for OWNER) is caught at the data-fetch level, not
     // just in the UI.
     expect(ClassmojiService.resourceView.getRecentlyEditedByUser).toHaveBeenCalledTimes(1);
+  });
+
+  it('writes no file uploads row when none waits, and says null when they cannot be read', async () => {
+    signedInAs('owner-1', 'OWNER');
+    const open = async () =>
+      (await load(ownerDashboard.loader as AnyLoader, '/admin/x/dashboard')) as {
+        waitingUploads: unknown;
+      };
+    mocks.waitingForStaff.mockResolvedValue([]);
+    expect((await open()).waitingUploads).toEqual([]);
+    mocks.waitingForStaff.mockRejectedValue(new Error('database away'));
+    expect((await open()).waitingUploads).toBeNull();
+    const quiet = [gradesRow('owner-1', 'OWNER'), regradeRow('owner-1', 'OWNER')];
+    expect(rows()).toEqual([...quiet, ...quiet]);
   });
 
   it('under View as, carries the admin; in classroom Y, is written in Y', async () => {
@@ -241,6 +279,10 @@ describe("the owner's dashboard", () => {
         data: { ...gradesRow('owner-1', 'OWNER').data, impersonated_by: 'admin-1' },
       },
       {
+        ...uploadsRow('owner-1', 'OWNER'),
+        data: { ...uploadsRow('owner-1', 'OWNER').data, impersonated_by: 'admin-1' },
+      },
+      {
         ...recentlyViewedRow('owner-1', 'OWNER'),
         data: { ...recentlyViewedRow('owner-1', 'OWNER').data, impersonated_by: 'admin-1' },
       },
@@ -249,6 +291,7 @@ describe("the owner's dashboard", () => {
         data: { ...regradeRow('owner-1', 'OWNER').data, impersonated_by: 'admin-1' },
       },
       gradesRow('owner-1', 'OWNER', 'class-y'),
+      uploadsRow('owner-1', 'OWNER', 'class-y'),
       regradeRow('owner-1', 'OWNER', 'class-y'),
     ]);
   });
@@ -315,10 +358,14 @@ describe('the assistant dashboard', () => {
 });
 
 describe("the teacher's dashboard (re-exports the owner's loader)", () => {
-  it('writes the same GRADES + REGRADE_REQUEST rows the owner gets, not the assistant shape', async () => {
+  it('writes the same rows the owner gets, not the assistant shape', async () => {
     signedInAs('teacher-1', 'TEACHER');
     await load(teacherDashboard.loader as AnyLoader, '/teacher/x/dashboard');
-    expect(rows()).toEqual([gradesRow('teacher-1', 'TEACHER'), regradeRow('teacher-1', 'TEACHER')]);
+    expect(rows()).toEqual([
+      gradesRow('teacher-1', 'TEACHER'),
+      uploadsRow('teacher-1', 'TEACHER'),
+      regradeRow('teacher-1', 'TEACHER'),
+    ]);
   });
 
   it('never fetches the owner-only "Recently edited" data for TEACHER', async () => {

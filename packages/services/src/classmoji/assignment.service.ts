@@ -73,6 +73,20 @@ const plainValue = (value: unknown): unknown =>
     : value;
 
 /**
+ * The release date a write of `grades_released` stores with it: now when the
+ * write releases the grades, null when it hides them, nothing when the flag
+ * keeps its value (a repeated release keeps its first date).
+ */
+const releaseDateFor = (
+  previous: { grades_released: boolean } | null,
+  next: unknown
+): { grades_released_at?: Date | null } => {
+  const released = plainValue(next);
+  if (typeof released !== 'boolean' || released === (previous?.grades_released ?? false)) return {};
+  return { grades_released_at: released ? new Date() : null };
+};
+
+/**
  * Find an Assignment by ID
  * @param {string} id - UUID of the Assignment
  * @returns {Promise<Object|null>}
@@ -500,6 +514,7 @@ const createWith = async (db: Db, data: Prisma.AssignmentUncheckedCreateInput) =
       type,
       slug: titleToIdentifier(data.title),
       weight: weightToStore(data.weight),
+      ...releaseDateFor(null, data.grades_released),
       // Position 0 is the top of the module's list, so an assignment that does
       // not name one is appended instead of taking the column default.
       position: data.position ?? (await nextPositionInModule(data.module_id, db)),
@@ -535,6 +550,7 @@ export const createMany = async (assignments: Prisma.AssignmentUncheckedCreateIn
       ...a,
       slug: titleToIdentifier(a.title),
       weight: weightToStore(a.weight),
+      ...releaseDateFor(null, a.grades_released),
     })),
   });
 };
@@ -614,7 +630,7 @@ export const updateWithPrevious = async (
     }
     const updated = await tx.assignment.update({
       where: { id },
-      data,
+      data: { ...data, ...releaseDateFor(previous, updates.grades_released) },
       include: {
         module: true,
         repository: true,
@@ -1209,7 +1225,7 @@ export const updateInClassroom = async (
     }
     const row = await tx.assignment.update({
       where: { id },
-      data,
+      data: { ...data, ...releaseDateFor(before, data.grades_released) },
       include: { module: true, repository: true, quiz: true, form: true },
     });
     await syncContentLinks(id, input.page_ids, input.slide_ids, tx);
@@ -1698,9 +1714,13 @@ export const publish = async (id: string) => {
  * @returns {Promise<Object>}
  */
 export const releaseGrades = async (id: string) => {
+  const previous = await getPrisma().assignment.findUnique({
+    where: { id },
+    select: { grades_released: true },
+  });
   const released = await getPrisma().assignment.update({
     where: { id },
-    data: { grades_released: true },
+    data: { grades_released: true, ...releaseDateFor(previous, true) },
   });
   await queueGradeSync({ assignmentId: id });
   return released;

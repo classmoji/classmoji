@@ -13,7 +13,7 @@ import {
   TabbedCardShell,
   rowActionLinkClass,
 } from '~/components/features/dashboard/daybook/dashboardPanels';
-import type { WaitingUploadsItem } from './assistantWeekSummary';
+import type { WaitingUploadsItem } from '~/components/features/dashboard/daybook/weekSummaryShared';
 
 /** One of this grader's own assigned submissions that needs attention (see `~/utils/gradingNeedsAttention`). */
 export interface GradingQueueItem {

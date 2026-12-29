@@ -10,7 +10,9 @@ import {
   chooseClauses,
   plain,
   strong,
+  waitingUploadsClause,
   weekMeetingClause,
+  type WaitingUploadsItem,
 } from '~/components/features/dashboard/daybook/weekSummaryShared';
 
 /** One of this grader's own assigned submissions that needs attention (see `~/utils/gradingNeedsAttention`). */
@@ -19,17 +21,6 @@ export interface AssistantQueueItem {
   title: string;
   /** When this item last changed hands (a grade, or its own creation) — the oldest-waiting callout's clock. */
   lastTouchedAt: string | Date;
-}
-
-/** A file upload assignment with ungraded work any assistant can grade (`waitingForStaff`). */
-export interface WaitingUploadsItem {
-  assignmentId: string;
-  title: string;
-  /** Ungraded submissions. */
-  waiting: number;
-  oldestSubmittedAt: string | Date;
-  /** Its grading page. */
-  href: string;
 }
 
 export interface AssistantRegradeRequestItem {
@@ -102,20 +93,8 @@ export const generateAssistantWeekSummary = (
 
   // 3.5. File uploads waiting for a grade, whoever grades them. One clause: the
   // chip opens the assignment waiting longest, and "To grade" lists them all.
-  if (waitingUploads.length > 0) {
-    const [first] = waitingUploads;
-    const n = waitingUploads.reduce((sum, item) => sum + item.waiting, 0);
-    const others = waitingUploads.length - 1;
-    candidates.push({
-      segments: [
-        strong(`${n} file upload${n === 1 ? '' : 's'}`),
-        plain(` ${n === 1 ? 'is' : 'are'} waiting for a grade in `),
-        strong(first!.title),
-        plain(others > 0 ? ` and ${others} other assignment${others === 1 ? '' : 's'}.` : '.'),
-      ],
-      chip: { label: `Grade ${first!.title}`, href: first!.href },
-    });
-  }
+  const uploads = waitingUploadsClause(waitingUploads);
+  if (uploads) candidates.push(uploads);
 
   // 4. Oldest-waiting callout: the single item that has sat longest,
   // capped to one so the summary never turns into a second queue listing.

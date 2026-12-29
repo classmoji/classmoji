@@ -1231,6 +1231,10 @@ export const handInHoursForStudent = async ({
   return out;
 };
 
+/** The later of two dates; the other one when either is null. */
+const laterOf = (a: Date | null, b: Date | null): Date | null =>
+  a && b ? (a > b ? a : b) : (a ?? b);
+
 export const ownStatesForStudent = async ({
   classroomId,
   studentId,
@@ -1242,6 +1246,7 @@ export const ownStatesForStudent = async ({
     id: string;
     student_deadline: Date | string | null;
     grades_released?: boolean | null;
+    grades_released_at?: Date | null;
   }[];
 }): Promise<
   Map<
@@ -1251,7 +1256,7 @@ export const ownStatesForStudent = async ({
       lateHours: number;
       isLateOverride: boolean;
       gradeEmoji: string | null;
-      gradedAt: Date | null;
+      gradeShownAt: Date | null;
     }
   >
 > => {
@@ -1262,7 +1267,7 @@ export const ownStatesForStudent = async ({
       lateHours: number;
       isLateOverride: boolean;
       gradeEmoji: string | null;
-      gradedAt: Date | null;
+      gradeShownAt: Date | null;
     }
   >();
   if (assignments.length === 0) return out;
@@ -1322,7 +1327,10 @@ export const ownStatesForStudent = async ({
       isLateOverride: row.is_late_override,
       gradeEmoji: a.grades_released ? row.grade_emoji : null,
       // Withheld with the grade: a date alone says the work is graded.
-      gradedAt: a.grades_released && row.grade_emoji ? row.graded_at : null,
+      gradeShownAt:
+        a.grades_released && row.grade_emoji
+          ? laterOf(row.graded_at, a.grades_released_at ?? null)
+          : null,
     });
   }
   return out;

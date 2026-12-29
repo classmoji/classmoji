@@ -605,24 +605,51 @@ describe.skipIf(!RUN)('hand-ins, against the database', () => {
     expect(hidden!.submission!.frozen).toBe(true);
     expect(hidden!.submission).not.toHaveProperty('graded');
     // Nor do their coursework rows: neither the grade nor when it was given.
-    const state = async (grades_released: boolean) =>
+    const state = async (grades_released: boolean, grades_released_at: Date | null = null) =>
       (
         await svc.ownStatesForStudent({
           classroomId: ids.x,
           studentId: ids.a,
-          assignments: [{ id: ids.handin, student_deadline: null, grades_released }],
+          assignments: [
+            { id: ids.handin, student_deadline: null, grades_released, grades_released_at },
+          ],
         })
       ).get(ids.handin);
-    expect(await state(false)).toMatchObject({ gradeEmoji: null, gradedAt: null });
+    expect(await state(false)).toMatchObject({ gradeEmoji: null, gradeShownAt: null });
     expect(await state(true)).toMatchObject({
       gradeEmoji: 'thumbsup',
-      gradedAt: expect.any(Date),
+      gradeShownAt: expect.any(Date),
     });
+    // The date it shows from: its release when that came after the grading,
+    // the grading when that came later or no release date is stored.
+    const { graded_at } = await prisma.assignmentSubmission.findUniqueOrThrow({
+      where: { id: sid },
+    });
+    const later = new Date(graded_at!.getTime() + 30 * 86_400_000);
+    const earlier = new Date(graded_at!.getTime() - 30 * 86_400_000);
+    expect((await state(true, later))!.gradeShownAt).toEqual(later);
+    expect((await state(true, earlier))!.gradeShownAt).toEqual(graded_at);
+    expect((await state(true))!.gradeShownAt).toEqual(graded_at);
+    expect((await state(false, later))!.gradeShownAt).toBeNull();
 
-    await prisma.assignment.update({
-      where: { id: ids.handin },
-      data: { grades_released: true },
+    // Graded a month before the release: the coursework read dates it by the release.
+    await prisma.assignmentSubmission.update({ where: { id: sid }, data: { graded_at: earlier } });
+    const { setGradesReleased } = await import('../assignment.service.ts');
+    const { listPublishedAssignments } = await import('../studentCoursework.service.ts');
+    await setGradesReleased({
+      assignmentId: ids.handin,
+      classroomId: ids.x,
+      released: true,
+      actor: null,
     });
+    const own = await svc.ownStatesForStudent({
+      classroomId: ids.x,
+      studentId: ids.a,
+      assignments: await listPublishedAssignments(ids.x),
+    });
+    const released = await prisma.assignment.findUniqueOrThrow({ where: { id: ids.handin } });
+    expect(released.grades_released_at!.getTime()).toBeGreaterThan(earlier.getTime());
+    expect(own.get(ids.handin)!.gradeShownAt).toEqual(released.grades_released_at);
     const shown = await svc.findOwn({
       classroomId: ids.x,
       assignmentId: ids.handin,

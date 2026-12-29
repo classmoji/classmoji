@@ -29,7 +29,7 @@
  *   - SUBMISSION (a hand-in): their hand-in row (`assignmentSubmission`).
  *     Submitted once handed in, Not submitted before; late by its hand-in
  *     time, missing once past the due date (plus the hours bought) with none.
- *     The grade shows (`scoreEmoji`, given at `scoredAt`) only once the
+ *     The grade shows (`scoreEmoji`, since `scoredAt`) only once the
  *     assignment's grades are released.
  *
  * A done row (submitted or closed) sits under Completed and is never Up next,
@@ -195,7 +195,7 @@ export interface StudentCourseworkRow {
   countedScoreEmoji?: string | null;
   /** QUIZ: the counting attempt's score was adjusted by staff. */
   adjusted?: boolean;
-  /** QUIZ: when the counting attempt completed. SUBMISSION: when the released grade was given. */
+  /** QUIZ: when the counting attempt completed. SUBMISSION: when the student could first see the grade: its release, or the grading when that came later. */
   scoredAt: string | null;
   /**
    * REPO and QUIZ: whole hours late after the hours bought. A repo still open
@@ -454,6 +454,7 @@ export const listPublishedAssignments = (classroomId: string) =>
       closes_at: true,
       // A hand-in's grade shows its student only once released.
       grades_released: true,
+      grades_released_at: true,
       // Its extension price; empty = the classroom's.
       tokens_per_hour: true,
       // The instructions screen's Issue badge: ISSUE mode gets one once
@@ -995,7 +996,7 @@ export const listForStudent = async ({
         done: Boolean(state),
         scoreEmoji: state?.gradeEmoji ?? null,
         // Null, like the emoji, until the grades are released.
-        scoredAt: iso(state?.gradedAt),
+        scoredAt: iso(state?.gradeShownAt),
         href,
         external: false,
         action: { kind: 'OPEN', href },

@@ -23,6 +23,7 @@ import {
   type DaybookEvent,
 } from '~/components/features/dashboard/daybook/daybook';
 import { eventFetchWindow, startOfWeek } from '~/components/features/dashboard/daybook/week';
+import type { WaitingUploadsItem } from '~/components/features/dashboard/daybook/weekSummaryShared';
 import { fetchStaffRegradeRequests } from '~/components/features/dashboard/daybook/staffRegradeRequests.server';
 import type { StaffRegradeRequestItem } from '~/components/features/dashboard/StaffRegradeRequestsPanel';
 import type { RecentlyViewedItem } from '@classmoji/services';
@@ -30,7 +31,6 @@ import RecentlyViewedCard from '~/components/features/dashboard/RecentlyViewedCa
 import {
   generateAssistantWeekSummary,
   type AssistantRegradeRequestItem,
-  type WaitingUploadsItem,
 } from './assistantWeekSummary';
 import GradingQueueCard, { type GradingQueueItem } from './GradingQueueCard';
 
