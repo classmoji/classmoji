@@ -454,6 +454,16 @@ describe.skipIf(!RUN)('team hand-ins, against the database', () => {
     // The teacher is on Beta.
     expect(await waitingFor(ids.teacher)).toBe(1);
 
+    // Nor does the dashboard's share tell a member that their team is graded.
+    const shareFor = async (viewerId: string) =>
+      (await svc.gradingProgressForStaff(ids.x, viewerId)).find(r => r.id === ids.teamWork)
+        ?.progress;
+    const beta = { assignment_id: ids.teamWork, team_id: ids.beta };
+    await prisma.assignmentSubmission.updateMany({ where: beta, data: { grade_emoji: 'star' } });
+    expect(await shareFor(ids.owner)).toBe(50);
+    expect(await shareFor(ids.teacher)).toBe(0);
+    await prisma.assignmentSubmission.updateMany({ where: beta, data: { grade_emoji: null } });
+
     // Alpha leaves the set: its page lists it no more, so it waits for nobody.
     await prisma.teamTag.deleteMany({ where: { team_id: ids.alpha, tag_id: ids.tag } });
     expect(await waitingFor(ids.owner)).toBe(1);

@@ -874,7 +874,7 @@ describe.skipIf(!RUN)('hand-ins, against the database', () => {
     // The only one marked: a real student, or staff enrolled as one, is not.
     expect(view!.rows.filter(r => r.isTestStudent)).toHaveLength(1);
     // Listed, and in no count of the class.
-    const progress = await svc.gradingProgressForStaff(ids.x);
+    const progress = await svc.gradingProgressForStaff(ids.x, ids.owner);
     expect(progress.some(row => row.id === own)).toBe(false);
     const item = (
       (
@@ -1013,7 +1013,7 @@ describe.skipIf(!RUN)('hand-ins, against the database', () => {
   });
 
   it('lists for the staff dashboard the assignments with work handed in, by share graded', async () => {
-    const progress = await svc.gradingProgressForStaff(ids.x);
+    const progress = await svc.gradingProgressForStaff(ids.x, ids.owner);
     for (const row of progress) {
       const [all, graded] = await Promise.all([
         prisma.assignmentSubmission.count({ where: { assignment_id: row.id } }),
@@ -1027,9 +1027,36 @@ describe.skipIf(!RUN)('hand-ins, against the database', () => {
     }
     expect(progress.length).toBeGreaterThan(0);
     // Another classroom's hand-ins are not in it, and a bad id reads nothing.
-    const other = await svc.gradingProgressForStaff(ids.y);
+    const other = await svc.gradingProgressForStaff(ids.y, ids.owner);
     expect(other.some(row => progress.some(mine => mine.id === row.id))).toBe(false);
-    expect(await svc.gradingProgressForStaff('nope')).toEqual([]);
+    expect(await svc.gradingProgressForStaff('nope', ids.owner)).toEqual([]);
+  });
+
+  it('leaves the viewer’s own hand-in out of the share graded', async () => {
+    const theirs = await makeAssignment(ids.x, 'Of the teacher too', {});
+    const idOf = async (studentId: string) => {
+      const out = await svc.submitOwn({
+        classroomId: ids.x,
+        assignmentId: theirs,
+        studentId,
+        body: 'work',
+        actor: actor(studentId, 'STUDENT'),
+      });
+      if (!out.ok) throw new Error(out.reason);
+      return out.submissionId;
+    };
+    await idOf(ids.a);
+    const own = await idOf(ids.teacher);
+    const seenBy = async (viewerId: string) =>
+      (await svc.gradingProgressForStaff(ids.x, viewerId)).find(row => row.id === theirs)?.progress;
+    expect(await seenBy(ids.teacher)).toBe(0);
+    await prisma.assignmentSubmission.update({
+      where: { id: own },
+      data: { grade_emoji: 'star', graded_at: new Date() },
+    });
+    // Graded and unreleased: nothing moves for them, while others see it.
+    expect(await seenBy(ids.teacher)).toBe(0);
+    expect(await seenBy(ids.owner)).toBe(50);
   });
 
   it('counts what waits for a grade: real, ungraded, published, and never the viewer’s own', async () => {

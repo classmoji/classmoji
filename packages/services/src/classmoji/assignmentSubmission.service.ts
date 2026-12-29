@@ -2068,12 +2068,15 @@ export const openFile = async (
  * Each published hand-in assignment of the classroom that has work handed in,
  * with the share of it graded (a team's hand-in counts once): the staff
  * dashboard's "Needs grading". Counts only, no grade; scoped to the classroom
- * and to owners still in it, test students left out.
+ * and to owners still in it, test students left out, and the viewer's own
+ * hand-in or their team's too: its share would tell staff also enrolled that
+ * theirs is graded before the release.
  */
 export const gradingProgressForStaff = async (
-  classroomId: string
+  classroomId: string,
+  viewerId: string
 ): Promise<{ id: string; title: string; progress: number }[]> => {
-  if (!isId(classroomId)) return [];
+  if (!isId(classroomId) || !isId(viewerId)) return [];
   const prisma = getPrisma();
   const where = {
     classroom_id: classroomId,
@@ -2082,7 +2085,15 @@ export const gradingProgressForStaff = async (
       is_published: true,
       module: { classroom_id: classroomId },
     },
-    ...realOwnerWhere(classroomId),
+    AND: [
+      realOwnerWhere(classroomId),
+      {
+        OR: [
+          { team_id: null, student_id: { not: viewerId } },
+          { team: { memberships: { none: { user_id: viewerId } } } },
+        ],
+      },
+    ],
   };
   const [all, graded] = await Promise.all([
     prisma.assignmentSubmission.groupBy({ by: ['assignment_id'], where, _count: { _all: true } }),

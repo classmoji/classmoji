@@ -154,7 +154,7 @@ export const loader = async ({ params, request, url }: Route.LoaderArgs) => {
       // File upload assignments with work handed in: counts only. A failed
       // read leaves them out, and the panel still shows the rest.
       ClassmojiService.assignmentSubmission
-        .gradingProgressForStaff(classroom.id)
+        .gradingProgressForStaff(classroom.id, userId)
         .catch((): { id: string; title: string; progress: number }[] => []),
       // This viewer's own browsing history — not other people's data
       // outside View as, so no audit row there (Ship Runbook: "A user
