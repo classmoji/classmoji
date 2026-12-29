@@ -195,7 +195,7 @@ export interface StudentCourseworkRow {
   countedScoreEmoji?: string | null;
   /** QUIZ: the counting attempt's score was adjusted by staff. */
   adjusted?: boolean;
-  /** QUIZ: when the counting attempt completed. SUBMISSION: when the student could first see the grade: its release, or the grading when that came later. */
+  /** QUIZ: when the counting attempt completed. SUBMISSION: when the grade last appeared to the student: its latest release, or the grading when that came later. */
   scoredAt: string | null;
   /**
    * REPO and QUIZ: whole hours late after the hours bought. A repo still open

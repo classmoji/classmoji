@@ -223,12 +223,36 @@ describe('generateStaffWeekSummary', () => {
       expect(clauses[0].chip).toEqual({ label: 'Grade Essay', href: essay.href });
     });
 
-    it('come after the repository queue when both have work', () => {
+    it('share the repository queue sentence when both have work', () => {
       const { clauses } = generate(5, 0, null, [], true, [], [lab]);
       expect(clauses.map(text)).toEqual([
-        '5 submissions could use a look.',
-        '1 file upload is waiting for a grade in Lab report.',
+        '5 submissions could use a look, and 1 file upload is waiting for a grade.',
       ]);
+      expect(clauses[0].chip).toEqual({ label: 'Open grading queue', href: GRADING_HREF });
+    });
+
+    // A class today with a draft linked, and an assessment this week: three sentences first.
+    const busyWeek = [
+      event({ title: 'Recursion basics' }),
+      event({ id: 'e2', title: 'Midterm: Recursion', event_type: 'ASSESSMENT' }),
+    ];
+    const draft = daybookEvent({
+      resources: [{ kind: 'page', id: 'p1', title: 'Lecture Slides', is_draft: true }],
+    });
+
+    it('are still named in a busy week, with or without repository work', () => {
+      for (const submissions of [0, 5]) {
+        const { clauses } = generate(submissions, 2, null, busyWeek, true, [draft], [essay]);
+        expect(clauses).toHaveLength(4);
+        expect(text(clauses[3])).toContain('2 file uploads');
+      }
+    });
+
+    it('are still named when the assignment has a very long title', () => {
+      const long = { ...essay, title: 'A very long title '.repeat(12).trim() };
+      const { clauses } = generate(0, 0, null, busyWeek, true, [draft], [long]);
+      expect(text(clauses[3])).toContain('2 file uploads are waiting for a grade in A very long');
+      expect(text(clauses[3])).toContain('….');
     });
 
     it('that could not be read never become "caught up"', () => {

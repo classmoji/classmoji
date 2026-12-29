@@ -109,11 +109,20 @@ export const generateStaffWeekSummary = (
   // isn't "all caught up" while a request is still waiting on them, even
   // with nothing left in the regular queue. So does any file upload waiting
   // for a grade: those are not in the repository queue.
+  // Both kinds of work share one sentence, so the cap on sentences never drops
+  // the uploads and leaves the repository count reading as all there is.
+  const uploadCount = (waitingUploads ?? []).reduce((sum, item) => sum + item.waiting, 0);
   if (needsAttentionCount > 0) {
     candidates.push({
       segments: [
         strong(`${needsAttentionCount} submission${needsAttentionCount === 1 ? '' : 's'}`),
-        plain(' could use a look.'),
+        ...(uploadCount > 0
+          ? [
+              plain(' could use a look, and '),
+              strong(`${uploadCount} file upload${uploadCount === 1 ? '' : 's'}`),
+              plain(` ${uploadCount === 1 ? 'is' : 'are'} waiting for a grade.`),
+            ]
+          : [plain(' could use a look.')]),
       ],
       chip: { label: 'Open grading queue', href: gradingHref },
     });
@@ -129,8 +138,8 @@ export const generateStaffWeekSummary = (
     });
   }
 
-  // 3.5. File uploads waiting for a grade.
-  const uploads = waitingUploadsClause(waitingUploads ?? []);
+  // 3.5. Only file uploads wait: name where, with a link.
+  const uploads = needsAttentionCount > 0 ? null : waitingUploadsClause(waitingUploads ?? []);
   if (uploads) candidates.push(uploads);
 
   // 4. OWNER only: due or opening this week, still unpublished.

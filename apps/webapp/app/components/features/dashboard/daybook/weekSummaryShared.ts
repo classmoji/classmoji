@@ -190,6 +190,18 @@ export interface WaitingUploadsItem {
   href: string;
 }
 
+/** A longer title is cut short, so it cannot push its own sentence over `CHAR_BUDGET`. */
+const MAX_TITLE_CHARS = 60;
+const shortTitle = (title: string) => {
+  const chars = [...title];
+  return chars.length > MAX_TITLE_CHARS
+    ? `${chars
+        .slice(0, MAX_TITLE_CHARS - 1)
+        .join('')
+        .trimEnd()}…`
+    : title;
+};
+
 /**
  * File uploads waiting for a grade, for every teaching-team summary (they have
  * no assigned grader). One clause for them all: `waitingUploads` comes with the
@@ -202,13 +214,14 @@ export const waitingUploadsClause = (
   if (!first) return null;
   const n = waitingUploads.reduce((sum, item) => sum + item.waiting, 0);
   const others = waitingUploads.length - 1;
+  const title = shortTitle(first.title);
   return {
     segments: [
       strong(`${n} file upload${n === 1 ? '' : 's'}`),
       plain(` ${n === 1 ? 'is' : 'are'} waiting for a grade in `),
-      strong(first.title),
+      strong(title),
       plain(others > 0 ? ` and ${others} other assignment${others === 1 ? '' : 's'}.` : '.'),
     ],
-    chip: { label: `Grade ${first.title}`, href: first.href },
+    chip: { label: `Grade ${title}`, href: first.href },
   };
 };
