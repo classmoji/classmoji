@@ -882,11 +882,12 @@ export interface AssignmentWriteInput {
   page_ids?: string[];
   slide_ids?: string[];
   /**
-   * REPO assignments only: which linked page is shown to students as this
-   * assignment's instructions (`student.$class.assignments_.$id`). Left out:
-   * unchanged. Null: clears an existing pin, falling back to the default
-   * order/created_at heuristic. Must name one of the assignment's own
-   * `page_ids` (its final set, after this same write), or this throws.
+   * REPO and SUBMISSION assignments only: which linked page is shown to
+   * students as this assignment's instructions
+   * (`student.$class.assignments_.$id`, `student.$class.handins.$id`). Left
+   * out: unchanged. Null: clears an existing pin, falling back to the
+   * default order/created_at heuristic. Must name one of the assignment's
+   * own `page_ids` (its final set, after this same write), or this throws.
    */
   instructions_page_id?: string | null;
 }

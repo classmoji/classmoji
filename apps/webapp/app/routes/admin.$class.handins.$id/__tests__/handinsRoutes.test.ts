@@ -40,6 +40,7 @@ vi.mock('@classmoji/services', () => ({
       startUpload: mocks.startUpload,
     },
     studentCoursework: { linkedMaterials: async () => new Map() },
+    page: { findFirstLinkedByAssignmentIds: async () => ({}) },
   },
 }));
 vi.mock('@classmoji/auth/refusal-audit', () => ({
@@ -57,7 +58,6 @@ vi.mock('~/utils/viewAudit.server', () => ({ recordView: async () => {} }));
 vi.mock('~/utils/mutationRefusal.server', () => ({ canMutate: () => true }));
 vi.mock('~/utils/courseworkMaterials.server', () => ({ courseworkMaterials: () => [] }));
 vi.mock('~/components/features/grading/GradesReleasedControl', () => ({ default: () => null }));
-vi.mock('~/components/features/assignments/CourseworkMaterials', () => ({ default: () => null }));
 vi.mock('~/components/ui/display/Emoji', () => ({ default: () => null }));
 vi.mock('~/components/features/media/mediaUploadOptions', () => ({ formatBytes: String }));
 vi.mock('antd', () => ({ Input: {}, Select: () => null, Switch: () => null }));

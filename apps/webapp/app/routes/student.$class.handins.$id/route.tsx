@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link, redirect, useFetcher } from 'react-router';
+import { Link, redirect, useFetcher, useNavigate } from 'react-router';
 import { Input } from 'antd';
 import dayjs from 'dayjs';
 import {
   IconAlertTriangle,
-  IconChevronLeft,
+  IconChevronDown,
   IconCircleCheck,
+  IconFileText,
+  IconPresentation,
   IconUsers,
   IconDownload,
   IconEye,
@@ -15,6 +17,7 @@ import {
 
 import { ClassmojiService } from '@classmoji/services';
 import { Pill, useCallout } from '@classmoji/ui-components';
+import { spendMenuKey } from '@classmoji/ui-components/menu-key';
 import {
   HANDIN_FILE_MAX_BYTES,
   HANDIN_MAX_FILES,
@@ -39,7 +42,17 @@ import {
   handInRefusalStatus,
 } from '~/utils/handInRefusals';
 import { courseworkMaterials } from '~/utils/courseworkMaterials.server';
-import CourseworkMaterials from '~/components/features/assignments/CourseworkMaterials';
+import { loadPagesNav } from '~/utils/pagesNav.server';
+import MenuDropdown from '~/components/ui/buttons/MenuDropdown';
+import {
+  PageViewPanel,
+  sitePageUrl,
+  usePagePeek,
+  type PageNavMessage,
+} from '~/components/features/pages';
+import BreadcrumbTrail from '~/components/ui/links/BreadcrumbTrail';
+import { CourseworkStatusPill } from '~/components/features/assignments/CourseworkTags';
+import TextLink from '~/components/ui/links/TextLink';
 import Emoji from '~/components/ui/display/Emoji';
 import { formatBytes } from '~/components/features/media/mediaUploadOptions';
 import HandInFileViewer, {
@@ -105,21 +118,43 @@ export const loader = async ({ params, request, url }: Route.LoaderArgs) => {
       },
     });
   }
-  const [accepted, materials] = await Promise.all([
+  const [accepted, materials, primaryPages] = await Promise.all([
     ClassmojiService.assignmentSubmission.isAcceptedStudent(classroom.id, userId),
     ClassmojiService.studentCoursework.linkedMaterials(classroom.id, [own.assignment.id]),
+    ClassmojiService.page.findFirstLinkedByAssignmentIds([own.assignment.id], {
+      classroomId: classroom.id,
+    }),
   ]);
+  // The one page this hand-in resolves to, same rule as the REPO instructions
+  // screen (student.$class.assignments_.$id): the pinned instructions page,
+  // else the first linked page by (order, created_at). A draft is never
+  // shown (treated as if there were no instructions page yet), never swapped
+  // for a different, lower-priority linked page.
+  const rawPrimaryPage = primaryPages[own.assignment.id] ?? null;
+  const primaryPage = rawPrimaryPage && !rawPrimaryPage.is_draft ? rawPrimaryPage : null;
+  const pagesNav = primaryPage ? await loadPagesNav(classroom.id) : null;
   const navFrom = navFromItem(url.search);
   const frozen = own.submission?.frozen === true;
   // A pending student accepts on their Classmoji classes page where students
   // need no git account, on the git host's invitation otherwise.
   const pendingNoGit = !accepted && studentsWithoutGit(classroom);
+  // Every other linked page/deck, same as the "Linked pages"/"Linked Slides"
+  // split on the REPO instructions screen: the instructions page itself isn't
+  // repeated here, it's already the content above.
+  const linked = courseworkMaterials(materials.get(own.assignment.id), classSlug);
+  const otherPages = linked.filter(m => m.kind === 'PAGE' && m.id !== primaryPage?.id);
+  const slideDecks = linked.filter(m => m.kind === 'SLIDE');
   return {
     classSlug,
     backLabel: navFrom?.label ?? 'Assignments',
     backTo: navFrom ? `/student/${classSlug}${navFrom.link}` : `/student/${classSlug}/assignments`,
     own,
-    materials: courseworkMaterials(materials.get(own.assignment.id), classSlug),
+    otherPages,
+    slideDecks,
+    primaryPage,
+    pagesUrl: process.env.PAGES_URL || 'http://localhost:7100',
+    siteOrigin: pagesNav?.siteOrigin ?? null,
+    siteSlug: primaryPage ? (pagesNav?.siteSlugByPageId[primaryPage.id] ?? null) : null,
     canSubmit:
       accepted &&
       canMutate(classroom, membership?.role) &&
@@ -292,8 +327,33 @@ const fmt = (value: string | Date | null | undefined) =>
   value ? dayjs(value).format('ddd MMM D, h:mm A') : null;
 
 const HandInPage = ({ loaderData }: Route.ComponentProps) => {
-  const { classSlug, own, materials, canSubmit, whyNot, acceptLink, filesAvailable } = loaderData;
+  const {
+    classSlug,
+    own,
+    otherPages,
+    slideDecks,
+    canSubmit,
+    whyNot,
+    acceptLink,
+    filesAvailable,
+    primaryPage,
+    pagesUrl,
+    siteOrigin,
+    siteSlug,
+  } = loaderData;
   const { assignment, submission } = own;
+  const navigate = useNavigate();
+  const peek = usePagePeek();
+  const [current, setCurrent] = useState(
+    primaryPage ? { pageId: primaryPage.id, title: primaryPage.title } : null
+  );
+  const onNav = (message: PageNavMessage) =>
+    setCurrent(previous => ({
+      pageId: message.pageId,
+      title: message.title || previous?.title || primaryPage!.title,
+    }));
+  const siteUrl = current ? sitePageUrl(siteOrigin, siteSlug ?? undefined) : null;
+  const openTarget = siteUrl ? { url: siteUrl, isSite: true } : null;
   const fetcher = useFetcher<ActionResult>();
   // Uploading the files comes first, then the submission itself.
   const [uploading, setUploading] = useState<{ done: number; total: number } | null>(null);
@@ -316,6 +376,7 @@ const HandInPage = ({ loaderData }: Route.ComponentProps) => {
 
   const callout = useCallout();
   const status = useRef<HTMLElement>(null);
+  const submitSection = useRef<HTMLElement>(null);
   // The answer already told to the student, so a re-render tells it once.
   const told = useRef<ActionResult | undefined>(undefined);
 
@@ -386,80 +447,189 @@ const HandInPage = ({ loaderData }: Route.ComponentProps) => {
 
   const due = assignment.studentDeadline;
   const pastDue = due != null && dayjs().isAfter(dayjs(due).add(own.extensionHours, 'hour'));
+  const isLate = (submission?.lateHours ?? 0) > 0 && !submission?.isLateOverride;
+  const hasReleasedGrade = assignment.gradesReleased && Boolean(submission?.gradeEmoji);
+  // Not submitted and still open: nothing to grade yet, so the Grade entry
+  // itself is left out rather than shown with a dash — same rule as the
+  // REPO instructions screen's row.
+  const showGrade = hasReleasedGrade || Boolean(submission) || pastDue;
 
   return (
     <div className="flex flex-col gap-4 max-w-6xl">
-      <Link
-        to={loaderData.backTo}
-        className="inline-flex items-center gap-1 text-sm text-ink-3 hover:text-ink-1 w-fit"
-      >
-        <IconChevronLeft size={16} /> {loaderData.backLabel}
-      </Link>
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-xl font-semibold text-ink-1">{assignment.title}</h1>
-        <span className="text-sm text-ink-3">
-          {due ? `Due ${fmt(due)}` : 'No due date'}
+      <BreadcrumbTrail
+        onBack={() => navigate(loaderData.backTo)}
+        backLabel={`Back to ${loaderData.backLabel}`}
+        items={[
+          { key: 'root', label: loaderData.backLabel, to: loaderData.backTo },
+          { key: 'current', label: assignment.title },
+        ]}
+      />
+
+      <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 mb-4 text-sm">
+        <span className="text-ink-3">
+          Due{' '}
+          <span className="text-ink-1 font-medium">{due ? fmt(due) : 'No due date'}</span>
           {own.extensionHours > 0 ? ` (+${own.extensionHours}h)` : ''}
         </span>
+        {!own.noTeam && (
+          <span className="flex items-center gap-1.5">
+            <CourseworkStatusPill status={submission ? 'SUBMITTED' : 'NOT_SUBMITTED'} />
+            {isLate && <Pill hue="amber">{submission!.lateHours}h late</Pill>}
+          </span>
+        )}
+        {assignment.isExtraCredit && <span className="text-ink-3">Extra credit</span>}
+        {!own.noTeam && showGrade && (
+          <span className="flex items-baseline gap-1.5 text-ink-3">
+            Grade
+            <span className="inline-flex items-center gap-1">
+              {hasReleasedGrade ? (
+                <Emoji emoji={submission!.gradeEmoji!} fontSize={16} />
+              ) : (
+                <span className="text-ink-1 font-medium">Pending</span>
+              )}
+            </span>
+          </span>
+        )}
+        {otherPages.length > 0 && (
+          <MenuDropdown
+            trigger={['click']}
+            placement="bottomLeft"
+            menu={{
+              items: otherPages.map(p => ({ key: p.id, label: p.title })),
+              // The page opens in the peek drawer, which takes focus.
+              onClick: spendMenuKey(({ key }) => {
+                const p = otherPages.find(m => m.id === key);
+                if (p) peek?.openPeek({ pageId: p.id, title: p.title, from: 'assignments' });
+              }),
+            }}
+          >
+            <button
+              type="button"
+              className="inline-flex items-center gap-1 text-ink-3 hover:text-ink-1"
+            >
+              <IconFileText size={14} className="shrink-0" />
+              Linked pages
+              <IconChevronDown size={13} className="shrink-0" />
+            </button>
+          </MenuDropdown>
+        )}
+        {slideDecks.length > 0 && (
+          <MenuDropdown
+            trigger={['click']}
+            placement="bottomLeft"
+            menu={{
+              items: slideDecks.map(d => ({ key: d.id, label: d.title })),
+              onClick: ({ key }) => {
+                const d = slideDecks.find(m => m.id === key);
+                if (d) window.open(d.href, '_blank', 'noreferrer');
+              },
+            }}
+          >
+            <button
+              type="button"
+              className="inline-flex items-center gap-1 text-ink-3 hover:text-ink-1"
+            >
+              <IconPresentation size={14} className="shrink-0" />
+              Linked Slides
+              <IconChevronDown size={13} className="shrink-0" />
+            </button>
+          </MenuDropdown>
+        )}
+        {!own.noTeam && primaryPage && (
+          <TextLink
+            className="ml-auto"
+            onClick={() => submitSection.current?.scrollIntoView({ behavior: 'smooth' })}
+          >
+            Jump to Submit
+          </TextLink>
+        )}
       </div>
 
-      <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_320px] lg:items-start">
+      {/* The comment thread always sits below the submission card, full
+          width, rather than cramped into a narrow side rail: a page of
+          instructions needs that width to read, and the no-page layout
+          matches it rather than diverging. */}
+      <div className="flex flex-col gap-4">
         <div className="min-w-0 rounded-2xl bg-panel ring-1 ring-line p-5 sm:p-6 flex flex-col gap-6">
-          {assignment.description ? (
-            <section>
-              <h2 className="text-sm font-semibold text-ink-1 mb-2">Instructions</h2>
-              <div className="whitespace-pre-wrap break-words text-sm text-ink-1">
-                {assignment.description}
-              </div>
-            </section>
-          ) : null}
-          <CourseworkMaterials materials={materials} />
-
-          {own.team && (
-            <section className="flex flex-wrap items-center gap-2 text-sm text-ink-2">
-              <IconUsers size={18} className="text-ink-3 shrink-0" />
-              <span className="font-medium text-ink-1">{own.team.name}</span>
-              <span className="text-ink-3">
-                {own.team.members
-                  .map(m => (m.id === loaderData.viewerId ? 'you' : (m.name ?? 'Unnamed student')))
-                  .join(', ')}
-              </span>
-              <span className="basis-full text-xs text-ink-3">
-                Your team submits together: anyone on it can submit or replace the files, and
-                everyone gets the same grade.
-              </span>
+          {primaryPage && (
+            <section className="min-h-[320px] overflow-hidden rounded-2xl bg-page-over">
+              <PageViewPanel
+                variant="docked"
+                pagesUrl={pagesUrl}
+                classSlug={classSlug}
+                pageRef={primaryPage.id}
+                title={current?.title ?? primaryPage.title}
+                openTarget={openTarget}
+                onNav={onNav}
+                homeRef={primaryPage.id}
+                homeTitle={primaryPage.title}
+                autoHeight
+                roleCeiling="STUDENT"
+                comments={false}
+              />
             </section>
           )}
-
-          {own.noTeam ? null : submission ? (
-            <section
-              ref={status}
-              role="status"
-              className="flex flex-wrap items-center gap-2 text-sm text-ink-2"
-            >
-              <IconCircleCheck size={18} className="text-mint-ink shrink-0" />
-              <Pill hue="mint">Submitted</Pill>
-              <span>{fmt(submission.submittedAt)}</span>
-              {submission.submittedBy && (
+          {/* Everything below reads as the submission itself, not the page of
+              instructions above it: kept to the same reading width the pages
+              reader uses by default, rather than the full card — whether or
+              not there is a page, so the two layouts never diverge. */}
+          <div className="w-full max-w-4xl mx-auto flex flex-col gap-6">
+            {own.team && (
+              <section className="flex flex-wrap items-center gap-2 text-sm text-ink-2">
+                <IconUsers size={18} className="text-ink-3 shrink-0" />
+                <span className="font-medium text-ink-1">{own.team.name}</span>
                 <span className="text-ink-3">
-                  by{' '}
-                  {submission.submittedBy.id === loaderData.viewerId
-                    ? 'you'
-                    : (submission.submittedBy.name ?? 'a teammate')}
+                  {own.team.members
+                    .map(m =>
+                      m.id === loaderData.viewerId ? 'you' : (m.name ?? 'Unnamed student')
+                    )
+                    .join(', ')}
                 </span>
-              )}
-              {submission.lateHours > 0 && <Pill hue="amber">{submission.lateHours}h late</Pill>}
-              {submission.isLateOverride && (
-                <span className="text-xs text-ink-3">Late penalty waived</span>
-              )}
-            </section>
-          ) : (
-            <section className="flex items-center gap-2 text-sm">
-              <Pill hue="honey">Not submitted yet</Pill>
-            </section>
-          )}
+                <span className="basis-full text-xs text-ink-3">
+                  Your team submits together: anyone on it can submit or replace the files, and
+                  everyone gets the same grade.
+                </span>
+              </section>
+            )}
 
-          {submission &&
+            {own.noTeam ? null : submission ? (
+              <section
+                ref={status}
+                role="status"
+                className="flex flex-wrap items-center gap-2 text-sm text-ink-2"
+              >
+                <IconCircleCheck size={18} className="text-mint-ink shrink-0" />
+                <Pill hue="mint">Submitted</Pill>
+                <span>{fmt(submission.submittedAt)}</span>
+                {submission.submittedBy && (
+                  <span className="text-ink-3">
+                    by{' '}
+                    {submission.submittedBy.id === loaderData.viewerId
+                      ? 'you'
+                      : (submission.submittedBy.name ?? 'a teammate')}
+                  </span>
+                )}
+                {submission.lateHours > 0 && <Pill hue="amber">{submission.lateHours}h late</Pill>}
+                {submission.isLateOverride && (
+                  <span className="text-xs text-ink-3">Late penalty waived</span>
+                )}
+              </section>
+            ) : (
+              <section className="flex items-center gap-2 text-sm">
+                <Pill hue="honey">Not submitted yet</Pill>
+              </section>
+            )}
+
+            {assignment.description && (
+              <section className="flex flex-col gap-3">
+                <h2 className="text-base font-semibold text-ink-1">Submission notes</h2>
+                <div className="whitespace-pre-wrap break-words text-sm text-ink-1">
+                  {assignment.description}
+                </div>
+              </section>
+            )}
+
+            {submission &&
           assignment.gradesReleased &&
           (submission.gradeEmoji || submission.feedback) ? (
             <section className="rounded-xl ring-1 ring-line p-4 flex flex-col gap-2">
@@ -491,7 +661,7 @@ const HandInPage = ({ loaderData }: Route.ComponentProps) => {
               </div>
             </section>
           ) : (
-            <section className="flex flex-col gap-3">
+            <section ref={submitSection} className="flex flex-col gap-3">
               <h2 className="text-base font-semibold text-ink-1">
                 {own.team ? "Your team's files" : 'Your files'}
               </h2>
@@ -666,9 +836,14 @@ const HandInPage = ({ loaderData }: Route.ComponentProps) => {
                   </div>
                 </div>
               )}
-              <label htmlFor="handin-notes" className="text-sm font-semibold text-ink-1">
-                Notes <span className="font-normal text-ink-3">(optional)</span>
-              </label>
+              <div>
+                <label htmlFor="handin-notes" className="text-sm font-semibold text-ink-1">
+                  Notes <span className="font-normal text-ink-3">(optional)</span>
+                </label>
+                <p className="text-xs text-ink-3">
+                  Part of this submission — for a question, use Comments below instead.
+                </p>
+              </div>
               <Input.TextArea
                 id="handin-notes"
                 rows={4}
@@ -725,6 +900,7 @@ const HandInPage = ({ loaderData }: Route.ComponentProps) => {
               )}
             </section>
           )}
+          </div>
         </div>
         {!own.noTeam && (
           <SubmissionComments

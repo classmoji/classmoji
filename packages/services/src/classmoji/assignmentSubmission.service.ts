@@ -178,6 +178,7 @@ const ASSIGNMENT_SELECT = {
   is_published: true,
   release_at: true,
   student_deadline: true,
+  grader_deadline: true,
   grades_released: true,
   team_tag_id: true,
 } satisfies Prisma.AssignmentSelect;
@@ -971,6 +972,7 @@ export interface OwnHandIn {
     description: string;
     studentDeadline: Date | null;
     gradesReleased: boolean;
+    isExtraCredit: boolean;
   };
   extensionHours: number;
   /**
@@ -1077,6 +1079,7 @@ export const findOwn = async ({
       description: instructions?.description ?? '',
       studentDeadline: assignment.student_deadline,
       gradesReleased: released,
+      isExtraCredit: assignment.is_extra_credit,
     },
     extensionHours,
     team:

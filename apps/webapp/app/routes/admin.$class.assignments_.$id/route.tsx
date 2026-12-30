@@ -7,11 +7,12 @@ import { IconEyeOff, IconRobot } from '@tabler/icons-react';
 import IconMore from '~/components/ui/buttons/IconMore';
 import MenuDropdown from '~/components/ui/buttons/MenuDropdown';
 import { spendMenuKey } from '@classmoji/ui-components/menu-key';
-import { Link, Outlet, redirect, useLocation, useNavigate, useSearchParams } from 'react-router';
+import { Outlet, redirect, useLocation, useNavigate, useSearchParams } from 'react-router';
 import { useMemo, useState } from 'react';
 
 import { ClassmojiService } from '@classmoji/services';
 import { BreadcrumbTrail, SearchInput, SegmentedControl } from '~/components';
+import TextLink from '~/components/ui/links/TextLink';
 import AssignmentFormModal from '~/components/features/assignments/AssignmentFormModal';
 import RepositoryFormDrawer from '~/components/features/repositories/RepositoryFormDrawer';
 import GradesReleasedControl, {
@@ -482,12 +483,12 @@ const AssignmentPage = ({ loaderData, params }: Route.ComponentProps) => {
                 Instructions{' '}
                 {instructionsPage ? (
                   <>
-                    <Link
+                    <TextLink
                       to={`/${rolePrefix}/${classSlug}/pages/${instructionsPage.id}?assignmentId=${assignment.id}${navFrom ? `&from=${navFrom.section}` : ''}`}
-                      className="text-ink-1 font-medium hover:underline underline-offset-2"
+                      important
                     >
                       {instructionsPage.title}
-                    </Link>
+                    </TextLink>
                     {instructionsPage.is_draft && (
                       <Tooltip title="Draft — not visible to students yet">
                         <IconEyeOff size={14} className="text-ink-4 shrink-0" />
@@ -547,9 +548,7 @@ const AssignmentPage = ({ loaderData, params }: Route.ComponentProps) => {
             >
               Assign graders
             </Button>
-            <Button variant="primary" onClick={() => setEditing(true)}>
-              Edit assignment
-            </Button>
+            <Button onClick={() => setEditing(true)}>Edit assignment</Button>
             <MenuDropdown
               trigger={['click']}
               placement="bottomRight"
