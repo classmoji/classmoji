@@ -37,6 +37,7 @@ const runner: CodeExerciseRunner = {
   release: 'abc',
   site: 'https://runner.example',
   preview: 'https://preview.example',
+  origins: ['https://app.example', 'https://pages.example', 'https://slides.example'],
   tokenUrl: '/token?page=1',
   user: 'user-1',
 };
@@ -129,6 +130,33 @@ describe('CodeExercise', () => {
   it('shows the code when no release is known to ask for', async () => {
     await show({ runner: { ...runner, release: null } });
     expect(seam.load).not.toHaveBeenCalled();
+  });
+
+  describe('in a frame', () => {
+    const framedBy = (...origins: string[]) =>
+      Object.defineProperty(window.location, 'ancestorOrigins', {
+        value: origins,
+        configurable: true,
+      });
+    afterEach(() => {
+      delete (window.location as { ancestorOrigins?: unknown }).ancestorOrigins;
+    });
+
+    it('runs in this deployment’s own apps, one in another', async () => {
+      framedBy('https://pages.example', 'https://app.example');
+      expect(ui.canRun(runner)).toBe(true);
+      await show();
+      expect(sandbox()).not.toBeNull();
+    });
+
+    it('shows the code when any other site holds the frame', async () => {
+      framedBy('https://app.example', 'https://lms.example');
+      expect(ui.canRun(runner)).toBe(false);
+      await show();
+      expect(sandbox()).toBeNull();
+      expect(host.textContent).toContain('greet();');
+      expect(seam.load).not.toHaveBeenCalled();
+    });
   });
 
   it('contains an exercise it cannot read', async () => {

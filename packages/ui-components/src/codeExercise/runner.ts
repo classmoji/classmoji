@@ -12,6 +12,8 @@ export interface CodeExerciseRunner {
   release: string | null;
   site: string;
   preview: string;
+  /** This deployment's own apps, the only sites the runner lets hold its frame. */
+  origins: string[];
   /** Answers `{ token }` to whoever may view this page or deck. */
   tokenUrl: string;
   /** Where each reader's own code is kept on their device; null = signed out, kept nowhere. */
@@ -20,9 +22,16 @@ export interface CodeExerciseRunner {
 
 const releaseOf = (runner: CodeExerciseRunner) => runner.release ?? mojishellRelease?.id ?? null;
 
+/**
+ * Whether another site holds this document in a frame, at any depth: the browser
+ * would then refuse the runner's. One that cannot tell (Firefox) finds out by trying.
+ */
+const framedElsewhere = ({ origins }: CodeExerciseRunner): boolean =>
+  Array.from(window.location.ancestorOrigins ?? []).some(origin => !origins.includes(origin));
+
 /** Whether exercises run here. False on a server: it must not change the first render. */
 export const canRun = (runner: CodeExerciseRunner | null): runner is CodeExerciseRunner =>
-  mojishellAvailable && runner !== null && releaseOf(runner) !== null;
+  mojishellAvailable && runner !== null && releaseOf(runner) !== null && !framedElsewhere(runner);
 
 async function fetchToken(url: string): Promise<string> {
   const response = await fetch(url, { headers: { accept: 'application/json' } });

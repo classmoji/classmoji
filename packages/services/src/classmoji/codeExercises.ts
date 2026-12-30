@@ -56,13 +56,13 @@ export interface CodeExerciseRunnerInfo {
   release: string | null;
   site: string;
   preview: string;
+  /** The origins a token names: this deployment's own apps, which may hold the frame. */
+  origins: string[];
 }
 
 export interface CodeExerciseRunner extends CodeExerciseRunnerInfo {
   issuer: string;
   contractVersion: number;
-  /** The origins a token names: this deployment's own apps. */
-  origins: string[];
   privateJwk: JWK;
   kid: string;
   /** Published beside the signing key: the next one, or the last. */
@@ -260,7 +260,9 @@ export function codeExerciseRunnerFor(
 ): CodeExerciseRunnerInfo | null {
   if (classroom?.code_exercises_enabled !== true || confined) return null;
   const runner = resolveCodeExerciseRunner(env);
-  return runner && { release: runner.release, site: runner.site, preview: runner.preview };
+  if (!runner) return null;
+  const { release, site, preview, origins } = runner;
+  return { release, site, preview, origins };
 }
 
 /** Signs a token for one runner frame. The caller has checked who is asking. */

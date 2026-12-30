@@ -205,6 +205,11 @@ describe('a class', () => {
       release: null,
       site: 'https://runner.test',
       preview: 'https://preview.test',
+      origins: [
+        'https://app.example.test',
+        'https://pages.example.test',
+        'https://slides.example.test',
+      ],
     });
     expect(codeExerciseRunnerFor({ code_exercises_enabled: false }, {}, env)).toBeNull();
     expect(codeExerciseRunnerFor({}, {}, env)).toBeNull();
