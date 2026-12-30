@@ -50,6 +50,22 @@ export function deliveryHostOf(origin: string | null | undefined): string | null
 const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /**
+ * What follows the media id in a signed URL: the variant (`orig.png`) and a
+ * query of `name=value` pairs.
+ *
+ * It names what a signed URL holds (`signMediaUrl`: base64url values and
+ * numbers) instead of what may not follow one. A URL can sit in code, where a
+ * backtick, a comma, a semicolon or a bracket after it belongs to the author.
+ * The `&` between pairs may be escaped, for HTML or for JSON.
+ *
+ * `packages/services/src/media/signedMediaUrl.ts` is the server's copy; this
+ * file imports nothing.
+ */
+const PAIR = '[a-z0-9_]+=[a-z0-9_-]*';
+const AND = '(?:&(?:amp;|#38;|#x26;)*|\\\\u0026)';
+const VARIANT_AND_QUERY = `[a-z0-9_-]+(?:\\.[a-z0-9_-]+)*(?:\\?${PAIR}(?:${AND}${PAIR})*)?`;
+
+/**
  * The html with each signed media URL of OURS turned back into its
  * `media://{id}` reference — the editor's diff, not a save.
  *
@@ -73,12 +89,18 @@ export function canonicalMediaUrls(
   const signed = new RegExp(
     `https?://${escapeRegExp(host)}/c/${escapeRegExp(classroomId)}/media/` +
       `([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/` +
-      // Up to the end of the URL: through an `&amp;`-escaped query, but never
-      // past an HTML-escaped quote (`url(&quot;…&quot;)` in an inline style
-      // keeps its closing quote), nor past a backslash (`\"` or `\n` after it in
-      // a code block's JSON).
-      `(?:(?!&(?:quot|#34|#39);)[^"'\\s)<>\\\\])*`,
+      VARIANT_AND_QUERY +
+      // A fragment that ends the value; see below.
+      `(#[^\\s"<>/\\\\]*(?="|$))?`,
     'gi'
   );
-  return html.replace(signed, (_match, id: string) => `media://${id.toLowerCase()}`);
+  return html.replace(signed, (_match, id: string, fragment: string | undefined, at: number) => {
+    const ref = `media://${id.toLowerCase()}`;
+    if (!fragment) return ref;
+    // An attribute that is this one URL (or a section attribute's bare value)
+    // must become the bare reference: one with a fragment does not resolve.
+    // Anywhere else the fragment is text, and stays.
+    const wholeValue = at === 0 || html.slice(at - 2, at) === '="';
+    return wholeValue ? ref : ref + fragment;
+  });
 }

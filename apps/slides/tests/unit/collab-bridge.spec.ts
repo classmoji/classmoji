@@ -696,6 +696,41 @@ test.describe('live deck bridge', () => {
     t.bridge.destroy();
   });
 
+  test('an unrelated edit keeps the code around a media reference', async () => {
+    const code = [
+      `const a=\`${MEDIA_REF}\`;show(a);`,
+      `[${MEDIA_REF}];show();`,
+      `${MEDIA_REF},${MEDIA_REF};show();`,
+      `play("${MEDIA_REF}#t=5");`,
+    ].join('\n');
+    const block = `<div class="sandpack-embed"><script type="application/json" data-sandpack-files="">${JSON.stringify({ '/index.js': code })}</script></div>`;
+    const videos = `${MEDIA_REF},${MEDIA_REF}`;
+    const t = setup();
+    insertSlide(
+      t.remote,
+      'code0001',
+      { html: `<h2>Before</h2>${block}`, attrs: { 'data-background-video': videos } },
+      { parent: null, after: 'aaaa0001' }
+    );
+    await tick();
+    await tick();
+    const el = t.section('code0001');
+    expect(el.innerHTML).toContain(MEDIA_URL); // shown signed
+    t.setCurrent('code0001');
+    (el.querySelector('h2') as HTMLElement).textContent = 'After';
+    el.setAttribute('data-background-video-loop', '');
+    t.bridge.flushLocal();
+    t.session.ack();
+    t.bridge.flushLocal();
+    t.session.ack();
+    expect(t.remoteHtml('code0001')).toBe(`<h2>After</h2>${block}`);
+    const attrs = (deckSlides(t.remote).get('code0001') as Y.Map<unknown>).get(
+      'attrs'
+    ) as Y.Map<string>;
+    expect(attrs.get('data-background-video')).toBe(videos);
+    t.bridge.destroy();
+  });
+
   test('display makes handlers and script URLs inert; the stored html is untouched', async () => {
     const t = setup();
     const stored =
