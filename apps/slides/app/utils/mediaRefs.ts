@@ -75,8 +75,9 @@ export function canonicalMediaUrls(
       `([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/` +
       // Up to the end of the URL: through an `&amp;`-escaped query, but never
       // past an HTML-escaped quote (`url(&quot;…&quot;)` in an inline style
-      // keeps its closing quote).
-      `(?:(?!&(?:quot|#34|#39);)[^"'\\s)<>])*`,
+      // keeps its closing quote), nor past a backslash (`\"` or `\n` after it in
+      // a code block's JSON).
+      `(?:(?!&(?:quot|#34|#39);)[^"'\\s)<>\\\\])*`,
     'gi'
   );
   return html.replace(signed, (_match, id: string) => `media://${id.toLowerCase()}`);
