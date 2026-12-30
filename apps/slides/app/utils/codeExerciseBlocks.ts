@@ -58,6 +58,16 @@ export function markCopiedExercises(root: ParentNode): void {
   }
 }
 
+/**
+ * The exercise blocks a selection holds, on slides that can be edited here:
+ * those whose stored exercise is in it, so the ones a copy of it carries.
+ */
+export function selectedExerciseBlocks(deck: Element, range: Range): Element[] {
+  return [...deck.querySelectorAll(`section[contenteditable="true"] ${EMBED} > ${SCRIPT}`)]
+    .filter(script => range.intersectsNode(script))
+    .map(script => script.closest('.sl-block') ?? (script.parentElement as Element));
+}
+
 /** Copied embeds as they were stored: the exercise back in its script tag. */
 function restoreCopiedExercises(root: ParentNode): void {
   for (const embed of root.querySelectorAll(`${EMBED}[${COPIED_ATTR}]`)) {

@@ -140,6 +140,81 @@ test.describe('copy and paste', () => {
     e.stop();
   });
 
+  /**
+   * A cut of what `select` puts in the range, where the browser's own delete
+   * leaves the exercise where it is (its content is not editable). Returns how
+   * often it was asked to delete, and what went on the clipboard.
+   */
+  function cut(e: ReturnType<typeof editor>, select: (range: Range) => void, type = 'cut') {
+    const range = e.doc.createRange();
+    select(range);
+    const selection = e.doc.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+    let deletes = 0;
+    e.doc.execCommand = () => {
+      deletes += 1;
+      return false;
+    };
+    const event = new e.doc.defaultView!.Event(type, { bubbles: true, cancelable: true });
+    const held: Record<string, string> = {};
+    Object.assign(event, {
+      clipboardData: { setData: (format: string, data: string) => (held[format] = data) },
+    });
+    e.section.dispatchEvent(event);
+    return { deletes, html: held['text/html'] };
+  }
+  const exercisesOn = (e: ReturnType<typeof editor>) =>
+    e.section.querySelectorAll('.sl-block').length;
+
+  test('a cut takes the exercise the browser leaves, and says the slide changed', () => {
+    const drawnText = (e: ReturnType<typeof editor>) =>
+      e.section.querySelector('.mojishell-mount')!.firstChild!;
+    for (const select of [
+      (e: ReturnType<typeof editor>) => (range: Range) => range.selectNodeContents(e.section),
+      (e: ReturnType<typeof editor>) => (range: Range) =>
+        range.selectNode(e.section.querySelector('.sl-block')!),
+      // As "select all" leaves it: ending in what is drawn.
+      (e: ReturnType<typeof editor>) => (range: Range) => {
+        range.setStart(e.section.querySelector('h2')!.firstChild!, 0);
+        range.setEnd(drawnText(e), 0);
+      },
+    ]) {
+      const e = editor();
+      e.section.setAttribute('contenteditable', 'true');
+      const inputs: string[] = [];
+      e.doc.addEventListener('input', event => inputs.push((event as InputEvent).inputType));
+      const { html } = cut(e, select(e));
+      expect(html).toContain('data-cm-copied-exercise');
+      expect(exercisesOn(e)).toBe(0);
+      expect(inputs).toEqual(['deleteByCut']);
+      e.stop();
+    }
+  });
+
+  test('a cut leaves an exercise it did not take, and a copy leaves all', () => {
+    const contents = (e: ReturnType<typeof editor>) => (range: Range) =>
+      range.selectNodeContents(e.section);
+    const kept = (
+      select: (e: ReturnType<typeof editor>) => (range: Range) => void,
+      type = 'cut',
+      editable = 'true'
+    ) => {
+      const e = editor();
+      e.section.setAttribute('contenteditable', editable);
+      cut(e, select(e), type);
+      e.stop();
+      return exercisesOn(e);
+    };
+    expect(kept(e => range => range.selectNodeContents(e.section.querySelector('h2')!))).toBe(1);
+    expect(
+      kept(e => range => range.selectNodeContents(e.section.querySelector('.mojishell-mount')!))
+    ).toBe(1);
+    expect(kept(contents, 'copy')).toBe(1);
+    // A slide someone else is editing.
+    expect(kept(contents, 'cut', 'false')).toBe(1);
+  });
+
   test('a drawn block copied from elsewhere, with no exercise in it, is not kept', () => {
     const e = editor();
     e.paste(
