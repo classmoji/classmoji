@@ -418,6 +418,27 @@ describe('page_content_outline', () => {
     expect(mocks.loadPageContent.mock.calls[0][1]).toMatchObject({ skipCache: true });
   });
 
+  it('previews a code exercise by its title', async () => {
+    const block = (id: string, exercise: string) => ({
+      id,
+      type: 'codeExercise',
+      props: { exercise },
+    });
+    mocks.loadPageContent.mockResolvedValue(
+      jsonContent([
+        block('one', JSON.stringify({ title: 'Greet a friend', files: [] })),
+        block('none', ''),
+      ])
+    );
+    const payload = parse(
+      await pageContentOutlineTool.handler({ classroom: 'org/x', page_id: PAGE_ID }, CTX)
+    );
+    expect(payload.blocks.map((b: { preview: string }) => b.preview)).toEqual([
+      'Greet a friend',
+      '',
+    ]);
+  });
+
   it('derived ids are STABLE: outline twice yields identical ids', async () => {
     mocks.loadPageContent.mockResolvedValue(jsonContent(DOC()));
     const first = parse(

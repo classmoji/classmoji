@@ -46,17 +46,24 @@ describe('the content check loader', () => {
       props: { exercise },
       children: [],
     });
-    const good = JSON.stringify({
+    const exercise = {
       format: 'mojishell.exercise',
       formatVersion: 1,
+      language: 'javascript',
       files: [{ path: 'main.js', content: '' }],
-    });
+    };
     const blocks = [
       block('empty', ''),
-      block('good', good),
+      block('good', JSON.stringify(exercise)),
+      block('no-language', JSON.stringify({ ...exercise, language: undefined })),
       { id: 'p', type: 'paragraph', content: [], children: [block('bad', '{')] },
     ];
     await expect(pageContentProblems(blocks)).resolves.toEqual([
+      {
+        blockId: 'no-language',
+        blockType: 'codeExercise',
+        problem: 'the exercise has no language',
+      },
       expect.objectContaining({ blockId: 'bad', blockType: 'codeExercise' }),
     ]);
   });

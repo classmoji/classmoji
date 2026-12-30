@@ -84,6 +84,8 @@ describe('codeExerciseProblem', () => {
     ['not JSON', '{', /not a JSON object/],
     ['another format', json({ format: 'other' }), /format must be/],
     ['no version', json({ formatVersion: undefined }), /formatVersion/],
+    ['no language', json({ language: undefined }), /no language/],
+    ['a blank language', json({ language: ' ' }), /no language/],
     ['no files', json({ files: [] }), /no files/],
     ['a file with no text', json({ files: [{ path: 'a' }] }), /path and content/],
     [

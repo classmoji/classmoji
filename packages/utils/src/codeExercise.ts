@@ -85,8 +85,8 @@ export function codeExerciseText(json: unknown): string {
 
 /**
  * What is wrong with an exercise's outer shape, as a sentence, or null: it is
- * JSON of this format, has files with a path and text, and is within the size
- * limits. Not a full check (see above).
+ * JSON of this format, names a language, has files with a path and text, and is
+ * within the size limits. Not a full check (see above).
  */
 export function codeExerciseProblem(json: unknown): string | null {
   if (typeof json !== 'string') return 'the exercise must be JSON text';
@@ -99,6 +99,7 @@ export function codeExerciseProblem(json: unknown): string | null {
   if (!Number.isInteger(exercise.formatVersion)) {
     return 'the exercise has no formatVersion number';
   }
+  if (!textOf(exercise.language).trim()) return 'the exercise has no language';
   const { files } = exercise;
   if (!Array.isArray(files) || files.length === 0) return 'the exercise has no files';
   if (files.length > CODE_EXERCISE_MAX_FILES) {
