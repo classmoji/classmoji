@@ -15,15 +15,15 @@
  * and `WEBAPP_URL`, `PAGES_URL` and `SLIDES_URL` name the three apps. One that
  * is wrong counts as no runner, and the log says which.
  *
- * To change the key without a gap, `MOJISHELL_TOKEN_OTHER_KEYS` holds further
- * public keys (a JSON list of JWKs) that are published and never sign:
- *  1. add the next key's public half there, in every app;
+ * To change the key without a gap, `MOJISHELL_TOKEN_OTHER_KEYS` holds public
+ * keys (a JSON list of JWKs) that are published and never sign. The signing key
+ * may be listed too, so each step changes one variable:
+ *  1. list the public halves of the signing key and the next one, in every app;
  *  2. wait until no cache holds the older key set (an hour, its `max-age`);
- *  3. make the next key `MOJISHELL_TOKEN_KEY`, and the last one's public half
- *     the other key;
- *  4. ten minutes after every app runs with that, remove the last key: its
- *     tokens have expired by then (`CODE_EXERCISE_TOKEN_SECONDS`), also by a
- *     clock that is a little behind.
+ *  3. make the next key `MOJISHELL_TOKEN_KEY`;
+ *  4. ten minutes after every app runs with that, empty the list: the last
+ *     key's tokens have expired by then (`CODE_EXERCISE_TOKEN_SECONDS`), also
+ *     by a clock that is a little behind.
  *
  * In development `MOJISHELL_RUNNER_RECORD` names the record file the local
  * runner writes instead (vendor/mojishell/scripts/local-runner.mjs). It is read
@@ -47,6 +47,9 @@ export const CODE_EXERCISE_TOKEN_SECONDS = 5 * 60;
 
 /** The most origins one token may name, for the runner. */
 const MAX_ORIGINS = 8;
+
+/** The most keys the runner takes in one published set. */
+const MAX_KEYS = 16;
 
 /** What the runner takes as a key id; one starting `dev-` only from a development key set. */
 const KEY_ID = /^(?!dev-)[A-Za-z0-9_-]{1,64}$/;
@@ -124,20 +127,26 @@ function parsed(json: string | undefined): unknown {
   }
 }
 
-/** The further public keys; null when they are not a list the runner takes. */
+/**
+ * The further public keys, without the signing key when it is listed too; null
+ * when the runner would not take the set: one id for two keys, or too many.
+ */
 function otherKeysFrom(
   json: string | undefined,
-  kid: unknown
+  signing: { x: string; kid: string } | null
 ): { x: string; kid: string }[] | null {
   if (!json?.trim()) return [];
   const list = parsed(json);
   if (!Array.isArray(list)) return null;
-  const keys: { x: string; kid: string }[] = [];
+  const keys = new Map<string, string>(signing ? [[signing.kid, signing.x]] : []);
   for (const key of list) {
     if (!isPublicKey(key) || !isKeyId(key.kid)) return null;
-    keys.push({ x: key.x, kid: key.kid });
+    if ((keys.get(key.kid) ?? key.x) !== key.x) return null;
+    keys.set(key.kid, key.x);
   }
-  return new Set([kid, ...keys.map(key => key.kid)]).size === keys.length + 1 ? keys : null;
+  if (keys.size > MAX_KEYS) return null;
+  if (signing) keys.delete(signing.kid);
+  return [...keys].map(([kid, x]) => ({ x, kid }));
 }
 
 const said = new Set<string>();
@@ -198,7 +207,10 @@ function runnerFromSettings(env: Env): CodeExerciseRunner | null {
   const key = parsed(env.MOJISHELL_TOKEN_KEY);
   const privateJwk = isSigningKey(key) ? key : null;
   const kid = isKeyId(privateJwk?.kid) ? privateJwk.kid : null;
-  const otherKeys = otherKeysFrom(env.MOJISHELL_TOKEN_OTHER_KEYS, kid);
+  const otherKeys = otherKeysFrom(
+    env.MOJISHELL_TOKEN_OTHER_KEYS,
+    privateJwk && kid ? { x: privateJwk.x, kid } : null
+  );
   if (site && preview && issuer && privateJwk && kid && otherKeys && APPS.every(address)) {
     return {
       release: null,
@@ -239,10 +251,12 @@ export const codeExercisesConfigured = (env: Env = process.env): boolean =>
 /**
  * The pages an app opens when it signs someone out, so that the code they kept
  * on the device is deleted (`clearSavedCodeAt`): the pages and slides apps each
- * have their own. None without a runner, when no code is kept.
+ * have their own. None without a runner, when no code is kept. The addresses
+ * are all it needs: an app that only signs people out has no signing key.
  */
 export function savedCodeUrls(env: Env = process.env): string[] {
-  if (!codeExercisesConfigured(env)) return [];
+  const local = env.NODE_ENV !== 'production' && env.MOJISHELL_RUNNER_RECORD?.trim();
+  if (!originOf(env.MOJISHELL_RUNNER_URL) && !local) return [];
   return [env.PAGES_URL, env.SLIDES_URL]
     .map(originOf)
     .filter(origin => origin !== null)

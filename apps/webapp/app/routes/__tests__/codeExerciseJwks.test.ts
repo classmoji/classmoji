@@ -51,6 +51,13 @@ describe('GET /code-exercises/jwks.json', () => {
     expect(text).not.toContain(next.d);
   });
 
+  it('answers the signing key once when it is also listed among the others', async () => {
+    const [signing, next] = [newKey('key-1'), newKey('key-2')];
+    setKeys(JSON.stringify(signing), JSON.stringify([signing, next]));
+    const { keys } = (await (await loader()).json()) as { keys: { kid: string }[] };
+    expect(keys.map(key => key.kid)).toEqual(['key-1', 'key-2']);
+  });
+
   it('is an empty set, not an error, without a runner or with a key that is none', async () => {
     for (const key of ['', 'not json', '{"kty":"OKP"}']) {
       setKeys(key);

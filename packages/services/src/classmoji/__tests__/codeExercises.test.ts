@@ -56,6 +56,19 @@ describe('signing out', () => {
     ]);
     expect(savedCodeUrls({ ...APPS })).toEqual([]);
   });
+
+  it('needs no signing key, and minds none that is wrong', () => {
+    const { PAGES_URL, SLIDES_URL, MOJISHELL_RUNNER_URL } = deployed();
+    const admin = { NODE_ENV: 'production', PAGES_URL, SLIDES_URL, MOJISHELL_RUNNER_URL };
+    expect(savedCodeUrls(admin)).toEqual(savedCodeUrls(deployed()));
+    expect(savedCodeUrls({ ...admin, MOJISHELL_TOKEN_KEY: 'nonsense' })).toHaveLength(2);
+  });
+
+  it('counts the local runner in development only', () => {
+    const local = { ...APPS, MOJISHELL_RUNNER_RECORD: '/tmp/record.json' };
+    expect(savedCodeUrls({ ...local, NODE_ENV: 'development' })).toHaveLength(2);
+    expect(savedCodeUrls({ ...local, NODE_ENV: 'production' })).toEqual([]);
+  });
 });
 
 describe('the deployment', () => {
@@ -155,13 +168,42 @@ describe('changing the key', () => {
     }
   });
 
+  const env = (others: unknown, key: unknown = { ...privateJwk, kid: 'key-1' }) => ({
+    ...deployed(),
+    MOJISHELL_TOKEN_KEY: JSON.stringify(key),
+    MOJISHELL_TOKEN_OTHER_KEYS: JSON.stringify(others),
+  });
+  const first = () => ({ ...privateJwk, kid: 'key-1' });
+
   it('publishes public halves only, and no key twice', () => {
-    const env = (others: unknown) => ({
-      ...deployed(),
-      MOJISHELL_TOKEN_OTHER_KEYS: JSON.stringify(others),
-    });
     expect(JSON.stringify(codeExerciseKeySet(env([next()])))).not.toContain(otherJwk.d);
+    expect(kids(env([publicOf(first()), publicOf(next()), publicOf(next())]))).toEqual([
+      'key-1',
+      'key-2',
+    ]);
+  });
+
+  it('has no runner when one id names two keys', () => {
     expect(codeExerciseKeySet(env([{ ...next(), kid: 'key-1' }]))).toEqual({ keys: [] });
+    expect(codeExerciseKeySet(env([next(), { ...first(), kid: 'key-2' }]))).toEqual({ keys: [] });
+  });
+
+  it('works at every step when the two variables change one at a time, in either order', () => {
+    const [one, two] = [publicOf(first()), publicOf(next())];
+    // Both listed ahead: the switch is one edit.
+    expect(kids(env([one, two]))).toEqual(['key-1', 'key-2']);
+    expect(kids(env([one, two], next()))).toEqual(['key-2', 'key-1']);
+    // Only the next one listed: the signing key first, or the list first.
+    expect(kids(env([two], next()))).toEqual(['key-2']);
+    expect(kids(env([one]))).toEqual(['key-1']);
+  });
+
+  it('publishes at most the sixteen keys a runner takes', () => {
+    const others = (count: number) =>
+      Array.from({ length: count }, (_, i) => ({ ...publicOf(next()), kid: `other-${i}` }));
+    expect(kids(env(others(15)))).toHaveLength(16);
+    expect(kids(env([publicOf(first()), ...others(15)]))).toHaveLength(16);
+    expect(kids(env(others(16)))).toEqual([]);
   });
 });
 
