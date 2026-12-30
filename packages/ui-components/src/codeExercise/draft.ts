@@ -1,0 +1,61 @@
+import type {
+  MojishellAuthoring,
+  MojishellExercise,
+  MojishellFileChange,
+  MojishellResult,
+} from '@classmoji/ui-components/mojishell';
+
+/**
+ * The edit dialog's steps over an exercise, as plain functions over
+ * Mojishell's authoring helpers. The author's code lives in a sandbox while
+ * they type; `withFiles` brings it back into the exercise.
+ */
+
+/**
+ * The exercise as the author's sandbox gets it: under an id of its own (so no
+ * reader's saved code meets it), with every file open to edit. The seed of a
+ * SQL exercise is the exception: no sandbox may change it, so it stays
+ * read-only and the dialog has a field for it.
+ */
+export function authorCopy(exercise: MojishellExercise, id: string): MojishellExercise {
+  const paths = exercise.files.map(file => file.path);
+  const first = exercise.tabOrder ?? [];
+  return {
+    ...exercise,
+    id,
+    files: exercise.files.map(({ path, content }) => ({
+      path,
+      content,
+      role: path === exercise.seed ? 'read-only' : 'starter',
+    })),
+    tabOrder: [...first, ...paths.filter(path => !first.includes(path))],
+  };
+}
+
+/** `exercise` with the text the author has typed. */
+export function withFiles(
+  authoring: MojishellAuthoring,
+  exercise: MojishellExercise,
+  typed: Record<string, string>
+): MojishellResult {
+  const changes: MojishellFileChange[] = exercise.files
+    .filter(file => Object.hasOwn(typed, file.path) && typed[file.path] !== file.content)
+    .map(file => ({ type: 'change', path: file.path, content: typed[file.path] }));
+  if (changes.length === 0) return { ok: true, exercise };
+  return authoring.editExercise(exercise, { files: changes });
+}
+
+const withoutRevision = (exercise: MojishellExercise) => {
+  const { revision: _revision, ...rest } = exercise;
+  return JSON.stringify(rest);
+};
+
+/** Whether two versions of an exercise differ in anything but their number. */
+export const differs = (a: MojishellExercise, b: MojishellExercise): boolean =>
+  withoutRevision(a) !== withoutRevision(b);
+
+/** What a save stores: one revision on from the stored exercise, however many steps it took. */
+export const nextRevision = (
+  stored: MojishellExercise,
+  edited: MojishellExercise
+): MojishellExercise => ({ ...edited, revision: stored.revision + 1 });

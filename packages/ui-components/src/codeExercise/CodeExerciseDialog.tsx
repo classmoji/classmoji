@@ -1,0 +1,400 @@
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import type {
+  MojishellAuthoring,
+  MojishellEdit,
+  MojishellExercise,
+  MojishellFileRole,
+  MojishellModule,
+  MojishellProblem,
+} from '@classmoji/ui-components/mojishell';
+import { authorCopy, differs, nextRevision, withFiles } from './draft.ts';
+import { keepEvents } from './keepEvents.ts';
+import { registryFor, type CodeExerciseRunner } from './runner.ts';
+
+interface CodeExerciseDialogProps {
+  /** The stored exercise, as JSON. */
+  exercise: string;
+  runner: CodeExerciseRunner;
+  mojishell: MojishellModule;
+  /** Called once, with the next revision, and only when something changed. */
+  onSave: (exercise: string) => void;
+  onClose: () => void;
+}
+
+const ROLES: ReadonlyArray<{ role: MojishellFileRole; label: string }> = [
+  { role: 'starter', label: 'Students edit it' },
+  { role: 'read-only', label: 'Students read it' },
+  { role: 'hidden', label: 'Hidden from students' },
+];
+
+const LAYOUTS = [
+  { layout: '', label: 'Automatic' },
+  { layout: 'preview-right', label: 'Preview beside the code' },
+  { layout: 'preview-bottom', label: 'Preview under the code' },
+  { layout: 'preview-only', label: 'Preview only' },
+] as const;
+
+const parse = (json: string): unknown => {
+  try {
+    return JSON.parse(json);
+  } catch {
+    return null;
+  }
+};
+
+let sandboxes = 0;
+/** An id no other sandbox of this document has. */
+const newSandboxId = () => `edit-${(sandboxes += 1)}`;
+
+/** What is wrong, one line each, named by file rather than by place in the JSON. */
+function Problems({ problems }: { problems: MojishellProblem[] }) {
+  if (problems.length === 0) return null;
+  return (
+    <ul role="alert" className="code-exercise-problem">
+      {problems.map((problem, index) => (
+        <li key={index}>
+          {problem.file && !problem.message.includes(problem.file) && (
+            <>
+              <code>{problem.file}</code>{' '}
+            </>
+          )}
+          {problem.message}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+interface FileRowProps {
+  file: MojishellExercise['files'][number];
+  /** The exercise needs it: it cannot be removed. */
+  fixed: boolean;
+  onEdit: (edit: MojishellEdit) => boolean;
+}
+
+function FileRow({ file, fixed, onEdit }: FileRowProps) {
+  const [name, setName] = useState(file.path);
+  const rename = () => {
+    const to = name.trim();
+    if (to === file.path) return setName(file.path);
+    if (!to || !onEdit({ files: [{ type: 'rename', path: file.path, to }] })) setName(file.path);
+  };
+  // A role this menu does not offer (another tool set it) is kept and shown.
+  const roles = ROLES.some(({ role }) => role === file.role)
+    ? ROLES
+    : [...ROLES, { role: file.role, label: file.role }];
+  return (
+    <li className="code-exercise-file-row">
+      <input
+        aria-label={`Name of ${file.path}`}
+        value={name}
+        onChange={event => setName(event.target.value)}
+        onBlur={rename}
+        onKeyDown={event => {
+          if (event.key === 'Enter') event.currentTarget.blur();
+        }}
+      />
+      <select
+        aria-label={`Who sees ${file.path}`}
+        value={file.role}
+        onChange={event =>
+          onEdit({
+            files: [
+              { type: 'change', path: file.path, role: event.target.value as MojishellFileRole },
+            ],
+          })
+        }
+      >
+        {roles.map(({ role, label }) => (
+          <option key={role} value={role}>
+            {label}
+          </option>
+        ))}
+      </select>
+      <button
+        type="button"
+        className="code-exercise-button"
+        aria-label={`Remove ${file.path}`}
+        disabled={fixed}
+        onClick={() => onEdit({ files: [{ type: 'remove', path: file.path }] })}
+      >
+        Remove
+      </button>
+    </li>
+  );
+}
+
+/**
+ * The author's dialog: title, instructions and files beside a sandbox that
+ * holds the code being written and runs it. Nothing is stored until Save.
+ */
+export function CodeExerciseDialog({
+  exercise,
+  runner,
+  mojishell,
+  onSave,
+  onClose,
+}: CodeExerciseDialogProps) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const ids = useId();
+  const [authoring, setAuthoring] = useState<MojishellAuthoring | null>(null);
+  const [stored, setStored] = useState<MojishellExercise | null>(null);
+  /** The exercise as of the last change to its files; typed code is in the sandbox. */
+  const [draft, setDraft] = useState<MojishellExercise | null>(null);
+  const [sandboxId, setSandboxId] = useState(newSandboxId);
+  const [title, setTitle] = useState('');
+  const [instructions, setInstructions] = useState('');
+  /** A SQL exercise's tables as being typed; null = as in the draft. */
+  const [seed, setSeed] = useState<string | null>(null);
+  const [newFile, setNewFile] = useState('');
+  const [problems, setProblems] = useState<MojishellProblem[]>([]);
+  const [leaving, setLeaving] = useState(false);
+
+  // The dialog edits the exercise it was opened with, whatever is saved to the
+  // block meanwhile.
+  const [opened] = useState(exercise);
+  useEffect(() => {
+    let current = true;
+    mojishell.loadAuthoring().then(
+      loaded => {
+        if (!current) return;
+        const result = loaded.normaliseExercise(parse(opened));
+        setAuthoring(loaded);
+        if (!result.ok) return setProblems(result.problems);
+        setStored(result.exercise);
+        setDraft(result.exercise);
+        setTitle(result.exercise.title);
+        setInstructions(result.exercise.instructions ?? '');
+      },
+      error => {
+        console.error('Could not load the exercise editor:', error);
+        if (!current) return;
+        setProblems([{ field: 'exercise', message: 'The exercise editor could not be loaded.' }]);
+      }
+    );
+    return () => {
+      current = false;
+    };
+  }, [mojishell, opened]);
+
+  // The browser's own modal: focus stays in it and the page behind is inert.
+  useEffect(() => {
+    const element = dialog.current;
+    if (element && !element.open) element.showModal();
+  }, []);
+
+  const registry = registryFor(mojishell, runner);
+  const copy = useMemo(() => draft && authorCopy(draft, sandboxId), [draft, sandboxId]);
+
+  const seedStored = draft?.files.find(file => file.path === draft.seed)?.content;
+
+  /** The draft with the code typed since. */
+  const typed = () => {
+    if (!authoring || !draft) return null;
+    const files = { ...registry.get(sandboxId)?.getFiles() };
+    if (draft.seed && seed !== null) files[draft.seed] = seed;
+    return withFiles(authoring, draft, files);
+  };
+
+  /** Applies a change to the files or layout; false when it is refused. */
+  const edit = (change: MojishellEdit): boolean => {
+    const before = typed();
+    const result =
+      before?.ok && authoring ? authoring.editExercise(before.exercise, change) : before;
+    if (!result) return false;
+    if (!result.ok) {
+      setProblems(result.problems);
+      return false;
+    }
+    setProblems([]);
+    setDraft(result.exercise);
+    setSeed(null);
+    setSandboxId(newSandboxId());
+    return true;
+  };
+
+  /** The exercise as Save would store it. */
+  const finished = () => {
+    const code = typed();
+    if (!code?.ok || !authoring || !stored) return code;
+    const said = instructions.trim();
+    const fields: MojishellEdit = {};
+    if (title.trim() !== stored.title) fields.title = title.trim();
+    if (said !== (stored.instructions ?? '')) fields.instructions = said || null;
+    return Object.keys(fields).length > 0 ? authoring.editExercise(code.exercise, fields) : code;
+  };
+
+  const save = () => {
+    const result = finished();
+    if (!result || !stored) return;
+    if (!result.ok) return setProblems(result.problems);
+    if (differs(stored, result.exercise)) {
+      onSave(JSON.stringify(nextRevision(stored, result.exercise)));
+    }
+    onClose();
+  };
+
+  const leave = () => {
+    const result = finished();
+    if (result && stored && (!result.ok || differs(stored, result.exercise))) setLeaving(true);
+    else onClose();
+  };
+
+  const add = () => {
+    const path = newFile.trim();
+    if (path && edit({ files: [{ type: 'add', path }] })) setNewFile('');
+  };
+
+  const { Sandbox } = mojishell;
+  return createPortal(
+    <dialog
+      ref={dialog}
+      className="code-exercise-dialog"
+      aria-labelledby={`${ids}-heading`}
+      onCancel={event => {
+        event.preventDefault();
+        leave();
+      }}
+      {...keepEvents}
+    >
+      <div className="code-exercise-dialog-head">
+        <h2 id={`${ids}-heading`}>Edit code exercise</h2>
+      </div>
+
+      <div className="code-exercise-dialog-body">
+        <div className="code-exercise-fields">
+          <label>
+            Title
+            <input
+              value={title}
+              disabled={!draft}
+              onChange={event => setTitle(event.target.value)}
+            />
+          </label>
+          <label>
+            Instructions
+            <textarea
+              rows={4}
+              value={instructions}
+              disabled={!draft}
+              onChange={event => setInstructions(event.target.value)}
+            />
+          </label>
+          {draft?.template && (
+            <label>
+              Layout
+              <select
+                value={draft.display?.layout ?? ''}
+                onChange={event => edit({ display: { layout: event.target.value || null } })}
+              >
+                {LAYOUTS.map(({ layout, label }) => (
+                  <option key={layout} value={layout}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {draft && seedStored !== undefined && (
+            <label>
+              Tables
+              <textarea
+                className="code-exercise-seed"
+                rows={10}
+                spellCheck={false}
+                value={seed ?? seedStored}
+                onChange={event => setSeed(event.target.value)}
+                // The sandbox makes its tables when it starts, so it starts again.
+                onBlur={() => {
+                  if (seed !== null && seed !== seedStored) edit({});
+                }}
+              />
+            </label>
+          )}
+          {draft && (
+            <fieldset>
+              <legend>Files</legend>
+              <ul>
+                {draft.files.map(file => (
+                  <FileRow
+                    key={file.path}
+                    file={file}
+                    fixed={draft.files.length === 1 || file.path === draft.seed}
+                    onEdit={edit}
+                  />
+                ))}
+              </ul>
+              <div className="code-exercise-add">
+                <input
+                  aria-label="Name of a new file"
+                  placeholder="File name"
+                  value={newFile}
+                  onChange={event => setNewFile(event.target.value)}
+                  onKeyDown={event => {
+                    if (event.key === 'Enter') add();
+                  }}
+                />
+                <button
+                  type="button"
+                  className="code-exercise-button"
+                  disabled={!newFile.trim()}
+                  onClick={add}
+                >
+                  Add file
+                </button>
+              </div>
+            </fieldset>
+          )}
+        </div>
+
+        <div className="code-exercise-preview">
+          {copy && (
+            <Sandbox
+              className="code-exercise-sandbox"
+              registry={registry}
+              exercise={copy}
+              options={{ id: sandboxId, user: null }}
+              theme="classmoji"
+              live="current"
+            />
+          )}
+        </div>
+      </div>
+
+      <div className="code-exercise-dialog-foot">
+        <Problems problems={problems} />
+        {leaving ? (
+          <>
+            <span>Discard your changes?</span>
+            <button type="button" className="code-exercise-button" onClick={onClose}>
+              Discard
+            </button>
+            <button
+              type="button"
+              className="code-exercise-button"
+              onClick={() => setLeaving(false)}
+            >
+              Keep editing
+            </button>
+          </>
+        ) : (
+          <>
+            <button type="button" className="code-exercise-button" onClick={leave}>
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="code-exercise-button code-exercise-button-main"
+              disabled={!draft}
+              onClick={save}
+            >
+              Save
+            </button>
+          </>
+        )}
+      </div>
+    </dialog>,
+    document.body
+  );
+}

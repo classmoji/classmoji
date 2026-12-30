@@ -1,40 +1,64 @@
 /* Code exercises (`@classmoji/ui-components/code-exercise`), in pages and
-   slides. Its own colours, both modes: a slide's theme and a page's tokens are
-   different systems, and `.dark` on an ancestor is what the two share. */
-.code-exercise-code {
+   slides. Their own colours, both modes: a slide's theme and a page's tokens
+   are different systems, and `.dark` on an ancestor is what the two share.
+   The sandbox follows `color-scheme`. */
+.code-exercise,
+.code-exercise-code,
+.code-exercise-picker,
+.code-exercise-dialog {
   --ce-ink: #1f2328;
   --ce-ink-soft: #59636e;
   --ce-line: #d8dee4;
+  --ce-line-strong: #818b98;
   --ce-ground: #ffffff;
   --ce-tint: #f6f8fa;
-  border: 1px solid var(--ce-line);
-  border-radius: 8px;
-  background: var(--ce-ground);
+  --ce-focus: #0969da;
+  --ce-danger: #b42318;
+  color-scheme: light;
   color: var(--ce-ink);
   font-size: 14px;
   line-height: 1.5;
   text-align: left;
-  overflow: hidden;
 }
 
-.dark .code-exercise-code {
+.dark :is(.code-exercise, .code-exercise-code, .code-exercise-picker, .code-exercise-dialog) {
   --ce-ink: #e6e8eb;
   --ce-ink-soft: #9ba3ad;
   --ce-line: #3a3f45;
+  --ce-line-strong: #7d8590;
   --ce-ground: #161819;
   --ce-tint: #1f2224;
+  --ce-focus: #4493f8;
+  --ce-danger: #ff9d92;
+  color-scheme: dark;
+}
+
+/* ── Title and code, read-only ─────────────────────────────────────────── */
+
+.code-exercise-code {
+  border: 1px solid var(--ce-line);
+  border-radius: 8px;
+  background: var(--ce-ground);
+  overflow: hidden;
 }
 
 .code-exercise-title {
-  padding: 8px 12px;
   font-weight: 600;
 }
 
 .code-exercise-instructions,
 .code-exercise-note {
-  padding: 0 12px 10px;
   color: var(--ce-ink-soft);
   white-space: pre-wrap;
+}
+
+.code-exercise-code > .code-exercise-title {
+  padding: 8px 12px;
+}
+
+.code-exercise-code > .code-exercise-instructions,
+.code-exercise-code > .code-exercise-note {
+  padding: 0 12px 10px;
 }
 
 .code-exercise-file {
@@ -70,4 +94,284 @@
 .code-exercise-code.code-exercise-code pre {
   padding: 10px 12px;
   overflow-x: auto;
+}
+
+/* ── The running exercise ──────────────────────────────────────────────── */
+
+.code-exercise {
+  position: relative;
+}
+
+/* Pages set a font on every element (`*`), which would leave the code editor's
+   own font on its outer box only. */
+.code-exercise-sandbox * {
+  font-family: inherit;
+}
+
+.code-exercise-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 0 8px;
+}
+
+.code-exercise-head > .code-exercise-button {
+  flex: none;
+}
+
+.code-exercise-failed {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 0;
+  color: var(--ce-danger);
+}
+
+.code-exercise-print {
+  display: none;
+}
+
+@media print {
+  .code-exercise-head,
+  .code-exercise-sandbox,
+  .code-exercise-failed {
+    display: none !important;
+  }
+
+  .code-exercise-print {
+    display: block;
+  }
+
+  .code-exercise-code.code-exercise-code pre,
+  .code-exercise-code.code-exercise-code code {
+    white-space: pre-wrap;
+  }
+}
+
+/* ── Controls ──────────────────────────────────────────────────────────── */
+
+.code-exercise-button.code-exercise-button {
+  padding: 4px 12px;
+  border: 1px solid var(--ce-line-strong);
+  border-radius: 6px;
+  background: var(--ce-ground);
+  color: var(--ce-ink);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.code-exercise-button.code-exercise-button:hover:not(:disabled) {
+  background: var(--ce-tint);
+}
+
+.code-exercise-button.code-exercise-button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.code-exercise-button.code-exercise-button:focus-visible {
+  outline: 2px solid var(--ce-focus);
+  outline-offset: 1px;
+}
+
+.code-exercise-button.code-exercise-button-main,
+.code-exercise-button.code-exercise-button-main:hover:not(:disabled) {
+  border-color: var(--ce-ink);
+  background: var(--ce-ink);
+  color: var(--ce-ground);
+}
+
+.code-exercise-picker {
+  padding: 16px;
+  border: 1px dashed var(--ce-line-strong);
+  border-radius: 8px;
+}
+
+.code-exercise-picker-label {
+  margin-bottom: 8px;
+  color: var(--ce-ink-soft);
+}
+
+.code-exercise-starters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.code-exercise-problem {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--ce-danger);
+}
+
+.code-exercise-problem code {
+  font-family: var(--font-mono, ui-monospace, monospace);
+}
+
+/* ── The author's dialog ───────────────────────────────────────────────── */
+
+.code-exercise-dialog {
+  width: min(1280px, calc(100vw - 32px));
+  max-width: none;
+  height: min(860px, calc(100dvh - 32px));
+  max-height: none;
+  margin: auto;
+  padding: 0;
+  border: 1px solid var(--ce-line);
+  border-radius: 12px;
+  background: var(--ce-ground);
+}
+
+.code-exercise-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.code-exercise-dialog::backdrop {
+  background: rgb(0 0 0 / 45%);
+}
+
+.code-exercise-dialog-head,
+.code-exercise-dialog-foot {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 16px;
+}
+
+.code-exercise-dialog-head {
+  border-bottom: 1px solid var(--ce-line);
+}
+
+.code-exercise-dialog-head h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.code-exercise-dialog-foot {
+  justify-content: flex-end;
+  border-top: 1px solid var(--ce-line);
+}
+
+.code-exercise-dialog-foot .code-exercise-problem {
+  flex: 1;
+  min-width: 0;
+  max-height: 96px;
+  overflow: auto;
+}
+
+.code-exercise-dialog-body {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 300px minmax(0, 1fr);
+}
+
+.code-exercise-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px;
+  border-right: 1px solid var(--ce-line);
+  overflow: auto;
+}
+
+.code-exercise-fields label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.code-exercise-fields input,
+.code-exercise-fields textarea,
+.code-exercise-fields select {
+  width: 100%;
+  min-width: 0;
+  padding: 5px 8px;
+  border: 1px solid var(--ce-line-strong);
+  border-radius: 6px;
+  background: var(--ce-ground);
+  color: var(--ce-ink);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 400;
+}
+
+.code-exercise-fields :is(input, textarea, select):focus-visible {
+  outline: 2px solid var(--ce-focus);
+  outline-offset: 0;
+}
+
+.code-exercise-fields fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.code-exercise-fields legend {
+  margin-bottom: 4px;
+  padding: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.code-exercise-fields ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.code-exercise-file-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4px;
+  margin: 0;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--ce-line);
+}
+
+.code-exercise-fields .code-exercise-seed {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 12px;
+}
+
+.code-exercise-file-row > input {
+  grid-column: 1 / -1;
+  font-family: var(--font-mono, ui-monospace, monospace);
+}
+
+.code-exercise-add {
+  display: flex;
+  gap: 4px;
+  padding-top: 8px;
+}
+
+.code-exercise-add > button {
+  flex: none;
+}
+
+.code-exercise-preview {
+  min-width: 0;
+  padding: 16px;
+  overflow: auto;
+}
+
+@media (max-width: 800px) {
+  .code-exercise-dialog-body {
+    display: block;
+    overflow: auto;
+  }
+
+  .code-exercise-fields {
+    border-right: 0;
+    border-bottom: 1px solid var(--ce-line);
+  }
 }

@@ -1,0 +1,181 @@
+// @vitest-environment jsdom
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { renderToString } from 'react-dom/server';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { CodeExerciseRunner } from '../runner.ts';
+
+const seam = vi.hoisted(() => ({
+  available: true,
+  load: vi.fn(),
+  client: vi.fn(),
+  registries: vi.fn(),
+  sandboxes: [] as Array<Record<string, unknown>>,
+}));
+
+vi.mock('@classmoji/ui-components/mojishell', () => ({
+  get mojishellAvailable() {
+    return seam.available;
+  },
+  mojishellRelease: null,
+  loadMojishell: seam.load,
+}));
+
+const EXERCISE = JSON.stringify({
+  format: 'mojishell.exercise',
+  formatVersion: 1,
+  id: 'stored-id',
+  revision: 3,
+  title: 'Greet a friend',
+  files: [
+    { path: 'main.js', content: 'greet();', role: 'starter' },
+    { path: 'check.js', content: 'SECRET', role: 'hidden' },
+  ],
+});
+
+const runner: CodeExerciseRunner = {
+  release: 'abc',
+  site: 'https://runner.example',
+  preview: 'https://preview.example',
+  tokenUrl: '/token?page=1',
+  user: 'user-1',
+};
+
+let host: HTMLElement;
+let root: Root;
+type Module = typeof import('../index.ts');
+let ui: Module;
+
+beforeEach(async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  vi.resetModules();
+  seam.available = true;
+  seam.sandboxes = [];
+  seam.client.mockReset().mockReturnValue({});
+  seam.registries.mockReset().mockImplementation((options: unknown) => ({ options }));
+  seam.load.mockReset().mockResolvedValue({
+    Sandbox: (props: Record<string, unknown>) => {
+      seam.sandboxes.push(props);
+      return <div data-testid="sandbox" />;
+    },
+    createSandboxRegistry: seam.registries,
+    loadRunner: async () => ({ createFrameRunnerClient: seam.client }),
+  });
+  ui = await import('../index.ts');
+  host = document.createElement('div');
+  document.body.append(host);
+  root = createRoot(host);
+});
+
+afterEach(async () => {
+  await act(async () => root.unmount());
+  host.remove();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+type Props = Parameters<Module['CodeExercise']>[0];
+const show = (props: Partial<Props> = {}) =>
+  act(async () =>
+    root.render(
+      <ui.CodeExercise exercise={EXERCISE} runner={runner} saveId="page:1:b" {...props} />
+    )
+  );
+const sandbox = () => host.querySelector('[data-testid="sandbox"]');
+const button = (name: string) =>
+  [...host.querySelectorAll('button')].find(element => element.textContent === name);
+
+describe('CodeExercise', () => {
+  it('renders the title and shown code on a server, whatever the runner', () => {
+    const html = renderToString(
+      <ui.CodeExercise exercise={EXERCISE} runner={runner} saveId="page:1:b" />
+    );
+    expect(html).toContain('Greet a friend');
+    expect(html).toContain('greet();');
+    expect(html).not.toContain('SECRET');
+    expect(seam.load).not.toHaveBeenCalled();
+  });
+
+  it('runs where there is a runner, kept under the block, not the stored id', async () => {
+    await show();
+    expect(sandbox()).not.toBeNull();
+    const [props] = seam.sandboxes;
+    expect(props.exercise).toMatchObject({ id: 'page:1:b', revision: 3 });
+    expect(props.options).toEqual({ user: 'user-1' });
+  });
+
+  it('shows the code and loads nothing without a runner', async () => {
+    await show({ runner: null });
+    expect(sandbox()).toBeNull();
+    expect(host.textContent).toContain('greet();');
+    expect(seam.load).not.toHaveBeenCalled();
+  });
+
+  it('shows the code where this build has no Mojishell', async () => {
+    seam.available = false;
+    await show();
+    expect(seam.load).not.toHaveBeenCalled();
+    expect(ui.canRun(runner)).toBe(false);
+  });
+
+  it('shows the code when no release is known to ask for', async () => {
+    await show({ runner: { ...runner, release: null } });
+    expect(seam.load).not.toHaveBeenCalled();
+  });
+
+  it('contains an exercise it cannot read', async () => {
+    await show({ exercise: 'nonsense' });
+    expect(sandbox()).toBeNull();
+    expect(host.textContent).toContain('can’t be shown');
+  });
+
+  it('keeps the code up when the editor cannot be loaded, and tries again', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    seam.load.mockRejectedValueOnce(new Error('offline'));
+    await show();
+    expect(host.textContent).toContain('greet();');
+    expect(host.textContent).toContain('could not be loaded');
+    await act(async () => button('Try again')?.click());
+    expect(sandbox()).not.toBeNull();
+    expect(host.textContent).not.toContain('could not be loaded');
+  });
+
+  it('has an Edit button for an author only', async () => {
+    await show();
+    expect(button('Edit')).toBeUndefined();
+    await show({ onSave: () => {} });
+    expect(button('Edit')).toBeDefined();
+  });
+
+  it('keeps typing from whatever is around it', async () => {
+    const outside = vi.fn();
+    document.addEventListener('keydown', outside);
+    await show();
+    sandbox()?.dispatchEvent(new KeyboardEvent('keydown', { key: '/', bubbles: true }));
+    document.removeEventListener('keydown', outside);
+    expect(outside).not.toHaveBeenCalled();
+  });
+});
+
+describe('the runner connection', () => {
+  it('is made once for a document, and asks the latest page for its tokens', async () => {
+    const fetched = vi.fn(async () => Response.json({ token: 'a.b.c' }));
+    vi.stubGlobal('fetch', fetched);
+    await show();
+    await show({ runner: { ...runner, tokenUrl: '/token?page=2' }, saveId: 'page:2:b' });
+    expect(seam.registries).toHaveBeenCalledTimes(1);
+
+    await seam.registries.mock.calls[0][0].runner();
+    const { release, tokens } = seam.client.mock.calls[0][0];
+    expect(release).toEqual({ id: 'abc', site: runner.site, preview: runner.preview });
+    await expect(tokens()).resolves.toBe('a.b.c');
+    expect(fetched).toHaveBeenCalledWith('/token?page=2', expect.anything());
+  });
+
+  it('fails when the page refuses a token', async () => {
+    vi.stubGlobal('fetch', async () => new Response('no', { status: 403 }));
+    await show();
+    await seam.registries.mock.calls[0][0].runner();
+    await expect(seam.client.mock.calls[0][0].tokens()).rejects.toThrow('403');
+  });
+});

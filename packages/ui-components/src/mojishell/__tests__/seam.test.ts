@@ -102,11 +102,17 @@ describe.skipIf(here === 'empty')('with the submodule populated', () => {
     expect(Object.keys(mojishell).sort()).toEqual([
       'Sandbox',
       'createSandboxRegistry',
+      'deckLevel',
+      'loadAuthoring',
       'loadRunner',
       'preloadEditor',
     ]);
     for (const value of Object.values(mojishell)) expect(value).toBeTypeOf('function');
     expect(await mojishell.loadRunner()).toHaveProperty('createFrameRunnerClient');
+    const authoring = await mojishell.loadAuthoring();
+    for (const name of ['createExercise', 'editExercise', 'normaliseExercise'] as const) {
+      expect(authoring[name]).toBeTypeOf('function');
+    }
   });
 
   it("pins the CodeMirror versions Mojishell's own root pins", () => {

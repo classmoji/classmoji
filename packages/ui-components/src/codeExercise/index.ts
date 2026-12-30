@@ -3,4 +3,7 @@
  * pages and slides draw it. The styles are `styles/code-exercise.css`, which
  * each app imports from its own stylesheet.
  */
+export { CodeExercise, type CodeExerciseProps } from './CodeExercise.tsx';
 export { CodeExerciseCode } from './CodeExerciseCode.tsx';
+export { CodeExercisePicker } from './CodeExercisePicker.tsx';
+export { canRun, type CodeExerciseRunner } from './runner.ts';
