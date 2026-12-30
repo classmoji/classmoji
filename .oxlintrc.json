@@ -257,6 +257,13 @@
     // rule, only replace it, so every override below that sets it repeats the
     // `@prisma/client` entries; packages/database itself may import the
     // runtime's own types.
+    //
+    // And it keeps `@mojishell/*` (the vendor/mojishell submodule) behind
+    // `@classmoji/ui-components/mojishell`: the packages are linked in the root
+    // node_modules, so a direct import works in a populated checkout and fails
+    // in an empty one and in the images. Every override below that sets this
+    // rule repeats that entry too, except the one for the directory that may
+    // import them.
     "no-restricted-imports": [
       "error",
       {
@@ -284,6 +291,10 @@
           {
             "group": ["@prisma/client/**", ".prisma/client", ".prisma/client/**"],
             "message": "Import the Prisma client, its types and enums from @classmoji/database/client (generated from packages/database/schema.prisma)."
+          },
+          {
+            "group": ["@mojishell/**"],
+            "message": "Import Mojishell from @classmoji/ui-components/mojishell, which has a stand-in for server code and for an empty vendor/mojishell submodule."
           }
         ]
       }
@@ -599,6 +610,10 @@
               {
                 "group": ["@prisma/client/**", ".prisma/client", ".prisma/client/**"],
                 "message": "Import the Prisma client, its types and enums from @classmoji/database/client (generated from packages/database/schema.prisma)."
+              },
+              {
+                "group": ["@mojishell/**"],
+                "message": "Import Mojishell from @classmoji/ui-components/mojishell, which has a stand-in for server code and for an empty vendor/mojishell submodule."
               }
             ]
           }
@@ -648,6 +663,10 @@
               {
                 "group": ["@prisma/client/**", ".prisma/client", ".prisma/client/**"],
                 "message": "Import the Prisma client, its types and enums from @classmoji/database/client (generated from packages/database/schema.prisma)."
+              },
+              {
+                "group": ["@mojishell/**"],
+                "message": "Import Mojishell from @classmoji/ui-components/mojishell, which has a stand-in for server code and for an empty vendor/mojishell submodule."
               }
             ]
           }
@@ -687,6 +706,10 @@
               {
                 "group": ["@prisma/client/**", ".prisma/client", ".prisma/client/**"],
                 "message": "Import the Prisma client, its types and enums from @classmoji/database/client (generated from packages/database/schema.prisma)."
+              },
+              {
+                "group": ["@mojishell/**"],
+                "message": "Import Mojishell from @classmoji/ui-components/mojishell, which has a stand-in for server code and for an empty vendor/mojishell submodule."
               }
             ]
           }
@@ -722,6 +745,10 @@
               {
                 "group": ["@prisma/client/**", ".prisma/client", ".prisma/client/**"],
                 "message": "Import the Prisma client, its types and enums from @classmoji/database/client (generated from packages/database/schema.prisma)."
+              },
+              {
+                "group": ["@mojishell/**"],
+                "message": "Import Mojishell from @classmoji/ui-components/mojishell, which has a stand-in for server code and for an empty vendor/mojishell submodule."
               }
             ]
           }
@@ -769,6 +796,49 @@
                   ".prisma/client/**"
                 ],
                 "message": "Import the Prisma client, its types and enums from @classmoji/database/client (generated from packages/database/schema.prisma); only @prisma/client/runtime/* is allowed here."
+              },
+              {
+                "group": ["@mojishell/**"],
+                "message": "Import Mojishell from @classmoji/ui-components/mojishell, which has a stand-in for server code and for an empty vendor/mojishell submodule."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      // The one directory that may import `@mojishell/*`. Keep it after every
+      // other override that sets this rule; the content-signing and Prisma
+      // entries still apply.
+      "files": ["packages/ui-components/src/mojishell/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "@classmoji/content-signing",
+                "importNames": [
+                  "signBlobUrl",
+                  "signSrcSet",
+                  "signThemeBase",
+                  "signFilesBase",
+                  "signMediaUrl",
+                  "signRenderToken",
+                  "signCanonical",
+                  "deriveKey"
+                ],
+                "message": "Sign through ClassmojiService.contentDelivery instead. Every blob URL must be minted inside contentDelivery.service.ts, which requires proof the sha is in that classroom's asset map — importing the signers directly bypasses that check. The rest of the package (mediaKey, isMediaVariant, contentTypeForMediaExt, the canonical builders, the verifiers) is importable anywhere."
+              },
+              {
+                "name": "@prisma/client",
+                "message": "Import the Prisma client, its types and enums from @classmoji/database/client (generated from packages/database/schema.prisma)."
+              }
+            ],
+            "patterns": [
+              {
+                "group": ["@prisma/client/**", ".prisma/client", ".prisma/client/**"],
+                "message": "Import the Prisma client, its types and enums from @classmoji/database/client (generated from packages/database/schema.prisma)."
               }
             ]
           }
