@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import type { MojishellLive, MojishellModule } from '@classmoji/ui-components/mojishell';
+import type { MojishellModule } from '@classmoji/ui-components/mojishell';
 import { readCodeExercise } from '@classmoji/utils/code-exercise';
 import { CodeExerciseCode } from './CodeExerciseCode.tsx';
 import { CodeExerciseDialog } from './CodeExerciseDialog.tsx';
@@ -17,8 +17,11 @@ export interface CodeExerciseProps {
    */
   saveId: string;
   surface?: 'page' | 'slides';
-  /** Where its slide is in the deck; absent on a page. */
-  live?: MojishellLive;
+  /**
+   * In a deck: its slide, the slide on screen, and whether the overview shows
+   * them all. Only slides at or beside the current one keep a sandbox loaded.
+   */
+  deck?: { slide: number; current: number; overview: boolean };
   /** Given to an author, who gets an Edit button. */
   onSave?: (exercise: string) => void;
 }
@@ -39,7 +42,7 @@ export function CodeExercise({
   runner,
   saveId,
   surface = 'page',
-  live,
+  deck,
   onSave,
 }: CodeExerciseProps) {
   const [mojishell, setMojishell] = useState<MojishellModule | null>(null);
@@ -93,7 +96,7 @@ export function CodeExercise({
             options={{ user: runner.user }}
             theme="classmoji"
             surface={surface}
-            live={live}
+            live={deck && mojishell.deckLevel(deck.slide, deck)}
           />
           {/* Paper cannot run anything: a printed page has the code. */}
           <div className="code-exercise-print">

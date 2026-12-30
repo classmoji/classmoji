@@ -104,6 +104,14 @@ describe('CodeExercise', () => {
     expect(props.options).toEqual({ user: 'user-1' });
   });
 
+  it('on a deck, is as awake as its slide is near', async () => {
+    const deckLevel = vi.fn().mockReturnValue('active');
+    seam.load.mockResolvedValue({ ...(await seam.load()), deckLevel });
+    await show({ deck: { slide: 2, current: 1, overview: false } });
+    expect(deckLevel).toHaveBeenLastCalledWith(2, expect.objectContaining({ current: 1 }));
+    expect(seam.sandboxes.at(-1)?.live).toBe('active');
+  });
+
   it('shows the code and loads nothing without a runner', async () => {
     await show({ runner: null });
     expect(sandbox()).toBeNull();

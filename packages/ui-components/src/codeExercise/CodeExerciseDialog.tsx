@@ -17,8 +17,11 @@ interface CodeExerciseDialogProps {
   exercise: string;
   runner: CodeExerciseRunner;
   mojishell: MojishellModule;
-  /** Called once, with the next revision, and only when something changed. */
-  onSave: (exercise: string) => void;
+  /**
+   * Called with the next revision, and only when something changed. A returned
+   * sentence says why it could not be stored, and keeps the dialog open.
+   */
+  onSave: (exercise: string) => string | void;
   onClose: () => void;
 }
 
@@ -230,7 +233,8 @@ export function CodeExerciseDialog({
     if (!result || !stored) return;
     if (!result.ok) return setProblems(result.problems);
     if (differs(stored, result.exercise)) {
-      onSave(JSON.stringify(nextRevision(stored, result.exercise)));
+      const refused = onSave(JSON.stringify(nextRevision(stored, result.exercise)));
+      if (refused) return setProblems([{ field: 'exercise', message: refused }]);
     }
     onClose();
   };

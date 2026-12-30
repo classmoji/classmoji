@@ -4,7 +4,9 @@ import getPrisma from '@classmoji/database';
 import { assertSlideAccess } from '@classmoji/auth/server';
 import { deckHtmlForViewer, isDeckSlide } from '@classmoji/services/slides';
 import { SandpackRenderer } from '@classmoji/ui-components/sandpack';
+import CodeExerciseMounts from '~/components/blocks/CodeExerciseMounts';
 import RevealPresenter from '~/components/RevealPresenter';
+import { deckCodeExercises } from '~/utils/codeExercises.server';
 import {
   deckDeliveryContext,
   deckAccessFor,
@@ -138,11 +140,14 @@ export const loader = async ({
     preview,
     // Where html blocks that still carry inline code are shown from.
     contentOrigin: contentDeliveryOrigin(),
+    // The speaker view's panes show code exercises as their code: the one that
+    // runs is on the presenter's screen.
+    codeExercises: preview ? null : await deckCodeExercises(request, slide, shareCode),
   };
 };
 
 export default function SlideFollow() {
-  const { slide, slideContent, contentError, shareCode, preview, contentOrigin } =
+  const { slide, slideContent, contentError, shareCode, preview, contentOrigin, codeExercises } =
     useLoaderData<typeof loader>();
 
   // Extract theme from slideContent for Sandpack auto-theme detection
@@ -179,6 +184,7 @@ export default function SlideFollow() {
         slideTheme={currentSlideTheme}
         isEditing={false}
       />
+      <CodeExerciseMounts deckId={slide.id} runner={codeExercises} slideTheme={currentSlideTheme} />
     </>
   );
 }

@@ -1,11 +1,13 @@
 /* Code exercises (`@classmoji/ui-components/code-exercise`), in pages and
    slides. Their own colours, both modes: a slide's theme and a page's tokens
-   are different systems, and `.dark` on an ancestor is what the two share.
-   The sandbox follows `color-scheme`. */
+   are different systems, and `.dark` on an ancestor is what the two share. A
+   slide's own theme is light or dark whatever the app is: `data-ce-scheme` on
+   an ancestor says which. The sandbox follows `color-scheme`. */
 .code-exercise,
 .code-exercise-code,
 .code-exercise-picker,
-.code-exercise-dialog {
+.code-exercise-dialog,
+[data-ce-scheme='light'][data-ce-scheme] :is(.code-exercise, .code-exercise-code) {
   --ce-ink: #1f2328;
   --ce-ink-soft: #59636e;
   --ce-line: #d8dee4;
@@ -14,6 +16,8 @@
   --ce-tint: #f6f8fa;
   --ce-focus: #0969da;
   --ce-danger: #b42318;
+  /* The design system's `--font-mono` is its sans face, which loses code's columns. */
+  --ce-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   color-scheme: light;
   color: var(--ce-ink);
   font-size: 14px;
@@ -21,7 +25,8 @@
   text-align: left;
 }
 
-.dark :is(.code-exercise, .code-exercise-code, .code-exercise-picker, .code-exercise-dialog) {
+.dark :is(.code-exercise, .code-exercise-code, .code-exercise-picker, .code-exercise-dialog),
+[data-ce-scheme='dark'] :is(.code-exercise, .code-exercise-code) {
   --ce-ink: #e6e8eb;
   --ce-ink-soft: #9ba3ad;
   --ce-line: #3a3f45;
@@ -69,7 +74,7 @@
   padding: 4px 12px;
   background: var(--ce-tint);
   color: var(--ce-ink-soft);
-  font-family: var(--font-mono, ui-monospace, monospace);
+  font-family: var(--ce-mono);
   font-size: 12px;
 }
 
@@ -84,7 +89,7 @@
   box-shadow: none;
   background: transparent;
   color: inherit;
-  font-family: var(--font-mono, ui-monospace, monospace);
+  font-family: var(--ce-mono);
   font-size: 13px;
   line-height: 1.55;
   letter-spacing: normal;
@@ -118,6 +123,32 @@
 
 .code-exercise-head > .code-exercise-button {
   flex: none;
+}
+
+/* On a slide it fills its block, and its heading is text on the slide. */
+.code-exercise.code-exercise[data-surface='slides'] {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  color: inherit;
+}
+
+.code-exercise[data-surface='slides'] > .code-exercise-head {
+  flex: none;
+  font-size: 18px;
+}
+
+.code-exercise[data-surface='slides'] > .code-exercise-head .code-exercise-instructions {
+  color: inherit;
+}
+
+.code-exercise[data-surface='slides'] > :is(.code-exercise-sandbox, .code-exercise-code) {
+  flex: 1;
+  min-height: 0;
+}
+
+.code-exercise[data-surface='slides'] > .code-exercise-code {
+  overflow: auto;
 }
 
 .code-exercise-failed {
@@ -208,7 +239,7 @@
 }
 
 .code-exercise-problem code {
-  font-family: var(--font-mono, ui-monospace, monospace);
+  font-family: var(--ce-mono);
 }
 
 /* ── The author's dialog ───────────────────────────────────────────────── */
@@ -339,13 +370,13 @@
 }
 
 .code-exercise-fields .code-exercise-seed {
-  font-family: var(--font-mono, ui-monospace, monospace);
+  font-family: var(--ce-mono);
   font-size: 12px;
 }
 
 .code-exercise-file-row > input {
   grid-column: 1 / -1;
-  font-family: var(--font-mono, ui-monospace, monospace);
+  font-family: var(--ce-mono);
 }
 
 .code-exercise-add {

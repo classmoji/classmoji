@@ -12,6 +12,8 @@ import type { EditorFrames } from '~/utils/editorFrames';
 import BlockSourceModal, { type BlockSourceOptions } from '../blocks/BlockSourceModal';
 import { useHtmlBlockFilePrompt } from '../blocks/HtmlBlockFilePrompt';
 import type { PendingFileDeletes } from '../blocks/pendingFileDeletes';
+import { canRun, type CodeExerciseRunner } from '@classmoji/ui-components/code-exercise';
+import CodeExerciseBlockDialog from '../blocks/CodeExerciseBlockDialog';
 import { useBlockRemovalWatch } from '../blocks/useBlockRemovalWatch';
 import { reHighlightCode } from './utils/codeBlockUtils';
 import { isAskMojiTarget } from '../askMoji/askMojiProtocol';
@@ -132,6 +134,8 @@ interface ElementSelectionProviderProps {
    * null (live editing) deletes a file when the author asks.
    */
   pendingFileDeletes?: PendingFileDeletes | null;
+  /** Where the deck's code exercises run; null and none can be added or edited. */
+  codeExercises?: CodeExerciseRunner | null;
 }
 
 /** Value provided by the ElementSelectionContext */
@@ -171,6 +175,8 @@ export interface ElementSelectionContextValue {
   onUploadAsset?: (file: File, first?: 'repo' | 'media') => Promise<string>;
   /** Open the source editor for an svg or html block. */
   openBlockSource: (block: HTMLElement, options?: BlockSourceOptions) => void;
+  /** Open the dialog for a code exercise block; null where exercises are not offered. */
+  editCodeExercise: ((block: HTMLElement) => void) | null;
   /** The deck's editor frame context (null: frames shown as stored, html blocks keep inline code). */
   frames: EditorFrames | null;
   contentOrigin: string | null;
@@ -336,6 +342,7 @@ export function ElementSelectionProvider({
   contentOrigin = null,
   deckFolder = null,
   pendingFileDeletes = null,
+  codeExercises = null,
 }: ElementSelectionProviderProps) {
   const [selectedElement, setSelectedElement] = useState<HTMLElement | null>(null);
   const [elementType, setElementType] = useState<SlideElementType>(null);
@@ -581,6 +588,7 @@ export function ElementSelectionProvider({
       if ((event.target as HTMLElement).closest('.ant-dropdown')) return;
       if ((event.target as HTMLElement).closest('.ant-popover')) return;
       if ((event.target as HTMLElement).closest('.ant-modal')) return;
+      if ((event.target as HTMLElement).closest('.code-exercise-dialog')) return;
 
       // Ignore clicks on block resize overlay (trash button, resize handles, etc.)
       if ((event.target as HTMLElement).closest('.block-resize-overlay')) return;
@@ -704,9 +712,18 @@ export function ElementSelectionProvider({
     if (sourceOptions.insertInto && sourceBlock?.isConnected) selectElement(sourceBlock);
   }, [onContentChange, sourceOptions, sourceBlock, selectElement]);
 
+  // The code exercise whose dialog is open. Whether this build can run them is
+  // known only in the browser, so a server renders the editor without them.
+  const [exerciseBlock, setExerciseBlock] = useState<HTMLElement | null>(null);
+  const [exercisesOffered, setExercisesOffered] = useState(false);
+  useEffect(() => setExercisesOffered(canRun(codeExercises)), [codeExercises]);
+  const closeCodeExercise = useCallback(() => setExerciseBlock(null), []);
+
   // Leaving edit mode closes the source editor without applying.
   useEffect(() => {
-    if (!isEditing) setSourceBlock(null);
+    if (isEditing) return;
+    setSourceBlock(null);
+    setExerciseBlock(null);
   }, [isEditing]);
 
   const value = {
@@ -742,6 +759,7 @@ export function ElementSelectionProvider({
     slideId,
     onUploadAsset,
     openBlockSource,
+    editCodeExercise: exercisesOffered ? setExerciseBlock : null,
     frames,
     contentOrigin,
     deckFolder,
@@ -760,6 +778,14 @@ export function ElementSelectionProvider({
         onClose={closeBlockSource}
         onApplied={blockSourceApplied}
       />
+      {exerciseBlock && codeExercises && (
+        <CodeExerciseBlockDialog
+          block={exerciseBlock}
+          runner={codeExercises}
+          onChange={onContentChange}
+          onClose={closeCodeExercise}
+        />
+      )}
       {fileDeletePrompt}
     </ElementSelectionContext.Provider>
   );

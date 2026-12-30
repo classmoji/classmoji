@@ -89,6 +89,8 @@ import { diffDeckSnapshots, extractDeckSnapshot, type DeckSnapshot } from '~/uti
 import { getThemeUrls } from '~/utils/themeService.server';
 import { loadUploadCapability } from '~/utils/uploadCapability.server';
 import { askMojiHostData } from '~/utils/askMoji.server';
+import { deckCodeExercises } from '~/utils/codeExercises.server';
+import CodeExerciseMounts from '~/components/blocks/CodeExerciseMounts';
 import {
   appFrameHosts,
   deckAccessFor,
@@ -719,6 +721,7 @@ export const loader = async ({
     // origin (legacy html blocks are shown through its preview frame).
     editorFrames,
     contentOrigin,
+    codeExercises: await deckCodeExercises(request, slide),
     // The deck folder, for the html block panel's file paths (editors only).
     deckFolder: canEdit ? canonicalStoredPath(slide.content_path) : null,
     slideContent,
@@ -2694,6 +2697,7 @@ export default function SlideViewer() {
     askMojiEnabled,
     askMojiOrigin,
     classroomSlug,
+    codeExercises,
   } = useLoaderData<typeof loader>();
   // Live editing: the deck is edited on the collab server, slide by slide.
   // The git save machinery below stays exactly as it was for every other
@@ -4283,6 +4287,7 @@ export default function SlideViewer() {
       contentOrigin={contentOrigin}
       deckFolder={deckFolder}
       pendingFileDeletes={collabMode ? null : pendingFileDeletes}
+      codeExercises={codeExercises}
     >
       <div className="min-h-screen bg-gray-50 dark:bg-gray-900">
         {/* Navbar - uses grid layout to center toolbar when editing */}
@@ -4685,6 +4690,12 @@ export default function SlideViewer() {
                 slideTheme={currentSlideTheme}
                 onContentChange={isEditing ? handleContentChange : undefined}
                 isEditing={isEditing}
+              />
+              {/* Code exercises: run in the viewer; in the editor, their dialog runs them. */}
+              <CodeExerciseMounts
+                deckId={slide.id}
+                runner={isEditing ? null : codeExercises}
+                slideTheme={currentSlideTheme}
               />
             </div>
 

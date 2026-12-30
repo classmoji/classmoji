@@ -1765,9 +1765,9 @@ export class DeckBridge {
   private isSlideEditingTarget(target: EventTarget | null): boolean {
     const el = target as Element | null;
     if (!el || typeof el.closest !== 'function' || !this.slidesEl?.contains(el)) return false;
-    if (el.closest('input, textarea, select, .cm-editor, .sp-wrapper, .sandpack-embed')) {
-      return false;
-    }
+    const fields =
+      'input, textarea, select, .cm-editor, .sp-wrapper, .sandpack-embed, .mojishell-embed';
+    if (el.closest(fields)) return false;
     return sectionOf(el, this.slidesEl) !== null;
   }
 

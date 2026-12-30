@@ -5,5 +5,6 @@
  */
 export { CodeExercise, type CodeExerciseProps } from './CodeExercise.tsx';
 export { CodeExerciseCode } from './CodeExerciseCode.tsx';
+export { CodeExerciseEditor } from './CodeExerciseEditor.tsx';
 export { CodeExercisePicker } from './CodeExercisePicker.tsx';
 export { canRun, type CodeExerciseRunner } from './runner.ts';
