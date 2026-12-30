@@ -81,6 +81,7 @@ jobs:
             SUBMODULE_SHA=$(git ls-tree HEAD -- "$SUBMODULE" | awk '$1 == "160000" && $2 == "commit" { print $3 }')
             if ! [[ "$SUBMODULE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
               echo "::error::$SUBMODULE is not a submodule at the PR head."
+              echo "::error::If the base branch has added it since this branch was created, merge the base branch into this one."
               exit 1
             fi
             MANIFEST="$DIR/package.json"
