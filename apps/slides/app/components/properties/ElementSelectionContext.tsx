@@ -7,6 +7,10 @@ import {
   useRef,
   type ReactNode,
 } from 'react';
+import { useToast } from '~/hooks';
+import type { EditLiveSlide } from '~/utils/codeExerciseSave';
+import { lockHolderOf } from '~/utils/collab/bridgeDom';
+import { editingLabel } from '~/utils/collab/bridgeLogic';
 import type { UploadCapability } from '~/utils/mediaUpload';
 import type { EditorFrames } from '~/utils/editorFrames';
 import BlockSourceModal, { type BlockSourceOptions } from '../blocks/BlockSourceModal';
@@ -136,6 +140,8 @@ interface ElementSelectionProviderProps {
   pendingFileDeletes?: PendingFileDeletes | null;
   /** Where the deck's code exercises run; null and none can be added or edited. */
   codeExercises?: CodeExerciseRunner | null;
+  /** Writes one slide of a live deck; null outside live editing. */
+  editLiveSlide?: EditLiveSlide | null;
 }
 
 /** Value provided by the ElementSelectionContext */
@@ -343,6 +349,7 @@ export function ElementSelectionProvider({
   deckFolder = null,
   pendingFileDeletes = null,
   codeExercises = null,
+  editLiveSlide = null,
 }: ElementSelectionProviderProps) {
   const [selectedElement, setSelectedElement] = useState<HTMLElement | null>(null);
   const [elementType, setElementType] = useState<SlideElementType>(null);
@@ -718,12 +725,21 @@ export function ElementSelectionProvider({
   const [exercisesOffered, setExercisesOffered] = useState(false);
   useEffect(() => setExercisesOffered(canRun(codeExercises)), [codeExercises]);
   const closeCodeExercise = useCallback(() => setExerciseBlock(null), []);
+  const toast = useToast();
+  const editCodeExercise = useCallback(
+    (block: HTMLElement) => {
+      const holder = lockHolderOf(block.closest('section'));
+      if (holder) toast.info(`${editingLabel(holder)} this slide`);
+      else setExerciseBlock(block);
+    },
+    [toast]
+  );
 
-  // Leaving edit mode closes the source editor without applying.
+  // Leaving edit mode closes the source editor without applying. An exercise's
+  // dialog stays: it says so at Save, with the author's work still in it.
   useEffect(() => {
     if (isEditing) return;
     setSourceBlock(null);
-    setExerciseBlock(null);
   }, [isEditing]);
 
   const value = {
@@ -759,7 +775,7 @@ export function ElementSelectionProvider({
     slideId,
     onUploadAsset,
     openBlockSource,
-    editCodeExercise: exercisesOffered ? setExerciseBlock : null,
+    editCodeExercise: exercisesOffered ? editCodeExercise : null,
     frames,
     contentOrigin,
     deckFolder,
@@ -782,6 +798,8 @@ export function ElementSelectionProvider({
         <CodeExerciseBlockDialog
           block={exerciseBlock}
           runner={codeExercises}
+          editing={isEditing}
+          editLiveSlide={editLiveSlide}
           onChange={onContentChange}
           onClose={closeCodeExercise}
         />

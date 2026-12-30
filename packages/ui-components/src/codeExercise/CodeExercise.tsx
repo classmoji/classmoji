@@ -5,6 +5,7 @@ import { CodeExerciseCode } from './CodeExerciseCode.tsx';
 import { CodeExerciseDialog } from './CodeExerciseDialog.tsx';
 import { keepEvents } from './keepEvents.ts';
 import { canRun, loadOnce, registryFor, type CodeExerciseRunner } from './runner.ts';
+import type { SaveCodeExercise } from './save.ts';
 
 export interface CodeExerciseProps {
   /** The exercise, as stored JSON. */
@@ -23,7 +24,7 @@ export interface CodeExerciseProps {
    */
   deck?: { slide: number; current: number; overview: boolean };
   /** Given to an author, who gets an Edit button. */
-  onSave?: (exercise: string) => void;
+  onSave?: SaveCodeExercise;
 }
 
 /** The exercise as a reader's sandbox gets it: kept under this block's own id. */

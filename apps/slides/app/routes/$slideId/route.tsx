@@ -157,7 +157,8 @@ import {
   mayAutoReloadStale,
   rejectionNotice,
 } from '~/utils/collab/collab';
-import { BRIDGE_ORIGIN, type DeckBridge } from '~/utils/collab/DeckBridge';
+import { BRIDGE_ORIGIN, NOT_SAVED_MESSAGE, type DeckBridge } from '~/utils/collab/DeckBridge';
+import type { EditLiveSlide } from '~/utils/codeExerciseSave';
 import { PREVIEW_CHANGED_CLASS } from '~/utils/collab/previewHighlight';
 import type { CollabNotesBinding } from '~/components/SlideNotesPanel';
 import SlideToolbar from '~/components/SlideToolbar';
@@ -3762,6 +3763,11 @@ export default function SlideViewer() {
     []
   );
 
+  const editLiveSlide = useCallback<EditLiveSlide>(
+    async (slideId, edit) => bridgeRef.current?.editSlide(slideId, edit) ?? NOT_SAVED_MESSAGE,
+    []
+  );
+
   const handleTakeOver = useCallback((slideId: string) => {
     bridgeRef.current?.takeOver(slideId);
   }, []);
@@ -4288,6 +4294,7 @@ export default function SlideViewer() {
       deckFolder={deckFolder}
       pendingFileDeletes={collabMode ? null : pendingFileDeletes}
       codeExercises={codeExercises}
+      editLiveSlide={collabMode ? editLiveSlide : null}
     >
       <div className="min-h-screen bg-gray-50 dark:bg-gray-900">
         {/* Navbar - uses grid layout to center toolbar when editing */}

@@ -2,13 +2,14 @@ import { useEffect, useRef, useState } from 'react';
 import type { MojishellModule } from '@classmoji/ui-components/mojishell';
 import { CodeExerciseDialog } from './CodeExerciseDialog.tsx';
 import { loadOnce, type CodeExerciseRunner } from './runner.ts';
+import type { SaveCodeExercise } from './save.ts';
 
 interface CodeExerciseEditorProps {
   /** The stored exercise, as JSON. */
   exercise: string;
   runner: CodeExerciseRunner;
-  /** A returned sentence says why it could not be stored, and keeps the dialog open. */
-  onSave: (exercise: string) => string | void;
+  /** Anything but null keeps the dialog open. */
+  onSave: SaveCodeExercise;
   onClose: () => void;
   /** The editor could not be loaded; nothing is open. */
   onFailed: () => void;

@@ -11,6 +11,7 @@ import type {
 import { authorCopy, differs, nextRevision, withFiles } from './draft.ts';
 import { keepEvents } from './keepEvents.ts';
 import { registryFor, type CodeExerciseRunner } from './runner.ts';
+import type { SaveCodeExercise } from './save.ts';
 
 interface CodeExerciseDialogProps {
   /** The stored exercise, as JSON. */
@@ -18,10 +19,10 @@ interface CodeExerciseDialogProps {
   runner: CodeExerciseRunner;
   mojishell: MojishellModule;
   /**
-   * Called with the next revision, and only when something changed. A returned
-   * sentence says why it could not be stored, and keeps the dialog open.
+   * Called with the next revision, and only when something changed. Anything
+   * but null keeps the dialog open.
    */
-  onSave: (exercise: string) => string | void;
+  onSave: SaveCodeExercise;
   onClose: () => void;
 }
 
@@ -153,10 +154,13 @@ export function CodeExerciseDialog({
   const [newFile, setNewFile] = useState('');
   const [problems, setProblems] = useState<MojishellProblem[]>([]);
   const [leaving, setLeaving] = useState(false);
+  const [saving, setSaving] = useState(false);
+  /** Another author's version, found when saving, until this one decides. */
+  const [theirs, setTheirs] = useState<string | null>(null);
 
   // The dialog edits the exercise it was opened with, whatever is saved to the
-  // block meanwhile.
-  const [opened] = useState(exercise);
+  // block meanwhile; the save finds out.
+  const [opened, setOpened] = useState(exercise);
   useEffect(() => {
     let current = true;
     mojishell.loadAuthoring().then(
@@ -169,6 +173,8 @@ export function CodeExerciseDialog({
         setDraft(result.exercise);
         setTitle(result.exercise.title);
         setInstructions(result.exercise.instructions ?? '');
+        setSeed(null);
+        setSandboxId(newSandboxId());
       },
       error => {
         console.error('Could not load the exercise editor:', error);
@@ -228,18 +234,38 @@ export function CodeExerciseDialog({
     return Object.keys(fields).length > 0 ? authoring.editExercise(code.exercise, fields) : code;
   };
 
-  const save = () => {
+  /** Saves over `over`: what the dialog opened, or another version the author chose to replace. */
+  const save = async (over = opened) => {
     const result = finished();
-    if (!result || !stored) return;
+    if (!result || !stored || saving) return;
+    setTheirs(null);
     if (!result.ok) return setProblems(result.problems);
-    if (differs(stored, result.exercise)) {
-      const refused = onSave(JSON.stringify(nextRevision(stored, result.exercise)));
-      if (refused) return setProblems([{ field: 'exercise', message: refused }]);
+    if (over === opened && !differs(stored, result.exercise)) return onClose();
+    setProblems([]);
+    setSaving(true);
+    try {
+      const saved = await onSave(JSON.stringify(nextRevision(stored, result.exercise, over)), over);
+      if (saved === null) return onClose();
+      if ('changed' in saved) setTheirs(saved.changed);
+      else setProblems([{ field: 'exercise', message: saved.problem }]);
+    } catch (error) {
+      console.error('Could not save the exercise:', error);
+      setProblems([{ field: 'exercise', message: 'The exercise could not be saved.' }]);
+    } finally {
+      setSaving(false);
     }
-    onClose();
+  };
+
+  /** Takes the other author's version, and with it drops what was typed here. */
+  const takeTheirs = () => {
+    if (theirs === null) return;
+    setOpened(theirs);
+    setTheirs(null);
   };
 
   const leave = () => {
+    if (saving) return;
+    setTheirs(null);
     const result = finished();
     if (result && stored && (!result.ok || differs(stored, result.exercise))) setLeaving(true);
     else onClose();
@@ -266,7 +292,8 @@ export function CodeExerciseDialog({
         <h2 id={`${ids}-heading`}>Edit code exercise</h2>
       </div>
 
-      <div className="code-exercise-dialog-body">
+      {/* What is typed while a save is on its way would not be in it. */}
+      <div className="code-exercise-dialog-body" inert={saving}>
         <div className="code-exercise-fields">
           <label>
             Title
@@ -377,21 +404,49 @@ export function CodeExerciseDialog({
             <button
               type="button"
               className="code-exercise-button"
+              autoFocus
               onClick={() => setLeaving(false)}
+            >
+              Keep editing
+            </button>
+          </>
+        ) : theirs !== null ? (
+          <>
+            <span role="alert">This exercise was changed after you opened it.</span>
+            <button type="button" className="code-exercise-button" onClick={takeTheirs}>
+              Discard mine
+            </button>
+            <button
+              type="button"
+              className="code-exercise-button"
+              onClick={() => void save(theirs)}
+            >
+              Replace with mine
+            </button>
+            <button
+              type="button"
+              className="code-exercise-button"
+              autoFocus
+              onClick={() => setTheirs(null)}
             >
               Keep editing
             </button>
           </>
         ) : (
           <>
-            <button type="button" className="code-exercise-button" onClick={leave}>
+            <button
+              type="button"
+              className="code-exercise-button"
+              disabled={saving}
+              onClick={leave}
+            >
               Cancel
             </button>
             <button
               type="button"
               className="code-exercise-button code-exercise-button-main"
-              disabled={!draft}
-              onClick={save}
+              disabled={!draft || saving}
+              onClick={() => void save()}
             >
               Save
             </button>

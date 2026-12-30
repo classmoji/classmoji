@@ -1,0 +1,146 @@
+// @vitest-environment jsdom
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { MojishellExercise, MojishellModule } from '@classmoji/ui-components/mojishell';
+import { CodeExerciseDialog } from '../CodeExerciseDialog.tsx';
+import type { SaveCodeExercise } from '../save.ts';
+
+const exercise = (title: string, revision = 2) =>
+  JSON.stringify({ id: 'x', revision, title, files: [{ path: 'a.js', content: '1' }] });
+
+const runner = {
+  release: 'abc',
+  site: 'https://runner.example',
+  preview: 'https://preview.example',
+  tokenUrl: '/token',
+  user: null,
+};
+
+/** Mojishell with its editor left out: an exercise is taken as it is. */
+const mojishell = {
+  Sandbox: () => <div data-testid="sandbox" />,
+  createSandboxRegistry: () => ({ get: () => undefined }),
+  loadAuthoring: async () => ({
+    normaliseExercise: (input: MojishellExercise) => ({ ok: true, exercise: input }),
+    editExercise: (input: MojishellExercise, { title }: { title?: string }) => ({
+      ok: true,
+      exercise: { ...input, title: title ?? input.title },
+    }),
+  }),
+} as unknown as MojishellModule;
+
+let host: HTMLElement;
+let root: Root;
+const onSave = vi.fn<SaveCodeExercise>();
+const onClose = vi.fn();
+
+// jsdom has the element without its methods.
+beforeEach(async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  HTMLDialogElement.prototype.showModal = function () {
+    this.open = true;
+  };
+  HTMLDialogElement.prototype.close = function () {
+    this.open = false;
+  };
+  onSave.mockReset().mockReturnValue(null);
+  onClose.mockReset();
+  host = document.createElement('div');
+  document.body.append(host);
+  root = createRoot(host);
+  await act(async () =>
+    root.render(
+      <CodeExerciseDialog
+        exercise={exercise('Opened')}
+        runner={runner}
+        mojishell={mojishell}
+        onSave={onSave}
+        onClose={onClose}
+      />
+    )
+  );
+});
+
+afterEach(async () => {
+  await act(async () => root.unmount());
+  host.remove();
+});
+
+const dialog = () => document.querySelector('dialog') as HTMLDialogElement;
+const titleField = () => dialog().querySelector('input') as HTMLInputElement;
+const typeTitle = (value: string) =>
+  act(async () => {
+    const { set } = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!;
+    set!.call(titleField(), value);
+    titleField().dispatchEvent(new Event('input', { bubbles: true }));
+  });
+const press = (name: string) =>
+  act(async () => {
+    const button = [...dialog().querySelectorAll('button')].find(one => one.textContent === name);
+    if (!button) throw new Error(`no ${name} button: ${dialog().textContent}`);
+    button.click();
+  });
+
+describe('saving from the dialog', () => {
+  it('stores nothing when nothing changed', async () => {
+    await press('Save');
+    expect(onSave).not.toHaveBeenCalled();
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it('hands over the next revision and what it was made from, then closes', async () => {
+    await typeTitle('Mine');
+    await press('Save');
+    const [saved, over] = onSave.mock.calls[0];
+    expect(JSON.parse(saved)).toMatchObject({ title: 'Mine', revision: 3 });
+    expect(over).toBe(exercise('Opened'));
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it('stays open with the draft when the save is refused, or fails', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    await typeTitle('Mine');
+    onSave.mockResolvedValueOnce({ problem: 'Grace is editing this slide.' });
+    await press('Save');
+    expect(dialog().textContent).toContain('Grace is editing this slide.');
+    onSave.mockRejectedValueOnce(new Error('offline'));
+    await press('Save');
+    expect(dialog().textContent).toContain('could not be saved');
+    expect(titleField().value).toBe('Mine');
+    expect(onClose).not.toHaveBeenCalled();
+    await press('Save');
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it('asks before replacing another author’s version, and numbers past it', async () => {
+    const theirs = exercise('Theirs', 7);
+    await typeTitle('Mine');
+    onSave.mockResolvedValueOnce({ changed: theirs });
+    await press('Save');
+    expect(dialog().textContent).toContain('was changed after you opened it');
+    await press('Keep editing');
+    expect(titleField().value).toBe('Mine');
+
+    onSave.mockResolvedValueOnce({ changed: theirs });
+    await press('Save');
+    await press('Replace with mine');
+    const [saved, over] = onSave.mock.calls[2];
+    expect(over).toBe(theirs);
+    expect(JSON.parse(saved)).toMatchObject({ title: 'Mine', revision: 8 });
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it('can take the other version instead', async () => {
+    const theirs = exercise('Theirs', 7);
+    await typeTitle('Mine');
+    onSave.mockResolvedValueOnce({ changed: theirs });
+    await press('Save');
+    await press('Discard mine');
+    expect(titleField().value).toBe('Theirs');
+    await typeTitle('Both');
+    await press('Save');
+    expect(onSave.mock.calls[1][1]).toBe(theirs);
+    expect(JSON.parse(onSave.mock.calls[1][0])).toMatchObject({ title: 'Both', revision: 8 });
+  });
+});

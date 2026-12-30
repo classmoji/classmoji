@@ -151,7 +151,7 @@ describe('CodeExercise', () => {
   it('has an Edit button for an author only', async () => {
     await show();
     expect(button('Edit')).toBeUndefined();
-    await show({ onSave: () => {} });
+    await show({ onSave: () => null });
     expect(button('Edit')).toBeDefined();
   });
 
