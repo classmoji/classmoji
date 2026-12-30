@@ -43,7 +43,7 @@ The webapp, pages and slides also have Playwright suites. Which to run, and how 
 
 ## Do not commit `package-lock.json`
 
-The repo has a private submodule (`apps/ai-agent`) that outside contributors cannot clone. Running `npm install` without it rewrites `package-lock.json` in a way that breaks the build after merge, so leave the lockfile out of your commits (`git checkout -- package-lock.json`). If your change needs a new or updated dependency, edit the `package.json`, say so in the PR, and a maintainer regenerates the lockfile. The `pr-lockfile-check` workflow checks this on every PR that touches a `package.json` or the lockfile.
+The repo has two private submodules (`apps/ai-agent` and `vendor/mojishell`) that outside contributors cannot clone. Running `npm install` without them rewrites `package-lock.json` in a way that breaks the build after merge, so leave the lockfile out of your commits (`git checkout -- package-lock.json`). If your change needs a new or updated dependency, edit the `package.json`, say so in the PR, and a maintainer regenerates the lockfile. The `pr-lockfile-check` workflow checks this on every PR that touches a `package.json` or the lockfile.
 
 ## Contributor License Agreement
 

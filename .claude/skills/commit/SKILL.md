@@ -20,7 +20,7 @@ Steps:
 Rules (the commit rules in `AGENTS.md`, "Before the pull request"):
 - Subject is imperative ("add", not "added" or "adds"), lowercase, no period at the end, at most 72 characters for the whole first line
 - Scope is optional but preferred (e.g. env, auth, webapp, tasks, db)
-- Do not stage `package-lock.json` unless the `apps/ai-agent` submodule is populated in this checkout (`git submodule status apps/ai-agent` shows no leading `-`) and the change needs it: an `npm install` without the submodule strips its dependencies from the lockfile and breaks the build after merge. Without the submodule, leave the lockfile out and say in the pull request which dependency changed.
+- Do not stage `package-lock.json` unless both submodules, `apps/ai-agent` and `vendor/mojishell`, are populated in this checkout (`git submodule status` shows no leading `-`) and the change needs it: an `npm install` with one empty strips its dependencies from the lockfile and breaks the build after merge. Without them, leave the lockfile out and say in the pull request which dependency changed.
 - `.env.example` is safe to commit — it's a template with no secrets
 - Never stage `.env` or `.env.real` — they contain real credentials
 - Never use --no-verify

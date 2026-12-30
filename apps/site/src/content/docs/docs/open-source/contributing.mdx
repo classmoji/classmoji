@@ -29,9 +29,9 @@ If you use a [devport worktree](/docs/open-source/local-development#devport-work
 
 ## 2. Leave the lockfile alone
 
-Classmoji has one private submodule, `apps/ai-agent`, which outside contributors cannot clone. When you run `npm install` without it, npm removes that submodule's dependencies from `package-lock.json`. If that lockfile were merged, the next deploy's install would fail.
+Classmoji has two private submodules, `apps/ai-agent` and `vendor/mojishell`, which outside contributors cannot clone. When you run `npm install` without them, npm removes their dependencies from `package-lock.json`. If that lockfile were merged, the next deploy's install would fail.
 
-So, unless you have access to the submodule:
+So, unless you have access to the submodules:
 
 - Do not commit `package-lock.json`. Discard local changes to it with `git checkout -- package-lock.json`.
 - If your change needs a new or updated dependency, edit the `package.json` and say so in the pull request. A maintainer regenerates the lockfile.
