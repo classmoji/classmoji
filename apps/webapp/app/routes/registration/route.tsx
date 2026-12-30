@@ -276,7 +276,7 @@ const RegistrationForm = ({
   const codeFetcher = useFetcher();
   const verifyFetcher = useFetcher();
   const navigate = useNavigate();
-  const signOut = useSignOut();
+  const { signOut, signingOut } = useSignOut();
   const [form] = Form.useForm();
   // An invite token pre-verifies the invited address. Choosing a different
   // address drops it, and the code flow takes over for the new one.
@@ -393,12 +393,7 @@ const RegistrationForm = ({
                     <Button type="primary" className="!text-white" onClick={onDifferentEmail}>
                       Use a different email
                     </Button>
-                    <Button
-                      onClick={async () => {
-                        await signOut();
-                        window.location.href = window.location.origin;
-                      }}
-                    >
+                    <Button loading={signingOut} onClick={() => void signOut()}>
                       Sign out
                     </Button>
                   </div>

@@ -51,11 +51,9 @@ export const StaffInviteDialog = ({
         : '',
   }[invite.gitAccount];
 
-  const signOut = useSignOut();
-  const switchAccount = async () => {
-    await signOut();
-    window.location.href = `/?redirect=${encodeURIComponent(staffInvitePath(invite.token))}`;
-  };
+  const { signOut, signingOut } = useSignOut();
+  const switchAccount = () =>
+    signOut(`/?redirect=${encodeURIComponent(staffInvitePath(invite.token))}`);
 
   return (
     <Modal
@@ -88,9 +86,10 @@ export const StaffInviteDialog = ({
         <button
           type="button"
           onClick={() => void switchAccount()}
-          className="text-accent hover:underline cursor-pointer"
+          disabled={signingOut}
+          className="text-accent enabled:hover:underline cursor-pointer disabled:cursor-default disabled:opacity-60"
         >
-          Use another account
+          {signingOut ? 'Signing out…' : 'Use another account'}
         </button>
       </p>
       {error && (

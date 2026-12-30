@@ -14,7 +14,7 @@ interface ProfileDropdownProps {
 
 const ProfileDropdown = ({ children, placement = 'bottomRight' }: ProfileDropdownProps) => {
   const { user } = useUser();
-  const signOut = useSignOut();
+  const { signOut, signingOut } = useSignOut();
   const _navigate = useNavigate();
   // A launch session (an LMS learner's): the account it opened, masked; its
   // account pages are not open to it, so they are not offered.
@@ -57,14 +57,12 @@ const ProfileDropdown = ({ children, placement = 'bottomRight' }: ProfileDropdow
       <div className="border-t border-line p-1.5">
         <button
           type="button"
-          onClick={async () => {
-            await signOut();
-            window.location.href = window.location.origin;
-          }}
-          className="flex items-center gap-2 w-full text-sm text-ink-1 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20 rounded-md py-1.5 px-2.5 transition-colors cursor-pointer border-none bg-transparent"
+          onClick={() => void signOut()}
+          disabled={signingOut}
+          className="flex items-center gap-2 w-full text-sm text-ink-1 enabled:hover:text-red-600 dark:enabled:hover:text-red-400 enabled:hover:bg-red-50 dark:enabled:hover:bg-red-900/20 rounded-md py-1.5 px-2.5 transition-colors cursor-pointer disabled:cursor-default disabled:opacity-60 border-none bg-transparent"
         >
           <IconLogout size={15} strokeWidth={1.75} />
-          Log out
+          {signingOut ? 'Signing out…' : 'Log out'}
         </button>
       </div>
     </div>
