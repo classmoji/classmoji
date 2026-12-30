@@ -21,8 +21,9 @@
  *  2. wait until no cache holds the older key set (an hour, its `max-age`);
  *  3. make the next key `MOJISHELL_TOKEN_KEY`, and the last one's public half
  *     the other key;
- *  4. once every app runs with that, and the last key's tokens have expired
- *     (`CODE_EXERCISE_TOKEN_SECONDS`), remove the last key.
+ *  4. ten minutes after every app runs with that, remove the last key: its
+ *     tokens have expired by then (`CODE_EXERCISE_TOKEN_SECONDS`), also by a
+ *     clock that is a little behind.
  *
  * In development `MOJISHELL_RUNNER_RECORD` names the record file the local
  * runner writes instead (vendor/mojishell/scripts/local-runner.mjs). It is read

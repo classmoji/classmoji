@@ -55,8 +55,10 @@ export const betterAuth = () => ({
     'export const getGitHubTokenForUser = async () => null;'
   ),
   '@classmoji/services/classroom-membership': stubModule(`${F}
-export const findByClassroomAndUser = async (classroomId, _userId, roles) =>
-  (f().rows[classroomId] ?? []).find(row => roles.includes(row.role)) ?? null;`),
+export const findByClassroomAndUser = async (classroomId, _userId, roles) => {
+  const row = (f().rows[classroomId] ?? []).find(one => roles.includes(one.role));
+  return row ? { id: 'm-1', role: row.role, has_accepted_invite: row.accepted } : null;
+};`),
   '@classmoji/services/audit': stubModule(`${F}
 export const record = async () => {};
 export const withImpersonator = data => data;

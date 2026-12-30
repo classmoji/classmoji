@@ -110,7 +110,7 @@ If neither gitlab.com sign-in nor an approved Gitlab exists yet, the sign-in pag
 
 ### Code exercises
 
-Code exercises in pages and slides run on two sites of their own (Mojishell), never on Classmoji's. They are optional: with any of the first four values missing, exercises show their code and do not run, and the class setting is not shown.
+Code exercises in pages and slides run on two sites of their own (Mojishell), never on Classmoji's. They are optional: with any of the first four values missing or malformed, exercises show their code and do not run, and the class setting is not shown. They also need `WEBAPP_URL`, `PAGES_URL` and `SLIDES_URL`, and in production every address must be `https://`. The app's log names a value that is wrong.
 
 | Name | Required | Default | Description |
 |------|----------|---------|-------------|
