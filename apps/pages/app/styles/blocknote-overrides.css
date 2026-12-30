@@ -1150,6 +1150,26 @@
   color-scheme: dark;
 }
 
+/* Code exercise: a card, with its room above and below inside its own block. */
+.bn-block-content[data-content-type="codeExercise"] {
+  width: 100%;
+}
+
+.code-exercise-block {
+  width: 100%;
+  min-width: 0;
+  padding: 0.5em 0;
+}
+
+.code-exercise-empty {
+  padding: 16px;
+  border: 1px dashed var(--line-strong);
+  border-radius: 8px;
+  color: var(--ink-3);
+  font-size: 14px;
+  text-align: center;
+}
+
 /* Terminal block styling */
 .bn-block-content[data-content-type="terminal"] {
   width: 100%;

@@ -1,0 +1,73 @@
+/* Code exercises (`@classmoji/ui-components/code-exercise`), in pages and
+   slides. Its own colours, both modes: a slide's theme and a page's tokens are
+   different systems, and `.dark` on an ancestor is what the two share. */
+.code-exercise-code {
+  --ce-ink: #1f2328;
+  --ce-ink-soft: #59636e;
+  --ce-line: #d8dee4;
+  --ce-ground: #ffffff;
+  --ce-tint: #f6f8fa;
+  border: 1px solid var(--ce-line);
+  border-radius: 8px;
+  background: var(--ce-ground);
+  color: var(--ce-ink);
+  font-size: 14px;
+  line-height: 1.5;
+  text-align: left;
+  overflow: hidden;
+}
+
+.dark .code-exercise-code {
+  --ce-ink: #e6e8eb;
+  --ce-ink-soft: #9ba3ad;
+  --ce-line: #3a3f45;
+  --ce-ground: #161819;
+  --ce-tint: #1f2224;
+}
+
+.code-exercise-title {
+  padding: 8px 12px;
+  font-weight: 600;
+}
+
+.code-exercise-instructions,
+.code-exercise-note {
+  padding: 0 12px 10px;
+  color: var(--ce-ink-soft);
+  white-space: pre-wrap;
+}
+
+.code-exercise-file {
+  border-top: 1px solid var(--ce-line);
+}
+
+.code-exercise-path {
+  padding: 4px 12px;
+  background: var(--ce-tint);
+  color: var(--ce-ink-soft);
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 12px;
+}
+
+/* Doubled class: page and slide themes style every `pre` and `code`. */
+.code-exercise-code.code-exercise-code pre,
+.code-exercise-code.code-exercise-code code {
+  margin: 0;
+  padding: 0;
+  width: auto;
+  max-height: none;
+  border: 0;
+  box-shadow: none;
+  background: transparent;
+  color: inherit;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 13px;
+  line-height: 1.55;
+  letter-spacing: normal;
+  white-space: pre;
+}
+
+.code-exercise-code.code-exercise-code pre {
+  padding: 10px 12px;
+  overflow-x: auto;
+}

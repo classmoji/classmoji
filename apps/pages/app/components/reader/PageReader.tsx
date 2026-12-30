@@ -21,6 +21,7 @@ import { ReaderSurfaceContext, type ReaderSurfaceValue } from './readerSurface.t
 
 import '~/styles/page-reader.css';
 import '~/styles/lexicon.css';
+import '@classmoji/ui-components/styles/code-exercise.css';
 
 /** A payload without `terms` (a hand-written fixture): no cards, one stable object. */
 const NO_TERMS: LexiconCards = Object.freeze({}) as LexiconCards;

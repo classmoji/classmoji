@@ -26,6 +26,7 @@ export {
   pageLinkConfig,
   navGridConfig,
   lockedSectionConfig,
+  codeExerciseConfig,
   imageConfig,
   imageMeta,
   customBlockConfigs,

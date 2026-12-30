@@ -17,18 +17,46 @@ import { HEADING_LEVEL_PROBLEM } from '@classmoji/page-schema/sections';
 import type { PageContentProblem } from '@classmoji/page-schema/server';
 import { ClassmojiService } from '@classmoji/services';
 import { blocksOpsBringIn } from '@classmoji/utils';
+import { codeExerciseProblem } from '@classmoji/utils/code-exercise';
 import { ToolError } from '../mcp/errors.ts';
 
 type Validate = (blocks: unknown) => PageContentProblem[];
 
 let loading: Promise<Validate> | null = null;
 
+/** Code exercise blocks whose exercise could not be read back. */
+function exerciseProblems(blocks: unknown, out: PageContentProblem[] = []): PageContentProblem[] {
+  if (!Array.isArray(blocks)) return out;
+  for (const item of blocks) {
+    if (!item || typeof item !== 'object') continue;
+    const block = item as {
+      id?: unknown;
+      type?: unknown;
+      props?: { exercise?: unknown } | null;
+      children?: unknown;
+    };
+    const exercise = block.props?.exercise;
+    if (block.type === 'codeExercise' && exercise !== undefined && exercise !== '') {
+      const problem = codeExerciseProblem(exercise);
+      if (problem) {
+        const blockId = typeof block.id === 'string' ? block.id : null;
+        out.push({ blockId, blockType: 'codeExercise', problem });
+      }
+    }
+    exerciseProblems(block.children, out);
+  }
+  return out;
+}
+
 /**
  * The validator, loaded once. A failed load is not cached (the next call
  * tries again) and is a coded error: content is never written unchecked.
  */
 async function validator(): Promise<Validate> {
-  loading ??= import('@classmoji/page-schema/server').then(module => module.validatePageBlocks);
+  loading ??= import('@classmoji/page-schema/server').then(({ validatePageBlocks }) => blocks => [
+    ...validatePageBlocks(blocks),
+    ...exerciseProblems(blocks),
+  ]);
   try {
     return await loading;
   } catch (error) {

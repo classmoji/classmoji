@@ -81,6 +81,7 @@ const STYLESHEETS = [
   path.join(APP_DIR, 'styles/page-sections.css'),
   path.join(APP_DIR, 'styles/page-reader.css'),
   path.join(APP_DIR, 'styles/lexicon.css'),
+  path.join(APP_DIR, '../../../packages/ui-components/styles/code-exercise.css'),
 ];
 
 /** A signed-out reader's island data for `blocks` on a class site. */

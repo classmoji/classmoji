@@ -38,6 +38,19 @@ export const li = (
 ) => b(type, props, [text(t)], children);
 export const code = (src: string) => b('codeBlock', { language: 'javascript' }, [text(src)]);
 export const terminal = (src: string) => b('terminal', { code: src, title: 'Terminal' });
+export const codeExercise = (src: string) =>
+  b('codeExercise', {
+    exercise: JSON.stringify({
+      format: 'mojishell.exercise',
+      formatVersion: 1,
+      id: 'sample',
+      revision: 1,
+      title: 'Greet a friend',
+      language: 'javascript',
+      files: [{ path: 'main.js', content: src, role: 'starter' }],
+      entry: 'main.js',
+    }),
+  });
 export const callout = (t: string) => b('callout', { emoji: '💡' }, [text(t)]);
 export const quote = (t: string) => b('quote', {}, [text(t)]);
 export const image = () =>
@@ -143,6 +156,7 @@ export function everyBlock(): unknown[] {
     h(2, 'Code and terminal'),
     code('const a = 1;\nconsole.log(a);'),
     terminal('npm install\nnpm run dev'),
+    codeExercise('console.log("a line of code that is a good deal longer than a phone is wide");'),
     h(2, 'Media'),
     image(),
     b('video', { url: 'https://example.com/video.mp4', caption: 'A video' }),

@@ -238,6 +238,11 @@ describe('remapPageReferences', () => {
         type: 'terminal',
         props: { code: `curl /source-class/pages/${PAGE_A}`, url: `/source-class/pages/${PAGE_A}` },
       },
+      {
+        id: 'exercise',
+        type: 'codeExercise',
+        props: { exercise: `{"title":"/source-class/pages/${PAGE_A}"}` },
+      },
     ];
     const result = remapPageReferences(blocks, mappers);
     expect(result.changed).toBe(false);
