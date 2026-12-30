@@ -346,6 +346,7 @@ const PageRoute = () => {
     // Our own hosts, for the editors' embed and video blocks (the reader's
     // come in its payload).
     frameHosts,
+    codeExercises,
     // The EDITORS' page comments: only for a signed-in member (the key is
     // absent otherwise, and then nothing comment-related is drawn). The
     // reader's are in its payload.
@@ -383,8 +384,9 @@ const PageRoute = () => {
       classroomSlug,
       navigatePage,
       frameHosts: frameHosts ?? null,
+      codeExercises: codeExercises ?? null,
     }),
-    [classroomSlug, navigatePage, frameHosts]
+    [classroomSlug, navigatePage, frameHosts, codeExercises]
   );
   // Stored refs stay in the document; these are the URLs to display them with.
   const assets = useAssetMap(resolvedAssets, page.id);
@@ -1498,6 +1500,7 @@ const PageRoute = () => {
           classroomSlug={classroom.slug}
           onRefresh={revalidatePage}
           navigatePage={navigatePage}
+          codeExercises={codeExercises}
           embedded={isEmbedded}
           embedParentOrigin={embedParentOrigin}
           viewportTracking={viewportTracking}

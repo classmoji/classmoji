@@ -9,6 +9,7 @@ import {
 } from '@classmoji/page-schema';
 import {
   IconBulb,
+  IconCodePlus,
   IconTerminal,
   IconUserCircle,
   IconMinus,
@@ -141,6 +142,8 @@ export const customSlashMenuItems: Array<{
   /** This item's own key, for another item's `placeAfter`. */
   key?: string;
   icon: JSX.Element;
+  /** Offered only where code exercises run. */
+  codeExercise?: boolean;
   onItemClick: (editor: PageBlockEditor) => void;
 }> = [
   {
@@ -231,6 +234,17 @@ export const customSlashMenuItems: Array<{
     icon: <IconTerminal size={18} />,
     onItemClick: (editor: PageBlockEditor) => {
       editor.insertBlocks([{ type: 'terminal' }], editor.getTextCursorPosition().block, 'after');
+    },
+  },
+  {
+    title: 'Code exercise',
+    subtext: 'Code students edit and run',
+    aliases: ['exercise', 'code', 'run', 'playground', 'sandbox', 'python', 'javascript', 'sql'],
+    group: 'Code',
+    codeExercise: true,
+    icon: <IconCodePlus size={18} />,
+    onItemClick: (editor: PageBlockEditor) => {
+      insertOrUpdateBlockForSlashMenu(editor, { type: 'codeExercise' });
     },
   },
   ...CHECKABLE_HEADING_LEVELS.map(level => ({
