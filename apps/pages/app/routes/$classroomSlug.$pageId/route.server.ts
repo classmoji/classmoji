@@ -641,8 +641,9 @@ export const loader = async ({
   // Our own hosts for the frame rule: the reader's payload and the editors'
   // blocks read the same list.
   const frameHosts = ownFrameHosts();
+  // An LMS session runs none, on another classroom's public page either.
   const codeExerciseRunner = codeExerciseRunnerFor(page.classroom, {
-    confined: Boolean(confined),
+    confined: Boolean(confinementOf(session)),
   });
   const reader: ReaderPayload | null = readerShown
     ? await buildReaderPayload(
