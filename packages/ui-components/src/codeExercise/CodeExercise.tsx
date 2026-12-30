@@ -3,7 +3,7 @@ import type { MojishellModule } from '@classmoji/ui-components/mojishell';
 import { readCodeExercise } from '@classmoji/utils/code-exercise';
 import { CodeExerciseCode } from './CodeExerciseCode.tsx';
 import { CodeExerciseDialog } from './CodeExerciseDialog.tsx';
-import { keepEvents } from './keepEvents.ts';
+import { keepDeckEvents, keepEvents } from './keepEvents.ts';
 import { canRun, loadOnce, registryFor, type CodeExerciseRunner } from './runner.ts';
 import type { SaveCodeExercise } from './save.ts';
 
@@ -72,7 +72,11 @@ export function CodeExercise({
   const { Sandbox } = mojishell ?? {};
 
   return (
-    <div className="code-exercise" data-surface={surface} {...keepEvents}>
+    <div
+      className="code-exercise"
+      data-surface={surface}
+      {...(surface === 'slides' ? keepDeckEvents : keepEvents)}
+    >
       {mojishell && runner && (
         <div className="code-exercise-head">
           <div>

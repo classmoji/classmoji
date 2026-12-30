@@ -1,4 +1,4 @@
-import type { SyntheticEvent } from 'react';
+import type { KeyboardEvent, SyntheticEvent } from 'react';
 
 const stop = (event: SyntheticEvent) => event.stopPropagation();
 
@@ -21,4 +21,22 @@ export const keepEvents = {
   onDoubleClick: stop,
   onDragStart: stop,
   onDrop: stop,
+};
+
+/** The arrows, and what a clicker sends. */
+const TURNS_SLIDE = /^(Arrow(Up|Down|Left|Right)|Page(Up|Down))$/;
+const TYPED_IN = 'input, textarea, select, .cm-editor, [contenteditable="true"]';
+
+/**
+ * The same for an exercise on a slide, except that a key that turns slides
+ * goes on to the deck from a button: after Run the button still has the
+ * focus. (A control that uses such a key itself has stopped it by then.)
+ */
+export const keepDeckEvents = {
+  ...keepEvents,
+  onKeyDown(event: KeyboardEvent) {
+    const { altKey, ctrlKey, metaKey, shiftKey } = event;
+    const turns = TURNS_SLIDE.test(event.key) && !(altKey || ctrlKey || metaKey || shiftKey);
+    if (!turns || (event.target as Element).closest(TYPED_IN)) event.stopPropagation();
+  },
 };

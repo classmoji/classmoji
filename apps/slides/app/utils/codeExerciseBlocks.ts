@@ -39,6 +39,46 @@ export function setExercise(block: Element, json: string): void {
   if (script) script.textContent = exerciseScriptText(json);
 }
 
+function exerciseScript(doc: Document, json: string): HTMLScriptElement {
+  const script = doc.createElement('script');
+  script.type = 'application/json';
+  script.setAttribute('data-mojishell-exercise', '');
+  script.textContent = exerciseScriptText(json);
+  return script;
+}
+
+/** On a copied embed: its exercise, since a browser pastes no script tags. */
+const COPIED_ATTR = 'data-cm-copied-exercise';
+
+/** Markup on its way to the clipboard: each exercise goes along as an attribute too. */
+export function markCopiedExercises(root: ParentNode): void {
+  for (const embed of root.querySelectorAll(EMBED)) {
+    const json = exerciseOf(embed);
+    if (json !== null) embed.setAttribute(COPIED_ATTR, json);
+  }
+}
+
+/** Copied embeds as they were stored: the exercise back in its script tag. */
+function restoreCopiedExercises(root: ParentNode): void {
+  for (const embed of root.querySelectorAll(`${EMBED}[${COPIED_ATTR}]`)) {
+    const json = embed.getAttribute(COPIED_ATTR) ?? '';
+    embed.removeAttribute(COPIED_ATTR);
+    embed.replaceChildren(exerciseScript(embed.ownerDocument, json));
+  }
+}
+
+/**
+ * A slide something was just pasted on: its exercises are put right, and a
+ * block with none in it goes. (Copied from a page that is not the editor, it
+ * is only a drawing of one.)
+ */
+export function settlePastedExercises(section: Element): void {
+  restoreCopiedExercises(section);
+  for (const embed of section.querySelectorAll(EMBED)) {
+    if (exerciseOf(embed) === null) (embed.closest('.sl-block') ?? embed).remove();
+  }
+}
+
 /** A new block holding `json`, placed like a new code playground. */
 export function newExerciseBlock(doc: Document, id: string, json: string): HTMLElement {
   const block = doc.createElement('div');
@@ -54,12 +94,8 @@ export function newExerciseBlock(doc: Document, id: string, json: string): HTMLE
   content.className = 'sl-block-content';
   const embed = doc.createElement('div');
   embed.className = 'mojishell-embed';
-  const script = doc.createElement('script');
-  script.type = 'application/json';
-  script.setAttribute('data-mojishell-exercise', '');
-  script.textContent = exerciseScriptText(json);
 
-  embed.append(script);
+  embed.append(exerciseScript(doc, json));
   content.append(embed);
   block.append(content);
   return block;
@@ -90,6 +126,7 @@ export function exerciseSaveId(deckId: string, embed: Element): string {
  * was drawn. Idempotent.
  */
 export function cleanCodeExerciseBlocks(container: ParentNode): void {
+  restoreCopiedExercises(container);
   container.querySelectorAll(EMBED).forEach(embed => {
     embed.querySelectorAll(`.${CODE_EXERCISE_MOUNT_CLASS}`).forEach(mount => mount.remove());
     const script = embed.querySelector(SCRIPT);

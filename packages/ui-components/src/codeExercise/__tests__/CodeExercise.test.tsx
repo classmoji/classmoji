@@ -163,6 +163,33 @@ describe('CodeExercise', () => {
     document.removeEventListener('keydown', outside);
     expect(outside).not.toHaveBeenCalled();
   });
+
+  it('on a slide, lets the keys that turn slides go on, unless someone is typing', async () => {
+    seam.load.mockResolvedValue({
+      ...(await seam.load()),
+      Sandbox: () => (
+        <>
+          <button data-testid="run" />
+          <div className="cm-editor">
+            <div data-testid="typing" />
+          </div>
+        </>
+      ),
+    });
+    await show({ surface: 'slides' });
+    const heard: string[] = [];
+    const outside = (event: KeyboardEvent) => heard.push(event.key);
+    document.addEventListener('keydown', outside);
+    const press = (on: string, key: string, more = {}) =>
+      host
+        .querySelector(`[data-testid="${on}"]`)
+        ?.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, ...more }));
+    for (const key of ['ArrowRight', 'PageDown', 's', 'Escape', ' ']) press('run', key);
+    press('run', 'ArrowLeft', { metaKey: true });
+    for (const key of ['ArrowRight', 'PageDown']) press('typing', key);
+    document.removeEventListener('keydown', outside);
+    expect(heard).toEqual(['ArrowRight', 'PageDown']);
+  });
 });
 
 describe('the runner connection', () => {

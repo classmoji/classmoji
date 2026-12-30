@@ -26,6 +26,7 @@ import {
 } from '@classmoji/services/slides/runtime-attrs';
 import { resolveDeckRelative } from '@classmoji/services/slides/frame-refs';
 import { pageSessionMarker, sessionInertName } from '@classmoji/services/slides/safe-markup';
+import { cleanupEditorContainer } from '../../utils/editorCleanup.ts';
 import { FRAME_MISSING_ATTR, showFrames, type EditorFrames } from '../../utils/editorFrames.ts';
 import { LEGACY_SRCDOC_ATTR } from '../../utils/legacyHtmlBlocks.ts';
 import { restoreInertMarkup } from '../../utils/collab/bridgeDom.ts';
@@ -374,10 +375,12 @@ export function orphanedHtmlBlockFiles(removed: Iterable<Element>, deck: Element
 /**
  * How long the html of the slide holding `block` would be, in characters,
  * with markup `removed` (part of the block) swapped for `added`. Measured on
- * the editor's own serialization, so escaping (an html block's srcdoc) counts.
+ * the editor's own serialization, so escaping (an html block's srcdoc) counts
+ * and what the editor only drew does not.
  */
 export function slideHtmlLengthWith(block: Element, removed: string, added: string): number {
-  const holder = block.closest('section') ?? block;
+  const holder = (block.closest('section') ?? block).cloneNode(true) as Element;
+  cleanupEditorContainer(holder);
   return holder.innerHTML.length - removed.length + added.length;
 }
 

@@ -6,6 +6,8 @@
 import { test, expect } from '@playwright/test';
 // @ts-expect-error -- jsdom ships no type declarations; only the constructor is used.
 import { JSDOM } from 'jsdom';
+import { watchSlideInput } from '../../app/components/blocks/useBlockRemovalWatch.ts';
+import { clipboardHtml } from '../../app/utils/slideMarkup.ts';
 import { extractDeckSnapshot } from '../../app/utils/deckOpsDiff.ts';
 import { cleanupEditorContainer } from '../../app/utils/editorCleanup.ts';
 import {
@@ -80,6 +82,86 @@ test('what the editor drew and typed text go; the stored block stays', () => {
 test('a block whose exercise is unreadable is kept as it is', () => {
   const html = deckHtml('not json');
   expect(extractDeckSnapshot(html, parse)!.sections[0].html).toBe(storedSection(html));
+});
+
+test.describe('copy and paste', () => {
+  /** An editor with one exercise drawn on it, and a paste as browsers do it: without scripts. */
+  function editor() {
+    const doc = parse(deckHtml());
+    const view = doc.defaultView!;
+    const section = doc.querySelector('section')!;
+    const mount = doc.createElement('div');
+    mount.className = 'mojishell-mount';
+    mount.textContent = 'drawn';
+    section.querySelector('.mojishell-embed')!.append(mount);
+    const stop = watchSlideInput(doc, { onRemoved: () => {}, frames: () => null });
+    const input = (type: string) =>
+      section.dispatchEvent(
+        new view.InputEvent(type, { inputType: 'insertFromPaste', bubbles: true })
+      );
+    return {
+      doc,
+      section,
+      stop,
+      copy() {
+        const range = doc.createRange();
+        range.selectNodeContents(section);
+        return clipboardHtml(range.cloneContents(), doc);
+      },
+      paste(html: string) {
+        input('beforeinput');
+        const template = doc.createElement('template');
+        template.innerHTML = html;
+        template.content.querySelectorAll('script').forEach(script => script.remove());
+        section.append(template.content);
+        input('input');
+        cleanupEditorContainer(doc.querySelector('.slides')!);
+      },
+    };
+  }
+
+  test('a pasted block carries the exercise', () => {
+    const e = editor();
+    e.paste(e.copy());
+    const blocks = [...e.section.querySelectorAll('.sl-block')];
+    expect(blocks).toHaveLength(2);
+    expect(blocks[1].outerHTML).toBe(blocks[0].outerHTML);
+    expect(JSON.parse(exerciseOf(blocks[1])!).files[0].content).toBe(CODE);
+    e.stop();
+  });
+
+  test('so does one that is cut and put back', () => {
+    const e = editor();
+    const before = e.section.querySelector('script')!.textContent;
+    const cut = e.copy();
+    e.section.querySelector('.sl-block')!.remove();
+    e.paste(cut);
+    expect(e.section.querySelector('script')!.textContent).toBe(before);
+    e.stop();
+  });
+
+  test('a drawn block copied from elsewhere, with no exercise in it, is not kept', () => {
+    const e = editor();
+    e.paste(
+      '<p>beside</p><div class="sl-block" data-block-type="mojishell"><div class="sl-block-content">' +
+        '<div class="mojishell-embed"><div class="mojishell-mount">drawn</div></div></div></div>'
+    );
+    expect(e.section.querySelectorAll('.sl-block')).toHaveLength(1);
+    expect(e.section.textContent).toContain('beside');
+    e.stop();
+  });
+
+  test('a save before the paste was put right still stores it', () => {
+    const e = editor();
+    const stored = storedSection(deckHtml());
+    const template = e.doc.createElement('template');
+    template.innerHTML = e.copy();
+    template.content.querySelectorAll('script').forEach(script => script.remove());
+    e.section.replaceChildren(template.content);
+    cleanupEditorContainer(e.doc.querySelector('.slides')!);
+    expect(e.section.innerHTML).toBe(stored);
+    e.stop();
+  });
 });
 
 test('a reader’s work belongs to the deck, the slide and the block', () => {
