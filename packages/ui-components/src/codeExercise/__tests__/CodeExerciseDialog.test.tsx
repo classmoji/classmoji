@@ -18,12 +18,15 @@ const runner = {
   user: null,
 };
 
-/** Mojishell with its editor left out: an exercise is taken as it is. */
+/** Mojishell with its editor left out: an exercise with files is taken as it is. */
 const mojishell = {
   Sandbox: () => <div data-testid="sandbox" />,
   createSandboxRegistry: () => ({ get: () => undefined }),
   loadAuthoring: async () => ({
-    normaliseExercise: (input: MojishellExercise) => ({ ok: true, exercise: input }),
+    normaliseExercise: (input: MojishellExercise) =>
+      input.files
+        ? { ok: true, exercise: input }
+        : { ok: false, problems: [{ field: 'files', message: 'It has no files.' }] },
     editExercise: (input: MojishellExercise, { title }: { title?: string }) => ({
       ok: true,
       exercise: { ...input, title: title ?? input.title },
@@ -230,5 +233,21 @@ describe('saving from the dialog', () => {
     await press('Save');
     expect(onSave.mock.calls[1][1]).toBe(theirs);
     expect(JSON.parse(onSave.mock.calls[1][0])).toMatchObject({ title: 'Both', revision: 8 });
+  });
+
+  it('drops the draft for another version that is not valid, and shows why', async () => {
+    await typeTitle('Mine');
+    onSave.mockResolvedValueOnce({ changed: JSON.stringify({ id: 'x', revision: 7 }) });
+    await press('Save');
+    await press('Discard mine');
+    expect(dialog().textContent).toContain('It has no files.');
+    expect(titleField().value).toBe('');
+    expect(titleField().disabled).toBe(true);
+    expect(dialog().querySelector('[data-testid="sandbox"]')).toBeNull();
+    // Nothing is left to store, or to be asked about.
+    await press('Save');
+    expect(onSave).toHaveBeenCalledOnce();
+    await press('Cancel');
+    expect(onClose).toHaveBeenCalledOnce();
   });
 });

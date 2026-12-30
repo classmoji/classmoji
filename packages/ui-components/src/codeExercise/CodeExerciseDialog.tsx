@@ -169,11 +169,13 @@ export function CodeExerciseDialog({
         if (!current) return;
         const result = loaded.normaliseExercise(parse(opened));
         setAuthoring(loaded);
-        if (!result.ok) return setProblems(result.problems);
-        setStored(result.exercise);
-        setDraft(result.exercise);
-        setTitle(result.exercise.title);
-        setInstructions(result.exercise.instructions ?? '');
+        // One that is not valid leaves nothing to edit, and no earlier draft.
+        const found = result.ok ? result.exercise : null;
+        if (!result.ok) setProblems(result.problems);
+        setStored(found);
+        setDraft(found);
+        setTitle(found?.title ?? '');
+        setInstructions(found?.instructions ?? '');
         setSeed(null);
         setSandboxId(newSandboxId());
       },
