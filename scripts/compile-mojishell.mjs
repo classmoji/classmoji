@@ -3,10 +3,13 @@
 // vendor/mojishell submodule (contract, core, react) into their dist/, which
 // is not in git.
 //
-// Does nothing when the submodule is empty. `tsc -b` writes only what is out
-// of date, so running it again is cheap and does not disturb a dev server.
-// Turbo runs it (`mojishell:ensure` in packages/ui-components) before the
-// pages and slides dev servers and builds.
+// Does nothing when the submodule is empty, unless REQUIRE_MOJISHELL=1: then
+// it fails. The deploy jobs set that on the pages and slides images, so one
+// whose build context lost the submodule is never deployed.
+//
+// `tsc -b` writes only what is out of date, so running it again is cheap and
+// does not disturb a dev server. Turbo runs it (`mojishell:ensure` in
+// packages/ui-components) before the pages and slides dev servers and builds.
 //
 // It uses this repo's TypeScript and node_modules: never run `npm install`
 // inside vendor/mojishell, which would add second copies of React and
@@ -19,6 +22,10 @@ const root = path.resolve(import.meta.dirname, '..');
 const project = path.join(root, 'vendor/mojishell/packages/react');
 
 if (!existsSync(path.join(project, 'package.json'))) {
+  if (process.env.REQUIRE_MOJISHELL === '1') {
+    console.error('vendor/mojishell is empty, and REQUIRE_MOJISHELL=1 needs it in this build.');
+    process.exit(1);
+  }
   console.warn('vendor/mojishell is empty: building without code exercises.');
   process.exit(0);
 }
@@ -30,5 +37,9 @@ const { status, error } = spawnSync(process.execPath, [tsc, '-b', project], {
   stdio: 'inherit',
 });
 if (error) throw error;
-if (status !== 0) console.error('Could not compile vendor/mojishell.');
+if (status !== 0) {
+  console.error(
+    'Could not compile vendor/mojishell. If a module is missing, run `npm install` at the repo root.'
+  );
+}
 process.exit(status ?? 1);

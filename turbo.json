@@ -80,7 +80,8 @@
       "dependsOn": ["^db:ensure", "^mojishell:ensure"],
       "inputs": [
         "$TURBO_DEFAULT$",
-        "$TURBO_ROOT$/vendor/mojishell/packages/{contract,core,react}/{src/**,package.json,styles.css}"
+        "$TURBO_ROOT$/vendor/mojishell/tsconfig.base.json",
+        "$TURBO_ROOT$/vendor/mojishell/packages/{contract,core,react}/{src/**,package.json,tsconfig.json,styles.css}"
       ],
       "env": ["ACTION_ORIGIN_HOSTS"]
     },
@@ -99,7 +100,8 @@
       "dependsOn": ["^db:ensure", "^mojishell:ensure"],
       "inputs": [
         "$TURBO_DEFAULT$",
-        "$TURBO_ROOT$/vendor/mojishell/packages/{contract,core,react}/{src/**,package.json,styles.css}"
+        "$TURBO_ROOT$/vendor/mojishell/tsconfig.base.json",
+        "$TURBO_ROOT$/vendor/mojishell/packages/{contract,core,react}/{src/**,package.json,tsconfig.json,styles.css}"
       ]
     },
     "pages:start": {
@@ -144,7 +146,11 @@
     // what is out of date; nothing when the submodule is empty
     // (scripts/compile-mojishell.mjs). Never cached, like db:ensure.
     "mojishell:ensure": {
-      "cache": false
+      "cache": false,
+      // REQUIRE_MOJISHELL=1 makes an empty submodule an error: the deploy jobs
+      // set it on the pages and slides images. Named here for the same reason
+      // as DB_ENSURE.
+      "env": ["REQUIRE_MOJISHELL"]
     },
     "db:start": {},
     "db:deploy": {

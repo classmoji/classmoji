@@ -65,6 +65,11 @@ COPY . .
 ARG ACTION_ORIGIN_HOSTS
 ENV ACTION_ORIGIN_HOSTS=${ACTION_ORIGIN_HOSTS}
 
+# 1 (the deploy jobs) fails the build when vendor/mojishell is empty; unset
+# builds the image without code exercises (scripts/compile-mojishell.mjs).
+ARG REQUIRE_MOJISHELL
+ENV REQUIRE_MOJISHELL=${REQUIRE_MOJISHELL}
+
 # Build the slides app. With the SENTRY_AUTH_TOKEN build secret (CI deploys) the
 # build uploads its source maps to Sentry and deletes them; without it (or
 # empty) the build is unchanged. A secret mount never lands in an image layer.
