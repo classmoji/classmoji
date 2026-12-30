@@ -13,6 +13,7 @@ const runner = {
   release: 'abc',
   site: 'https://runner.example',
   preview: 'https://preview.example',
+  origins: ['https://app.example'],
   tokenUrl: '/token',
   user: null,
 };
@@ -133,6 +134,39 @@ describe('leaving the dialog', () => {
     element.close = () => inPage(element.isConnected);
     await act(async () => root.render(null));
     expect(inPage).toHaveBeenCalledWith(true);
+  });
+});
+
+describe('who sees a file', () => {
+  const NOTE = 'Readers can still find a file that is not shown. Keep answers out of it.';
+  const open = (role: string) =>
+    act(async () =>
+      root.render(
+        <CodeExerciseDialog
+          key={role}
+          exercise={JSON.stringify({
+            ...JSON.parse(exercise('Opened')),
+            files: [{ path: 'a.js', content: '1', role }],
+          })}
+          runner={runner}
+          mojishell={mojishell}
+          onSave={onSave}
+          onClose={onClose}
+        />
+      )
+    );
+  const chosen = () => dialog().querySelector('select')?.selectedOptions[0].textContent;
+
+  it('does not promise that a hidden file is secret, and says so', async () => {
+    await open('hidden');
+    expect(chosen()).toBe('Not shown in the editor');
+    expect(dialog().textContent).toContain(NOTE);
+  });
+
+  it('says nothing of it when every file is shown', async () => {
+    await open('starter');
+    expect(chosen()).toBe('Students edit it');
+    expect(dialog().textContent).not.toContain(NOTE);
   });
 });
 

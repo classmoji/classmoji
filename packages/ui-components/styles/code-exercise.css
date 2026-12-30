@@ -389,6 +389,13 @@
   font-family: var(--ce-mono);
 }
 
+.code-exercise-note {
+  margin: 0;
+  padding-top: 8px;
+  color: var(--ce-ink-soft);
+  font-size: 13px;
+}
+
 .code-exercise-add {
   display: flex;
   gap: 4px;

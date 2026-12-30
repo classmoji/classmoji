@@ -29,7 +29,7 @@ interface CodeExerciseDialogProps {
 const ROLES: ReadonlyArray<{ role: MojishellFileRole; label: string }> = [
   { role: 'starter', label: 'Students edit it' },
   { role: 'read-only', label: 'Students read it' },
-  { role: 'hidden', label: 'Hidden from students' },
+  { role: 'hidden', label: 'Not shown in the editor' },
 ];
 
 const LAYOUTS = [
@@ -381,6 +381,12 @@ export function CodeExerciseDialog({
                   />
                 ))}
               </ul>
+              {/* The whole exercise is in the page or deck each reader gets. */}
+              {draft.files.some(file => file.role === 'hidden') && (
+                <p className="code-exercise-note">
+                  Readers can still find a file that is not shown. Keep answers out of it.
+                </p>
+              )}
               <div className="code-exercise-add">
                 <input
                   aria-label="Name of a new file"
