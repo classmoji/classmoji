@@ -25,6 +25,29 @@ export const VARIANT_AND_QUERY = `[A-Za-z0-9_-]+(?:\\.[A-Za-z0-9_-]+)*(?:\\?${PA
 export const LAST_FRAGMENT = `(#[^\\s"<>/\\\\]*(?=\\\\?"|$))?`;
 
 /**
+ * An HTML tag up to the opening quote of an attribute's value. `clip="` in code
+ * reads the same from the quote alone, so the tag it would be in is asked for.
+ */
+const TAG_TO_VALUE =
+  /^<[a-z][\w:-]*(?:\s+[\w:.-]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>]+))?)*\s+[\w:.-]+="$/i;
+
+/**
+ * Whether the URL at `urlAt` begins a value: the text itself, an attribute of a
+ * tag, or a JSON string. In a JSON document a plain quote opens a string, and
+ * the quotes of the HTML in it have one backslash; more belong to code.
+ */
+function beginsValue(text: string, urlAt: number): boolean {
+  if (urlAt === 0) return true;
+  if (text[urlAt - 1] !== '"') return false;
+  const json = /^\s*[[{]/.test(text);
+  if (json && text[urlAt - 2] !== '\\') return true;
+  const tagAt = text.lastIndexOf('<', urlAt);
+  if (tagAt === -1) return false;
+  const tag = text.slice(tagAt, urlAt);
+  return TAG_TO_VALUE.test(json ? tag.replaceAll('\\"', '"') : tag);
+}
+
+/**
  * What to write after the reference for the fragment `LAST_FRAGMENT` matched.
  *
  * An attribute or a JSON value that is this one URL must become the bare
@@ -32,8 +55,5 @@ export const LAST_FRAGMENT = `(#[^\\s"<>/\\\\]*(?=\\\\?"|$))?`;
  * is part of the text, and stays.
  */
 export function fragmentToKeep(text: string, urlAt: number, fragment: string | undefined): string {
-  if (!fragment) return '';
-  const wholeValue =
-    urlAt === 0 || /(?:=\\?|:\s?)"$/.test(text.slice(Math.max(0, urlAt - 3), urlAt));
-  return wholeValue ? '' : fragment;
+  return fragment && !beginsValue(text, urlAt) ? fragment : '';
 }

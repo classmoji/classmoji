@@ -59,7 +59,7 @@ const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&
  * The `&` between pairs may be escaped, for HTML or for JSON.
  *
  * `packages/services/src/media/signedMediaUrl.ts` is the server's copy; this
- * file imports nothing.
+ * file imports nothing. `media-ref-passes.spec.ts` runs both.
  */
 const PAIR = '[a-z0-9_]+=[a-z0-9_-]*';
 const AND = '(?:&(?:amp;|#38;|#x26;)*|\\\\u0026)';
@@ -100,7 +100,21 @@ export function canonicalMediaUrls(
     // An attribute that is this one URL (or a section attribute's bare value)
     // must become the bare reference: one with a fragment does not resolve.
     // Anywhere else the fragment is text, and stays.
-    const wholeValue = at === 0 || html.slice(at - 2, at) === '="';
-    return wholeValue ? ref : ref + fragment;
+    return beginsValue(html, at) ? ref : ref + fragment;
   });
+}
+
+/**
+ * An HTML tag up to the opening quote of an attribute's value. `clip="` in code
+ * reads the same from the quote alone, so the tag it would be in is asked for.
+ */
+const TAG_TO_VALUE =
+  /^<[a-z][\w:-]*(?:\s+[\w:.-]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>]+))?)*\s+[\w:.-]+="$/i;
+
+/** Whether the URL at `at` begins a value: the text itself, or an attribute of a tag. */
+function beginsValue(html: string, at: number): boolean {
+  if (at === 0) return true;
+  if (html[at - 1] !== '"') return false;
+  const tagAt = html.lastIndexOf('<', at);
+  return tagAt !== -1 && TAG_TO_VALUE.test(html.slice(tagAt, at));
 }

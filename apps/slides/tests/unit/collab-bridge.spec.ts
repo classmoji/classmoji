@@ -704,12 +704,11 @@ test.describe('live deck bridge', () => {
       `play("${MEDIA_REF}#t=5");`,
     ].join('\n');
     const block = `<div class="sandpack-embed"><script type="application/json" data-sandpack-files="">${JSON.stringify({ '/index.js': code })}</script></div>`;
-    const videos = `${MEDIA_REF},${MEDIA_REF}`;
     const t = setup();
     insertSlide(
       t.remote,
       'code0001',
-      { html: `<h2>Before</h2>${block}`, attrs: { 'data-background-video': videos } },
+      { html: `<h2>Before</h2>${block}` },
       { parent: null, after: 'aaaa0001' }
     );
     await tick();
@@ -718,16 +717,43 @@ test.describe('live deck bridge', () => {
     expect(el.innerHTML).toContain(MEDIA_URL); // shown signed
     t.setCurrent('code0001');
     (el.querySelector('h2') as HTMLElement).textContent = 'After';
-    el.setAttribute('data-background-video-loop', '');
     t.bridge.flushLocal();
     t.session.ack();
     t.bridge.flushLocal();
     t.session.ack();
     expect(t.remoteHtml('code0001')).toBe(`<h2>After</h2>${block}`);
-    const attrs = (deckSlides(t.remote).get('code0001') as Y.Map<unknown>).get(
-      'attrs'
-    ) as Y.Map<string>;
-    expect(attrs.get('data-background-video')).toBe(videos);
+    t.bridge.destroy();
+  });
+
+  test('a list of background videos is stored whole, on a copied slide and when it changes', async () => {
+    const two = `${MEDIA_REF},${MEDIA_REF}`;
+    const t = setup();
+    insertSlide(
+      t.remote,
+      'vids0001',
+      { html: '<h2>Videos</h2>', attrs: { 'data-background-video': two } },
+      { parent: null, after: 'aaaa0001' }
+    );
+    await tick();
+    await tick();
+    const videosOf = (id: string) =>
+      (
+        (deckSlides(t.remote).get(id) as Y.Map<unknown> | undefined)?.get('attrs') as
+          | Y.Map<string>
+          | undefined
+      )?.get('data-background-video');
+    const el = t.section('vids0001');
+    expect(el.getAttribute('data-background-video')).toBe(`${MEDIA_URL},${MEDIA_URL}`);
+    const copy = el.cloneNode(true) as HTMLElement;
+    copy.setAttribute('data-cm-id', 'vids0002');
+    el.after(copy);
+    t.bridge.flushLocal();
+    t.session.ack();
+    expect.soft(videosOf('vids0002')).toBe(two);
+    el.setAttribute('data-background-video', `${MEDIA_URL},${MEDIA_URL},${MEDIA_URL}`);
+    t.bridge.flushLocal();
+    t.session.ack();
+    expect(videosOf('vids0001')).toBe(`${two},${MEDIA_REF}`);
     t.bridge.destroy();
   });
 
