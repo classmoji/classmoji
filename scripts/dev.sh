@@ -137,6 +137,10 @@ EOF
 # nothing when they are up to date.
 npm run db:ensure --silent -w @classmoji/database
 
+# The vendor/mojishell packages, once, for the same reason. Does nothing when
+# the submodule is empty.
+node scripts/compile-mojishell.mjs
+
 # Build the concurrently command
 # Since we've already exported all env vars (.env + devport overrides),
 # we can call turbo directly.

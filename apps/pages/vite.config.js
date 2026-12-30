@@ -1,6 +1,7 @@
 import { reactRouter } from '@react-router/dev/vite';
 import { defaultClientConditions, defaultServerConditions, defineConfig } from 'vite';
 import tailwindcss from '@tailwindcss/vite';
+import { mojishellPlugin } from '@classmoji/ui-components/mojishell/vite';
 import path from 'node:path';
 import { READER_ISLAND_ENTRY, readerIslandAssetsPlugin } from './readerIslandAssets.js';
 
@@ -136,7 +137,13 @@ export default async ({ command, mode }) => {
       // @prisma/client: the generated client's browser entry imports its runtime from it.
       exclude: ['@classmoji/database', '@classmoji/services', '@prisma/client', 'octokit'],
     },
-    plugins: [tailwindcss(), reactRouter(), readerIslandAssetsPlugin(), ...sentryPlugins],
+    plugins: [
+      tailwindcss(),
+      reactRouter(),
+      readerIslandAssetsPlugin(),
+      mojishellPlugin(),
+      ...sentryPlugins,
+    ],
     server: {
       port: process.env.PORT ? Number(process.env.PORT) : 7100,
       host: '0.0.0.0',

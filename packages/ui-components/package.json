@@ -10,9 +10,15 @@
     "./media-options": "./src/mediaOptions/index.ts",
     "./click-burst": "./src/clickBurst/index.ts",
     "./menu-key": "./src/menuKey/index.ts",
+    "./mojishell": {
+      "types": "./src/mojishell/index.d.ts",
+      "default": "./src/mojishell/index.js"
+    },
+    "./mojishell/vite": "./src/mojishell/vite.js",
     "./styles/*": "./styles/*"
   },
   "scripts": {
+    "mojishell:ensure": "node ../../scripts/compile-mojishell.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },
