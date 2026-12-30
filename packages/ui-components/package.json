@@ -12,7 +12,7 @@
     "./menu-key": "./src/menuKey/index.ts",
     "./mojishell": {
       "types": "./src/mojishell/index.d.ts",
-      "default": "./src/mojishell/index.js"
+      "default": "./src/mojishell/unavailable.js"
     },
     "./mojishell/vite": "./src/mojishell/vite.js",
     "./styles/*": "./styles/*"

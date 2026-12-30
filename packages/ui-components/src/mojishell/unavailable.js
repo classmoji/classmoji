@@ -1,5 +1,7 @@
-// The stand-in for index.js: what a build without Mojishell gets (an empty
-// `vendor/mojishell`), and what every server build gets. Same exports.
+// The stand-in for index.js, with the same exports, and what the package path
+// `@classmoji/ui-components/mojishell` resolves to. Server code always gets it;
+// browser code does when `vendor/mojishell` is empty or the app has no
+// `mojishellPlugin()` (vite.js).
 
 export const mojishellAvailable = false;
 

@@ -3,7 +3,7 @@ import path from 'node:path';
 
 const SEAM = '@classmoji/ui-components/mojishell';
 const REPO_ROOT = path.resolve(import.meta.dirname, '../../../..');
-const STAND_IN = path.resolve(import.meta.dirname, 'unavailable.js');
+const REAL = path.resolve(import.meta.dirname, 'index.js');
 
 /**
  * The state of the `vendor/mojishell` submodule: `empty` (not fetched),
@@ -23,11 +23,14 @@ export function mojishellState(root = REPO_ROOT) {
 
 /**
  * Vite plugin for an app that imports `@classmoji/ui-components/mojishell`.
- * Browser code gets Mojishell when the submodule is populated, and the
- * stand-in when it is empty. Server code always gets the stand-in: Mojishell
- * runs only in a browser, and the images do not hold it. A submodule that is
- * populated but not compiled is an error, never the stand-in, so a deploy
- * cannot drop the feature without anyone noticing.
+ * That path is the stand-in (package.json `exports`); in browser code, with
+ * the submodule populated, the plugin answers it with the real entry. Server
+ * code keeps the stand-in: Mojishell runs only in a browser, and the images do
+ * not hold it.
+ *
+ * A submodule that is populated but not compiled is an error here. An empty
+ * one is not: it builds with the stand-in. The deploy jobs refuse that with
+ * REQUIRE_MOJISHELL=1, which scripts/compile-mojishell.mjs reads.
  *
  * @param {{ root?: string }} [options]
  */
@@ -46,8 +49,8 @@ export function mojishellPlugin({ root } = {}) {
     },
     resolveId(source) {
       if (source !== SEAM) return null;
-      const server = this.environment.config.consumer === 'server';
-      return server || state === 'empty' ? STAND_IN : null;
+      const browser = this.environment.config.consumer === 'client';
+      return browser && state === 'ready' ? REAL : null;
     },
   };
 }

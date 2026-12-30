@@ -1,4 +1,5 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -8,7 +9,7 @@ import { mojishellPlugin, mojishellState } from '../vite.js';
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '../../../../..');
 const SEAM = '@classmoji/ui-components/mojishell';
-const STAND_IN = path.resolve(import.meta.dirname, '../unavailable.js');
+const REAL = path.resolve(import.meta.dirname, '../index.js');
 const here = mojishellState();
 
 const roots: string[] = [];
@@ -32,7 +33,10 @@ function repoWith(files: string[]) {
 const manifests = ['contract/package.json', 'core/package.json', 'react/package.json'];
 const compiled = ['contract/dist/index.js', 'core/dist/index.js', 'react/dist/index.js'];
 
-/** What the plugin answers for `source` in a browser or server environment. */
+/**
+ * What the plugin answers for `source` in a browser or server environment;
+ * null leaves it to the package's `exports`, the stand-in.
+ */
 function resolve(root: string, consumer: 'client' | 'server', source = SEAM) {
   const plugin = mojishellPlugin({ root });
   plugin.configResolved();
@@ -51,16 +55,16 @@ describe('mojishellState', () => {
 
 describe('mojishellPlugin', () => {
   it('gives the browser Mojishell when the submodule is populated', () => {
-    expect(resolve(repoWith([...manifests, ...compiled]), 'client')).toBeNull();
+    expect(resolve(repoWith([...manifests, ...compiled]), 'client')).toBe(REAL);
   });
 
-  it('gives the browser the stand-in when the submodule is empty', () => {
-    expect(resolve(repoWith([]), 'client')).toBe(STAND_IN);
+  it('leaves the browser the stand-in when the submodule is empty', () => {
+    expect(resolve(repoWith([]), 'client')).toBeNull();
   });
 
-  it('gives the server the stand-in either way', () => {
-    expect(resolve(repoWith([]), 'server')).toBe(STAND_IN);
-    expect(resolve(repoWith([...manifests, ...compiled]), 'server')).toBe(STAND_IN);
+  it('leaves the server the stand-in either way', () => {
+    expect(resolve(repoWith([]), 'server')).toBeNull();
+    expect(resolve(repoWith([...manifests, ...compiled]), 'server')).toBeNull();
   });
 
   it('refuses a populated submodule that is not compiled', () => {
@@ -68,13 +72,19 @@ describe('mojishellPlugin', () => {
   });
 
   it('leaves every other import alone', () => {
-    const root = repoWith([]);
+    const root = repoWith([...manifests, ...compiled]);
     expect(resolve(root, 'client', '@classmoji/ui-components')).toBeNull();
-    expect(resolve(root, 'server', `${SEAM}/vite`)).toBeNull();
+    expect(resolve(root, 'client', `${SEAM}/vite`)).toBeNull();
   });
 });
 
 describe('the stand-in', () => {
+  it('is what the package path resolves to without the plugin', () => {
+    expect(createRequire(import.meta.url).resolve(SEAM)).toBe(
+      path.resolve(import.meta.dirname, '../unavailable.js')
+    );
+  });
+
   it('has the same exports as the real entry', () => {
     expect(Object.keys(standIn).sort()).toEqual(Object.keys(real).sort());
   });
@@ -122,7 +132,9 @@ describe('package-lock.json', () => {
     expect(copies.filter(p => !/^node_modules\/@/.test(p))).toEqual([]);
   });
 
-  it('holds the Mojishell workspaces, with nothing nested under them', () => {
+  // `npm install` with the submodule empty removes these entries from the
+  // working copy; pr-lockfile-check guards the committed file.
+  it.skipIf(here === 'empty')('holds the Mojishell workspaces, nothing nested in them', () => {
     const vendor = paths.filter(p => p.startsWith('vendor/mojishell/')).sort();
     expect(vendor).toEqual([
       'vendor/mojishell/packages/contract',
