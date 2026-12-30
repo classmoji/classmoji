@@ -11,6 +11,7 @@ node_modules
 .cursor
 .devport
 .dev-context
+.mojishell-runner.json
 .vscode
 test-results
 playwright-report

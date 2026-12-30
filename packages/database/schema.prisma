@@ -919,6 +919,10 @@ model Classroom {
   // On by default: every classroom edits live. Turning it off checkpoints and
   // closes the open rooms, and the classroom goes back to the git save paths.
   collab_enabled               Boolean             @default(true)
+  // Whether this classroom's pages and decks run code exercises. Off until the
+  // owner turns it on; it has an effect only where the deployment has a runner
+  // (`@classmoji/services/code-exercises`).
+  code_exercises_enabled       Boolean             @default(false)
   // When the asset map was last rebuilt FROM THE REPO'S TREE — a full sync, and
   // only a full sync. This is what `ensureContentAssets` measures its 24h
   // refresh against, deliberately NOT the newest `content_assets.synced_at`:
