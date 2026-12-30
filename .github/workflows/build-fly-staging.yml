@@ -30,6 +30,9 @@ jobs:
         with:
           submodules: true
           token: ${{ secrets.PERSONAL_ACCESS_TOKEN }}
+      # With it empty the pages and slides images build, without code exercises.
+      - name: Check that vendor/mojishell was fetched
+        run: test -f vendor/mojishell/packages/react/package.json || { echo "::error::vendor/mojishell is empty."; exit 1; }
       - uses: actions/setup-node@v4
         with:
           node-version: '24'

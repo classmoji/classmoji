@@ -77,6 +77,9 @@ jobs:
               - '.github/workflows/deploy-fly-prod.yml'
               - 'apps/slides/**'
               - 'packages/**'
+              # Bundled in the browser build (a pointer bump redeploys).
+              - 'vendor/mojishell'
+              - 'vendor/mojishell/**'
             pages:
               - 'package.json'
               - 'package-lock.json'
@@ -87,6 +90,9 @@ jobs:
               - '.github/workflows/deploy-fly-prod.yml'
               - 'apps/pages/**'
               - 'packages/**'
+              # Bundled in the browser build (a pointer bump redeploys).
+              - 'vendor/mojishell'
+              - 'vendor/mojishell/**'
             admin:
               - 'package.json'
               - 'package-lock.json'
@@ -488,6 +494,9 @@ jobs:
         with:
           submodules: true
           token: ${{ secrets.PERSONAL_ACCESS_TOKEN }}
+      # With it empty the image builds, without code exercises.
+      - name: Check that vendor/mojishell was fetched
+        run: test -f vendor/mojishell/packages/react/package.json || { echo "::error::vendor/mojishell is empty."; exit 1; }
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
@@ -524,6 +533,9 @@ jobs:
         with:
           submodules: true
           token: ${{ secrets.PERSONAL_ACCESS_TOKEN }}
+      # With it empty the image builds, without code exercises.
+      - name: Check that vendor/mojishell was fetched
+        run: test -f vendor/mojishell/packages/react/package.json || { echo "::error::vendor/mojishell is empty."; exit 1; }
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
