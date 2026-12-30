@@ -125,6 +125,16 @@
   flex: none;
 }
 
+.code-exercise-authored > .code-exercise-button {
+  position: absolute;
+  top: 5px;
+  right: 6px;
+}
+
+.code-exercise-authored .code-exercise-title {
+  padding-right: 72px;
+}
+
 /* On a slide it fills its block, and its heading is text on the slide. */
 .code-exercise.code-exercise[data-surface='slides'] {
   display: flex;

@@ -72,6 +72,11 @@ export interface MojishellAuthoring {
 /** The sandboxes of one page and the runner connection they share. */
 export interface MojishellRegistry {
   get(id: string): { getFiles(): Record<string, string> } | undefined;
+  /**
+   * Deletes the code kept on this device for `user`, and stops every sandbox
+   * of theirs in the document, in any registry, from saving again.
+   */
+  clearUserSaves(user: string): void;
 }
 
 /** Where a sandbox is in a deck: only `current` runs on its own. */

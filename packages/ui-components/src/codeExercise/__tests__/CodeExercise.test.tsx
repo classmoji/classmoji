@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act } from 'react';
+import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { renderToString } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -148,11 +148,38 @@ describe('CodeExercise', () => {
     expect(host.textContent).not.toContain('could not be loaded');
   });
 
-  it('has an Edit button for an author only', async () => {
+  it('gives the reader changed code a sandbox of its own, renumbered or not', async () => {
+    let made = 0;
+    seam.load.mockResolvedValue({
+      ...(await seam.load()),
+      Sandbox: function Sandbox({ exercise }: { exercise: { files: { content: string }[] } }) {
+        const [start] = useState(() => `${(made += 1)} ${exercise.files[0].content}`);
+        return <div data-testid="sandbox">{start}</div>;
+      },
+    });
     await show();
+    await show();
+    expect(sandbox()?.textContent).toBe('1 greet();');
+    await show({ exercise: EXERCISE.replace('greet();', 'wave();') });
+    expect(sandbox()?.textContent).toBe('2 wave();');
+  });
+
+  it('shows an author the code and an Edit button, and loads nothing', async () => {
+    const onEdit = vi.fn();
+    await act(async () =>
+      root.render(<ui.CodeExerciseForAuthor exercise={EXERCISE} onEdit={onEdit} />)
+    );
+    expect(host.textContent).toContain('Greet a friend');
+    expect(host.textContent).toContain('greet();');
+    expect(seam.load).not.toHaveBeenCalled();
+    await act(async () => button('Edit')?.click());
+    expect(onEdit).toHaveBeenCalledOnce();
+    expect(document.activeElement).toBe(button('Edit'));
+
+    await act(async () =>
+      root.render(<ui.CodeExerciseForAuthor exercise={EXERCISE} onEdit={null} />)
+    );
     expect(button('Edit')).toBeUndefined();
-    await show({ onSave: () => null });
-    expect(button('Edit')).toBeDefined();
   });
 
   it('keeps typing from whatever is around it', async () => {

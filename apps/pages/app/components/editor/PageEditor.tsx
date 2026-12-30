@@ -37,6 +37,7 @@ import type { CollabUser } from '@classmoji/collab';
 import { canRun } from '@classmoji/ui-components/code-exercise';
 import { useReaderSurface } from '~/components/reader/readerSurface.ts';
 import { drawableBlocks } from '~/utils/drawableBlocks.ts';
+import type { CodeExerciseEditorAccess } from './codeExerciseSave.ts';
 import { kindOfFilename, type UploadCapability } from '@classmoji/services/media/router';
 
 import {
@@ -144,6 +145,8 @@ export interface PageEditorHandle {
    * (`useStaleTermRecovery`). `removed` means save again.
    */
   recoverUnknownTerms?: RecoverUnknownTerms;
+  /** Where the code exercise dialog saves; null while the page is not editable. */
+  codeExercises: () => CodeExerciseEditorAccess | null;
 }
 
 /**
@@ -462,8 +465,15 @@ const PageEditor = forwardRef(function PageEditor(
       // Plain text a person can paste anywhere (lossy by design).
       getMarkdown: () => editor.blocksToMarkdownLossy(editor.document),
       recoverUnknownTerms: staleTerms.recover,
+      codeExercises: () =>
+        editable
+          ? {
+              getBlock: id => editor.getBlock(id),
+              updateBlock: (id, update) => editor.updateBlock(id, update),
+            }
+          : null,
     }),
-    [editor, staleTerms.recover]
+    [editor, staleTerms.recover, editable]
   );
 
   // Baseline capture (P2): hand the parent this editor's normalized document

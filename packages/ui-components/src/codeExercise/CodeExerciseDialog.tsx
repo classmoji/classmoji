@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type {
   MojishellAuthoring,
@@ -141,6 +141,7 @@ export function CodeExerciseDialog({
   onClose,
 }: CodeExerciseDialogProps) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const titleField = useRef<HTMLInputElement>(null);
   const ids = useId();
   const [authoring, setAuthoring] = useState<MojishellAuthoring | null>(null);
   const [stored, setStored] = useState<MojishellExercise | null>(null);
@@ -188,10 +189,19 @@ export function CodeExerciseDialog({
   }, [mojishell, opened]);
 
   // The browser's own modal: focus stays in it and the page behind is inert.
-  useEffect(() => {
+  // Closing it while it is still in the document gives the focus back to what
+  // opened it.
+  useLayoutEffect(() => {
     const element = dialog.current;
     if (element && !element.open) element.showModal();
+    return () => element?.close();
   }, []);
+
+  // The title cannot take the focus until there is one.
+  const loaded = draft !== null;
+  useEffect(() => {
+    if (loaded) titleField.current?.focus();
+  }, [loaded]);
 
   const registry = registryFor(mojishell, runner);
   const copy = useMemo(() => draft && authorCopy(draft, sandboxId), [draft, sandboxId]);
@@ -282,11 +292,25 @@ export function CodeExerciseDialog({
       ref={dialog}
       className="code-exercise-dialog"
       aria-labelledby={`${ids}-heading`}
+      {...keepEvents}
+      onKeyDown={event => {
+        event.stopPropagation();
+        if (event.key !== 'Escape' || event.nativeEvent.isComposing) return;
+        event.preventDefault();
+        leave();
+      }}
+      // Escape that the code editor kept to itself, or a phone's back gesture.
       onCancel={event => {
         event.preventDefault();
         leave();
       }}
-      {...keepEvents}
+      // A browser lets `cancel` be prevented only so often, then closes.
+      onClose={event => {
+        const element = event.currentTarget;
+        if (element.open || !element.isConnected) return;
+        element.showModal();
+        leave();
+      }}
     >
       <div className="code-exercise-dialog-head">
         <h2 id={`${ids}-heading`}>Edit code exercise</h2>
@@ -298,6 +322,7 @@ export function CodeExerciseDialog({
           <label>
             Title
             <input
+              ref={titleField}
               value={title}
               disabled={!draft}
               onChange={event => setTitle(event.target.value)}

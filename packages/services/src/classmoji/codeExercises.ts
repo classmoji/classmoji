@@ -147,6 +147,19 @@ export const codeExercisesConfigured = (env: Env = process.env): boolean =>
   resolveCodeExerciseRunner(env) !== null;
 
 /**
+ * The pages an app opens when it signs someone out, so that the code they kept
+ * on the device is deleted (`clearSavedCodeAt`): the pages and slides apps each
+ * have their own. None without a runner, when no code is kept.
+ */
+export function savedCodeUrls(env: Env = process.env): string[] {
+  if (!codeExercisesConfigured(env)) return [];
+  return [env.PAGES_URL, env.SLIDES_URL]
+    .map(originOf)
+    .filter(origin => origin !== null)
+    .map(origin => `${origin}/code-exercises/signed-out`);
+}
+
+/**
  * What the browser is told when a class's exercises may run, else null: the
  * deployment has a runner, the class has the switch on, and the reader is not
  * in an LMS session (whose frames the runner does not accept).

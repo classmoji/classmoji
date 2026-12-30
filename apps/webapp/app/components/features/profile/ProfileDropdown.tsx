@@ -1,9 +1,8 @@
 import { Popover, Avatar } from 'antd';
 import { Link, useNavigate } from 'react-router';
 import { IconLogout } from '@tabler/icons-react';
-import { signOut } from '@classmoji/auth/client';
 
-import { useUser } from '~/hooks';
+import { useSignOut, useUser } from '~/hooks';
 import { ReportAccountButton, useLaunchAccount } from './LaunchAccount';
 
 import type { TooltipPlacement } from 'antd/es/tooltip';
@@ -15,6 +14,7 @@ interface ProfileDropdownProps {
 
 const ProfileDropdown = ({ children, placement = 'bottomRight' }: ProfileDropdownProps) => {
   const { user } = useUser();
+  const signOut = useSignOut();
   const _navigate = useNavigate();
   // A launch session (an LMS learner's): the account it opened, masked; its
   // account pages are not open to it, so they are not offered.

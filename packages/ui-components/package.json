@@ -9,6 +9,7 @@
     "./upload": "./src/upload/index.ts",
     "./media-options": "./src/mediaOptions/index.ts",
     "./code-exercise": "./src/codeExercise/index.ts",
+    "./code-exercise-sign-out": "./src/codeExercise/signOut.ts",
     "./click-burst": "./src/clickBurst/index.ts",
     "./menu-key": "./src/menuKey/index.ts",
     "./mojishell": {

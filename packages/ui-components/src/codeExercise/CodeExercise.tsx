@@ -2,10 +2,9 @@ import { useEffect, useMemo, useState } from 'react';
 import type { MojishellModule } from '@classmoji/ui-components/mojishell';
 import { readCodeExercise } from '@classmoji/utils/code-exercise';
 import { CodeExerciseCode } from './CodeExerciseCode.tsx';
-import { CodeExerciseDialog } from './CodeExerciseDialog.tsx';
 import { keepDeckEvents, keepEvents } from './keepEvents.ts';
 import { canRun, loadOnce, registryFor, type CodeExerciseRunner } from './runner.ts';
-import type { SaveCodeExercise } from './save.ts';
+import { noteSavedCode } from './savedCode.ts';
 
 export interface CodeExerciseProps {
   /** The exercise, as stored JSON. */
@@ -23,8 +22,6 @@ export interface CodeExerciseProps {
    * them all. Only slides at or beside the current one keep a sandbox loaded.
    */
   deck?: { slide: number; current: number; overview: boolean };
-  /** Given to an author, who gets an Edit button. */
-  onSave?: SaveCodeExercise;
 }
 
 /** The exercise as a reader's sandbox gets it: kept under this block's own id. */
@@ -44,11 +41,9 @@ export function CodeExercise({
   saveId,
   surface = 'page',
   deck,
-  onSave,
 }: CodeExerciseProps) {
   const [mojishell, setMojishell] = useState<MojishellModule | null>(null);
   const [failed, setFailed] = useState(false);
-  const [editing, setEditing] = useState(false);
   const runs = runner !== null;
 
   useEffect(() => {
@@ -71,6 +66,11 @@ export function CodeExercise({
   const running = runner && mojishell && document;
   const { Sandbox } = mojishell ?? {};
 
+  const keptFor = running ? runner.user : null;
+  useEffect(() => {
+    if (keptFor) noteSavedCode(keptFor);
+  }, [keptFor]);
+
   return (
     <div
       className="code-exercise"
@@ -85,16 +85,13 @@ export function CodeExercise({
               <div className="code-exercise-instructions">{view.instructions}</div>
             )}
           </div>
-          {onSave && (
-            <button type="button" className="code-exercise-button" onClick={() => setEditing(true)}>
-              Edit
-            </button>
-          )}
         </div>
       )}
       {running && Sandbox ? (
         <>
           <Sandbox
+            // Mojishell goes by the revision, which other writers may leave alone.
+            key={exercise}
             className="code-exercise-sandbox"
             registry={registryFor(mojishell, runner)}
             exercise={document}
@@ -118,15 +115,6 @@ export function CodeExercise({
             Try again
           </button>
         </div>
-      )}
-      {editing && onSave && runner && mojishell && (
-        <CodeExerciseDialog
-          exercise={exercise}
-          runner={runner}
-          mojishell={mojishell}
-          onSave={onSave}
-          onClose={() => setEditing(false)}
-        />
       )}
     </div>
   );

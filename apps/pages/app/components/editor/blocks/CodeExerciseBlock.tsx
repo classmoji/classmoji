@@ -4,8 +4,8 @@ import {
   canRun,
   CodeExercise as CodeExerciseView,
   CodeExerciseCode,
+  CodeExerciseForAuthor,
   CodeExercisePicker,
-  type CodeExerciseSaved,
 } from '@classmoji/ui-components/code-exercise';
 import { useReaderSurface } from '~/components/reader/readerSurface.ts';
 import { fieldBlockView } from './readOnlyGates.ts';
@@ -28,24 +28,19 @@ export const CodeExercise = createReactBlockSpec(codeExerciseConfig, {
       const current = editor.getBlock(block.id);
       if (current) editor.updateBlock(current, { props: { exercise: next } });
     };
-    // Another author may have removed the block or saved it since the dialog opened.
-    const save = (next: string, over: string): CodeExerciseSaved => {
-      const current = editor.getBlock(block.id);
-      if (current?.type !== 'codeExercise') {
-        return { problem: 'This exercise is no longer on the page.' };
-      }
-      if (current.props.exercise !== over) return { changed: current.props.exercise };
-      editor.updateBlock(current, { props: { exercise: next } });
-      return null;
-    };
+    const edit = codeExercises?.edit;
     return (
       <div className="code-exercise-block" contentEditable={false}>
-        {view === 'content' ? (
+        {view === 'content' && edit ? (
+          <CodeExerciseForAuthor
+            exercise={exercise}
+            onEdit={editor.isEditable && canRun(runner) ? () => edit(block.id, exercise) : null}
+          />
+        ) : view === 'content' ? (
           <CodeExerciseView
             exercise={exercise}
             runner={runner}
             saveId={`page:${codeExercises?.pageId ?? ''}:${block.id}`}
-            onSave={editor.isEditable ? save : undefined}
           />
         ) : canRun(runner) ? (
           <CodeExercisePicker onPick={insert} />

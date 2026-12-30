@@ -30,6 +30,7 @@ import { toast } from 'react-toastify';
 
 import Header from '~/components/layout/Header.tsx';
 import HeaderImage from '~/components/editor/HeaderImage.tsx';
+import { useCodeExerciseDialog } from '~/components/editor/useCodeExerciseDialog.tsx';
 import PageOutline from '~/components/outline/PageOutline.tsx';
 import { PageMediaProvider, usePageMedia } from '~/components/editor/media/PageMedia.tsx';
 import { fetchMediaDisplayUrl } from '~/components/editor/media/mediaDisplayUrl.ts';
@@ -374,6 +375,12 @@ const PageRoute = () => {
     },
     [navigate, classroomSlug]
   );
+  const editorRef = useRef<PageEditorHandle | null>(null);
+  const { edit: editCodeExercise, dialog: codeExerciseDialog } = useCodeExerciseDialog(
+    editorRef,
+    page.id,
+    codeExercises?.runner ?? null
+  );
   // What the editors' blocks read: no link map (their own rendering), this
   // app's navigation, and our hosts for the frame rule (an author's embed
   // shows exactly what readers get).
@@ -384,9 +391,9 @@ const PageRoute = () => {
       classroomSlug,
       navigatePage,
       frameHosts: frameHosts ?? null,
-      codeExercises: codeExercises ?? null,
+      codeExercises: codeExercises ? { ...codeExercises, edit: editCodeExercise } : null,
     }),
-    [classroomSlug, navigatePage, frameHosts, codeExercises]
+    [classroomSlug, navigatePage, frameHosts, codeExercises, editCodeExercise]
   );
   // Stored refs stay in the document; these are the URLs to display them with.
   const assets = useAssetMap(resolvedAssets, page.id);
@@ -472,7 +479,6 @@ const PageRoute = () => {
     liveMeta
   );
   const widthClass = pageWidthClass(pageWidth);
-  const editorRef = useRef<PageEditorHandle | null>(null);
   const fetcher = useFetcher();
   const titleFetcher = useFetcher();
   const coverFetcher = useFetcher();
@@ -1521,6 +1527,8 @@ const PageRoute = () => {
           }
         />
         <PageOutline viewportTracking={viewportTracking} />
+        {/* Open when the editor was withheld: it keeps what was written. */}
+        {codeExerciseDialog}
       </PageMediaProvider>
     );
   }
@@ -1873,6 +1881,7 @@ const PageRoute = () => {
           </div>
         </div>
       </ReaderSurfaceContext.Provider>
+      {codeExerciseDialog}
     </PageMediaProvider>
   );
 };

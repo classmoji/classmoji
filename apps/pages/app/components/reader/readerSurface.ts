@@ -59,6 +59,11 @@ export interface PageCodeExercises {
   runner: CodeExerciseRunner;
   /** The page: a reader's own code is kept per page and block. */
   pageId: string;
+  /**
+   * On a page being written: opens the author's dialog on a block. Exercises
+   * then show their code in the page and run only in that dialog.
+   */
+  edit?: (blockId: string, exercise: string) => void;
 }
 
 export const DEFAULT_READER_SURFACE: ReaderSurfaceValue = Object.freeze({

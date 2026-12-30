@@ -82,6 +82,60 @@ const press = (name: string) =>
     button.click();
   });
 
+describe('leaving the dialog', () => {
+  const escape = () =>
+    act(async () => {
+      const event = new KeyboardEvent('keydown', {
+        key: 'Escape',
+        bubbles: true,
+        cancelable: true,
+      });
+      titleField().dispatchEvent(event);
+      expect(event.defaultPrevented).toBe(true);
+    });
+
+  it('starts in the title', () => {
+    expect(document.activeElement).toBe(titleField());
+  });
+
+  it('closes on Escape when nothing changed', async () => {
+    await escape();
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it('asks on Escape when something did, however often it is pressed', async () => {
+    await typeTitle('Mine');
+    for (let i = 0; i < 4; i++) await escape();
+    expect(dialog().textContent).toContain('Discard your changes?');
+    expect(onClose).not.toHaveBeenCalled();
+    await press('Keep editing');
+    expect(titleField().value).toBe('Mine');
+    await escape();
+    await press('Discard');
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it('opens again with the draft when the browser closed it', async () => {
+    await typeTitle('Mine');
+    await act(async () => {
+      dialog().close();
+      dialog().dispatchEvent(new Event('close'));
+    });
+    expect(dialog().open).toBe(true);
+    expect(titleField().value).toBe('Mine');
+    expect(dialog().textContent).toContain('Discard your changes?');
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('closes before it goes, which is what gives the focus back', async () => {
+    const element = dialog();
+    const inPage = vi.fn();
+    element.close = () => inPage(element.isConnected);
+    await act(async () => root.render(null));
+    expect(inPage).toHaveBeenCalledWith(true);
+  });
+});
+
 describe('saving from the dialog', () => {
   it('stores nothing when nothing changed', async () => {
     await press('Save');

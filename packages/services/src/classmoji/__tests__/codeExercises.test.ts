@@ -16,6 +16,7 @@ import {
   codeExerciseTokenResponse,
   codeExercisesConfigured,
   resolveCodeExerciseRunner,
+  savedCodeUrls,
   signCodeExerciseToken,
 } from '../codeExercises.ts';
 
@@ -43,6 +44,16 @@ beforeAll(async () => {
   dir = mkdtempSync(path.join(tmpdir(), 'code-exercises-'));
 });
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+describe('signing out', () => {
+  it('opens the pages and slides apps, where there is a runner', () => {
+    expect(savedCodeUrls(deployed())).toEqual([
+      'https://pages.example.test/code-exercises/signed-out',
+      'https://slides.example.test/code-exercises/signed-out',
+    ]);
+    expect(savedCodeUrls({ ...APPS })).toEqual([]);
+  });
+});
 
 describe('the deployment', () => {
   it('has a runner only with all four values', () => {

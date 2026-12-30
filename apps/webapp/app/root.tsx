@@ -20,6 +20,7 @@ import { ConfigProvider, theme, App as AntdApp } from 'antd';
 import { IconMoodSad } from '@tabler/icons-react';
 
 import { ClassmojiService } from '@classmoji/services';
+import { savedCodeUrls } from '@classmoji/services/code-exercises';
 import { gitUsername, needsRegistration, studentsWithoutGit, withLogin } from '@classmoji/utils';
 import {
   SENTRY_CONFIG_ELEMENT_ID,
@@ -540,7 +541,12 @@ export const loader = async (args: Route.LoaderArgs) => {
   if (result instanceof Response) return result;
   // Browser error tracking (DSN + environment), read from the server's env at
   // request time: runtime config, never baked into the bundle.
-  return { ...result, sentry: sentryBrowserConfig(process.env) };
+  return {
+    ...result,
+    sentry: sentryBrowserConfig(process.env),
+    // What signing out opens (hooks/useSignOut).
+    ...(result.user && { savedCodeUrls: savedCodeUrls() }),
+  };
 };
 
 /**
