@@ -62,9 +62,9 @@
     "site:dev": "dotenv -e .env -- npm --prefix apps/site run dev",
     "fly:site": "fly deploy --config apps/site/fly.toml --dockerfile apps/site/Dockerfile",
     "fly:webapp": "fly deploy --config apps/webapp/fly.toml --dockerfile apps/webapp/Dockerfile --no-cache",
-    "fly:slides": "fly deploy --config apps/slides/fly.toml --dockerfile apps/slides/Dockerfile --no-cache",
+    "fly:slides": "fly deploy --config apps/slides/fly.toml --dockerfile apps/slides/Dockerfile --build-arg REQUIRE_MOJISHELL=1 --no-cache",
     "fly:hooks": "fly deploy --config apps/hook-station/fly.toml --dockerfile apps/hook-station/Dockerfile --no-cache",
-    "fly:pages": "fly deploy --config apps/pages/fly.toml --dockerfile apps/pages/Dockerfile --no-cache",
+    "fly:pages": "fly deploy --config apps/pages/fly.toml --dockerfile apps/pages/Dockerfile --build-arg REQUIRE_MOJISHELL=1 --no-cache",
     "fly:admin": "fly deploy --config apps/admin/fly.toml --dockerfile apps/admin/Dockerfile --no-cache",
     "cleanup:github-teams": "dotenv -e .env -- node scripts/cleanup-github-teams.js"
   },

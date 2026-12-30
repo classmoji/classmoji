@@ -78,6 +78,13 @@ npm run fly:hooks
 npm run fly:site
 ```
 
+`fly:slides` and `fly:pages` fail without the private `vendor/mojishell` submodule, which holds the runnable code exercises. If you cannot fetch it, deploy those two directly; they build without code exercises:
+
+```bash
+fly deploy --config apps/slides/fly.toml --dockerfile apps/slides/Dockerfile --no-cache
+fly deploy --config apps/pages/fly.toml --dockerfile apps/pages/Dockerfile --no-cache
+```
+
 The webapp's release command runs database migrations on each deploy.
 
 ### Configuration

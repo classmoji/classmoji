@@ -4,8 +4,8 @@
 // is not in git.
 //
 // Does nothing when the submodule is empty, unless REQUIRE_MOJISHELL=1: then
-// it fails. The deploy jobs set that on the pages and slides images, so one
-// whose build context lost the submodule is never deployed.
+// it fails. The deploy jobs and `npm run fly:pages` / `fly:slides` set that on
+// the images, so one whose build context lost the submodule is never deployed.
 //
 // `tsc -b` writes only what is out of date, so running it again is cheap and
 // does not disturb a dev server. Turbo runs it (`mojishell:ensure` in
