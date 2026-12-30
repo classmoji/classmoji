@@ -48,10 +48,12 @@ test('an empty submodule is fine by default', () => {
   }
 });
 
-test('REQUIRE_MOJISHELL=1 refuses an empty submodule', () => {
+test('REQUIRE_MOJISHELL=1 refuses an empty submodule, and says how to go on', () => {
   const { status, stderr } = compile({ require: '1' });
   assert.equal(status, 1);
   assert.match(stderr, /REQUIRE_MOJISHELL=1/);
+  assert.match(stderr, /git submodule update --init/);
+  assert.match(stderr, /build without REQUIRE_MOJISHELL/);
 });
 
 test('REQUIRE_MOJISHELL=1 accepts a submodule that compiles', () => {

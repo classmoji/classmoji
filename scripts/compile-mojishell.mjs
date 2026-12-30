@@ -23,7 +23,11 @@ const project = path.join(root, 'vendor/mojishell/packages/react');
 
 if (!existsSync(path.join(project, 'package.json'))) {
   if (process.env.REQUIRE_MOJISHELL === '1') {
-    console.error('vendor/mojishell is empty, and REQUIRE_MOJISHELL=1 needs it in this build.');
+    console.error(
+      'vendor/mojishell is empty, and REQUIRE_MOJISHELL=1 needs it in this build. ' +
+        'Run `git submodule update --init vendor/mojishell`, or build without ' +
+        'REQUIRE_MOJISHELL to leave out code exercises.'
+    );
     process.exit(1);
   }
   console.warn('vendor/mojishell is empty: building without code exercises.');
