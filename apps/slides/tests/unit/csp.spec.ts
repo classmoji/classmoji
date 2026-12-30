@@ -25,7 +25,7 @@ import {
 } from 'react-router';
 import { load } from 'cheerio';
 import { test, expect } from '@playwright/test';
-import { createHash } from 'node:crypto';
+import { createHash, generateKeyPairSync } from 'node:crypto';
 import { generateDeckHtml, type DeckJson } from '@classmoji/services/slides';
 import { VIEW_API_GLOBAL } from '@classmoji/services/render-contract';
 import { THUMBNAIL_READY_ATTRIBUTE } from '@classmoji/services/deck-thumbnail-contract';
@@ -310,6 +310,27 @@ test.describe('the app policy', () => {
         "font-src 'self' data: https:",
       ].join('; ')
     );
+  });
+
+  test('frames a local code exercise runner in development only', () => {
+    const key = generateKeyPairSync('ed25519').privateKey.export({ format: 'jwk' });
+    const frames = (NODE_ENV: string) =>
+      appContentSecurityPolicy({
+        nonce: 'N',
+        url: new URL('/abc', 'https://slides.classmoji.test'),
+        env: {
+          ...process.env,
+          NODE_ENV,
+          MOJISHELL_RUNNER_URL: 'https://runner.test',
+          MOJISHELL_PREVIEW_URL: 'https://preview.test:8901',
+          MOJISHELL_TOKEN_ISSUER: 'example',
+          MOJISHELL_TOKEN_KEY: JSON.stringify({ ...key, kid: 'k' }),
+        },
+      })
+        .split('; ')
+        .find(d => d.startsWith('frame-src'));
+    expect(frames('development')).toContain('https://runner.test http://*:8901');
+    expect(frames('production')).not.toContain('runner.test');
   });
 
   test('names the Sentry relay in connect-src when one is configured, and nothing without', () => {
