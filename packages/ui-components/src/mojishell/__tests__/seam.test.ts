@@ -132,7 +132,7 @@ describe('package-lock.json', () => {
     expect(copies.filter(p => !/^node_modules\/@/.test(p))).toEqual([]);
   });
 
-  // `npm install` with the submodule empty removes these entries from the
+  // `npm install` with the submodule empty can remove these entries from the
   // working copy; pr-lockfile-check guards the committed file.
   it.skipIf(here === 'empty')('holds the Mojishell workspaces, nothing nested in them', () => {
     const vendor = paths.filter(p => p.startsWith('vendor/mojishell/')).sort();
