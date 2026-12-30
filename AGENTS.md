@@ -176,6 +176,7 @@ The exceptions are the ones this file or `docs/audit.md` names (for example: the
    - `npm run typecheck`, `npm run lint`, and the unit suites of every workspace you changed and of those importing it.
    - A workspace whose `test` script is Vitest: `npm run test -- --filter=<package name>` from the root, in a devport (the webapp's, pages' and slides' `test` scripts run Playwright end to end: use the next line). Without its database (a bare `npm run test -w`, or the shared dev database) the database suites skip and the run still passes.
    - Webapp: `./scripts/devport.sh run npm run web:test:unit -w apps/webapp`; pages: `npx playwright test --project=unit` in `apps/pages`; slides: `npx playwright test tests/unit` in `apps/slides` (with their audit manifests). New worktree: `npm run db:generate` first.
+   - `scripts/*.test.mjs`: `npm run test:scripts` (`npm run test` does not run them).
    - A failure is pre-existing only if it fails the same way on `origin/staging`.
 3. **Build every app whose routes or imported packages changed** (`npm run web:build`, `pages:build`, `slides:build`, `admin:build`): only the production build finds server-only code in a client bundle.
 4. **Use it** in your devport stack: each changed screen in a browser, light and dark, doing what the change is for; a changed MCP tool called as a client.

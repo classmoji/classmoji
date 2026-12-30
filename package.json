@@ -55,6 +55,7 @@
     "pages:test:ui": "dotenv -e .env -- ./scripts/devport.sh run turbo run test:ui --filter=@classmoji/pages",
     "e2e:content": "dotenv -e .env -- ./scripts/devport.sh run turbo run test --filter=@classmoji/pages --filter=@classmoji/slides --concurrency=1 -- content-pipeline",
     "test": "dotenv -e .env -- ./scripts/devport.sh run turbo run test",
+    "test:scripts": "node --test scripts/*.test.mjs",
     "test:ai-agent": "dotenv -e .env -- ./scripts/devport.sh run turbo run test --filter=@classmoji/ai-agent",
     "test:ui": "dotenv -e .env -- ./scripts/devport.sh run turbo run web:test:ui",
     "web:test": "dotenv -e .env -- ./scripts/devport.sh run turbo run web:test --filter=@classmoji/web",

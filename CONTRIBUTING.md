@@ -37,6 +37,7 @@ npm run format:check              # npm run format fixes it
 npm run db:check-migrations       # if you added a migration
 npm run test -- --filter=<package name>                          # a workspace's Vitest suite
 ./scripts/devport.sh run npm run web:test:unit -w apps/webapp    # the webapp's unit tests
+npm run test:scripts              # if you changed a script in scripts/ that has a .test.mjs
 ```
 
 The webapp, pages and slides also have Playwright suites. Which to run, and how to give the database suites a database, is in the [contributing guide](https://classmoji.io/docs/open-source/contributing#4-run-the-checks).
