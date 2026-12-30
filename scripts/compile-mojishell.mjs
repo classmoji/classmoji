@@ -19,7 +19,7 @@ const root = path.resolve(import.meta.dirname, '..');
 const project = path.join(root, 'vendor/mojishell/packages/react');
 
 if (!existsSync(path.join(project, 'package.json'))) {
-  console.log('vendor/mojishell is empty: building without code exercises.');
+  console.warn('vendor/mojishell is empty: building without code exercises.');
   process.exit(0);
 }
 
