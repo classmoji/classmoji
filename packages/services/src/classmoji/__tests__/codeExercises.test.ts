@@ -8,7 +8,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createLocalJWKSet, exportJWK, generateKeyPair, jwtVerify, type JWK } from 'jose';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import {
   codeExerciseKeySet,
@@ -21,6 +21,7 @@ import {
 } from '../codeExercises.ts';
 
 let privateJwk: JWK;
+let otherJwk: JWK;
 let dir: string;
 
 const APPS = {
@@ -41,6 +42,8 @@ const deployed = () => ({
 beforeAll(async () => {
   const pair = await generateKeyPair('Ed25519', { extractable: true });
   privateJwk = await exportJWK(pair.privateKey);
+  const other = await generateKeyPair('Ed25519', { extractable: true });
+  otherJwk = await exportJWK(other.privateKey);
   dir = mkdtempSync(path.join(tmpdir(), 'code-exercises-'));
 });
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -76,6 +79,89 @@ describe('the deployment', () => {
   ])('has none when the key is %s', (_name, key) => {
     expect(codeExercisesConfigured({ ...deployed(), MOJISHELL_TOKEN_KEY: key })).toBe(false);
     expect(codeExerciseKeySet({ ...deployed(), MOJISHELL_TOKEN_KEY: key })).toEqual({ keys: [] });
+  });
+
+  // What the runner would refuse, or the signing would fail on.
+  it.each([
+    ['an id with a dot', () => ({ kid: 'staging.2026' })],
+    ['a development id', () => ({ kid: 'dev-1' })],
+    ['no id', () => ({ kid: undefined })],
+    ['a private half cut short', () => ({ d: privateJwk.d?.slice(0, 20) })],
+    ['halves of two keys', () => ({ x: otherJwk.x })],
+  ])('has none when the key has %s, and answers without failing', async (_name, change) => {
+    const env = {
+      ...deployed(),
+      MOJISHELL_TOKEN_KEY: JSON.stringify({ ...privateJwk, kid: 'key-1', ...change() }),
+    };
+    expect(codeExercisesConfigured(env)).toBe(false);
+    expect(
+      (await codeExerciseTokenResponse({ code_exercises_enabled: true }, {}, env)).status
+    ).toBe(403);
+  });
+
+  it.each([
+    ['WEBAPP_URL', ''],
+    ['PAGES_URL', undefined],
+    ['SLIDES_URL', 'nonsense'],
+    ['MOJISHELL_RUNNER_URL', 'http://runner.test'],
+    ['MOJISHELL_PREVIEW_URL', 'runner.test'],
+    ['MOJISHELL_TOKEN_OTHER_KEYS', '{}'],
+    ['MOJISHELL_TOKEN_OTHER_KEYS', '[{"kty":"OKP"}]'],
+  ])('has none when %s is %j', (name, value) => {
+    expect(codeExercisesConfigured({ ...deployed(), [name]: value })).toBe(false);
+  });
+
+  it('says once which variable is wrong, never what it holds', async () => {
+    vi.resetModules();
+    const fresh = await import('../codeExercises.ts');
+    const said = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const env = { ...deployed(), MOJISHELL_TOKEN_KEY: 'a-secret-pasted-badly' };
+    fresh.codeExercisesConfigured(env);
+    fresh.codeExercisesConfigured(env);
+    // Nothing set is a choice, not a mistake.
+    fresh.codeExercisesConfigured({ ...APPS });
+    const lines = said.mock.calls.map(args => args.join(' '));
+    said.mockRestore();
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain('MOJISHELL_TOKEN_KEY');
+    expect(lines[0]).not.toContain('a-secret');
+  });
+});
+
+describe('changing the key', () => {
+  const next = () => ({ ...otherJwk, kid: 'key-2' });
+  const publicOf = ({ d: _d, ...rest }: JWK) => rest;
+  const kids = (env: Record<string, string | undefined>) =>
+    codeExerciseKeySet(env).keys.map(key => key.kid);
+
+  it('publishes the next key before it signs, and the last one after', async () => {
+    const before = {
+      ...deployed(),
+      MOJISHELL_TOKEN_OTHER_KEYS: JSON.stringify([publicOf(next())]),
+    };
+    const after = {
+      ...deployed(),
+      MOJISHELL_TOKEN_KEY: JSON.stringify(next()),
+      MOJISHELL_TOKEN_OTHER_KEYS: JSON.stringify([publicOf({ ...privateJwk, kid: 'key-1' })]),
+    };
+    expect(kids(before)).toEqual(['key-1', 'key-2']);
+    expect(kids(after)).toEqual(['key-2', 'key-1']);
+    // Whichever half of the deployment has the change, both keys are known.
+    for (const signer of [before, after]) {
+      const token = await signCodeExerciseToken(resolveCodeExerciseRunner(signer)!);
+      for (const published of [before, after]) {
+        await jwtVerify(token, createLocalJWKSet(codeExerciseKeySet(published)));
+      }
+    }
+  });
+
+  it('publishes public halves only, and no key twice', () => {
+    const env = (others: unknown) => ({
+      ...deployed(),
+      MOJISHELL_TOKEN_OTHER_KEYS: JSON.stringify(others),
+    });
+    expect(JSON.stringify(codeExerciseKeySet(env([next()])))).not.toContain(otherJwk.d);
+    expect(codeExerciseKeySet(env([{ ...next(), kid: 'key-1' }]))).toEqual({ keys: [] });
   });
 });
 

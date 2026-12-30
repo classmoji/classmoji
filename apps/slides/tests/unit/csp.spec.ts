@@ -321,6 +321,9 @@ test.describe('the app policy', () => {
         env: {
           ...process.env,
           NODE_ENV,
+          WEBAPP_URL: 'https://classmoji.test',
+          PAGES_URL: 'https://pages.classmoji.test',
+          SLIDES_URL: 'https://slides.classmoji.test',
           MOJISHELL_RUNNER_URL: 'https://runner.test',
           MOJISHELL_PREVIEW_URL: 'https://preview.test:8901',
           MOJISHELL_TOKEN_ISSUER: 'example',

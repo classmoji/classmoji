@@ -12,6 +12,17 @@
  *  - `MOJISHELL_PREVIEW_URL`   the site a web page exercise is shown on
  *  - `MOJISHELL_TOKEN_ISSUER`  the issuer the runner expects
  *  - `MOJISHELL_TOKEN_KEY`     the signing key: a private Ed25519 JWK with a `kid`
+ * and `WEBAPP_URL`, `PAGES_URL` and `SLIDES_URL` name the three apps. One that
+ * is wrong counts as no runner, and the log says which.
+ *
+ * To change the key without a gap, `MOJISHELL_TOKEN_OTHER_KEYS` holds further
+ * public keys (a JSON list of JWKs) that are published and never sign:
+ *  1. add the next key's public half there, in every app;
+ *  2. wait until no cache holds the older key set (an hour, its `max-age`);
+ *  3. make the next key `MOJISHELL_TOKEN_KEY`, and the last one's public half
+ *     the other key;
+ *  4. once every app runs with that, and the last key's tokens have expired
+ *     (`CODE_EXERCISE_TOKEN_SECONDS`), remove the last key.
  *
  * In development `MOJISHELL_RUNNER_RECORD` names the record file the local
  * runner writes instead (vendor/mojishell/scripts/local-runner.mjs). It is read
@@ -21,6 +32,7 @@
  * Nothing here imports Mojishell: server images do not hold it.
  */
 
+import { createPrivateKey, createPublicKey } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { SignJWT, importJWK, type JWK } from 'jose';
 
@@ -32,8 +44,11 @@ export const CODE_EXERCISE_CONTRACT_VERSION = 1;
 /** How long a token is good for. The runner refuses more than ten minutes. */
 export const CODE_EXERCISE_TOKEN_SECONDS = 5 * 60;
 
-/** The most origins one token may name. */
-const MAX_ORIGINS = 16;
+/** The most origins one token may name, for the runner. */
+const MAX_ORIGINS = 8;
+
+/** What the runner takes as a key id; one starting `dev-` only from a development key set. */
+const KEY_ID = /^(?!dev-)[A-Za-z0-9_-]{1,64}$/;
 
 /** What a browser needs to know to find the runner. Nothing in it is secret. */
 export interface CodeExerciseRunnerInfo {
@@ -50,6 +65,8 @@ export interface CodeExerciseRunner extends CodeExerciseRunnerInfo {
   origins: string[];
   privateJwk: JWK;
   kid: string;
+  /** Published beside the signing key: the next one, or the last. */
+  otherKeys: { x: string; kid: string }[];
 }
 
 function originOf(value: unknown): string | null {
@@ -62,14 +79,17 @@ function originOf(value: unknown): string | null {
   }
 }
 
+/** This deployment's own apps, which may hold the runner's frame. */
+const APPS = ['WEBAPP_URL', 'PAGES_URL', 'SLIDES_URL'] as const;
+
 function ownOrigins(env: Env): string[] {
-  const origins = [env.WEBAPP_URL, env.PAGES_URL, env.SLIDES_URL]
-    .map(originOf)
-    .filter((origin): origin is string => origin !== null);
+  const origins = APPS.map(name => originOf(env[name])).filter(
+    (origin): origin is string => origin !== null
+  );
   return [...new Set(origins)].slice(0, MAX_ORIGINS);
 }
 
-function isSigningKey(jwk: unknown): jwk is JWK {
+function isPublicKey(jwk: unknown): jwk is JWK & { x: string } {
   const key = jwk as JWK | null;
   return (
     typeof key === 'object' &&
@@ -77,8 +97,55 @@ function isSigningKey(jwk: unknown): jwk is JWK {
     key.kty === 'OKP' &&
     key.crv === 'Ed25519' &&
     typeof key.x === 'string' &&
-    typeof key.d === 'string'
+    /^[A-Za-z0-9_-]{43}$/.test(key.x)
   );
+}
+
+/** A whole private key, whose public half is its own. */
+function isSigningKey(jwk: unknown): jwk is JWK & { x: string } {
+  if (!isPublicKey(jwk) || typeof jwk.d !== 'string') return false;
+  try {
+    const { kty, crv, x, d } = jwk;
+    const key = createPrivateKey({ key: { kty, crv, x, d }, format: 'jwk' });
+    return createPublicKey(key).export({ format: 'jwk' }).x === x;
+  } catch {
+    return false;
+  }
+}
+
+const isKeyId = (kid: unknown): kid is string => typeof kid === 'string' && KEY_ID.test(kid);
+
+function parsed(json: string | undefined): unknown {
+  try {
+    return JSON.parse(json ?? '');
+  } catch {
+    return null;
+  }
+}
+
+/** The further public keys; null when they are not a list the runner takes. */
+function otherKeysFrom(
+  json: string | undefined,
+  kid: unknown
+): { x: string; kid: string }[] | null {
+  if (!json?.trim()) return [];
+  const list = parsed(json);
+  if (!Array.isArray(list)) return null;
+  const keys: { x: string; kid: string }[] = [];
+  for (const key of list) {
+    if (!isPublicKey(key) || !isKeyId(key.kid)) return null;
+    keys.push({ x: key.x, kid: key.kid });
+  }
+  return new Set([kid, ...keys.map(key => key.kid)]).size === keys.length + 1 ? keys : null;
+}
+
+const said = new Set<string>();
+/** Says once per process which variables keep the runner off; never a value. */
+function sayWrong(names: string[]) {
+  const line = names.join(', ');
+  if (said.has(line)) return;
+  said.add(line);
+  console.error(`Code exercises are off. Missing or malformed: ${line}`);
 }
 
 /** The local runner's record (development only), or null when it cannot be used. */
@@ -103,6 +170,7 @@ function runnerFromRecord(file: string, env: Env): CodeExerciseRunner | null {
       origins,
       privateJwk,
       kid: record.token.kid,
+      otherKeys: [],
     };
   } catch {
     // No local runner has been started, or its files are gone.
@@ -110,32 +178,53 @@ function runnerFromRecord(file: string, env: Env): CodeExerciseRunner | null {
   }
 }
 
-/** The runner this deployment is set up with, or null when it has none. */
-export function resolveCodeExerciseRunner(env: Env = process.env): CodeExerciseRunner | null {
-  const site = originOf(env.MOJISHELL_RUNNER_URL);
-  const preview = originOf(env.MOJISHELL_PREVIEW_URL);
+const SETTINGS = [
+  'MOJISHELL_RUNNER_URL',
+  'MOJISHELL_PREVIEW_URL',
+  'MOJISHELL_TOKEN_ISSUER',
+  'MOJISHELL_TOKEN_KEY',
+] as const;
+
+/** The deployed runner. Everything the runner would refuse a token for is refused here. */
+function runnerFromSettings(env: Env): CodeExerciseRunner | null {
+  const address = (name: string) => {
+    const origin = originOf(env[name]);
+    return origin?.startsWith('http:') && env.NODE_ENV === 'production' ? null : origin;
+  };
+  const site = address('MOJISHELL_RUNNER_URL');
+  const preview = address('MOJISHELL_PREVIEW_URL');
   const issuer = env.MOJISHELL_TOKEN_ISSUER?.trim();
-  const key = env.MOJISHELL_TOKEN_KEY?.trim();
-  if (site && preview && issuer && key) {
-    let privateJwk: unknown;
-    try {
-      privateJwk = JSON.parse(key);
-    } catch {
-      return null;
-    }
-    const origins = ownOrigins(env);
-    if (!isSigningKey(privateJwk) || !privateJwk.kid || origins.length === 0) return null;
+  const key = parsed(env.MOJISHELL_TOKEN_KEY);
+  const privateJwk = isSigningKey(key) ? key : null;
+  const kid = isKeyId(privateJwk?.kid) ? privateJwk.kid : null;
+  const otherKeys = otherKeysFrom(env.MOJISHELL_TOKEN_OTHER_KEYS, kid);
+  if (site && preview && issuer && privateJwk && kid && otherKeys && APPS.every(address)) {
     return {
       release: null,
       site,
       preview,
       issuer,
       contractVersion: CODE_EXERCISE_CONTRACT_VERSION,
-      origins,
+      origins: ownOrigins(env),
       privateJwk,
-      kid: privateJwk.kid,
+      kid,
+      otherKeys,
     };
   }
+  sayWrong([
+    ...(site ? [] : ['MOJISHELL_RUNNER_URL']),
+    ...(preview ? [] : ['MOJISHELL_PREVIEW_URL']),
+    ...(issuer ? [] : ['MOJISHELL_TOKEN_ISSUER']),
+    ...(kid ? [] : ['MOJISHELL_TOKEN_KEY']),
+    ...(otherKeys ? [] : ['MOJISHELL_TOKEN_OTHER_KEYS']),
+    ...APPS.filter(name => !address(name)),
+  ]);
+  return null;
+}
+
+/** The runner this deployment is set up with, or null when it has none. */
+export function resolveCodeExerciseRunner(env: Env = process.env): CodeExerciseRunner | null {
+  if (SETTINGS.some(name => env[name]?.trim())) return runnerFromSettings(env);
 
   const record = env.MOJISHELL_RUNNER_RECORD?.trim();
   if (record && env.NODE_ENV !== 'production') return runnerFromRecord(record, env);
@@ -194,12 +283,20 @@ export async function signCodeExerciseToken(
     .sign(key);
 }
 
-/** The public half of the signing key, as a key set. Empty without a runner. */
+/** The keys tokens may be signed with, public halves only. Empty without a runner. */
 export function codeExerciseKeySet(env: Env = process.env): { keys: JWK[] } {
   const runner = resolveCodeExerciseRunner(env);
   if (!runner) return { keys: [] };
-  const { kty, crv, x } = runner.privateJwk;
-  return { keys: [{ kty, crv, x, kid: runner.kid, alg: 'Ed25519', use: 'sig' }] };
+  return {
+    keys: [{ x: runner.privateJwk.x, kid: runner.kid }, ...runner.otherKeys].map(({ x, kid }) => ({
+      kty: 'OKP',
+      crv: 'Ed25519',
+      x,
+      kid,
+      alg: 'Ed25519',
+      use: 'sig',
+    })),
+  };
 }
 
 /** The answer of a token route: never kept by a browser or a proxy. */
