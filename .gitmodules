@@ -1,3 +1,6 @@
 [submodule "apps/ai-agent"]
 	path = apps/ai-agent
 	url = git@github.com:classmoji/ai-agent.git
+[submodule "vendor/mojishell"]
+	path = vendor/mojishell
+	url = git@github.com:classmoji/mojishell.git

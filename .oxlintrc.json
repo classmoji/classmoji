@@ -72,6 +72,8 @@
     // .oxlintrc.json: `npm run lint -w apps/ai-agent`, or `npm run lint` in
     // that directory.
     "apps/ai-agent/**",
+    // Another submodule, linted and formatted in its own repository.
+    "vendor/mojishell/**",
     // Root-level outputs.
     "build/**",
     "dist/**",

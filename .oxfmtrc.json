@@ -32,6 +32,8 @@
     // .oxfmtrc.json: `npm run format -w apps/ai-agent`. The root scripts pass
     // --disable-nested-config, without which that config would apply here.
     "apps/ai-agent/",
+    // Another submodule, linted and formatted in its own repository.
+    "vendor/mojishell/",
     "**/node_modules/",
     // Build outputs and caches, anchored at the repo root or a workspace root
     // so that a source directory named build/ or dist/ is still formatted.
