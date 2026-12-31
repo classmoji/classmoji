@@ -162,9 +162,10 @@ const WRITES: Record<string, Entry> = {
   // The removal block's lift: the service records it for the actor.
   roster_block_lift: { kind: 'service', fn: 'ltiBlock.liftBlock', actor: 'serviceActor' },
   // ── settings: the settings service writes the row for the actor ──
-  // One row for the settings and the name together, when either changed.
+  // One row for the settings and the name together, when either changed; the
+  // tool records the code exercises switch, as the web action does its own.
   classroom_settings_update: {
-    kind: 'service',
+    kind: 'both',
     fn: 'classroom.updateClassroomSettings',
     actor: 'serviceActor',
   },
