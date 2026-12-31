@@ -16,6 +16,7 @@ import {
 } from './mediaLookup.ts';
 import { quotaBytesFor } from './mediaQuota.ts';
 import { r2Client } from './r2Client.ts';
+import { fragmentToKeep, LAST_FRAGMENT, VARIANT_AND_QUERY } from './signedMediaUrl.ts';
 import { uploadCapabilityFor } from './uploadCapability.ts';
 import { uuidV5 } from './uuidV5.ts';
 
@@ -284,18 +285,13 @@ const MEDIA_REF_PATTERN = new RegExp(`media://(${UUID})(?![0-9A-Za-z-])`, 'g');
  * the tail of somebody else's URL that happens to contain the same segments is
  * never rewritten from the middle.
  *
- * The query stops at a comma (a `srcset` or `data-background-video` list) and at
- * a backslash (a `\"` inside deck.json's HTML-in-JSON); signed query values are
- * base64url and numbers, so neither can occur inside one. It runs THROUGH `&`
- * and `;`, which is what lets an `&amp;`-escaped query in `index.html` be taken
- * whole — but it stops before an HTML-escaped quote (`&quot;`, `&#34;`,
- * `&#39;`), so `url(&quot;…?p=x&amp;sig=y&quot;)` in an inline style loses only
- * the URL, never the closing quote.
+ * Where it ends is `signedMediaUrl.ts`'s: an `&amp;`-escaped query in
+ * `index.html` is taken whole, and what the author wrote after the URL (code, a
+ * list, an HTML-escaped quote) is never part of it.
  */
 const SIGNED_MEDIA_URL_PATTERN = new RegExp(
   `(?:https?:\\/\\/[^\\s"'()<>\\/\\\\]+|(?<![^\\s"'(<>,;]))` +
-    `\\/c\\/([0-9a-fA-F-]{36})\\/media\\/(${UUID})\\/[A-Za-z0-9._-]+` +
-    `(?:\\?(?:(?!&(?:quot|#34|#39);)[^\\s"'()<>,\\\\])*)?`,
+    `\\/c\\/([0-9a-fA-F-]{36})\\/media\\/(${UUID})\\/${VARIANT_AND_QUERY}${LAST_FRAGMENT}`,
   'gi'
 );
 
@@ -363,10 +359,16 @@ export function rewriteMediaRefs(
   // an uncopied object is there.
   const withUrls = text.replace(
     SIGNED_MEDIA_URL_PATTERN,
-    (url: string, classroomId: string, mediaId: string) => {
+    (
+      url: string,
+      classroomId: string,
+      mediaId: string,
+      fragment: string | undefined,
+      at: number
+    ) => {
       if (classroomId.toLowerCase() !== source) return url;
       const id = mediaId.toLowerCase();
-      return mediaRef(copied.get(id) ?? id);
+      return mediaRef(copied.get(id) ?? id) + fragmentToKeep(text, at, fragment);
     }
   );
   if (copied.size === 0) return withUrls;
