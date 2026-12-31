@@ -18,6 +18,7 @@
 
 import getPrisma from '@classmoji/database';
 import { ClassmojiService } from '@classmoji/services';
+import { slideCodeExercisesForRender } from '@classmoji/services/code-exercise-check';
 import { reportError } from '@classmoji/utils/error-report';
 import {
   generateDeckHtml,
@@ -121,6 +122,23 @@ export function deckViewSlides(deck: DeckJson): DeckViewMeta['slides'] {
   return out;
 }
 
+/** The deck with a code exercise readers cannot run drawn as they see it. */
+export function withExerciseFaults(deck: DeckJson): DeckJson {
+  return {
+    ...deck,
+    slides: deck.slides.map(slide => ({
+      ...slide,
+      ...(slide.html !== undefined && { html: slideCodeExercisesForRender(slide.html) }),
+      ...(slide.children && {
+        children: slide.children.map(child => ({
+          ...child,
+          html: slideCodeExercisesForRender(child.html ?? ''),
+        })),
+      }),
+    })),
+  };
+}
+
 /** `</script>` can't appear inside the JSON blob. */
 function jsonForScript(value: unknown): string {
   return JSON.stringify(value).replace(/</g, '\\u003c');
@@ -136,7 +154,7 @@ function jsonForScript(value: unknown): string {
  * Measurement is in the deck's LOGICAL px: element and text-node rects
  * relative to `.slides`, divided by the rendered scale. A box that scrolls or
  * clips (overflow ≠ visible) counts by its own rect, and what it hides is
- * reported separately as `clipped`.
+ * reported separately as `clipped` (not a code exercise's: readers scroll it).
  */
 const VIEW_STYLE = `
 <style>
@@ -245,7 +263,9 @@ ${MEDIA_STILL_JS}
       }
       if (clips) {
         var hx = Math.max(0, el.scrollWidth - el.clientWidth), hy = Math.max(0, el.scrollHeight - el.clientHeight);
-        if (shown && (hx > 1 || hy > 1)) clipped.push({ element: describe(el), hidden_px: { x: Math.round(hx), y: Math.round(hy) } });
+        // A code exercise scrolls for its reader: more code than fits is not cut off.
+        var scrolls = el.matches('.mojishell-embed');
+        if (shown && !scrolls && (hx > 1 || hy > 1)) clipped.push({ element: describe(el), hidden_px: { x: Math.round(hx), y: Math.round(hy) } });
         return;
       }
       if (REPLACED.test(el.tagName)) return;
@@ -422,7 +442,9 @@ export async function deckViewLoader({
 
   const loaded = await loadViewDeck(slide as never, query.at);
   if (!loaded) throw viewRefusal();
-  const { deck, version } = loaded;
+  const { version } = loaded;
+  // Nothing runs in a render: an exercise that could not is drawn so here.
+  const deck = withExerciseFaults(loaded.deck);
 
   const deliveryCtx = ClassmojiService.contentDelivery.canDeliverContent(slide.classroom)
     ? deckDeliveryContext(slide, gitOrgLogin, repo, {

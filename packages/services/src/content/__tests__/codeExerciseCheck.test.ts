@@ -13,6 +13,7 @@ import {
   codeExerciseForRender,
   codeExerciseWarnings,
   newCodeExerciseFault,
+  pageCodeExercisesForRender,
   prepareCodeExercise,
   prepareSlideCodeExercises,
   slideCodeExercises,
@@ -308,6 +309,18 @@ describe('codeExerciseForRender', () => {
     expect(readCodeExercise(codeExerciseForRender(stored({ files: {} })))?.notice).toBe(
       CODE_EXERCISE_WORDS.invalid
     );
+  });
+
+  it('is applied to the exercises of a page, nested ones too, and nothing else', () => {
+    const block = (exercise: string) => ({ id: 'e', type: 'codeExercise', props: { exercise } });
+    const other = { id: 'p', type: 'paragraph', props: { exercise: stored({ entry: 'no' }) } };
+    const nested = (exercise: string) => [other, { type: 'column', children: [block(exercise)] }];
+    const broken = stored({ entry: 'nope.js' });
+    expect(pageCodeExercisesForRender(nested(broken))).toEqual(
+      nested(codeExerciseForRender(broken))
+    );
+    const fine = nested(stored());
+    expect(pageCodeExercisesForRender(fine)).toEqual(fine);
   });
 });
 

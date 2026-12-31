@@ -25,6 +25,7 @@ import {
 } from '@mojishell/contract/authoring';
 import type { Exercise, ExerciseFile, FileRole } from '@mojishell/contract';
 import {
+  CODE_EXERCISE_BLOCK,
   CODE_EXERCISE_FORMAT,
   CODE_EXERCISE_MAX_BYTES,
   CODE_EXERCISE_UNREADABLE,
@@ -138,6 +139,23 @@ export function codeExerciseForRender(json: string): string {
   return fault && isObject(parseJson(json))
     ? codeExerciseNotice(json, fault.shown, fault.codeShown)
     : json;
+}
+
+/** A page's blocks for a view that runs nothing (`codeExerciseForRender`). */
+export function pageCodeExercisesForRender(blocks: unknown): unknown {
+  if (!Array.isArray(blocks)) return blocks;
+  return blocks.map(block => {
+    if (!isObject(block)) return block;
+    const { type, props, children } = block;
+    const exercise =
+      type === CODE_EXERCISE_BLOCK && isObject(props) && typeof props.exercise === 'string'
+        ? { props: { ...props, exercise: codeExerciseForRender(props.exercise) } }
+        : {};
+    const nested = Array.isArray(children)
+      ? { children: pageCodeExercisesForRender(children) }
+      : {};
+    return { ...block, ...exercise, ...nested };
+  });
 }
 
 // ─── Building one from what a client sent ────────────────────────────────────

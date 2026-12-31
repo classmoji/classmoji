@@ -15,6 +15,7 @@
  *     or dark answers 400 with no content-service call.
  */
 import { test, expect } from '@playwright/test';
+import { prepareCodeExercise } from '@classmoji/services/code-exercise-check';
 
 import { callsTo, importRouteWithStubs, resetRouteStubs } from '../helpers/routeStubs.helpers.ts';
 
@@ -32,6 +33,7 @@ const KEEP = [
   '@classmoji/utils/repo-limits',
   '@classmoji/utils/return-path',
   '~/utils/slideDocumentAccess',
+  '~/utils/codeExerciseSaveCheck.server',
 ];
 
 const DECK_ID = '11111111-1111-4111-8111-111111111111';
@@ -237,6 +239,50 @@ test.describe('deck action file intents (ACTIVE classroom, teacher)', () => {
       ['.slidesthemes/My Theme-light.css', '.slidesthemes/snippets/My Snip.html']
     );
   });
+});
+
+test.describe('a deck save that brings a code exercise readers could not run', () => {
+  const exercise = (change: object) => {
+    const json = { ...JSON.parse(prepareCodeExercise({ starter: 'python' })), ...change };
+    return `<div class="mojishell-embed"><script type="application/json" data-mojishell-exercise>${JSON.stringify(json)}</script></div>`;
+  };
+  const broken = exercise({ entry: 'nope.py' });
+
+  /** A deck that holds `held`, saved with `brought` as ops and as a whole. */
+  const save = async (held: string, brought: string, kind: 'ops' | 'whole') => {
+    resetRouteStubs({
+      ...setup('ACTIVE', 'TEACHER').returns,
+      loadDeck: async () => ({ deck: { slides: [{ id: 's', children: [{ html: held }] }] } }),
+      'deckOpsPayloadSchema.parse': (ops: unknown) => ops,
+      parseSlidesFragment: () => ({ theme: 'white', slides: [{ html: brought }], warnings: [] }),
+    });
+    const ops = JSON.stringify([
+      { op: 'delete', id: 'x' },
+      { op: 'insert', slides: [{ children: [{ html: brought }] }] },
+    ]);
+    const token = { base_sha: 'a', content_sha: 'a', sha_source: 'deck' };
+    return postDeck({ ...token, ...(kind === 'ops' ? { ops } : { content: '<div></div>' }) });
+  };
+  const saves = () => callsTo('saveDeck');
+
+  for (const kind of ['ops', 'whole'] as const) {
+    test(`${kind}: refused with the reason, nothing saved`, async () => {
+      const result = await save('<p>x</p>', broken, kind);
+      expect(statusOf(result)).toBe(422);
+      const { data } = result as { data: { error: string; code?: string } };
+      // The editor adds the full stop; a code would make it send the deck again.
+      expect(data.error).toMatch(/nope\.py[^.]*$/);
+      expect(data).not.toHaveProperty('code');
+      expect(saves()).toEqual([]);
+    });
+
+    test(`${kind}: one the deck holds already, and a good one, are saved`, async () => {
+      await save(broken, broken, kind);
+      expect(saves()).toHaveLength(1);
+      await save('<p>x</p>', exercise({}), kind);
+      expect(saves()).toHaveLength(1);
+    });
+  }
 });
 
 test.describe('the other write routes in a LOCKED classroom', () => {

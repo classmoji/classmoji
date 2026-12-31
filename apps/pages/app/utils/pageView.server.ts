@@ -20,6 +20,7 @@
  * for no API call, and its CSP allows none.
  */
 
+import { pageCodeExercisesForRender } from '@classmoji/services/code-exercise-check';
 import { reportError } from '@classmoji/utils/error-report';
 import { ClassmojiService, prisma } from '~/utils/db.server.ts';
 import {
@@ -191,7 +192,12 @@ export async function pageViewLoader({
 
   const payload = await buildReaderPayload(
     {
-      content: { blocks: loaded.blocks, cover: loaded.coverImage, format: 'json' },
+      content: {
+        // Nothing runs in a render: an exercise that could not is drawn so here.
+        blocks: pageCodeExercisesForRender(loaded.blocks),
+        cover: loaded.coverImage,
+        format: 'json',
+      },
       page,
       classroom: page.classroom as unknown as { id: string },
       viewer: renderViewer(),

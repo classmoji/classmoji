@@ -17,7 +17,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test, expect } from '@playwright/test';
 
+import { prepareCodeExercise } from '@classmoji/services/code-exercise-check';
 import { VIEW_HEADERS } from '@classmoji/services/render-contract';
+import { CODE_EXERCISE_WORDS, readCodeExercise } from '@classmoji/utils/code-exercise';
 import { importWithStubs, routerArgs, stubModule } from '../helpers/dataRequest.helpers.ts';
 import {
   isRenderDataRequest,
@@ -74,6 +76,17 @@ const BLOCKS = [
         children: [],
       },
     ],
+  },
+  {
+    id: 'ex',
+    type: 'codeExercise',
+    props: {
+      exercise: JSON.stringify({
+        ...JSON.parse(prepareCodeExercise({ starter: 'javascript', title: 'Broken' })),
+        entry: 'nope.js',
+      }),
+    },
+    children: [],
   },
   {
     id: 'l1',
@@ -263,6 +276,15 @@ test.describe('the render page loader (reader island)', () => {
       preloads: ['/assets/m.js'],
     });
     expect(data.meta).toEqual({ kind: 'page', version: 'sha-1' });
+  });
+
+  test('a code exercise readers cannot run says so', async () => {
+    const { payload } = (await load()).island;
+    const block = payload.content.find(b => b.id === 'ex');
+    expect(readCodeExercise(block?.props.exercise)).toMatchObject({
+      title: 'Broken',
+      notice: CODE_EXERCISE_WORDS.invalid,
+    });
   });
 
   test('page links as the render always drew them: every page of this classroom it names, `#`, live title', async () => {
