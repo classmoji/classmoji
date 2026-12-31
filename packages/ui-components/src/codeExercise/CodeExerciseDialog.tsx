@@ -8,7 +8,7 @@ import type {
   MojishellModule,
   MojishellProblem,
 } from '@classmoji/ui-components/mojishell';
-import { authorCopy, differs, nextRevision, withFiles } from './draft.ts';
+import { authorCopy, differs, mendEntry, nextRevision, runnable, withFiles } from './draft.ts';
 import { keepEvents } from './keepEvents.ts';
 import { registryFor, type CodeExerciseRunner } from './runner.ts';
 import type { SaveCodeExercise } from './save.ts';
@@ -167,12 +167,15 @@ export function CodeExerciseDialog({
     mojishell.loadAuthoring().then(
       loaded => {
         if (!current) return;
-        const result = loaded.normaliseExercise(parse(opened));
+        const input = parse(opened);
+        const result = loaded.normaliseExercise(input);
         setAuthoring(loaded);
-        // One that is not valid leaves nothing to edit, and no earlier draft.
-        const found = result.ok ? result.exercise : null;
+        // One that is not valid leaves nothing to edit, and no earlier draft,
+        // unless only the file it runs is wrong: another is chosen, to save.
+        const found = result.ok ? result.exercise : mendEntry(loaded, input);
         if (!result.ok) setProblems(result.problems);
-        setStored(found);
+        const { entry } = (input ?? {}) as MojishellExercise;
+        setStored(found && !result.ok ? { ...found, entry } : found);
         setDraft(found);
         setTitle(found?.title ?? '');
         setInstructions(found?.instructions ?? '');
@@ -349,6 +352,18 @@ export function CodeExerciseDialog({
                 {LAYOUTS.map(({ layout, label }) => (
                   <option key={layout} value={layout}>
                     {label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {draft?.entry !== undefined && (
+            <label>
+              File that runs
+              <select value={draft.entry} onChange={event => edit({ entry: event.target.value })}>
+                {runnable(draft).map(path => (
+                  <option key={path} value={path}>
+                    {path}
                   </option>
                 ))}
               </select>

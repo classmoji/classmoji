@@ -3,7 +3,7 @@ import type { MojishellAuthoring, MojishellExercise } from '@classmoji/ui-compon
 import * as real from '../../mojishell/index.js';
 import { mojishellState } from '../../mojishell/vite.js';
 import { CODE_EXERCISE_STARTERS } from '../CodeExercisePicker.tsx';
-import { authorCopy, differs, nextRevision, withFiles } from '../draft.ts';
+import { authorCopy, differs, mendEntry, nextRevision, withFiles } from '../draft.ts';
 
 const exercise: MojishellExercise = {
   id: 'x',
@@ -66,6 +66,23 @@ describe.skipIf(mojishellState() === 'empty')('with Mojishell', () => {
     const now = edited.exercise.files.find(({ path }) => path === file.path);
     expect(now).toMatchObject({ content: 'changed', role: file.role });
     expect(edited.exercise.files).toHaveLength(made.exercise.files.length);
+  });
+
+  it.each(CODE_EXERCISE_STARTERS)('$label can be mended when its entry is no file', ({ kind }) => {
+    const made = authoring.createExercise(kind);
+    if (!made.ok) throw new Error('no starter');
+    const broken = { ...made.exercise, entry: 'nope.txt' };
+    expect(authoring.normaliseExercise(broken).ok).toBe(false);
+    // The starter's own again: a web page has none.
+    expect(mendEntry(authoring, broken)).toEqual(made.exercise);
+  });
+
+  it('mends nothing else', () => {
+    const made = authoring.createExercise('python');
+    if (!made.ok) throw new Error('no starter');
+    expect(mendEntry(authoring, made.exercise)).toBeNull();
+    expect(mendEntry(authoring, { ...made.exercise, entry: 'nope.py', files: [] })).toBeNull();
+    expect(mendEntry(authoring, null)).toBeNull();
   });
 
   it('leaves an exercise alone when nothing was typed', () => {

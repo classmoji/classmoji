@@ -95,6 +95,13 @@ describe('a starter plus files', () => {
     );
   });
 
+  it("never picks a SQL exercise's tables as the file that runs", () => {
+    const files = [file('data.sql'), file('report.sql')];
+    expect(make({ starter: 'sql', files }).entry).toBe('report.sql');
+    const broken = { ...make({ starter: 'sql', files }), entry: 'nope.sql' };
+    expect(make({ title: 'New' }, JSON.stringify(broken)).entry).toBe('report.sql');
+  });
+
   it('sets instructions, packages and the layout', () => {
     expect(
       make({ starter: 'python', instructions: 'Print them.', packages: ['numpy'] })
@@ -219,6 +226,9 @@ describe('an edit of the exercise in a block', () => {
     expect(make({ title: 'New' }, broken).entry).toBe('index.js');
     expect(make({ files: [file('a.js')] }, broken).entry).toBe('a.js');
     expect(() => make({ entry: 'still.js' }, broken)).toThrow(/No file is named “still.js”/);
+    // A web page starts from its index.html, with no entry.
+    const page = JSON.stringify({ ...make({ starter: 'web' }), entry: 'nope.js' });
+    expect(make({ title: 'New' }, page)).not.toHaveProperty('entry');
   });
 
   it('says so when the exercise there cannot be edited', () => {

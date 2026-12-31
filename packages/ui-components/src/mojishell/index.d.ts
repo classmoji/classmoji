@@ -20,6 +20,8 @@ export interface MojishellExercise {
   /** Set for a web page, which has a preview. */
   template?: string;
   files: MojishellFile[];
+  /** The file that runs; a web page starts from its index.html without one. */
+  entry?: string;
   tabOrder?: string[];
   /** The file that makes a SQL exercise's tables; never open to edit in a sandbox. */
   seed?: string;
@@ -49,6 +51,7 @@ export interface MojishellEdit {
   title?: string;
   instructions?: string | null;
   files?: MojishellFileChange[];
+  entry?: string;
   display?: { layout?: string | null };
 }
 

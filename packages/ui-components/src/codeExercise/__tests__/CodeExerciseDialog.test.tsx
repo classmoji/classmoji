@@ -2,7 +2,11 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { MojishellExercise, MojishellModule } from '@classmoji/ui-components/mojishell';
+import type {
+  MojishellEdit,
+  MojishellExercise,
+  MojishellModule,
+} from '@classmoji/ui-components/mojishell';
 import { CodeExerciseDialog } from '../CodeExerciseDialog.tsx';
 import type { SaveCodeExercise } from '../save.ts';
 
@@ -24,12 +28,14 @@ const mojishell = {
   createSandboxRegistry: () => ({ get: () => undefined }),
   loadAuthoring: async () => ({
     normaliseExercise: (input: MojishellExercise) =>
-      input.files
-        ? { ok: true, exercise: input }
-        : { ok: false, problems: [{ field: 'files', message: 'It has no files.' }] },
-    editExercise: (input: MojishellExercise, { title }: { title?: string }) => ({
+      !input.files
+        ? { ok: false, problems: [{ field: 'files', message: 'It has no files.' }] }
+        : input.entry && !input.files.some(({ path }) => path === input.entry)
+          ? { ok: false, problems: [{ field: 'entry', message: `No file is “${input.entry}”.` }] }
+          : { ok: true, exercise: input },
+    editExercise: (input: MojishellExercise, { title, entry }: MojishellEdit) => ({
       ok: true,
-      exercise: { ...input, title: title ?? input.title },
+      exercise: { ...input, title: title ?? input.title, ...(entry && { entry }) },
     }),
   }),
 } as unknown as MojishellModule;
@@ -170,6 +176,56 @@ describe('who sees a file', () => {
     await open('starter');
     expect(chosen()).toBe('Students edit it');
     expect(dialog().textContent).not.toContain(NOTE);
+  });
+});
+
+describe('the file that runs', () => {
+  const open = (entry?: string) =>
+    act(async () =>
+      root.render(
+        <CodeExerciseDialog
+          key={entry}
+          exercise={JSON.stringify({
+            ...JSON.parse(exercise('Opened')),
+            files: ['data.sql', 'a.sql', 'b.sql'].map(path => ({ path, content: '1' })),
+            seed: 'data.sql',
+            entry,
+          })}
+          runner={runner}
+          mojishell={mojishell}
+          onSave={onSave}
+          onClose={onClose}
+        />
+      )
+    );
+  const picker = () =>
+    [...dialog().querySelectorAll('label')]
+      .find(label => label.textContent?.startsWith('File that runs'))
+      ?.querySelector('select');
+  const saved = () => JSON.parse(onSave.mock.calls[0][0]);
+
+  it('can be changed to another file, but not the tables of a SQL exercise', async () => {
+    await open('a.sql');
+    expect([...picker()!.options].map(option => option.value)).toEqual(['a.sql', 'b.sql']);
+    await act(async () => {
+      picker()!.value = 'b.sql';
+      picker()!.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await press('Save');
+    expect(saved()).toMatchObject({ entry: 'b.sql', revision: 3 });
+  });
+
+  it('is chosen, and saved, for an exercise whose own is not there', async () => {
+    await open('nope.sql');
+    expect(dialog().textContent).toContain('No file is “nope.sql”.');
+    expect(picker()!.value).toBe('a.sql');
+    await press('Save');
+    expect(saved()).toMatchObject({ entry: 'a.sql', revision: 3 });
+  });
+
+  it('has no field where none is named', async () => {
+    await open();
+    expect(picker()).toBeUndefined();
   });
 });
 

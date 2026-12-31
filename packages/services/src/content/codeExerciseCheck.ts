@@ -199,6 +199,13 @@ function givenFiles(files: unknown, shape: string): Obj[] {
 
 const extension = (path: string) => path.slice(path.lastIndexOf('.') + 1).toLowerCase();
 
+/** The file to run where `ran` is not there: the first of its kind, never a SQL exercise's tables. */
+function runsInstead(files: ReadonlyArray<{ path: string }>, ran: string, seed?: unknown): string {
+  const own = files.filter(file => file.path !== seed);
+  const same = own.find(file => extension(file.path) === extension(ran));
+  return (same ?? own[0] ?? files[0]).path;
+}
+
 /** The changes that leave `exercise` with exactly `files`, and the fields that follow them. */
 function fileEdit(exercise: Exercise, files: GivenFile[], entry: string | undefined): ExerciseEdit {
   const given = new Set(files.map(file => file.path));
@@ -219,8 +226,7 @@ function fileEdit(exercise: Exercise, files: GivenFile[], entry: string | undefi
   // of its kind.
   const ran = exercise.entry;
   if (entry === undefined && ran !== undefined && !given.has(ran)) {
-    const same = files.find(file => extension(file.path) === extension(ran));
-    edit.entry = (same ?? files[0]).path;
+    edit.entry = runsInstead(files, ran, exercise.seed);
   }
   if (exercise.seed && !given.has(exercise.seed)) {
     if (files.length > 1) {
@@ -288,9 +294,9 @@ function editable(json: string): Exercise {
       `The exercise stored now is not valid: replace it. ${sentences(found.problems)}`
     );
   }
-  if (!missing) return found.exercise;
-  const same = files.find(file => extension(file.path) === extension(String(entry)));
-  return { ...found.exercise, entry: (same ?? files[0]).path };
+  // A web page starts from its index.html.
+  if (!missing || files.some(file => file.path === 'index.html')) return found.exercise;
+  return { ...found.exercise, entry: runsInstead(files, String(entry), raw.seed) };
 }
 
 /** A whole exercise with the fields a client may leave out filled in. */
