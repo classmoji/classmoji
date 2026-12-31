@@ -7,6 +7,7 @@ import { CodeExercisePicker } from '@classmoji/ui-components/code-exercise';
 import { useToast } from '~/hooks';
 import { newExerciseBlock } from '~/utils/codeExerciseBlocks';
 import { lockHolderOf, safeInnerHtml } from '~/utils/collab/bridgeDom';
+import { freeSpot, takenOn } from '~/utils/freeSpot';
 import { addSlideLeftOf, slideBeside, syncShowing } from '~/utils/revealSync';
 import ImageUploadModal from './ImageUploadModal';
 import { useElementSelection } from './properties/ElementSelectionContext';
@@ -524,7 +525,8 @@ document.querySelector('h1').addEventListener('click', () => {
       setExercisePickerOpen(false);
       const section = revealInstance?.getCurrentSlide();
       if (!section) return;
-      const block = newExerciseBlock(document, mintBlockId(), exercise);
+      const spot = freeSpot(takenOn(section));
+      const block = newExerciseBlock(document, mintBlockId(), exercise, spot);
       block.querySelector('.sl-block-content')?.setAttribute('contenteditable', 'false');
       section.appendChild(block);
       onContentChange?.();

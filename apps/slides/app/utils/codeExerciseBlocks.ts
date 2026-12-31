@@ -14,6 +14,7 @@
 
 import { BLOCK_ID_ATTR } from '@classmoji/services/slides/runtime-attrs';
 
+import { DEFAULT_SPOT, type Spot } from './freeSpot.ts';
 import { keepOnly } from './sandpackBlocks.ts';
 
 export const CODE_EXERCISE_BLOCK = 'mojishell';
@@ -89,16 +90,21 @@ export function settlePastedExercises(section: Element): void {
   }
 }
 
-/** A new block holding `json`, placed like a new code playground. */
-export function newExerciseBlock(doc: Document, id: string, json: string): HTMLElement {
+/** A new block holding `json`, at `spot` on its slide. */
+export function newExerciseBlock(
+  doc: Document,
+  id: string,
+  json: string,
+  spot: Spot = DEFAULT_SPOT
+): HTMLElement {
   const block = doc.createElement('div');
   block.className = 'sl-block';
   block.dataset.blockType = CODE_EXERCISE_BLOCK;
   block.setAttribute(BLOCK_ID_ATTR, id);
-  block.style.left = '30px';
-  block.style.top = '100px';
-  block.style.width = '900px';
-  block.style.height = '500px';
+  block.style.left = `${spot.left}px`;
+  block.style.top = `${spot.top}px`;
+  block.style.width = `${spot.width}px`;
+  block.style.height = `${spot.height}px`;
 
   const content = doc.createElement('div');
   content.className = 'sl-block-content';
