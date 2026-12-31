@@ -18,7 +18,11 @@
  *   - generate(parse(generate(d))) === generate(d) byte-equal on the parse image
  */
 
-import { CODE_EXERCISE_FALLBACK_TITLE, readCodeExercise } from '@classmoji/utils/code-exercise';
+import {
+  CODE_EXERCISE_FALLBACK_TITLE,
+  CODE_EXERCISE_UNREADABLE,
+  readCodeExercise,
+} from '@classmoji/utils/code-exercise';
 import * as cheerio from 'cheerio';
 import type { Cheerio, CheerioAPI } from 'cheerio';
 import type { AnyNode, Element } from 'domhandler';
@@ -39,6 +43,7 @@ import {
   INERT_ATTR_PREFIX,
   SVG_BLOCK_SELECTOR,
   SVG_SCOPE_ATTR,
+  codeExerciseEmbedMarkup,
   cssPx,
   htmlBlockFileFrameMarkup,
   htmlBlockSource,
@@ -273,9 +278,11 @@ function codeExercisesAsCode(html: string): string {
     const script = $(el).children('script[data-mojishell-exercise]').first();
     if (!script.length) return;
     const view = readCodeExercise(script.text());
+    const notice = view ? view.notice : CODE_EXERCISE_UNREADABLE;
     $(el).append(
       `<div>${escapeHtml(view?.title ?? CODE_EXERCISE_FALLBACK_TITLE)}</div>` +
         (view?.instructions ? `<div>${escapeHtml(view.instructions)}</div>` : '') +
+        (notice ? `<div>${escapeHtml(notice)}</div>` : '') +
         (view?.files ?? [])
           .map(
             file =>
@@ -1384,7 +1391,14 @@ export interface SlideBlockInfo {
   src?: string;
   /** html blocks: the blob sha the file was written at (`data-cm-rev`), when known. */
   rev?: string;
+  /** mojishell blocks (code exercises): the exercise's title. */
+  title?: string;
+  /** mojishell blocks: the exercise as stored, JSON text ('' when it has none). */
+  exercise?: string;
 }
+
+/** A code exercise block's stored text. */
+const EXERCISE_SCRIPT = 'script[data-mojishell-exercise]';
 
 const BOX_KEYS = ['left', 'top', 'width', 'height'] as const;
 
@@ -1411,8 +1425,9 @@ function blockFrame($: CheerioAPI, block: Element): Element | undefined {
 
 /**
  * The draggable blocks of a slide's html, top-level `.sl-block`s in document
- * order. `content: false` leaves out sources, svg and iframe URLs; an html
- * block's file ref (`src`, `rev`) is always listed.
+ * order. `content: false` leaves out sources, svg, iframe URLs and exercises;
+ * an html block's file ref (`src`, `rev`) and an exercise's title are always
+ * listed.
  */
 export function readSlideBlocks(html: string, opts: { content?: boolean } = {}): SlideBlockInfo[] {
   if (!html.includes('sl-block')) return [];
@@ -1437,6 +1452,10 @@ export function readSlideBlocks(html: string, opts: { content?: boolean } = {}):
         if (opts.content === false || src != null) return info;
         const srcdoc = frame?.attribs['srcdoc'] ?? frame?.attribs[`${INERT_ATTR_PREFIX}srcdoc`];
         if (srcdoc != null) info.source = htmlBlockSource(srcdoc);
+      } else if (type === 'mojishell') {
+        const json = $(el).find(EXERCISE_SCRIPT).first().text();
+        info.title = readCodeExercise(json)?.title ?? CODE_EXERCISE_FALLBACK_TITLE;
+        if (opts.content !== false) info.exercise = json;
       } else if (opts.content === false) {
         return info;
       } else if (type === 'svg') {
@@ -1464,6 +1483,8 @@ export interface SlideBlockEdit {
   src?: string;
   /** html blocks, with `src`: the blob sha the file was written at. */
   rev?: string;
+  /** mojishell blocks: the new exercise, JSON text. */
+  exercise?: string;
 }
 
 /** Typed failure for a block edit (unknown block id, field that does not fit the type). */
@@ -1474,6 +1495,60 @@ export class SlideBlockError extends Error {
     super(message);
     this.name = 'SlideBlockError';
   }
+}
+
+/**
+ * A code exercise as a block holds it: the inside of the block, with nothing
+ * in the exercise able to end its script element. Only that it is a JSON
+ * object is checked here: this runs where Mojishell is not (the live editing
+ * server); `@classmoji/services/code-exercise-check` judges the exercise.
+ *
+ * @throws {SlideBlockError} text that is not a JSON object.
+ */
+export function codeExerciseEmbed(json: string): string {
+  const exercise = jsonObject(json);
+  if (!exercise) {
+    throw new SlideBlockError("A mojishell block's exercise must be a JSON object");
+  }
+  return codeExerciseEmbedMarkup(jsonForScript(exercise));
+}
+
+function jsonObject(json: string): object | null {
+  try {
+    const value: unknown = JSON.parse(json);
+    return typeof value === 'object' && value !== null && !Array.isArray(value) ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The text of every code exercise in a slide's html. */
+function exerciseTexts(html: string | undefined): string[] {
+  if (!html?.includes('data-mojishell-exercise')) return [];
+  const $ = cheerio.load(html, null, false);
+  return $(EXERCISE_SCRIPT)
+    .toArray()
+    .map(script => $(script).text());
+}
+
+/**
+ * Refuse slide html that brings a code exercise whose JSON cannot be read (it
+ * was cut by a `</script>` in its code, or is no JSON). One that `slides` hold
+ * already passes, so such a slide can still be edited and moved.
+ *
+ * @throws {SlideBlockError}
+ */
+export function assertCodeExercisesParse(html: string, slides: readonly DeckSlide[]): void {
+  const broken = exerciseTexts(html).filter(text => !jsonObject(text));
+  if (broken.length === 0) return;
+  const held = new Set(
+    slides.flatMap(slide => [slide, ...(slide.children ?? [])]).flatMap(s => exerciseTexts(s.html))
+  );
+  if (broken.every(text => held.has(text))) return;
+  throw new SlideBlockError(
+    "A code exercise's JSON in the slide html could not be read. Write every < in it as " +
+      '\\u003c: a </script> in the code ends the exercise early'
+  );
 }
 
 /** A top-level block by id (the blocks readSlideBlocks lists). */
@@ -1529,8 +1604,15 @@ export function updateSlideBlock(html: string, blockId: string, edit: SlideBlock
   const type = block.attribs['data-block-type'] ?? 'text';
   const content = $(block).children('.sl-block-content').first();
   const htmlSrc = type === 'html' && edit.src !== undefined;
-  if ((htmlSrc || edit.svg !== undefined) && content.length === 0) {
+  const replaces = htmlSrc || edit.svg !== undefined || edit.exercise !== undefined;
+  if (replaces && content.length === 0) {
     throw new SlideBlockError(`Block '${blockId}' has no content to replace`);
+  }
+  if (edit.exercise !== undefined) {
+    if (type !== 'mojishell') {
+      throw new SlideBlockError(`Block '${blockId}' is ${type}, not mojishell`);
+    }
+    content.empty().append(codeExerciseEmbed(edit.exercise));
   }
   if (edit.rev !== undefined && !htmlSrc) {
     throw new SlideBlockError(`Block '${blockId}': rev goes with an html block's src`);

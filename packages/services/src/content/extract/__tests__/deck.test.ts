@@ -110,6 +110,40 @@ describe('extractText — deck-html', () => {
     expect(text).not.toContain('body { margin: 0; }');
   });
 
+  describe('code exercises', () => {
+    const block = (json: string) =>
+      `<div class="sl-block" data-block-type="mojishell"><div class="sl-block-content"><div class="mojishell-embed"><script type="application/json" data-mojishell-exercise="">${json}</script></div></div></div>`;
+    const slides = (inner: string) =>
+      `<html><body><div class="reveal"><div class="slides">${inner}</div></div></body></html>`;
+    const json = JSON.stringify({
+      format: 'mojishell-exercise',
+      formatVersion: 1,
+      title: 'Ten squares',
+      language: 'python',
+      files: [{ path: 'main.py', role: 'editable', content: 'print("squarewave")' }],
+    });
+
+    it('are read as their title and code, never as JSON', () => {
+      const { text } = deck(slides(`<section><h2>Try it</h2>${block(json)}</section>`));
+      expect(text.split('\n')).toEqual(['Try it', 'Ten squares', 'print("squarewave")']);
+    });
+
+    it('on a hidden slide or in the notes stay out of the text', () => {
+      const { text } = deck(
+        slides(
+          `<section><p>Shown</p><aside class="notes">${block(json)}</aside></section>` +
+            `<section data-hidden="true">${block(json)}</section>`
+        )
+      );
+      expect(text).toBe('Shown');
+    });
+
+    it('that cannot be read add nothing, not even what their JSON left behind', () => {
+      const cut = block('{"files":[{"content":"</script>leftover"}]}');
+      expect(deck(slides(`<section><p>Shown</p>${cut}</section>`)).text).toBe('Shown');
+    });
+  });
+
   it('reports a failure — not an innocent empty result — when a deck has no sections', () => {
     expect(() => deck(ZERO_SECTIONS_FIXTURE)).not.toThrow();
 

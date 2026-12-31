@@ -259,11 +259,12 @@
     // runtime's own types.
     //
     // And it keeps `@mojishell/*` (the vendor/mojishell submodule) behind
-    // `@classmoji/ui-components/mojishell`: the packages are linked in the root
-    // node_modules, so a direct import works in a populated checkout and fails
-    // in an empty one and in the images. Every override below that sets this
-    // rule repeats that entry too, except the one for the directory that may
-    // import them.
+    // `@classmoji/ui-components/mojishell` for browsers and
+    // `@classmoji/services/code-exercise-check` for servers: the packages are
+    // linked in the root node_modules, so a direct import works in a checkout
+    // and fails in the images that do not hold them. Every override below that
+    // sets this rule repeats that entry too, except the one for the files that
+    // may import them.
     "no-restricted-imports": [
       "error",
       {
@@ -294,7 +295,7 @@
           },
           {
             "group": ["@mojishell/**"],
-            "message": "Import Mojishell from @classmoji/ui-components/mojishell, which has a stand-in for server code and for an empty vendor/mojishell submodule."
+            "message": "In browser code import @classmoji/ui-components/mojishell, which has a stand-in for an empty vendor/mojishell submodule; in server code import @classmoji/services/code-exercise-check."
           }
         ]
       }
@@ -613,7 +614,7 @@
               },
               {
                 "group": ["@mojishell/**"],
-                "message": "Import Mojishell from @classmoji/ui-components/mojishell, which has a stand-in for server code and for an empty vendor/mojishell submodule."
+                "message": "In browser code import @classmoji/ui-components/mojishell, which has a stand-in for an empty vendor/mojishell submodule; in server code import @classmoji/services/code-exercise-check."
               }
             ]
           }
@@ -666,7 +667,7 @@
               },
               {
                 "group": ["@mojishell/**"],
-                "message": "Import Mojishell from @classmoji/ui-components/mojishell, which has a stand-in for server code and for an empty vendor/mojishell submodule."
+                "message": "In browser code import @classmoji/ui-components/mojishell, which has a stand-in for an empty vendor/mojishell submodule; in server code import @classmoji/services/code-exercise-check."
               }
             ]
           }
@@ -709,7 +710,7 @@
               },
               {
                 "group": ["@mojishell/**"],
-                "message": "Import Mojishell from @classmoji/ui-components/mojishell, which has a stand-in for server code and for an empty vendor/mojishell submodule."
+                "message": "In browser code import @classmoji/ui-components/mojishell, which has a stand-in for an empty vendor/mojishell submodule; in server code import @classmoji/services/code-exercise-check."
               }
             ]
           }
@@ -748,7 +749,7 @@
               },
               {
                 "group": ["@mojishell/**"],
-                "message": "Import Mojishell from @classmoji/ui-components/mojishell, which has a stand-in for server code and for an empty vendor/mojishell submodule."
+                "message": "In browser code import @classmoji/ui-components/mojishell, which has a stand-in for an empty vendor/mojishell submodule; in server code import @classmoji/services/code-exercise-check."
               }
             ]
           }
@@ -799,7 +800,7 @@
               },
               {
                 "group": ["@mojishell/**"],
-                "message": "Import Mojishell from @classmoji/ui-components/mojishell, which has a stand-in for server code and for an empty vendor/mojishell submodule."
+                "message": "In browser code import @classmoji/ui-components/mojishell, which has a stand-in for an empty vendor/mojishell submodule; in server code import @classmoji/services/code-exercise-check."
               }
             ]
           }
@@ -807,10 +808,13 @@
       }
     },
     {
-      // The one directory that may import `@mojishell/*`. Keep it after every
-      // other override that sets this rule; the content-signing and Prisma
-      // entries still apply.
-      "files": ["packages/ui-components/src/mojishell/**"],
+      // The browser's seam and the server's check: the only files that may
+      // import `@mojishell/*`. Keep it after every other override that sets
+      // this rule; the content-signing and Prisma entries still apply.
+      "files": [
+        "packages/ui-components/src/mojishell/**",
+        "packages/services/src/content/codeExerciseCheck.ts"
+      ],
       "rules": {
         "no-restricted-imports": [
           "error",

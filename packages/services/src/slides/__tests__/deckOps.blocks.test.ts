@@ -67,6 +67,65 @@ function apply(ops: DeckOp[], start: DeckJson = deck()) {
 const REV = 'a'.repeat(40);
 const REV2 = 'b'.repeat(40);
 
+describe('mojishell blocks (code exercises)', () => {
+  const exercise = { title: 'Tags', files: [{ path: 'a.js', content: '"</script><section>"' }] };
+  const add: DeckOp = {
+    op: 'block_add',
+    slide: 's1',
+    type: 'mojishell',
+    box: BOX,
+    source: JSON.stringify(exercise),
+    block_id: 'ex000001',
+  };
+
+  it('store the exercise so that nothing in its code ends the script element', () => {
+    const out = html(apply([add]).deck, 's1');
+    expect(out).toContain('<div class="mojishell-embed"><script type="application/json"');
+    expect(out.match(/<\/script>/g)).toHaveLength(1);
+    expect(normalizeSlideHtml(out)).toBe(out);
+    const [block] = readSlideBlocks(out);
+    expect(block).toMatchObject({ id: 'ex000001', type: 'mojishell', box: BOX, title: 'Tags' });
+    expect(JSON.parse(block.exercise ?? '')).toEqual(exercise);
+    expect(readSlideBlocks(out, { content: false })[0]).not.toHaveProperty('exercise');
+  });
+
+  it('are changed, moved and deleted by id', () => {
+    const at = { slide: 's1', block_id: 'ex000001' };
+    const { deck: next } = apply([
+      add,
+      { op: 'block_update', ...at, source: '{"title":"New","files":[]}', box: { left: 0 } },
+    ]);
+    expect(readSlideBlocks(html(next, 's1'))[0]).toMatchObject({
+      title: 'New',
+      exercise: '{"title":"New","files":[]}',
+      box: { ...BOX, left: 0 },
+    });
+    const gone = apply([{ op: 'block_delete', ...at }], next).deck;
+    expect(html(gone, 's1')).toBe('<h2>Title</h2>');
+  });
+
+  it.each(['{not json', '[]', '"text"', '7'])('refuse %s', source => {
+    expect(() => apply([{ ...add, source } as DeckOp])).toThrow(/must be a JSON object/);
+    const { deck: next } = apply([add]);
+    expect(() =>
+      apply([{ op: 'block_update', slide: 's1', block_id: 'ex000001', source }], next)
+    ).toThrow(/must be a JSON object/);
+  });
+
+  it('in slide html are refused when their JSON is cut, unless the deck holds them', () => {
+    const cut =
+      '<div class="mojishell-embed"><script type="application/json" data-mojishell-exercise="">' +
+      '{"files":[{"content":"</script>"}]}</div>';
+    const insert: DeckOp = { op: 'insert', position: { at: 'end' }, slides: [{ html: cut }] };
+    expect(() => apply([{ op: 'update', id: 's1', html: cut }])).toThrow(DeckOpError);
+    expect(() => apply([insert])).toThrow(/\\u003c/);
+    const held = deck();
+    held.slides[0].html = cut;
+    const kept = apply([{ op: 'update', id: 's1', html: `<p>x</p>${cut}` }], held).deck;
+    expect(html(kept, 's1')).toContain('<p>x</p>');
+  });
+});
+
 describe('block_add', () => {
   it('html: names its file and rev, stores no code', () => {
     const { deck: next, applied } = apply([

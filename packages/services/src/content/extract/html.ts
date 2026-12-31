@@ -20,11 +20,12 @@
  * unsafe subtrees are detached from the DOM, and the text is read off what is
  * left.
  *
- * This module imports cheerio and, for the hidden-slide rule, the import-free
- * `slides/hiddenSlides.ts`. No `@classmoji/services` barrel, no `apps/*` — it
+ * This module imports cheerio and two import-free modules: the hidden-slide
+ * rule (`slides/hiddenSlides.ts`) and `@classmoji/utils/code-exercise`. No `@classmoji/services` barrel, no `apps/*` — it
  * must be able to sit below services in the package graph.
  */
 
+import { codeExerciseText } from '@classmoji/utils/code-exercise';
 import * as cheerio from 'cheerio';
 import type { AnyNode, Element } from 'domhandler';
 import { domhandlerSlideTree, removeHiddenSlides } from '../../slides/hiddenSlides.ts';
@@ -183,6 +184,14 @@ function loadSanitized(
     if (note) notes.push(note);
   });
   $('aside.notes').remove();
+
+  // A code exercise is read as its title, instructions and code, as on a page.
+  // Its whole block goes, so what else the block holds is never read as prose.
+  $('script[data-mojishell-exercise]').each((_, el) => {
+    const block = $(el).closest('[data-block-type="mojishell"], .mojishell-embed');
+    const text = codeExerciseText($(el).text());
+    (block.length ? block : $(el)).replaceWith($('<div></div>').text(text));
+  });
 
   $('script, style, noscript, template').remove();
 
