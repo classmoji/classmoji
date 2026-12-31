@@ -22,6 +22,28 @@ export function mojishellState(root = REPO_ROOT) {
 }
 
 /**
+ * The packages Mojishell imports, for the dev server to pre-bundle at its
+ * start. Its editor and language packs load when an exercise is first drawn;
+ * found only then, Vite bundles its dependencies again and reloads the page.
+ * seam.test.ts checks this list against the compiled submodule.
+ */
+export const MOJISHELL_DEPENDENCIES = [
+  '@codemirror/autocomplete',
+  '@codemirror/commands',
+  '@codemirror/lang-css',
+  '@codemirror/lang-html',
+  '@codemirror/lang-javascript',
+  '@codemirror/lang-python',
+  '@codemirror/lang-sql',
+  '@codemirror/language',
+  '@codemirror/lint',
+  '@codemirror/search',
+  '@codemirror/state',
+  '@codemirror/view',
+  '@lezer/highlight',
+];
+
+/**
  * Vite plugin for an app that imports `@classmoji/ui-components/mojishell`.
  * That path is the stand-in (package.json `exports`); in browser code, with
  * the submodule populated, the plugin answers it with the real entry. Server
@@ -39,6 +61,10 @@ export function mojishellPlugin({ root } = {}) {
   return {
     name: 'classmoji:mojishell',
     enforce: 'pre',
+    config(_config, { command }) {
+      if (command !== 'serve' || mojishellState(root) !== 'ready') return;
+      return { optimizeDeps: { include: MOJISHELL_DEPENDENCIES } };
+    },
     configResolved() {
       state = mojishellState(root);
       if (state === 'uncompiled') {
