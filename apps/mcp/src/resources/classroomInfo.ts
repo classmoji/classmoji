@@ -12,6 +12,7 @@
  * the organization is narrowed to public identity fields.
  */
 
+import { codeExercisesConfigured } from '@classmoji/services/code-exercises';
 import { learnerNameMode } from '@classmoji/services/learner-name';
 import type { ResourceDefinition } from '../mcp/registry.ts';
 import { MEMBER, classroomCtx } from './shape.ts';
@@ -26,6 +27,7 @@ interface SanitizedClassroom {
   is_example?: boolean;
   created_at?: Date | string;
   updated_at?: Date | string;
+  code_exercises_enabled?: boolean;
   settings?: Record<string, unknown> | null;
   git_organization?: {
     login?: string | null;
@@ -42,7 +44,8 @@ export const classroomInfoResource: ResourceDefinition = {
     'Classroom name, status, archive flag, and sanitized settings (feature flags, LLM model ' +
     'choices, has_anthropic_key/has_openai_key booleans — never raw keys), plus your role in it, ' +
     '`learner_names`, how learners see each other’s names (full or first_initial: the ' +
-    'setting, else first_initial with a Coursera link), ' +
+    'setting, else first_initial with a Coursera link), `code_exercises_enabled` (readers can ' +
+    'run code exercises) with `code_exercises_available` (this server has a runner for them), ' +
     "and `url`, the classroom's home in the app.",
   scope: 'read',
   roles: MEMBER,
@@ -62,6 +65,9 @@ export const classroomInfoResource: ResourceDefinition = {
       is_example: classroom.is_example ?? false,
       // Sanitized by getClassroomForUI: SAFE_SETTINGS_FIELDS + has_*_key booleans.
       settings: classroom.settings ?? null,
+      // The class's switch, and whether this deployment has a runner at all.
+      code_exercises_enabled: classroom.code_exercises_enabled === true,
+      code_exercises_available: codeExercisesConfigured(),
       organization: org
         ? {
             login: org.login ?? null,

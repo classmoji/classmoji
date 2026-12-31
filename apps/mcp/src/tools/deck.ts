@@ -346,8 +346,9 @@ const AGENT_BLOCK_TYPES = new Set(['html', 'svg', 'iframe', 'mojishell']);
  * the write then stores that id.
  */
 function agentBlocks(html: string | undefined, content: boolean): SlideBlockInfo[] {
-  if (!html || !html.includes('sl-block')) return [];
+  if (!html) return [];
   const stored = readSlideBlocks(html, { content: false });
+  if (stored.length === 0) return [];
   let withIds: SlideBlockInfo[];
   try {
     withIds = readSlideBlocks(ensureSlideBlockIds(html), { content });

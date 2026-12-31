@@ -59,8 +59,8 @@ ENV DB_ENSURE=off
 
 COPY . .
 
-# 1 (the deploy jobs) fails the build when vendor/mojishell is empty; unset
-# builds the image without code exercises (scripts/compile-mojishell.mjs).
+# The build needs vendor/mojishell. 1 (the deploy jobs) makes an empty one fail
+# with the reason (scripts/compile-mojishell.mjs).
 ARG REQUIRE_MOJISHELL
 ENV REQUIRE_MOJISHELL=${REQUIRE_MOJISHELL}
 

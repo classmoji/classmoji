@@ -218,6 +218,14 @@ describe('an edit of the exercise in a block', () => {
     });
     // The same exercise sent back is no change.
     expect(make(before, current)).toEqual(before);
+    // One with an id of its own, too: readers' saved code is found by the block's.
+    const other = make({ starter: 'web' });
+    expect(other.id).not.toBe(before.id);
+    expect(make(other, current)).toEqual({ ...other, id: before.id, revision: 2 });
+    // An id that is no valid one is not kept.
+    const noId = JSON.stringify({ ...before, id: '' });
+    expect(make(other, noId).id).toBe(other.id);
+    expect(make({ starter: 'web' }, noId).id).toMatch(/^ex-/);
   });
 
   it('mends an entry that names no file', () => {
@@ -413,6 +421,25 @@ describe('exercises in slide html', () => {
     expect(() => prepareSlideCodeExercises(html, none)).toThrow(/nope\.js/);
   });
 
+  it('are found however the markup is written', () => {
+    const respelled = (text: string) =>
+      block(text)
+        .replace('"mojishell"', '"&#109;ojishell"')
+        .replace('"mojishell-embed"', '"&#x6d;ojishell-embed"')
+        .replace('data-mojishell-exercise', 'DATA-MOJISHELL-EXERCISE');
+    const raw = respelled(
+      '{"title":"Raw","language":"python","files":[{"path":"a.py","content":"1"}]}'
+    );
+    expect(slideCodeExercises(raw)).toHaveLength(1);
+    const { html, exercises } = prepareSlideCodeExercises(raw, none);
+    expect(exercises).toHaveLength(1);
+    expect(slideCodeExercises(html)).toEqual(exercises);
+    expect(() => prepareSlideCodeExercises(respelled('nope'), none)).toThrow(/could not be read/);
+    expect(() => prepareSlideCodeExercises(respelled('{"language":"python"}'), none)).toThrow();
+    const empty = '<div class="sl-block" data-block-type="&#109;ojishell"></div>';
+    expect(slideCodeExercises(empty)).toEqual(['']);
+  });
+
   it('leave a slide without one byte for byte', () => {
     expect(prepareSlideCodeExercises('<p>a &lt; b', none).html).toBe('<p>a &lt; b');
   });
@@ -431,6 +458,18 @@ describe('newCodeExerciseFault', () => {
   it('is only about what the document did not hold', async () => {
     expect(await newCodeExerciseFault([broken], async () => [])).toMatch(/nope\.js/);
     expect(await newCodeExerciseFault([broken], async () => [broken])).toBeNull();
+  });
+
+  it('names the exercise by its place and title', async () => {
+    const titled = stored({ entry: 'nope.js', title: 'Loops' });
+    expect(await newCodeExerciseFault([stored(), titled], async () => [])).toMatch(
+      /^Code exercise 2 in this save, “Loops”, is not valid, so nothing was saved\. .*nope\.js/
+    );
+    for (const nameless of ['{not json', stored({ entry: 'nope.js', title: ' ' })]) {
+      expect(await newCodeExerciseFault([nameless], async () => [])).toMatch(
+        /^Code exercise 1 in this save is not valid/
+      );
+    }
   });
 
   it('does not ask what is stored when nothing is wrong', async () => {

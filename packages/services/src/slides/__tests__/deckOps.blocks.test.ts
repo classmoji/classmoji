@@ -112,6 +112,17 @@ describe('mojishell blocks (code exercises)', () => {
     ).toThrow(/must be a JSON object/);
   });
 
+  it('in slide html are found however the markup is written', () => {
+    const raw = (json: string) =>
+      '<div class="&#115;l-block" data-block-type="&#109;ojishell"><div class="sl-block-content">' +
+      '<div class="&#109;ojishell-embed"><script DATA-MOJISHELL-EXERCISE>' +
+      `${json}</script></div></div></div>`;
+    expect(() => apply([{ op: 'update', id: 's1', html: raw('nope') }])).toThrow(/\\u003c/);
+    const written = raw('{"title":"Tags","files":[]}').replaceAll('sl-block', '&#115;l-block');
+    expect(readSlideBlocks(written)[0]).toMatchObject({ type: 'mojishell', title: 'Tags' });
+    expect(readSlideBlocks(ensureSlideBlockIds(written))[0].id).toMatch(/^[0-9a-f]{8}$/);
+  });
+
   it('in slide html are refused when their JSON is cut, unless the deck holds them', () => {
     const cut =
       '<div class="mojishell-embed"><script type="application/json" data-mojishell-exercise="">' +

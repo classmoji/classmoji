@@ -39,21 +39,21 @@ const compilerExiting = code => ({
   'node_modules/typescript/bin/tsc': `process.exit(${code});`,
 });
 
-test('an empty submodule is fine by default', () => {
+test('an empty submodule is only a warning by default, and says what cannot be built', () => {
   // An image build that passes no build argument sets the variable to ''.
   for (const require of [undefined, '']) {
     const { status, stderr } = compile({ require });
     assert.equal(status, 0);
-    assert.match(stderr, /without code exercises/);
+    assert.match(stderr, /pages, slides, mcp and packages\/services cannot be built/);
+    assert.match(stderr, /git submodule update --init/);
   }
 });
 
 test('REQUIRE_MOJISHELL=1 refuses an empty submodule, and says how to go on', () => {
   const { status, stderr } = compile({ require: '1' });
   assert.equal(status, 1);
-  assert.match(stderr, /REQUIRE_MOJISHELL=1/);
+  assert.match(stderr, /cannot be built/);
   assert.match(stderr, /git submodule update --init/);
-  assert.match(stderr, /build without REQUIRE_MOJISHELL/);
 });
 
 test('REQUIRE_MOJISHELL=1 accepts a submodule that compiles', () => {

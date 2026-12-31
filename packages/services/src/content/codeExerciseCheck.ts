@@ -31,6 +31,7 @@ import {
   CODE_EXERCISE_UNREADABLE,
   CODE_EXERCISE_WORDS,
   codeExerciseNotice,
+  mayHoldCodeExercise,
 } from '@classmoji/utils/code-exercise';
 
 /** The starters a new exercise can be made from, in menu order. */
@@ -336,6 +337,12 @@ const revisionOf = (exercise: unknown): number => {
 const sameButRevision = (a: object, b: object) =>
   isDeepStrictEqual({ ...a, revision: 0 }, { ...b, revision: 0 });
 
+/** `exercise` under the id of the one it replaces, unless that is not a valid id. */
+function underIdOf(before: Obj, exercise: Exercise): Exercise {
+  const same = { ...exercise, id: before.id as string };
+  return 'fault' in judge(same) ? exercise : same;
+}
+
 /**
  * An exercise a client sent, as the JSON text to store. It may send:
  *
@@ -372,14 +379,16 @@ export function prepareCodeExercise(input: unknown, current?: string | null): st
     }
     const { starter: _starter, ...fields } = value;
     exercise = applyShort(made.exercise, fields, next);
-    if (isObject(before) && typeof before.id === 'string' && before.id) exercise.id = before.id;
+    if (isObject(before)) exercise = underIdOf(before, exercise);
   } else if ('format' in value || 'language' in value) {
-    const kept = isObject(before) && typeof before.id === 'string' ? { id: before.id } : {};
-    const found = judge(fillIn({ ...kept, ...value }));
+    const found = judge(fillIn(value));
     if ('fault' in found) throw new CodeExerciseError(found.fault.problem);
     exercise = found.exercise;
-    if (isObject(before) && exercise.revision < next && !sameButRevision(exercise, before)) {
-      exercise = { ...exercise, revision: next };
+    if (isObject(before)) {
+      exercise = underIdOf(before, exercise);
+      if (exercise.revision < next && !sameButRevision(exercise, before)) {
+        exercise = { ...exercise, revision: next };
+      }
     }
   } else if (current && SHORT_FIELDS.some(field => field in value)) {
     exercise = applyShort(editable(current), value, next);
@@ -466,11 +475,9 @@ const slideTexts = ($: cheerio.CheerioAPI): Array<string | null> => [
     .map(() => null),
 ];
 
-const hasExercise = (html: string) => html.includes('mojishell');
-
 /** The stored exercises in a slide's html; '' for an exercise block that has none. */
 export function slideCodeExercises(html: string | null | undefined): string[] {
-  if (!html || !hasExercise(html)) return [];
+  if (!mayHoldCodeExercise(html)) return [];
   return slideTexts(cheerio.load(html, null, false)).map(text => text ?? '');
 }
 
@@ -487,7 +494,7 @@ export function prepareSlideCodeExercises(
   held: ReadonlySet<string>
 ): { html: string; exercises: string[] } {
   const exercises: string[] = [];
-  if (!hasExercise(html)) return { html, exercises };
+  if (!mayHoldCodeExercise(html)) return { html, exercises };
   const $ = cheerio.load(html, null, false);
   if (slideTexts($).every(text => held.has(text ?? ''))) return { html, exercises };
 
@@ -523,7 +530,7 @@ export function prepareSlideCodeExercises(
 
 /** A slide's html for a view that runs nothing (`codeExerciseForRender`). */
 export function slideCodeExercisesForRender(html: string): string {
-  if (!hasExercise(html)) return html;
+  if (!mayHoldCodeExercise(html)) return html;
   const $ = cheerio.load(html, null, false);
   let changed = false;
   for (const script of $(SCRIPT).toArray()) {
@@ -540,21 +547,24 @@ export function slideCodeExercisesForRender(html: string): string {
 
 /**
  * The first fault among the exercises a web save brings that the document did
- * not hold already, or null. `held` is asked only when there is a fault. A
- * block with no exercise yet is fine: its author has not chosen a starter.
+ * not hold already, or null: it names the exercise by its place among them and
+ * its title. `held` is asked only when there is a fault. A block with no
+ * exercise yet is fine: its author has not chosen a starter.
  */
 export async function newCodeExerciseFault(
   brought: readonly unknown[],
   held: () => Promise<readonly unknown[]>
 ): Promise<string | null> {
-  const faulty = brought
-    .filter(exercise => exercise !== '')
-    .map(exercise => ({ exercise, fault: codeExerciseFault(exercise) }))
-    .filter(({ fault }) => fault !== null);
+  const faulty = brought.flatMap((exercise, i) => {
+    const fault = exercise === '' ? null : codeExerciseFault(exercise);
+    return fault ? [{ exercise, place: i + 1, problem: fault.problem }] : [];
+  });
   if (faulty.length === 0) return null;
   const before = new Set(await held());
   const found = faulty.find(({ exercise }) => !before.has(exercise));
-  return found?.fault
-    ? `A code exercise is not valid, so nothing was saved. ${found.fault.problem}`
-    : null;
+  if (!found) return null;
+  const value = typeof found.exercise === 'string' ? parseJson(found.exercise) : null;
+  const title = isObject(value) && typeof value.title === 'string' ? value.title.trim() : '';
+  const name = `Code exercise ${found.place} in this save${title && `, “${title}”,`}`;
+  return `${name} is not valid, so nothing was saved. ${found.problem}`;
 }

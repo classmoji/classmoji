@@ -249,17 +249,24 @@ test.describe('a deck save that brings a code exercise readers could not run', (
   const broken = exercise({ entry: 'nope.py' });
 
   /** A deck that holds `held`, saved with `brought` as ops and as a whole. */
-  const save = async (held: string, brought: string, kind: 'ops' | 'whole') => {
+  const save = async (
+    held: string,
+    brought: string,
+    kind: 'ops' | 'whole',
+    given?: Record<string, unknown>[]
+  ) => {
     resetRouteStubs({
       ...setup('ACTIVE', 'TEACHER').returns,
       loadDeck: async () => ({ deck: { slides: [{ id: 's', children: [{ html: held }] }] } }),
       'deckOpsPayloadSchema.parse': (ops: unknown) => ops,
       parseSlidesFragment: () => ({ theme: 'white', slides: [{ html: brought }], warnings: [] }),
     });
-    const ops = JSON.stringify([
-      { op: 'delete', id: 'x' },
-      { op: 'insert', slides: [{ children: [{ html: brought }] }] },
-    ]);
+    const ops = JSON.stringify(
+      given ?? [
+        { op: 'delete', id: 'x' },
+        { op: 'insert', slides: [{ children: [{ html: brought }] }] },
+      ]
+    );
     const token = { base_sha: 'a', content_sha: 'a', sha_source: 'deck' };
     return postDeck({ ...token, ...(kind === 'ops' ? { ops } : { content: '<div></div>' }) });
   };
@@ -283,6 +290,38 @@ test.describe('a deck save that brings a code exercise readers could not run', (
       expect(saves()).toHaveLength(1);
     });
   }
+
+  const jsonOf = (html: string) => html.replace(/^.*?exercise>|<\/script.*$/g, '');
+  const at = { slide: 's', block_id: 'b' };
+  for (const [name, op] of [
+    ['a new block', { op: 'block_add', slide: 's', type: 'mojishell' }],
+    ['a changed block', { op: 'block_update', ...at }],
+  ] as const) {
+    test(`block ops: ${name} goes through the same check`, async () => {
+      const send = (json: string) => save('<p>x</p>', '', 'ops', [{ ...op, source: json }]);
+      const result = await send(jsonOf(broken));
+      expect(statusOf(result)).toBe(422);
+      expect((result as { data: { error: string } }).data.error).toMatch(/nope\.py/);
+      expect(saves()).toEqual([]);
+      await send(jsonOf(exercise({})));
+      expect(saves()).toHaveLength(1);
+    });
+  }
+
+  test('block ops of other blocks, and moves, are not judged', async () => {
+    await save('<p>x</p>', '', 'ops', [
+      { op: 'block_add', slide: 's', type: 'svg', source: '<svg></svg>' },
+      { op: 'block_update', ...at, source: '<svg></svg>' },
+      { op: 'block_update', ...at, box: { left: 1 } },
+    ]);
+    expect(saves()).toHaveLength(1);
+  });
+
+  test('speaker notes go through the same check', async () => {
+    const op = { op: 'update', id: 's', notes: broken };
+    expect(statusOf(await save('<p>x</p>', '', 'ops', [op]))).toBe(422);
+    expect(saves()).toEqual([]);
+  });
 });
 
 test.describe('the other write routes in a LOCKED classroom', () => {

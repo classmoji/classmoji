@@ -1528,6 +1528,41 @@ describe('code exercises in a deck', () => {
     expect(child).toContain('"revision":1');
   });
 
+  it('in slide html are the same however the markup is written', async () => {
+    const respelled = (json: string) =>
+      markup(json)
+        .replace('"mojishell"', '"&#109;ojishell"')
+        .replace('"mojishell-embed"', '"&#109;ojishell-embed"')
+        .replace('data-mojishell-exercise', 'DATA-MOJISHELL-EXERCISE');
+    const raw = { title: 'Raw', language: 'python', files: [{ path: 'main.py', content: '1' }] };
+    await apply({ op: 'update', id: 'bbb', html: respelled(JSON.stringify(raw)) });
+    const [block] = await blocksOf(savedDeck());
+    expect(savedHtml()).toContain(`data-cm-block-id="${block.id}"`);
+    expect(JSON.parse(block.exercise)).toMatchObject({ ...raw, revision: 1 });
+    const error = await refused({ op: 'update', id: 'bbb', html: respelled('{"language":"x"}') });
+    expect(error.code).toBe('INVALID_EXERCISE');
+  });
+
+  it('are refused in speaker notes, unless the notes hold them already', async () => {
+    const notes = `<p>Say hi</p>${markup('{"title":"Old","files":[]}')}`;
+    const slides = [{ html: '<p>x</p>', notes }];
+    const children = [{ children: slides }];
+    for (const op of [
+      { op: 'update', id: 'bbb', notes },
+      { op: 'insert', position: { at: 'end' }, slides },
+      { op: 'insert', position: { at: 'end' }, slides: children },
+    ]) {
+      const error = await refused(op);
+      expect(error.code).toBe('INVALID_EXERCISE');
+      expect(error.message).toMatch(/speaker notes.*Put it on the slide/);
+    }
+    const deck = DECK();
+    deck.slides[1].notes = notes;
+    mocks.loadDeck.mockResolvedValue(loadedDeck(deck));
+    await apply({ op: 'update', id: 'bbb', notes: `<p>More</p>${notes}` });
+    expect(savedDeck().slides[1].notes).toContain('More');
+  });
+
   it.each<[string, unknown, RegExp]>([
     ['JSON cut by its code', { op: 'update', id: 'bbb', html: markup('{"a":"</script>') }, /u003c/],
     ['text that is not JSON', { ...ADD, exercise: '{not json' }, /not a JSON object/],

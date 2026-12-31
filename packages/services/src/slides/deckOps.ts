@@ -49,6 +49,7 @@ import {
   SlideBlockError,
   assertCodeExercisesParse,
   codeExerciseEmbed,
+  mayHoldSlideBlocks,
   mintSlideId,
   normalizeSlideHtml,
   normalizeSvgBlockSource,
@@ -669,7 +670,7 @@ export function prepareDeckOps(
  * block already has its own id.
  */
 export function ensureSlideBlockIds(html: string): string {
-  if (!html.includes('sl-block')) return html;
+  if (!mayHoldSlideBlocks(html)) return html;
   const $ = cheerio.load(html, null, false);
   const top = ($('.sl-block').toArray() as Element[]).filter(
     el => $(el).parents('.sl-block').length === 0

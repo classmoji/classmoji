@@ -27,7 +27,11 @@ import {
   readSlideBlocks,
   type DeckOp,
 } from '@classmoji/services/slides/ops';
-import { CODE_EXERCISE_BLOCK, pageCodeExercises } from '@classmoji/utils/code-exercise';
+import {
+  CODE_EXERCISE_BLOCK,
+  mayHoldCodeExercise,
+  pageCodeExercises,
+} from '@classmoji/utils/code-exercise';
 import { ToolError } from '../mcp/errors.ts';
 
 /** What `exercise` takes, for the tools' parameter descriptions. */
@@ -205,7 +209,7 @@ const everySlide = (slides: readonly DeckSlide[]): DeckSlide[] =>
 
 /** The code exercises of a slide by block id, an old block under the id the ops name it by. */
 function slideBlockExercises(html: string | undefined): Map<string, string> {
-  if (!html?.includes('mojishell')) return new Map();
+  if (!mayHoldCodeExercise(html)) return new Map();
   return new Map(
     readSlideBlocks(ensureSlideBlockIds(html)).flatMap(block =>
       block.type === 'mojishell' && block.id ? [[block.id, block.exercise ?? '']] : []
@@ -218,7 +222,8 @@ export type AgentDeckOp = DeckOp & { exercise?: unknown };
 
 /**
  * Deck ops with the code exercises in them made ready to store, in block ops
- * and in slide html, and those exercises. `deck` is the deck they apply to.
+ * and in slide html, and those exercises. `deck` is the deck they apply to. One
+ * in speaker notes, which are only ever text, is refused.
  */
 export function prepareExerciseDeckOps(
   ops: AgentDeckOp[],
@@ -240,11 +245,19 @@ export function prepareExerciseDeckOps(
     const done = named(where, () => prepareSlideCodeExercises(html, held));
     exercises.push(...done.exercises);
     // Each exercise block gets the id later ops and reads name it by.
-    return html.includes('mojishell') ? ensureSlideBlockIds(done.html) : done.html;
+    return slideCodeExercises(done.html).length > 0 ? ensureSlideBlockIds(done.html) : done.html;
+  };
+  const heldNotes = new Set(
+    everySlide(deck.slides).flatMap(slide => slideCodeExercises(slide.notes))
+  );
+  const checkNotes = (notes: string | null | undefined, where: string) => {
+    if (slideCodeExercises(notes).every(exercise => heldNotes.has(exercise))) return;
+    throw refusal(where, 'speaker notes cannot run an exercise. Put it on the slide.');
   };
 
   const prepared = ops.map((given, i): DeckOp => {
     const { exercise, ...op } = given;
+    if (op.op === 'update') checkNotes(op.notes, `in slide '${op.id}'`);
     if (op.op === 'update' && typeof op.html === 'string') {
       const html = markup(op.html, `in slide '${op.id}'`);
       now.set(op.id, slideBlockExercises(html));
@@ -253,6 +266,7 @@ export function prepareExerciseDeckOps(
     if (op.op === 'insert') {
       const slides = op.slides.map((slide, n) => {
         const where = `in ops[${i}].slides[${n}]`;
+        for (const { notes } of [slide, ...(slide.children ?? [])]) checkNotes(notes, where);
         return {
           ...slide,
           ...(slide.html !== undefined && { html: markup(slide.html, where) }),
@@ -297,7 +311,7 @@ export function prepareExerciseDeckOps(
 
 /** The titles of a slide's code exercises, for its text preview. */
 export function slideExerciseTitles(html: string | undefined): string[] {
-  if (!html?.includes('mojishell')) return [];
+  if (!mayHoldCodeExercise(html)) return [];
   return readSlideBlocks(html, { content: false }).flatMap(block =>
     block.type === 'mojishell' && block.title ? [block.title] : []
   );

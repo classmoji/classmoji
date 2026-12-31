@@ -21,6 +21,7 @@
 import {
   CODE_EXERCISE_FALLBACK_TITLE,
   CODE_EXERCISE_UNREADABLE,
+  mayHoldCodeExercise,
   readCodeExercise,
 } from '@classmoji/utils/code-exercise';
 import * as cheerio from 'cheerio';
@@ -272,11 +273,12 @@ export const SL_BLOCK_CSS =
  * from the stored exercise (components/blocks/CodeExerciseMounts.tsx).
  */
 function codeExercisesAsCode(html: string): string {
-  if (!html.includes('data-mojishell-exercise')) return html;
+  if (!mayHoldCodeExercise(html)) return html;
   const $ = cheerio.load(html, null, false);
-  $('.mojishell-embed').each((_, el) => {
+  const embeds = $('.mojishell-embed').has('> script[data-mojishell-exercise]');
+  if (embeds.length === 0) return html;
+  embeds.each((_, el) => {
     const script = $(el).children('script[data-mojishell-exercise]').first();
-    if (!script.length) return;
     const view = readCodeExercise(script.text());
     const notice = view ? view.notice : CODE_EXERCISE_UNREADABLE;
     $(el).append(
@@ -1423,6 +1425,9 @@ function blockFrame($: CheerioAPI, block: Element): Element | undefined {
   return $(block).find('iframe').toArray()[0] as Element | undefined;
 }
 
+/** Whether html is worth parsing for blocks; a class can be written with character references. */
+export const mayHoldSlideBlocks = (html: string): boolean => /sl-block|&/.test(html);
+
 /**
  * The draggable blocks of a slide's html, top-level `.sl-block`s in document
  * order. `content: false` leaves out sources, svg, iframe URLs and exercises;
@@ -1430,7 +1435,7 @@ function blockFrame($: CheerioAPI, block: Element): Element | undefined {
  * listed.
  */
 export function readSlideBlocks(html: string, opts: { content?: boolean } = {}): SlideBlockInfo[] {
-  if (!html.includes('sl-block')) return [];
+  if (!mayHoldSlideBlocks(html)) return [];
   const $ = cheerio.load(html, null, false);
   return $('.sl-block')
     .toArray()
@@ -1524,7 +1529,7 @@ function jsonObject(json: string): object | null {
 
 /** The text of every code exercise in a slide's html. */
 function exerciseTexts(html: string | undefined): string[] {
-  if (!html?.includes('data-mojishell-exercise')) return [];
+  if (!mayHoldCodeExercise(html)) return [];
   const $ = cheerio.load(html, null, false);
   return $(EXERCISE_SCRIPT)
     .toArray()

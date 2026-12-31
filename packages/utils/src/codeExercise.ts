@@ -122,6 +122,13 @@ export function codeExerciseText(json: unknown): string {
     .join('\n');
 }
 
+/**
+ * Whether slide html is worth parsing for exercises: html can spell a name in
+ * any case and with character references, so only the parsed html decides.
+ */
+export const mayHoldCodeExercise = (html: string | null | undefined): html is string =>
+  !!html && /mojishell|&/i.test(html);
+
 /** The block type of a code exercise on a page; its one prop is `exercise`. */
 export const CODE_EXERCISE_BLOCK = 'codeExercise';
 

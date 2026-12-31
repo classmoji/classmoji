@@ -6,35 +6,43 @@
  */
 
 import { newCodeExerciseFault, slideCodeExercises } from '@classmoji/services/code-exercise-check';
+import type { DeckOp } from '@classmoji/services/slides/ops';
 
 interface SlideHtml {
   html?: string;
+  notes?: string | null;
   children?: SlideHtml[];
 }
 
-const exercisesOf = (slides: readonly SlideHtml[]): string[] =>
+/** The exercises some slides hold, in their html and their notes. */
+export const exercisesOfSlides = (slides: readonly SlideHtml[]): string[] =>
   slides.flatMap(slide => [
     ...slideCodeExercises(slide.html),
-    ...exercisesOf(slide.children ?? []),
+    ...slideCodeExercises(slide.notes),
+    ...exercisesOfSlides(slide.children ?? []),
   ]);
 
-/** The slides an ops save brings: the editor sends whole slides, never block ops. */
-export const slidesOfOps = (ops: ReadonlyArray<{ op: string }>): SlideHtml[] =>
+/** The exercises an ops save brings, in slides and in block ops. */
+export const exercisesOfOps = (ops: readonly DeckOp[]): string[] =>
   ops.flatMap(op => {
-    const { html, slides } = op as { html?: string; slides?: SlideHtml[] };
-    return slides ?? [{ html }];
+    if (op.op === 'insert') return exercisesOfSlides(op.slides);
+    if (op.op === 'update') return exercisesOfSlides([op]);
+    if (op.op === 'block_add') return op.type === 'mojishell' ? [op.source ?? ''] : [];
+    // The op does not name the block's type: a svg is never JSON.
+    if (op.op === 'block_update') return op.source?.trim().startsWith('{') ? [op.source] : [];
+    return [];
   });
 
 /**
- * What is wrong with an exercise the save's `slides` bring, or null. The editor
- * puts it in a sentence of its own, so it ends without a full stop.
+ * What is wrong with an exercise the save brings, or null. The editor puts it
+ * in a sentence of its own, so it ends without a full stop.
  */
 export async function deckSaveExerciseFault(
-  slides: readonly SlideHtml[],
+  exercises: readonly string[],
   stored: () => Promise<readonly SlideHtml[]>
 ): Promise<string | null> {
-  const fault = await newCodeExerciseFault(exercisesOf(slides), async () =>
-    exercisesOf(await stored())
+  const fault = await newCodeExerciseFault(exercises, async () =>
+    exercisesOfSlides(await stored())
   );
   return fault?.replace(/\.$/, '') ?? null;
 }
