@@ -68,7 +68,11 @@ jobs:
           --health-retries 5
 
     steps:
+      # With the submodules: the services and MCP suites read vendor/mojishell.
       - uses: actions/checkout@v4
+        with:
+          submodules: true
+          token: ${{ secrets.PERSONAL_ACCESS_TOKEN }}
 
       - uses: actions/setup-node@v4
         with:
@@ -86,6 +90,9 @@ jobs:
 
       - name: Generate Prisma client
         run: npm run db:generate
+
+      - name: Compile vendor/mojishell
+        run: REQUIRE_MOJISHELL=1 node scripts/compile-mojishell.mjs
 
       - name: Apply migrations
         # Prisma 7 reads the URL from prisma.config.ts, found from the cwd only.

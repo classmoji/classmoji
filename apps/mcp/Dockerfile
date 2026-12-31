@@ -58,6 +58,10 @@ RUN ./node_modules/.bin/prisma generate --schema packages/database/schema.prisma
 
 COPY . .
 
+# The tools check code exercises with Mojishell's validator, so this server
+# does not start without it: an empty vendor/mojishell always fails the build.
+RUN REQUIRE_MOJISHELL=1 node scripts/compile-mojishell.mjs
+
 
 # ======================
 # Production stage
@@ -74,6 +78,10 @@ COPY --from=build /app/package-lock.json ./
 COPY --from=build /app/turbo.json ./
 COPY --from=build /app/packages ./packages
 COPY --from=build /app/apps/mcp ./apps/mcp
+# node_modules/@mojishell/contract links here. The build fails, not the
+# server's start, if the link and the compiled package do not resolve.
+COPY --from=build /app/vendor/mojishell/packages/contract ./vendor/mojishell/packages/contract
+RUN node -e "import('@mojishell/contract/authoring').catch(e => { console.error(e); process.exit(1); })"
 
 # S8: ENABLE_TEST_LOGIN must NEVER be set in deploy config — the dev
 # token-mint endpoint is double-gated on NODE_ENV=development AND

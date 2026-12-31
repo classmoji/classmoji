@@ -41,6 +41,9 @@ jobs:
             mcp:
               - 'apps/mcp/**'
               - 'packages/**'
+              # Holds the code exercise validator (a pointer bump redeploys).
+              - 'vendor/mojishell'
+              - 'vendor/mojishell/**'
             site:
               - 'apps/site/**'
             slides:

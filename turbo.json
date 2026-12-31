@@ -55,13 +55,15 @@
     "hook:start": {
       "dependsOn": ["^db:ensure"]
     },
+    // Named by package: apps/mcp reaches Mojishell through
+    // `@classmoji/services/code-exercise-check`, not packages/ui-components.
     "mcp:dev": {
-      "dependsOn": ["^db:ensure"],
+      "dependsOn": ["^db:ensure", "@classmoji/ui-components#mojishell:ensure"],
       "persistent": true,
       "cache": false
     },
     "mcp:start": {
-      "dependsOn": ["^db:ensure"]
+      "dependsOn": ["^db:ensure", "@classmoji/ui-components#mojishell:ensure"]
     },
     "dev": {
       "persistent": true,
@@ -93,9 +95,10 @@
       "persistent": true,
       "cache": false
     },
-    // The browser build bundles the vendor/mojishell submodule through
-    // `@classmoji/ui-components/mojishell`. No package.json names it as a
-    // dependency, so turbo has to be told which files count.
+    // The build bundles the vendor/mojishell submodule, through
+    // `@classmoji/ui-components/mojishell` (browser) and
+    // `@classmoji/services/code-exercise-check` (server). No package.json names
+    // it as a dependency, so turbo has to be told which files count.
     "pages:build": {
       "dependsOn": ["^db:ensure", "^mojishell:ensure"],
       "inputs": [
@@ -148,8 +151,8 @@
     "mojishell:ensure": {
       "cache": false,
       // REQUIRE_MOJISHELL=1 makes an empty submodule an error: the deploy jobs
-      // set it on the pages and slides images. Named here for the same reason
-      // as DB_ENSURE.
+      // set it on the pages and slides images, and apps/mcp/Dockerfile always
+      // does. Named here for the same reason as DB_ENSURE.
       "env": ["REQUIRE_MOJISHELL"]
     },
     "db:start": {},
@@ -169,9 +172,15 @@
       // when someone remembered. This makes the root `npm run test` run them
       // first: turbo resolves an unprefixed dependency within the SAME package,
       // and simply skips it for the workspaces that define no such script.
-      // And the generated Prisma client (see db:ensure), and for
-      // packages/ui-components' own suite the compiled Mojishell packages.
-      "dependsOn": ["web:test:unit", "^db:ensure", "db:ensure", "mojishell:ensure"],
+      // And the generated Prisma client (see db:ensure) and the compiled
+      // Mojishell packages, which services, mcp, pages, slides and
+      // ui-components read.
+      "dependsOn": [
+        "web:test:unit",
+        "^db:ensure",
+        "db:ensure",
+        "@classmoji/ui-components#mojishell:ensure"
+      ],
       // turbo hands a task only the environment it has been told about, so an
       // E2E_* variable set on the command line simply does not reach Playwright
       // unless it is named here. The failure mode is quiet and expensive: the
@@ -230,8 +239,14 @@
     },
     "typecheck": {
       // The generated Prisma client first (see db:ensure): `^` for the
-      // workspaces that depend on @classmoji/database, plain for its own.
-      "dependsOn": ["^typecheck", "^db:ensure", "db:ensure"],
+      // workspaces that depend on @classmoji/database, plain for its own. And
+      // the compiled Mojishell packages, whose types packages/services reads.
+      "dependsOn": [
+        "^typecheck",
+        "^db:ensure",
+        "db:ensure",
+        "@classmoji/ui-components#mojishell:ensure"
+      ],
       "outputs": []
     }
   },
