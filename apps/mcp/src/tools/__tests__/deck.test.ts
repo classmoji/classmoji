@@ -1492,6 +1492,20 @@ describe('code exercises in a deck', () => {
     expect(await blocksOf(savedDeck())).toEqual([]);
   });
 
+  it('that are not in the deck are an unknown block or slide, not a bad exercise', async () => {
+    const update = { op: 'block_update', ...AT, exercise: { title: 'New' } };
+    expect((await refused(update)).message).toMatch(/^No block 'ex1' on slide 'bbb'/);
+    const nowhere = { ...update, slide: 'zzz' };
+    expect((await refused(nowhere)).message).toMatch(/^Unknown slide id 'zzz' in block_update/);
+    expect((await refused({ ...ADD, slide: 'zzz', exercise: {} })).message).toMatch(
+      /^Unknown slide id 'zzz' in block_add/
+    );
+    // On a slide that is there, the exercise is what is wrong.
+    expect(await refused({ ...ADD, exercise: {} })).toMatchObject({ code: 'INVALID_EXERCISE' });
+    expect(mocks.saveDeck).not.toHaveBeenCalled();
+    expect(mocks.auditCreate).not.toHaveBeenCalled();
+  });
+
   it('are changed by a later op of the same call', async () => {
     await apply(ADD, { op: 'block_update', ...AT, exercise: { title: 'Later' } });
     expect(JSON.parse((await blocksOf(savedDeck()))[0].exercise)).toMatchObject({
@@ -1569,7 +1583,6 @@ describe('code exercises in a deck', () => {
     ['a bad entry', { ...ADD, exercise: { ...SHORT, entry: 'x.js' } }, /No file is named “x.js”/],
     ['no exercise', { ...ADD, exercise: undefined }, /has no exercise/],
     ['a block that is something else', { ...ADD, type: 'svg' }, /only a block of type mojishell/],
-    ['no such block', { op: 'block_update', ...AT, exercise: { title: 'x' } }, /deck_outline/],
   ])('with %s are refused, writing nothing', async (_name, op, message) => {
     const error = await refused(op);
     expect(error).toMatchObject({ kind: 'invalid_params', code: 'INVALID_EXERCISE' });

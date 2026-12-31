@@ -27,6 +27,13 @@ export function exerciseOf(el: Element): string | null {
   return el.querySelector(SCRIPT)?.textContent ?? null;
 }
 
+/** The embeds of a deck that are drawn. One in speaker notes is text nobody sees run. */
+export function exerciseEmbeds(deck: ParentNode): Element[] {
+  return [...deck.querySelectorAll(`.slides ${EMBED}`)].filter(
+    embed => !embed.closest('aside.notes')
+  );
+}
+
 /**
  * JSON as the text of a script tag. Every `<` is written as its JSON escape:
  * a file with `</script>` or `<!--` in it would otherwise end the tag early,

@@ -5,6 +5,7 @@ import {
   CODE_EXERCISE_MAX_BYTES,
   codeExerciseNotice,
   codeExerciseProblem,
+  codeExerciseStartProblem,
   codeExerciseText,
   readCodeExercise,
 } from '../codeExercise.ts';
@@ -84,6 +85,41 @@ describe('codeExerciseNotice', () => {
 
   it('is told apart from a stored exercise that has a notice field', () => {
     expect(readCodeExercise(json({ notice: 'x' }))).not.toHaveProperty('notice');
+  });
+});
+
+describe('codeExerciseStartProblem', () => {
+  const page = { template: 'vanilla' };
+  const react = { language: 'jsx', template: 'react' };
+  const python = { language: 'python' };
+  const sql = { language: 'sql', seed: 'data.sql' };
+  const problem = (exercise: object, ...paths: string[]) =>
+    codeExerciseStartProblem({ ...exercise, files: paths.map(path => ({ path })) });
+
+  it.each<[string, object, string[]]>([
+    ['a page', page, ['notes.txt', 'index.html']],
+    ['a page of one script', { ...page, entry: 'app.js' }, ['app.js']],
+    ['a component by its usual name', react, ['src/App.tsx']],
+    ['any script', { language: 'javascript' }, ['notes.txt', 'a.MJS']],
+    ['the entry', { ...python, entry: 'b.py' }, ['notes.txt', 'b.py']],
+    ['main.py', python, ['notes.txt', 'main.py']],
+    ['the first file', python, ['b.py', 'notes.txt']],
+    ['queries', { ...sql, entry: 'q.sql' }, ['data.sql', 'q.sql']],
+  ])('is null for %s', (_name, exercise, paths) => {
+    expect(problem(exercise, ...paths)).toBeNull();
+  });
+
+  it.each<[string, object, string[], RegExp]>([
+    ['a page', page, ['notes.txt', 'App.js'], /“index\.html”, or a script/],
+    ['React', { ...react, entry: 'notes.txt' }, ['notes.txt'], /“index\.html”, or a script/],
+    ['JavaScript', { language: 'javascript' }, ['notes.txt'], /needs a script/],
+    ['no language', {}, ['main.py'], /needs a script/],
+    ['Python', { ...python, entry: 'notes.txt' }, ['notes.txt', 'main.py'], /\.py file/],
+    ['Python with text first', python, ['notes.txt', 'b.py'], /\.py file/],
+    ['SQL with its tables only', sql, ['data.sql'], /\.sql file of queries/],
+    ['SQL that runs its tables', { ...sql, entry: 'data.sql' }, ['data.sql', 'q.sql'], /queries/],
+  ])('says what %s needs', (_name, exercise, paths, message) => {
+    expect(problem(exercise, ...paths)).toMatch(message);
   });
 });
 

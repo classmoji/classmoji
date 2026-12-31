@@ -538,6 +538,25 @@ describe('block_update', () => {
     expect(() =>
       apply([{ op: 'block_update', slide: 's1', block_id: 'zz', box: { top: 1 } }], withBlocks())
     ).toThrow(/No block 'zz' on slide 's1'/);
+    // Told apart from an op that is itself wrong.
+    const failure = (op: object) => {
+      try {
+        apply([op as DeckOp], withBlocks());
+      } catch (error) {
+        return error;
+      }
+    };
+    const box = { top: 1 };
+    expect(failure({ op: 'block_update', slide: 's1', block_id: 'zz', box })).toMatchObject({
+      code: 'UNKNOWN_TARGET',
+    });
+    expect(failure({ op: 'block_update', slide: 'zz', block_id: 'h1', box })).toMatchObject({
+      code: 'UNKNOWN_TARGET',
+    });
+    expect(failure({ op: 'block_update', slide: 's1', block_id: 'h1' })).toMatchObject({
+      name: 'DeckOpError',
+      code: undefined,
+    });
   });
 
   it('refuses a slide over the cap after the update', () => {

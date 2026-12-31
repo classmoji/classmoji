@@ -636,6 +636,44 @@ function summarizeOps(ops: PageContentOp[]): Array<Record<string, unknown>> {
   });
 }
 
+type EngineOps = Parameters<typeof ClassmojiService.pageContent.applyBlockOps>[1];
+
+/**
+ * The tool error for an op the block engine refused; any other error as it
+ * is. `liveRead`: the ops were written from the live page but apply to the
+ * last saved version, which can be behind it.
+ */
+function blockOpRefusal(error: unknown, liveRead = false): unknown {
+  if (!(error instanceof Error) || error.name !== 'BlockOpError') return error;
+  return new ToolError(
+    'invalid_params',
+    liveRead && (error as { code?: string }).code === 'UNKNOWN_BLOCK_ID'
+      ? `${error.message}. A preview starts from the last saved version, which may not have ` +
+          "recently added blocks yet — retry shortly or use mode: 'live'."
+      : error.message
+  );
+}
+
+/**
+ * `prepareExerciseOps`, except that an op on a block the page does not have is
+ * answered as that: an edit of an exercise that is not there reads as an
+ * incomplete new one.
+ */
+function prepareOps(ops: PageContentOp[], priorBlocks: BlockNode[], liveRead = false) {
+  try {
+    return prepareExerciseOps(ops, priorBlocks);
+  } catch (refusal) {
+    try {
+      ClassmojiService.pageContent.applyBlockOps(priorBlocks, ops as EngineOps);
+    } catch (error) {
+      if ((error as { code?: string }).code === 'UNKNOWN_BLOCK_ID') {
+        throw blockOpRefusal(error, liveRead);
+      }
+    }
+    throw refusal;
+  }
+}
+
 /** The note a repaired column layout gets in the apply result. */
 const STRUCTURE_REPAIR_NOTE =
   'The ops would have left a column layout BlockNote cannot open, so it was repaired ' +
@@ -684,7 +722,7 @@ async function applyLive(
   const priorBlocks = ClassmojiService.pageContent.ensureBlockIds(
     snapshot.content.blocks as BlockNode[]
   ) as BlockNode[];
-  const { ops, exercises } = prepareExerciseOps(args.ops, priorBlocks);
+  const { ops, exercises } = prepareOps(args.ops, priorBlocks);
   args = { ...args, ops };
   // A term mark the live page does not hold that is no term of the page's
   // classroom is refused before anything is sent.
@@ -693,19 +731,12 @@ async function applyLive(
   const structureRepairs: Array<{ kind: string; id?: string }> = [];
   let newBlocks: unknown[];
   try {
-    newBlocks = ClassmojiService.pageContent.applyBlockOps(
-      priorBlocks,
-      args.ops as Parameters<typeof ClassmojiService.pageContent.applyBlockOps>[1],
-      {
-        onIdRemint: remint => idRemints.push(remint),
-        onStructureRepair: repair => structureRepairs.push(repair),
-      }
-    );
+    newBlocks = ClassmojiService.pageContent.applyBlockOps(priorBlocks, args.ops as EngineOps, {
+      onIdRemint: remint => idRemints.push(remint),
+      onStructureRepair: repair => structureRepairs.push(repair),
+    });
   } catch (error) {
-    if (error instanceof Error && error.name === 'BlockOpError') {
-      throw new ToolError('invalid_params', error.message);
-    }
-    throw error;
+    throw blockOpRefusal(error);
   }
   // Content the page editor cannot open is refused before anything is sent.
   await assertWritablePageContent(
@@ -932,7 +963,14 @@ async function applyPageEdits(args: PageContentApplyArgs, ctx: ToolContext): Pro
       : [];
   const priorCount = countBlocks(priorBlocks);
 
-  const { ops, exercises } = prepareExerciseOps(args.ops, priorBlocks);
+  const { ops: prepared, exercises } = prepareOps(args.ops, priorBlocks, liveRead);
+  // Inserted blocks get their (deterministic) ids up front, so the ids the
+  // result reports are the ones saved.
+  const ops = prepared.map(op =>
+    op.op === 'insert'
+      ? { ...op, blocks: ClassmojiService.pageContent.ensureBlockIds(op.blocks) }
+      : op
+  );
   args = { ...args, ops };
 
   // A term mark the document read above does not hold that is no term of the
@@ -944,6 +982,7 @@ async function applyPageEdits(args: PageContentApplyArgs, ctx: ToolContext): Pro
   // re-minted deterministically inside applyBlockOps — collected here so the
   // result/audit report the re-mints.
   const idRemints: Array<{ op_index: number; from: string; to: string }> = [];
+  const inserted = new Map<number, Array<string | null>>();
 
   // Ops that would leave the document unopenable (a columnList dropped below
   // two columns, a stray block parked directly in one, a whole row inserted
@@ -955,25 +994,19 @@ async function applyPageEdits(args: PageContentApplyArgs, ctx: ToolContext): Pro
 
   let newBlocks: unknown[];
   try {
-    newBlocks = ClassmojiService.pageContent.applyBlockOps(
-      priorBlocks,
-      args.ops as Parameters<typeof ClassmojiService.pageContent.applyBlockOps>[1],
-      {
-        onIdRemint: remint => idRemints.push(remint),
-        onStructureRepair: repair => structureRepairs.push(repair),
-      }
-    );
+    newBlocks = ClassmojiService.pageContent.applyBlockOps(priorBlocks, args.ops as EngineOps, {
+      onIdRemint: remint => {
+        // Only ids the caller sent: an inserted block may have got its own above.
+        const op = prepared[remint.op_index];
+        if (op.op !== 'insert' || findBlockById(op.blocks as BlockNode[], remint.from)) {
+          idRemints.push(remint);
+        }
+      },
+      onInsert: ({ op_index, ids }) => inserted.set(op_index, ids),
+      onStructureRepair: repair => structureRepairs.push(repair),
+    });
   } catch (error) {
-    if (error instanceof Error && error.name === 'BlockOpError') {
-      throw new ToolError(
-        'invalid_params',
-        liveRead && (error as { code?: string }).code === 'UNKNOWN_BLOCK_ID'
-          ? `${error.message}. A preview starts from the last saved version, which may not ` +
-              "have blocks added in the last minute yet — retry shortly or use mode: 'live'."
-          : error.message
-      );
-    }
-    throw error;
+    throw blockOpRefusal(error, liveRead);
   }
 
   // Client-supplied blocks (insert/replace_all payloads) may lack ids —
@@ -1044,6 +1077,7 @@ async function applyPageEdits(args: PageContentApplyArgs, ctx: ToolContext): Pro
   }
 
   const applied = summarizeOps(args.ops);
+  for (const [i, ids] of inserted) applied[i].ids = ids;
   for (const remint of idRemints) {
     const entry = applied[remint.op_index];
     if (entry) {

@@ -190,10 +190,22 @@ ${FRAME_SETTLE_JS}
 ${MEDIA_STILL_JS}
   function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
   function frames() { return new Promise(function (r) { requestAnimationFrame(function () { requestAnimationFrame(r); }); }); }
+  // An element's text as a reader sees it: no stored JSON, and a code
+  // exercise by its title (the first thing drawn in it).
+  function words(el) {
+    if (!el.querySelector || !el.querySelector('script, style')) return el.textContent || '';
+    var box = document.createElement('div');
+    box.appendChild(el.cloneNode(true));
+    box.querySelectorAll('script, style').forEach(function (n) { n.remove(); });
+    box.querySelectorAll('.mojishell-embed').forEach(function (n) {
+      n.textContent = n.firstElementChild ? n.firstElementChild.textContent : '';
+    });
+    return box.textContent;
+  }
   function describe(el, text) {
     var tag = (el.tagName || '').toLowerCase();
     var cls = (el.getAttribute && el.getAttribute('class') || '').trim().split(/\\s+/).filter(Boolean)[0];
-    var t = (text != null ? text : (el.textContent || '')).replace(/\\s+/g, ' ').trim();
+    var t = (text != null ? text : words(el)).replace(/\\s+/g, ' ').trim();
     if (t.length > 40) t = t.slice(0, 39) + '\\u2026';
     return tag + (cls ? '.' + cls : '') + (t ? ' "' + t + '"' : '');
   }

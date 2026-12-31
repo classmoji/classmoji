@@ -102,6 +102,20 @@ describe('a starter plus files', () => {
     expect(make({ title: 'New' }, JSON.stringify(broken)).entry).toBe('report.sql');
   });
 
+  it('starts another file only when its language can', () => {
+    const notes = file('notes.txt');
+    expect(make({ starter: 'python', files: [notes, file('a.py')] }).entry).toBe('a.py');
+    expect(make({ starter: 'javascript', files: [notes, file('a.mjs')] }).entry).toBe('a.mjs');
+    // A page is enough for React, too.
+    const page = make({ starter: 'react', files: [file('index.html')] });
+    expect(page).not.toHaveProperty('entry');
+    // An exercise whose file went missing is mended by an edit that brings one.
+    const gone = { files: [{ ...notes, role: 'starter' }], entry: 'gone.py' };
+    const broken = JSON.stringify({ ...make({ starter: 'python' }), ...gone });
+    expect(() => make({ title: 'New' }, broken)).toThrow(/needs a \.py file/);
+    expect(make({ files: [notes, file('a.py')] }, broken).entry).toBe('a.py');
+  });
+
   it('sets instructions, packages and the layout', () => {
     expect(
       make({ starter: 'python', instructions: 'Print them.', packages: ['numpy'] })
@@ -281,6 +295,54 @@ describe('codeExerciseFault', () => {
   ])('refuses %s, as stored and as sent', (_name, json, message) => {
     expect(codeExerciseFault(json)?.problem).toMatch(message);
     expect(() => prepareCodeExercise(json)).toThrow(message);
+  });
+
+  const notes = [{ path: 'notes.txt', content: 'hi', role: 'starter' }];
+  const tables = [{ path: 'data.sql', content: 'CREATE TABLE t(a);', role: 'read-only' }];
+  it.each<[string, object, RegExp]>([
+    ['web', { files: notes }, /web page needs a file named “index.html”, or a script/],
+    ['web-ts', { files: notes }, /web page needs/],
+    ['react', { files: notes }, /web page needs/],
+    ['react-ts', { files: notes }, /web page needs/],
+    ['javascript', { files: notes }, /JavaScript exercise needs a script/],
+    ['python', { files: notes }, /Python exercise needs a \.py file/],
+    ['sql', { files: notes }, /SQL exercise needs a \.sql file/],
+    ['sql', { files: tables }, /SQL exercise needs a \.sql file/],
+    ['sql', { entry: 'data.sql' }, /SQL exercise needs a \.sql file/],
+    ['python', { files: [...notes, file('a.py')], entry: 'notes.txt' }, /needs a \.py file/],
+  ])('refuses a %s exercise with nothing to run, sent or stored', (starter, change, message) => {
+    expect(() => make({ starter, ...change })).toThrow(message);
+
+    const whole: Partial<Stored> = { ...make({ starter }), ...change, tabOrder: undefined };
+    if (!('entry' in change)) delete whole.entry;
+    if (!whole.files?.some(({ path }) => path === whole.seed)) delete whole.seed;
+    whole.files = whole.files?.map(one => ({ ...one, role: one.role ?? 'starter' }));
+    expect(() => make(whole)).toThrow(message);
+    const fault = codeExerciseFault(JSON.stringify(whole));
+    expect(fault).toMatchObject({
+      problem: expect.stringMatching(message),
+      shown: 'This exercise has no file to run.',
+      codeShown: true,
+    });
+  });
+
+  it("starts the file Mojishell's runner would when none is named", () => {
+    const runs = (language: string, ...names: string[]) =>
+      make({ language, title: 'x', files: names.map(name => file(name)) });
+    expect(runs('python', 'notes.txt', 'main.py').files).toHaveLength(2);
+    expect(runs('sql', 'notes.txt', 'query.sql').files).toHaveLength(2);
+    expect(runs('javascript', 'notes.txt', 'any.ts').files).toHaveLength(2);
+    // It takes the first file there is, which is not Python here.
+    expect(() => runs('python', 'notes.txt', 'other.py')).toThrow(/as the file that runs/);
+  });
+
+  it.each([
+    [99, /^formatVersion must be 1; 99 is from a newer version of Mojishell\.$/],
+    [0, /^formatVersion must be 1\.$/],
+    ['1', /^formatVersion must be 1\.$/],
+  ])('names formatVersion %s and the one to use', (formatVersion, message) => {
+    expect(codeExerciseFault(stored({ formatVersion }))?.problem).toMatch(message);
+    expect(() => make(stored({ formatVersion }))).toThrow(message);
   });
 
   it('fills in a missing format version when sent, and refuses it when stored', () => {

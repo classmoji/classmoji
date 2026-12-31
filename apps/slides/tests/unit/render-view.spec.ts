@@ -233,6 +233,30 @@ ${viewScript()}
     ]);
   });
 
+  test('an exercise past the slide is named by its title', async ({ page }) => {
+    const exercise = prepareCodeExercise({ starter: 'web', title: 'Tags' });
+    const drawn = generateDeckHtml(
+      {
+        ...deck,
+        slides: [
+          {
+            id: 'a',
+            html:
+              '<div class="sl-block" data-block-type="mojishell"><div class="sl-block-content">' +
+              `<div class="mojishell-embed"><script type="application/json" data-mojishell-exercise>${exercise.replaceAll('<', '\\u003c')}</script></div></div></div>`,
+          },
+        ],
+      } as DeckJson,
+      { title: 'T', includeNotes: false, standalone: true }
+    );
+    const block = drawn.match(/<div class="sl-block"[\s\S]*?(?=<\/section>)/)![0];
+    // Drawn with a border, as a deck draws it.
+    const wide = '<style>.mojishell-embed{width:2000px;border:1px solid}</style>';
+    await open(page, `${wide}${block}`, 0);
+    const { result } = await timedShow(page);
+    expect(result).toMatchObject({ element: 'div.mojishell-embed "Tags"' });
+  });
+
   test('a frame that never loads holds the slide only up to the cap', async ({ page }) => {
     await open(
       page,

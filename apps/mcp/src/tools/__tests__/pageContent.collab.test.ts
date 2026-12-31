@@ -1042,6 +1042,30 @@ describe('preview mode with live editing', () => {
     expect(calls.some(call => call.path.endsWith('/ops'))).toBe(false);
   });
 
+  it('a block not in the last saved version yet is named, an exercise too', async () => {
+    mocks.pageFindById.mockResolvedValue(LIVE_PAGE);
+    const props = { exercise: { title: 'New' } };
+    for (const block of [UPDATE_OP.block, { type: 'codeExercise', props }]) {
+      await expect(
+        pageContentApplyTool.handler(
+          {
+            classroom: 'org/x',
+            page_id: PAGE_ID,
+            expected_sha: 'live:1.7',
+            ops: [{ op: 'update', id: 'new1', block }],
+          },
+          CTX
+        )
+      ).rejects.toMatchObject({
+        kind: 'invalid_params',
+        message:
+          "Unknown block id 'new1' in update op. A preview starts from the last saved version, " +
+          "which may not have recently added blocks yet — retry shortly or use mode: 'live'.",
+      });
+    }
+    expect(mocks.savePageContent).not.toHaveBeenCalled();
+  });
+
   it('stacking onto an existing preview needs the preview sha, not a live version', async () => {
     mocks.pageFindById.mockResolvedValue(LIVE_PAGE);
     mocks.getPreviewStatus.mockResolvedValue({ exists: true });

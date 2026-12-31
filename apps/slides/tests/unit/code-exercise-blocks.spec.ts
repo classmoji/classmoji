@@ -11,6 +11,7 @@ import { clipboardHtml } from '../../app/utils/slideMarkup.ts';
 import { extractDeckSnapshot } from '../../app/utils/deckOpsDiff.ts';
 import { cleanupEditorContainer } from '../../app/utils/editorCleanup.ts';
 import {
+  exerciseEmbeds,
   exerciseOf,
   exerciseSaveId,
   newExerciseBlock,
@@ -237,6 +238,18 @@ test.describe('copy and paste', () => {
     expect(e.section.innerHTML).toBe(stored);
     e.stop();
   });
+});
+
+test('an exercise in speaker notes is not one the deck runs', () => {
+  const doc = parse(deckHtml());
+  const deck = doc.querySelector('.reveal')!;
+  const [onSlide] = deck.querySelectorAll('.mojishell-embed');
+  const notes = doc.createElement('aside');
+  notes.className = 'notes';
+  notes.innerHTML = deck.querySelector('.sl-block')!.outerHTML;
+  deck.querySelector('section')!.append(notes);
+  expect(deck.querySelectorAll('.mojishell-embed')).toHaveLength(2);
+  expect(exerciseEmbeds(deck)).toEqual([onSlide]);
 });
 
 test('a reader’s work belongs to the deck, the slide and the block', () => {

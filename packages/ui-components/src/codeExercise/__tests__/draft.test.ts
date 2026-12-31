@@ -77,6 +77,19 @@ describe.skipIf(mojishellState() === 'empty')('with Mojishell', () => {
     expect(mendEntry(authoring, broken)).toEqual(made.exercise);
   });
 
+  it('mends with a file that can run, or with none', () => {
+    const made = authoring.createExercise('python');
+    if (!made.ok) throw new Error('no starter');
+    const file = (path: string) => ({ path, content: '', role: 'starter' });
+    const broken = (...paths: string[]) => ({
+      ...made.exercise,
+      files: paths.map(file),
+      entry: 'nope.txt',
+    });
+    expect(mendEntry(authoring, broken('notes.txt', 'a.py'))?.entry).toBe('a.py');
+    expect(mendEntry(authoring, broken('notes.txt'))).not.toHaveProperty('entry');
+  });
+
   it('mends nothing else', () => {
     const made = authoring.createExercise('python');
     if (!made.ok) throw new Error('no starter');
