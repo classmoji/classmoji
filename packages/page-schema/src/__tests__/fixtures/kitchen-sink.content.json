@@ -805,6 +805,14 @@
       "children": []
     },
     {
+      "id": "ks-code-exercise",
+      "type": "codeExercise",
+      "props": {
+        "exercise": "{\"format\":\"mojishell.exercise\",\"formatVersion\":1,\"id\":\"greet\",\"revision\":1,\"title\":\"Greet a friend\",\"language\":\"javascript\",\"files\":[{\"path\":\"main.js\",\"content\":\"console.log('Hello');\\n\",\"role\":\"starter\"}],\"entry\":\"main.js\"}"
+      },
+      "children": []
+    },
+    {
       "id": "ks-profile",
       "type": "profile",
       "props": {
