@@ -16,7 +16,9 @@
  * against the real HTML normalization.
  */
 
+import { CODE_EXERCISE_STARTERS } from '@classmoji/services/code-exercise-check';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { z } from 'zod';
 import type { ToolContext } from '../../mcp/registry.ts';
 import type { DeckJson } from '../../../../../packages/services/src/slides/deckTypes.ts';
 
@@ -1418,6 +1420,181 @@ describe('deck_preview_discard', () => {
     });
     // Nothing was deleted, so nothing is recorded as deleted.
     expect(mocks.auditCreate).not.toHaveBeenCalled();
+  });
+});
+
+// ─── Code exercises ──────────────────────────────────────────────────────────
+
+describe('code exercises in a deck', () => {
+  const SHORT = {
+    starter: 'web',
+    title: 'Tags',
+    files: [{ path: 'index.html', content: '<script>alert("</script>")</script>' }],
+  };
+  const BOX = { left: 40, top: 60, width: 480, height: 320 };
+  const ADD = {
+    op: 'block_add',
+    slide: 'bbb',
+    type: 'mojishell',
+    box: BOX,
+    block_id: 'ex1',
+    exercise: SHORT,
+  };
+  const AT = { slide: 'bbb', block_id: 'ex1' };
+  const args = (...ops: unknown[]) => ({
+    classroom: 'org/x',
+    slide_id: SLIDE_ID,
+    expected_sha: 'sha-1',
+    ops,
+  });
+  const apply = async (...ops: unknown[]) =>
+    parse(await deckApplyTool.handler(args(...ops) as never, CTX));
+  const refused = (...ops: unknown[]) =>
+    deckApplyTool.handler(args(...ops) as never, CTX).then(
+      () => expect.fail('the write was not refused'),
+      error => error as { code: string; message: string }
+    );
+  const savedDeck = () => mocks.saveDeck.mock.calls.at(-1)?.[0].deck as DeckJson;
+  const savedHtml = (id = 'bbb') => savedDeck().slides.find(s => s.id === id)?.html ?? '';
+  const get = async (deck: DeckJson) => {
+    mocks.loadDeck.mockResolvedValue(loadedDeck(deck));
+    return parse(await deckGetTool.handler({ classroom: 'org/x', slide_id: SLIDE_ID }, CTX));
+  };
+  const blocksOf = async (deck: DeckJson, slide = 'bbb') =>
+    (
+      (await get(deck)).slides as Array<{
+        id: string;
+        blocks?: Array<{ id: string; title: string; box: object; exercise: string }>;
+      }>
+    ).find(s => s.id === slide)?.blocks ?? [];
+  const markup = (json: string) =>
+    '<div class="sl-block" data-block-type="mojishell" style="left: 0px; top: 0px; width: 400px; ' +
+    'height: 300px;"><div class="sl-block-content"><div class="mojishell-embed">' +
+    `<script type="application/json" data-mojishell-exercise>${json}</script></div></div></div>`;
+
+  it('are added from a starter, read back, changed, moved and deleted by id', async () => {
+    const payload = await apply(ADD);
+    expect(payload.applied[0]).toMatchObject({ op: 'block_add', block_id: 'ex1' });
+    // Nothing in the code ends the script element.
+    expect(savedHtml().match(/<\/script>/g)).toHaveLength(1);
+
+    const [block] = await blocksOf(savedDeck());
+    expect(block).toMatchObject({ id: 'ex1', type: 'mojishell', title: 'Tags', box: BOX });
+    const stored = JSON.parse(block.exercise);
+    expect(stored.files).toMatchObject(SHORT.files);
+
+    await apply({ op: 'block_update', ...AT, exercise: { title: 'New' }, box: { left: 0 } });
+    const [changed] = await blocksOf(savedDeck());
+    expect(changed.box).toEqual({ ...BOX, left: 0 });
+    expect(JSON.parse(changed.exercise)).toEqual({ ...stored, title: 'New', revision: 2 });
+
+    await apply({ op: 'block_delete', ...AT });
+    expect(await blocksOf(savedDeck())).toEqual([]);
+  });
+
+  it('are changed by a later op of the same call', async () => {
+    await apply(ADD, { op: 'block_update', ...AT, exercise: { title: 'Later' } });
+    expect(JSON.parse((await blocksOf(savedDeck()))[0].exercise)).toMatchObject({
+      title: 'Later',
+      files: SHORT.files,
+    });
+  });
+
+  it('take the whole exercise in source too, but not both', async () => {
+    const { exercise, ...rest } = ADD;
+    await apply({ ...rest, source: JSON.stringify(exercise) });
+    expect((await blocksOf(savedDeck()))[0].title).toBe('Tags');
+    expect((await refused({ ...ADD, source: '{}' })).message).toContain('takes exercise');
+  });
+
+  it('in slide html are checked, filled in and given an id', async () => {
+    const raw = {
+      title: 'Raw',
+      language: 'python',
+      files: [{ path: 'main.py', content: '1 < 2' }],
+    };
+    const json = JSON.stringify(raw).replaceAll('<', '\\u003c');
+    await apply(
+      { op: 'update', id: 'bbb', html: markup(json) },
+      { op: 'insert', position: { at: 'end' }, slides: [{ children: [{ html: markup(json) }] }] }
+    );
+    const deck = savedDeck();
+    const [block] = await blocksOf(deck);
+    expect(block.id).toMatch(/^[0-9a-f]{8}$/);
+    expect(savedHtml()).toContain(`data-cm-block-id="${block.id}"`);
+    expect(JSON.parse(block.exercise)).toMatchObject({ ...raw, revision: 1 });
+    const child = deck.slides.at(-1)?.children?.[0].html;
+    expect(child).toContain('data-cm-block-id');
+    expect(child).toContain('"revision":1');
+  });
+
+  it.each<[string, unknown, RegExp]>([
+    ['JSON cut by its code', { op: 'update', id: 'bbb', html: markup('{"a":"</script>') }, /u003c/],
+    ['text that is not JSON', { ...ADD, exercise: '{not json' }, /not a JSON object/],
+    ['a bad entry', { ...ADD, exercise: { ...SHORT, entry: 'x.js' } }, /No file is named “x.js”/],
+    ['no exercise', { ...ADD, exercise: undefined }, /has no exercise/],
+    ['a block that is something else', { ...ADD, type: 'svg' }, /only a block of type mojishell/],
+    ['no such block', { op: 'block_update', ...AT, exercise: { title: 'x' } }, /deck_outline/],
+  ])('with %s are refused, writing nothing', async (_name, op, message) => {
+    const error = await refused(op);
+    expect(error).toMatchObject({ kind: 'invalid_params', code: 'INVALID_EXERCISE' });
+    expect(error.message).toMatch(message);
+    expect(mocks.saveDeck).not.toHaveBeenCalled();
+    expect(mocks.auditCreate).not.toHaveBeenCalled();
+  });
+
+  it('are in the outline by title, broken ones named, and do not block other edits', async () => {
+    const broken = '{"title":"Old","files":[]}';
+    const deck = DECK();
+    deck.slides[1].html = markup(broken);
+    mocks.loadDeck.mockResolvedValue(loadedDeck(deck));
+    const outline = parse(
+      await deckOutlineTool.handler({ classroom: 'org/x', slide_id: SLIDE_ID }, CTX)
+    );
+    expect(outline.slides[1]).toMatchObject({
+      preview: 'Old',
+      blocks: [{ type: 'mojishell', title: 'Old' }],
+    });
+    expect(outline.slides[1].blocks[0]).not.toHaveProperty('exercise');
+    expect(outline.exercise_problems).toEqual([
+      expect.objectContaining({ slide_id: 'bbb', problem: expect.stringMatching(/format/) }),
+    ]);
+
+    await apply({ op: 'update', id: 'bbb', html: `<p>Before</p>${markup(broken)}` });
+    expect(savedHtml()).toContain('<p>Before</p>');
+    expect(savedHtml()).toContain(broken);
+  });
+
+  it('say so when readers can find a hidden file', async () => {
+    const files = [...SHORT.files, { path: 'answer.js', content: '42', role: 'hidden' }];
+    expect((await apply({ ...ADD, exercise: { ...SHORT, files } })).warnings).toEqual([
+      expect.stringContaining('answer.js is not shown in the editor'),
+    ]);
+  });
+
+  it('cannot be written by a student, or into another class’s deck', async () => {
+    mocks.classroomFindAll.mockResolvedValue([{ id: 'class-1', status: 'ACTIVE', settings: {} }]);
+    mocks.findMembership.mockResolvedValue({ id: 'm-2', role: 'STUDENT' });
+    const student = await callThroughRegistry(deckApplyTool, args(ADD), 'student-1');
+    expect(student.isError).toBe(true);
+
+    mocks.findMembership.mockResolvedValue({ id: 'm-1', role: 'TEACHER' });
+    mocks.slideFindById.mockResolvedValue({ ...SLIDE, classroom_id: 'class-2' });
+    const foreign = await callThroughRegistry(deckApplyTool, args(ADD), 'teacher-1');
+    expect(foreign.isError).toBe(true);
+    expect(mocks.saveDeck).not.toHaveBeenCalled();
+
+    mocks.slideFindById.mockResolvedValue(SLIDE);
+    const own = await callThroughRegistry(deckApplyTool, args(ADD), 'teacher-1');
+    expect(resultJson(own).success).toBe(true);
+  });
+
+  it('are explained where the client looks, with every starter', () => {
+    const schema = JSON.stringify(z.toJSONSchema(deckApplyTool.inputSchema.ops as z.ZodType));
+    for (const starter of CODE_EXERCISE_STARTERS) expect(schema).toContain(starter);
+    for (const tool of [deckApplyTool, deckOutlineTool, deckGetTool]) {
+      expect(Buffer.byteLength(tool.description, 'utf8'), tool.name).toBeLessThan(1500);
+    }
   });
 });
 

@@ -331,6 +331,31 @@ describe('live apply', () => {
     expect(mocks.saveDeck).not.toHaveBeenCalled();
   });
 
+  it('a code exercise is sent whole, not as the starter the client named', async () => {
+    await deckApplyTool.handler(
+      {
+        classroom: 'org/x',
+        slide_id: SLIDE_ID,
+        expected_sha: 'live:1.4',
+        ops: [
+          {
+            op: 'block_add',
+            slide: 'bbb',
+            type: 'mojishell',
+            box: { left: 0, top: 0, width: 400, height: 300 },
+            exercise: { starter: 'python', title: 'Squares' },
+          },
+        ],
+      } as never,
+      CTX
+    );
+    const [op] = calls.find(call => call.method === 'POST')?.body?.ops as Array<
+      Record<string, string>
+    >;
+    expect(op).not.toHaveProperty('exercise');
+    expect(JSON.parse(op.source)).toMatchObject({ title: 'Squares', revision: 1 });
+  });
+
   it('does not report locally minted ids for inserted slides', async () => {
     const result = parse(
       await deckApplyTool.handler(

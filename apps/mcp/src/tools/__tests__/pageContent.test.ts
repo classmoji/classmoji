@@ -139,6 +139,7 @@ const {
   pagePreviewDiscardTool,
 } = await import('../pageContent.ts');
 const { invalidContentError } = await import('../pageContentRules.ts');
+const { CODE_EXERCISE_STARTERS } = await import('@classmoji/services/code-exercise-check');
 
 const { PageTermNotInClassroomError } = await vi.importActual<
   typeof import('../../../../../packages/services/src/classmoji/pageContent.service.ts')
@@ -2550,6 +2551,164 @@ describe('page_cover_set', () => {
     expect((error as Error).message).not.toContain('page_content_get');
     expect(mocks.pageQuickUpdate).not.toHaveBeenCalled();
     expect(mocks.auditCreate).not.toHaveBeenCalled();
+  });
+});
+
+// ─── Code exercises ──────────────────────────────────────────────────────────
+
+describe('code exercises on a page', () => {
+  const SHORT = {
+    starter: 'python',
+    title: 'Ten squares',
+    files: [{ path: 'squares.py', content: 'print([n * n for n in range(1, 11)])' }],
+  };
+  const block = (exercise: unknown, id = 'ex1') => ({
+    id,
+    type: 'codeExercise',
+    props: { exercise },
+  });
+  const insert = (...blocks: unknown[]) => ({ op: 'insert', position: { at: 'end' }, blocks });
+  const args = (...ops: unknown[]) => ({
+    classroom: 'org/x',
+    page_id: PAGE_ID,
+    expected_sha: 'sha-1',
+    ops,
+  });
+  const apply = async (...ops: unknown[]) =>
+    parse(await pageContentApplyTool.handler(args(...ops) as never, CTX));
+  const refused = (...ops: unknown[]) =>
+    pageContentApplyTool.handler(args(...ops) as never, CTX).then(
+      () => expect.fail('the write was not refused'),
+      error => error as { code: string; message: string }
+    );
+  const saved = (id = 'ex1') =>
+    JSON.parse(
+      (
+        mocks.savePageContent.mock.calls.at(-1)?.[1] as Array<{
+          id: string;
+          props: { exercise: string };
+        }>
+      ).find(b => b.id === id)?.props.exercise ?? ''
+    );
+
+  it('are built from a starter and files, with the rest filled in', async () => {
+    const payload = await apply(insert(block(SHORT)));
+    expect(payload).not.toHaveProperty('warnings');
+    expect(saved()).toMatchObject({
+      format: 'mojishell.exercise',
+      title: 'Ten squares',
+      language: 'python',
+      entry: 'squares.py',
+      revision: 1,
+      files: [{ ...SHORT.files[0], role: 'starter' }],
+    });
+    expect(mocks.auditCreate.mock.calls[0][0].data).toMatchObject({ tool: 'page_content_apply' });
+  });
+
+  it('are changed in part, keeping their id, and go back unchanged as read', async () => {
+    await apply(insert(block(SHORT)));
+    const before = saved();
+    mocks.loadPageContent.mockResolvedValue(jsonContent([block(JSON.stringify(before))]));
+
+    await apply({ op: 'update', id: 'ex1', block: block({ title: 'Squares' }) });
+    expect(saved()).toEqual({ ...before, title: 'Squares', revision: 2 });
+
+    await apply({ op: 'replace_all', blocks: [block(JSON.stringify(before))] });
+    expect(saved()).toEqual(before);
+  });
+
+  it('nested in other blocks are built too', async () => {
+    await apply(insert({ id: 'p9', type: 'paragraph', children: [block(SHORT)] }));
+    const [parent] = (mocks.savePageContent.mock.calls[0][1] as unknown[]).slice(-1) as Array<{
+      children: Array<{ props: { exercise: string } }>;
+    }>;
+    expect(JSON.parse(parent.children[0].props.exercise).title).toBe('Ten squares');
+  });
+
+  it.each<[string, unknown, RegExp]>([
+    ['an entry that is no file', { ...SHORT, entry: 'nope.py' }, /No file is named “nope.py”/],
+    [
+      'a path out of the exercise',
+      { ...SHORT, files: [{ path: '../../etc/passwd', content: '' }] },
+      /etc\/passwd/,
+    ],
+    ['files as an object', { ...SHORT, files: { 'a.py': '' } }, /not an object keyed by file name/],
+    ['no files', { ...SHORT, files: [] }, /at least one file/],
+    ['an unknown starter', { ...SHORT, starter: 'cobol' }, /The starters are web, /],
+    ['text that is not JSON', '{not json', /not a JSON object/],
+    ['no exercise', undefined, /has no exercise: the block is \{ type: 'codeExercise'/],
+    ['an empty one', '', /has no exercise/],
+  ])('with %s are refused, writing nothing', async (_name, exercise, message) => {
+    const error = await refused(insert(block(exercise)));
+    expect(error).toMatchObject({ kind: 'invalid_params', code: 'INVALID_EXERCISE' });
+    expect(error.message).toMatch(message);
+    expect(error.message).toContain("block 'ex1'");
+    expect(mocks.savePageContent).not.toHaveBeenCalled();
+    expect(mocks.ensurePreviewBranch).not.toHaveBeenCalled();
+    expect(mocks.auditCreate).not.toHaveBeenCalled();
+  });
+
+  it('given by other props are refused with the shape to use', async () => {
+    const props = { title: 'T', language: 'python', code: 'print(1)' };
+    const error = await refused(insert({ type: 'codeExercise', props }));
+    expect(error.message).toContain('it has no “title”, “language”, “code”');
+    expect(error.message).toContain("{ type: 'codeExercise', props: { exercise } }");
+    expect(error.message).toContain('at ops[0].blocks[0]');
+  });
+
+  it('that are broken and already stored do not block other edits, and reads name them', async () => {
+    const broken = JSON.stringify({ format: 'mojishell.exercise', files: [] });
+    mocks.loadPageContent.mockResolvedValue(
+      jsonContent([...DOC(), block(broken), block('', 'none')])
+    );
+    await apply({ op: 'delete', id: 'h1' });
+    expect(saved()).toEqual(JSON.parse(broken));
+
+    const read = { classroom: 'org/x', page_id: PAGE_ID };
+    const outline = parse(await pageContentOutlineTool.handler(read, CTX));
+    expect(outline.exercise_problems).toEqual([
+      expect.objectContaining({
+        block_id: 'ex1',
+        shown: 'This exercise cannot be shown. Something in how it was written is not valid.',
+      }),
+      expect.objectContaining({ block_id: 'none' }),
+    ]);
+    const one = parse(await pageContentGetTool.handler({ ...read, block_ids: ['ex1'] }, CTX));
+    expect(one.exercise_problems).toHaveLength(1);
+    const other = parse(await pageContentGetTool.handler({ ...read, block_ids: ['h1'] }, CTX));
+    expect(other).not.toHaveProperty('exercise_problems');
+  });
+
+  it('say so when readers can find a hidden file, or cannot run them', async () => {
+    const files = [...SHORT.files, { path: 'answer.py', content: '42', role: 'hidden' }];
+    mocks.pageFindById.mockResolvedValue({
+      ...PAGE,
+      classroom: { ...PAGE.classroom, code_exercises_enabled: false },
+    });
+    const { warnings } = await apply(insert(block({ ...SHORT, files })));
+    expect(warnings).toEqual([
+      expect.stringContaining('answer.py is not shown in the editor'),
+      expect.stringContaining('off for this class'),
+    ]);
+  });
+
+  it('cannot be written by a student, or into another class’s page', async () => {
+    mocks.findByClassroomAndUser.mockResolvedValue({ id: 'm-2', role: 'STUDENT' });
+    const op = args(insert(block(SHORT)));
+    const student = await callThroughRegistry(pageContentApplyTool, op, 'student-1');
+    expect(student.isError).toBe(true);
+
+    mocks.findByClassroomAndUser.mockResolvedValue({ id: 'm-1', role: 'TEACHER' });
+    mocks.pageFindById.mockResolvedValue({ ...PAGE, classroom_id: 'class-2' });
+    const foreign = await callThroughRegistry(pageContentApplyTool, op, 'teacher-1');
+    expect(foreign.isError).toBe(true);
+    expect(mocks.savePageContent).not.toHaveBeenCalled();
+  });
+
+  it('are explained where the client looks, with every starter', () => {
+    const text = pageContentApplyTool.inputSchema.ops.description ?? '';
+    for (const starter of CODE_EXERCISE_STARTERS) expect(text).toContain(starter);
+    expect(Buffer.byteLength(pageContentApplyTool.description, 'utf8')).toBeLessThan(1500);
   });
 });
 

@@ -16,36 +16,23 @@
 import { HEADING_LEVEL_PROBLEM } from '@classmoji/page-schema/sections';
 import type { PageContentProblem } from '@classmoji/page-schema/server';
 import { ClassmojiService } from '@classmoji/services';
+import { codeExerciseFault } from '@classmoji/services/code-exercise-check';
 import { blocksOpsBringIn } from '@classmoji/utils';
-import { codeExerciseProblem } from '@classmoji/utils/code-exercise';
+import { CODE_EXERCISE_BLOCK, pageCodeExercises } from '@classmoji/utils/code-exercise';
 import { ToolError } from '../mcp/errors.ts';
 
 type Validate = (blocks: unknown) => PageContentProblem[];
 
 let loading: Promise<Validate> | null = null;
 
-/** Code exercise blocks whose exercise could not be read back. */
-function exerciseProblems(blocks: unknown, out: PageContentProblem[] = []): PageContentProblem[] {
-  if (!Array.isArray(blocks)) return out;
-  for (const item of blocks) {
-    if (!item || typeof item !== 'object') continue;
-    const block = item as {
-      id?: unknown;
-      type?: unknown;
-      props?: { exercise?: unknown } | null;
-      children?: unknown;
-    };
-    const exercise = block.props?.exercise;
-    if (block.type === 'codeExercise' && exercise !== undefined && exercise !== '') {
-      const problem = codeExerciseProblem(exercise);
-      if (problem) {
-        const blockId = typeof block.id === 'string' ? block.id : null;
-        out.push({ blockId, blockType: 'codeExercise', problem });
-      }
-    }
-    exerciseProblems(block.children, out);
-  }
-  return out;
+/** Code exercise blocks whose exercise readers could not run; one with none yet passes. */
+function exerciseProblems(blocks: unknown): PageContentProblem[] {
+  return pageCodeExercises(blocks).flatMap(({ blockId, exercise }) => {
+    const fault = exercise === '' ? null : codeExerciseFault(exercise);
+    return fault
+      ? [{ blockId, blockType: CODE_EXERCISE_BLOCK, problem: fault.problem.replace(/\.$/, '') }]
+      : [];
+  });
 }
 
 /**
@@ -203,12 +190,15 @@ export function invalidContentError(problems: PageContentProblem[], fix: string)
   const named = problems.slice(0, MESSAGE_PROBLEMS).map(describe);
   const more = problems.length - named.length;
   const levelsOnly = problems.every(p => p.problem.startsWith(HEADING_LEVEL_PROBLEM));
+  const exercisesOnly = problems.every(p => p.blockType === CODE_EXERCISE_BLOCK);
   return new ToolError(
     'invalid_params',
     [
       (levelsOnly
         ? "Nothing was written: a heading's level must be a number from 1 to 6. "
-        : "Nothing was written: the page editor can't open this content. ") +
+        : exercisesOnly
+          ? "Nothing was written: readers couldn't run this code exercise. "
+          : "Nothing was written: the page editor can't open this content. ") +
         `${named.join('; ')}${more > 0 ? `; and ${more} more` : ''}.`,
       ...hints(problems),
       fix,

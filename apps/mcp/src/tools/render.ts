@@ -34,6 +34,7 @@ import {
   overflowReport,
   renderDeckFor,
 } from '../render/deckAgent.ts';
+import { deckExerciseProblems } from './codeExercises.ts';
 import { LEGACY_GUIDANCE, loadDeckForTool, previewReadRef, readLiveDeck } from './deck.ts';
 import { loadSlideInClassroom, TEACHING_TEAM, type SlideWithRepoRecord } from './shared.ts';
 
@@ -137,6 +138,7 @@ export async function deckRenderResult(
     overflow: report.overflow,
     ...(report.clipped.length ? { clipped: report.clipped } : {}),
     ...(missing.length ? { not_rendered: missing } : {}),
+    ...deckExerciseProblems(read.deck, selected),
     ...(shown.length
       ? { images: shown, image_width: opts.hiRes ? IMAGE_WIDTH_HI_RES : IMAGE_WIDTH }
       : {}),
