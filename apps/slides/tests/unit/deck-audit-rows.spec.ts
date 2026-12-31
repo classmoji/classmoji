@@ -34,6 +34,7 @@ const KEEP = [
   '@classmoji/utils/return-path',
   '@classmoji/services/audit-label',
   '~/utils/slideDocumentAccess',
+  '~/utils/codeExerciseSaveCheck.server',
 ];
 
 const DECK_ID = '11111111-1111-4111-8111-111111111111';
