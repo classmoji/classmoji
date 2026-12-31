@@ -2591,6 +2591,22 @@ describe('code exercises on a page', () => {
       ).find(b => b.id === id)?.props.exercise ?? ''
     );
 
+  it('stay code exercises when a change leaves the type out', async () => {
+    await apply(insert({ id: 'ex1', props: { exercise: SHORT } }));
+    const held = JSON.stringify(saved());
+    const update = async (change: object) => {
+      mocks.loadPageContent.mockResolvedValue(jsonContent([block(held)]));
+      return { op: 'update', id: 'ex1', block: change };
+    };
+    await apply(await update({ props: { exercise: { title: 'Renamed' } } }));
+    expect(saved()).toMatchObject({ title: 'Renamed', revision: 2 });
+    const error = await refused(await update({ props: { title: 'Renamed' } }));
+    expect(error.message).toContain("{ type: 'codeExercise', props: { exercise } }");
+    // With a type it is replaced, as any block is.
+    await apply(await update({ type: 'paragraph', content: 'Gone' }));
+    expect(mocks.savePageContent.mock.calls.at(-1)?.[1]).toMatchObject([{ type: 'paragraph' }]);
+  });
+
   it('are built from a starter and files, with the rest filled in', async () => {
     const payload = await apply(insert(block(SHORT)));
     expect(payload).not.toHaveProperty('warnings');

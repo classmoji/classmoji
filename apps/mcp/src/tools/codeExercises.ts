@@ -99,9 +99,15 @@ function preparePageBlocks(
   held: ReadonlySet<unknown>,
   made: string[]
 ): unknown[] {
-  return blocks.map((block, i) => {
-    if (!isObject(block)) return block;
+  return blocks.map((given, i) => {
+    if (!isObject(given)) return given;
     const here = `${at}[${i}]`;
+    // Without a type the page would take it for a paragraph and lose the exercise.
+    const untyped =
+      given.type === undefined &&
+      ((isObject(given.props) && 'exercise' in given.props) ||
+        (typeof given.id === 'string' && current(given.id) !== undefined));
+    const block = untyped ? { ...given, type: CODE_EXERCISE_BLOCK } : given;
     const children = Array.isArray(block.children)
       ? { children: preparePageBlocks(block.children, `${here}.children`, current, held, made) }
       : {};
