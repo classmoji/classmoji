@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useElementSelection } from './properties/ElementSelectionContext';
 import { useBlockIdGuard } from './blocks/useBlockIdGuard';
+import { CODE_EXERCISE_BLOCK } from '~/utils/codeExerciseBlocks.ts';
 
 /**
  * BlockHandles - Renders resize/move handles around a selected sl-block
@@ -39,7 +40,8 @@ const HANDLES = [
 ];
 
 export default function BlockHandles() {
-  const { selectedElement, elementType, blockElement, onContentChange } = useElementSelection();
+  const { selectedElement, elementType, blockElement, onContentChange, editCodeExercise } =
+    useElementSelection();
   useBlockIdGuard();
   interface ElementBounds {
     left: number;
@@ -431,6 +433,12 @@ export default function BlockHandles() {
       // svg blocks have no text to edit (their source is in the inspector).
       if (targetElement.dataset.blockType === 'svg') return;
 
+      // Code exercises are edited in their dialog.
+      if (targetElement.dataset.blockType === CODE_EXERCISE_BLOCK) {
+        editCodeExercise?.(targetElement);
+        return;
+      }
+
       // For sandpack blocks, enter code editing mode (allow clicks through to Sandpack editor)
       if (isSandpackBlock) {
         setIsEditingCode(true);
@@ -463,7 +471,7 @@ export default function BlockHandles() {
         selection!.addRange(range);
       }
     },
-    [targetElement, isSandpackBlock, isHtmlBlock]
+    [targetElement, isSandpackBlock, isHtmlBlock, editCodeExercise]
   );
 
   // html block play mode: `.editing` on the block for as long as it lasts —

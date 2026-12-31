@@ -199,6 +199,10 @@ describe('sanitizer: deck markup that stays', () => {
       '<div class="sandpack-embed" data-template="react"><script type="application/json" data-sandpack-files="">{"/App.js":{"code":"const x = 1 < 2;"}}</script></div>',
     ],
     [
+      'code exercise block',
+      '<div class="sl-block" data-block-type="mojishell" data-cm-block-id="blk00001" style="left: 30px; top: 100px;"><div class="sl-block-content"><div class="mojishell-embed"><script type="application/json" data-mojishell-exercise="">{"title":"\\u003c/script>","files":[{"path":"a.js","content":"1 > 0 && \\u003c!-- x"}]}</script></div></div></div>',
+    ],
+    [
       'text/template script',
       '<pre><code><script type="text/template">if (a < b) { x(); }</script></code></pre>',
     ],

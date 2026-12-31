@@ -793,6 +793,7 @@ export function createPageSchema() {
       pageLink: serverSpec('pageLink'),
       navGrid: serverSpec('navGrid'),
       lockedSection: serverSpec('lockedSection'),
+      codeExercise: serverSpec('codeExercise'),
     },
     styleSpecs: pageStyleSpecs(createTermStyleSpec()),
   });

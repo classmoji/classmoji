@@ -332,6 +332,7 @@ const ACTIONS: Record<string, Entry> = {
   'admin.$class.settings.content#resetContentCache':
     'service:contentDelivery.bumpContentKeyVersion',
   'admin.$class.settings.content#saveLiveEditing': 'route:web:settings.live_editing',
+  'admin.$class.settings.content#saveCodeExercises': 'route:web:settings.code_exercises',
   'admin.$class.settings.content#saveContentSettings': 'service:classroom.updateSettings',
   'admin.$class.settings.extension#saveExtensionSettings': 'service:classroom.updateSettings',
   'admin.$class.settings.grades#saveGradingSettings': 'service:classroom.updateSettings',
@@ -438,6 +439,8 @@ const WRITER_IN: Record<string, string> = {
   'assistant.$class_.calendar#delete': 'apps/webapp/app/utils/calendarAudit.ts',
   'admin.$class.settings.content#saveLiveEditing':
     'apps/webapp/app/routes/admin.$class.settings.content/liveEditing.server.ts',
+  'admin.$class.settings.content#saveCodeExercises':
+    'apps/webapp/app/routes/admin.$class.settings.content/codeExercises.server.ts',
   '_user.select-organization#*': 'apps/webapp/app/utils/joinGitOrganization.server.ts',
   // Both deep linking answers write their row in the shared response step.
   'lti.deep-link-response#*': 'apps/webapp/app/routes/lti.deep-link/respond.server.ts',

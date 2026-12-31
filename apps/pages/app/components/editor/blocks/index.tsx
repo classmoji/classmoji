@@ -9,6 +9,7 @@ import {
 } from '@classmoji/page-schema';
 import {
   IconBulb,
+  IconCodePlus,
   IconTerminal,
   IconUserCircle,
   IconMinus,
@@ -32,6 +33,7 @@ import { PageLink } from './PageLinkBlock.tsx';
 import { NavGrid } from './NavGridBlock.tsx';
 import { ResponsiveImage } from './ImageBlock.tsx';
 import { LockedSection, focusLockedSectionTitle } from './LockedSectionBlock.tsx';
+import { CodeExercise } from './CodeExerciseBlock.tsx';
 import { appStyleSpecs } from './TermStyle.ts';
 
 /**
@@ -43,8 +45,8 @@ import { appStyleSpecs } from './TermStyle.ts';
  *
  * XL package (2): column, columnList
  *
- * Custom blocks (9): callout, terminal, profile, divider, embed, video, pageLink,
- * navGrid, lockedSection
+ * Custom blocks (10): callout, terminal, profile, divider, embed, video, pageLink,
+ * navGrid, lockedSection, codeExercise
  *
  * `heading` is the shared page heading (BlockNote's plus `checkable`), from
  * `pageDefaultBlockSpecs()`.
@@ -95,6 +97,7 @@ export const pageBlockSpecs = {
   pageLink: PageLink(), // Page link block (fetches pages via API)
   navGrid: NavGrid(), // Page directory — authored navigation hub (class sites)
   lockedSection: LockedSection(), // Body hidden from a student until they unlock it
+  codeExercise: CodeExercise(), // Code a student edits and runs in the page
 };
 
 /**
@@ -139,6 +142,8 @@ export const customSlashMenuItems: Array<{
   /** This item's own key, for another item's `placeAfter`. */
   key?: string;
   icon: JSX.Element;
+  /** Offered only where code exercises run. */
+  codeExercise?: boolean;
   onItemClick: (editor: PageBlockEditor) => void;
 }> = [
   {
@@ -229,6 +234,17 @@ export const customSlashMenuItems: Array<{
     icon: <IconTerminal size={18} />,
     onItemClick: (editor: PageBlockEditor) => {
       editor.insertBlocks([{ type: 'terminal' }], editor.getTextCursorPosition().block, 'after');
+    },
+  },
+  {
+    title: 'Code exercise',
+    subtext: 'Code students edit and run',
+    aliases: ['exercise', 'code', 'run', 'playground', 'sandbox', 'python', 'javascript', 'sql'],
+    group: 'Code',
+    codeExercise: true,
+    icon: <IconCodePlus size={18} />,
+    onItemClick: (editor: PageBlockEditor) => {
+      insertOrUpdateBlockForSlashMenu(editor, { type: 'codeExercise' });
     },
   },
   ...CHECKABLE_HEADING_LEVELS.map(level => ({

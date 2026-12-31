@@ -35,6 +35,7 @@ import { markReported, reportError } from '@classmoji/utils/error-report';
 import { recordAudit } from '~/utils/audit.server.ts';
 import { auditActor } from '@classmoji/auth/audit-actor';
 import { auditResolutions } from '@classmoji/services/audit-label';
+import { codeExerciseRunnerFor } from '@classmoji/services/code-exercises';
 import { coverChangeData } from '~/utils/pageEditAudit.ts';
 import { resolutionList } from '~/utils/collabAccept.server.ts';
 import { pageMutationBlocked } from '~/utils/auth.server.ts';
@@ -640,6 +641,10 @@ export const loader = async ({
   // Our own hosts for the frame rule: the reader's payload and the editors'
   // blocks read the same list.
   const frameHosts = ownFrameHosts();
+  // An LMS session runs none, on another classroom's public page either.
+  const codeExerciseRunner = codeExerciseRunnerFor(page.classroom, {
+    confined: Boolean(confinementOf(session)),
+  });
   const reader: ReaderPayload | null = readerShown
     ? await buildReaderPayload(
         {
@@ -786,6 +791,16 @@ export const loader = async ({
     // Our own hosts, for the EDITORS' embed and video blocks (the reader's
     // are in its payload): the same frame rule as readers get.
     frameHosts,
+    // Where this page's code exercises run, for the reader and the editors
+    // alike; null and they show their code only.
+    codeExercises: codeExerciseRunner && {
+      pageId: page.id,
+      runner: {
+        ...codeExerciseRunner,
+        tokenUrl: `/api/code-exercise-token?pageId=${encodeURIComponent(page.id)}`,
+        user: authData?.userId ?? null,
+      },
+    },
     // The EDITORS' document (never link-redacted: a save would drop what
     // redaction removed). A live editor renders it read-only until its room
     // has synced; the editable document then comes from the room, never from

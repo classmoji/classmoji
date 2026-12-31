@@ -218,6 +218,11 @@ const HISTORY_SLIDES = 'slides';
 /** An undo waiting on its slide's claim runs only if confirmed within this. */
 const PENDING_HISTORY_MS = 5000;
 
+/** How long `editSlide` waits for the slide to be ours. */
+const EDIT_SLIDE_WAIT_MS = 5000;
+export const SLIDE_GONE_MESSAGE = 'This slide is no longer in the deck.';
+export const NOT_SAVED_MESSAGE = 'This could not be saved. Check your connection and try again.';
+
 export class DeckBridge {
   private readonly session: BridgeSession;
   private readonly doc: Y.Doc;
@@ -603,6 +608,47 @@ export class DeckBridge {
     this.applyLockChrome();
     this.emit();
     return true;
+  }
+
+  /**
+   * One edit of a slide made from outside it, as a dialog's Save is: takes the
+   * slide, brings it to what the live deck holds (even under an open block
+   * editor, which holds that back), runs `edit` on it and writes. Resolves
+   * with null once `edit` has run and what it did is in the live deck, or with
+   * a sentence saying why not; `edit` has not run then.
+   */
+  async editSlide(
+    slideId: string,
+    edit: (section: HTMLElement) => void,
+    timeoutMs = EDIT_SLIDE_WAIT_MS
+  ): Promise<string | null> {
+    // Edits already made here go first.
+    if (this.slidesEl) this.flushLocal();
+    const until = Date.now() + timeoutMs;
+    for (;;) {
+      if (this.destroyed || !this.slidesEl) return NOT_SAVED_MESSAGE;
+      const el = this.sectionEl(slideId);
+      if (!el || !deckSlides(this.doc).has(slideId)) return SLIDE_GONE_MESSAGE;
+      if (this.lockedByOther(slideId)) {
+        return `${editingLabel(this.otherHolder(slideId)?.name ?? '')} this slide.`;
+      }
+      if (this.held?.slideId !== slideId) {
+        // Write the slide being left before its lock goes.
+        if (this.held) this.flushLocal();
+        if (this.isOwnGoneLock(getLock(this.doc, slideId))) this.takeOver(slideId);
+        else this.claim(slideId);
+      }
+      this.checkClaim();
+      if (this.held?.slideId === slideId && this.held.confirmed) {
+        this.catchUp(slideId);
+        edit(el);
+        this.dirtySlides.add(slideId);
+        this.flushLocal();
+        return null;
+      }
+      if (Date.now() >= until) return NOT_SAVED_MESSAGE;
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
   }
 
   /** The notes text of a slide (character-level co-editing in the panel). */
@@ -1765,9 +1811,9 @@ export class DeckBridge {
   private isSlideEditingTarget(target: EventTarget | null): boolean {
     const el = target as Element | null;
     if (!el || typeof el.closest !== 'function' || !this.slidesEl?.contains(el)) return false;
-    if (el.closest('input, textarea, select, .cm-editor, .sp-wrapper, .sandpack-embed')) {
-      return false;
-    }
+    const fields =
+      'input, textarea, select, .cm-editor, .sp-wrapper, .sandpack-embed, .mojishell-embed';
+    if (el.closest(fields)) return false;
     return sectionOf(el, this.slidesEl) !== null;
   }
 

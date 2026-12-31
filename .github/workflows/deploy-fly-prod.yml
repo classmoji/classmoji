@@ -706,6 +706,9 @@ jobs:
               // Sentry directly. A deploy never deletes a secret, so turning it
               // off means `wrangler secret delete SENTRY_TUNNEL_URL` too.
               "SENTRY_TUNNEL_URL",
+              // Signing out deletes the exercise code kept on the device, at
+              // the pages and slides apps. Nothing to delete without a runner.
+              "MOJISHELL_RUNNER_URL", "PAGES_URL", "SLIDES_URL",
             ];
             const allowed = [...required, ...optional];
 

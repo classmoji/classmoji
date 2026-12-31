@@ -18,6 +18,7 @@
  *   - generate(parse(generate(d))) === generate(d) byte-equal on the parse image
  */
 
+import { CODE_EXERCISE_FALLBACK_TITLE, readCodeExercise } from '@classmoji/utils/code-exercise';
 import * as cheerio from 'cheerio';
 import type { Cheerio, CheerioAPI } from 'cheerio';
 import type { AnyNode, Element } from 'domhandler';
@@ -232,7 +233,8 @@ export interface GenerateDeckOptions {
   includeNotes?: boolean;
   /**
    * true → also emit {@link SL_BLOCK_CSS}, for a document a browser opens ON
-   * ITS OWN (the thumbnail and render-view routes). The stored index.html
+   * ITS OWN (the thumbnail and render-view routes), and code exercises become
+   * their title and code there. The stored index.html
    * never carries it: the viewer, presenter and editor lift `.slides` into the
    * slides app, whose global.css already positions blocks.
    */
@@ -251,7 +253,40 @@ export const SL_BLOCK_CSS =
   '.reveal section{position:relative}' +
   '.sl-block{position:absolute;box-sizing:border-box;contain:layout}' +
   '.sl-block-content{width:100%;height:100%;overflow:visible}' +
-  ".reveal .sl-block[data-block-type='image'] .sl-block-content img{max-width:none}";
+  ".reveal .sl-block[data-block-type='image'] .sl-block-content img{max-width:none}" +
+  '.mojishell-embed{height:100%;box-sizing:border-box;overflow:hidden;text-align:left;font-size:14px;' +
+  'line-height:1.5;border:1px solid #d8dee4;border-radius:8px;background:#fff;color:#1f2328}' +
+  '.mojishell-embed>div{padding:8px 12px}' +
+  '.mojishell-embed>.code-exercise-path{padding:4px 12px;background:#f6f8fa;color:#59636e;font-size:12px}' +
+  '.reveal .mojishell-embed pre{margin:0;padding:10px 12px;width:auto;box-shadow:none;font-size:13px}' +
+  '.reveal .mojishell-embed code{padding:0;max-height:none;overflow:hidden}';
+
+/**
+ * A slide's code exercises as their title and code. For a standalone document:
+ * it runs none, and a script tag draws nothing. The slides app draws the same
+ * from the stored exercise (components/blocks/CodeExerciseMounts.tsx).
+ */
+function codeExercisesAsCode(html: string): string {
+  if (!html.includes('data-mojishell-exercise')) return html;
+  const $ = cheerio.load(html, null, false);
+  $('.mojishell-embed').each((_, el) => {
+    const script = $(el).children('script[data-mojishell-exercise]').first();
+    if (!script.length) return;
+    const view = readCodeExercise(script.text());
+    $(el).append(
+      `<div>${escapeHtml(view?.title ?? CODE_EXERCISE_FALLBACK_TITLE)}</div>` +
+        (view?.instructions ? `<div>${escapeHtml(view.instructions)}</div>` : '') +
+        (view?.files ?? [])
+          .map(
+            file =>
+              `<div class="code-exercise-path">${escapeHtml(file.path)}</div>` +
+              `<pre><code class="nohighlight">${escapeHtml(file.content)}</code></pre>`
+          )
+          .join('')
+    );
+  });
+  return serializeBrowserForm($);
+}
 
 function builtinThemeName(theme: string): string {
   return (BUILTIN_THEMES as readonly string[]).includes(theme) ? theme : 'white';
@@ -414,7 +449,8 @@ export function generateDeckHtml(deck: DeckJson, opts: GenerateDeckOptions): str
   const bodyClasses = themeUrls?.bodyClasses ?? '';
   const bodyTag = bodyClasses ? `<body class="${escapeAttr(bodyClasses)}">` : '<body>';
 
-  const sections = deck.slides.map(slide => renderSection(slide, includeNotes)).join('\n');
+  const stored = deck.slides.map(slide => renderSection(slide, includeNotes)).join('\n');
+  const sections = standalone ? codeExercisesAsCode(stored) : stored;
 
   // Reveal.initialize config, as data the constant init script reads:
   // canonical defaults are not stored in deck.json, so fill them back in here;

@@ -108,6 +108,19 @@ If neither gitlab.com sign-in nor an approved Gitlab exists yet, the sign-in pag
 | `COLLAB_CHECKPOINT_DELAY` | No | `10s` in development, `1m` in production | How long after an edit the job that pushes content to git waits. Keep collab's and the background jobs' values equal. |
 | `COLLAB_CHECKPOINT_MAX_DELAY` | No | `30s` in development, `4m` in production | The longest that push is put off while edits keep arriving. |
 
+### Code exercises
+
+Code exercises in pages and slides run on two sites of their own (Mojishell), never on Classmoji's. They are optional: with any of the first four values missing or malformed, exercises show their code and do not run, and the class setting is not shown. They also need `WEBAPP_URL`, `PAGES_URL` and `SLIDES_URL`, and in production every address must be `https://`. The app's log names a value that is wrong. The admin app needs only `MOJISHELL_RUNNER_URL`, `PAGES_URL` and `SLIDES_URL`, to delete the code a device keeps when someone signs out there.
+
+| Name | Required | Default | Description |
+|------|----------|---------|-------------|
+| `MOJISHELL_RUNNER_URL` | For code exercises | | Address of the runner site, where student code runs. |
+| `MOJISHELL_PREVIEW_URL` | For code exercises | | Address of the preview site, where web page exercises are shown. |
+| `MOJISHELL_TOKEN_ISSUER` | For code exercises | | The issuer name the runner is deployed with. |
+| `MOJISHELL_TOKEN_KEY` | For code exercises | | The key that signs the runner's tokens: a private Ed25519 JWK with a `kid`, as one line of JSON, used for nothing else. The runner reads the public half at `<WEBAPP_URL>/code-exercises/jwks.json`. |
+| `MOJISHELL_TOKEN_OTHER_KEYS` | No | | Public keys published beside the signing key, as one line of JSON: a list of public Ed25519 JWKs, each with a `kid`, sixteen keys at most with the signing key. To change the signing key without a gap: list the public halves of the signing key and the next one here, wait an hour, make the next one `MOJISHELL_TOKEN_KEY`, and empty this list ten minutes later. Set the same value on the webapp, pages and slides. |
+| `MOJISHELL_RUNNER_RECORD` | No | | Development only, in place of the four above: absolute path of the record file the local runner writes. Ignored when `NODE_ENV` is `production`. |
+
 ### AI features
 
 AI features (quizzes, Ask Moji) run on **Anthropic Claude**. They are optional. Both run as chat agents on the background jobs (Trigger.dev): without `TRIGGER_SECRET_KEY` (or `TRIGGER_ACCESS_TOKEN`) quizzes are hidden, left out of grade totals, and the quiz API routes return 503, and Ask Moji is off. Ask Moji also needs an Anthropic key: `ANTHROPIC_API_KEY` or the classroom's own.

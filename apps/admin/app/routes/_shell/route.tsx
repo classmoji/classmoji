@@ -1,7 +1,9 @@
 import { Pill } from '@classmoji/ui-components';
 import { useCallback, useEffect, useState } from 'react';
-import { NavLink, Outlet, useLoaderData } from 'react-router';
+import { NavLink, Outlet, useLoaderData, useRouteLoaderData } from 'react-router';
 import { signOut } from '@classmoji/auth/client';
+import { clearSavedCodeAt } from '@classmoji/ui-components/code-exercise-sign-out';
+import type { loader as rootLoader } from '~/root';
 import { COOKIE_DOMAIN } from '@classmoji/auth/secret';
 import { IconLogout, IconSearch } from '@tabler/icons-react';
 import { prisma, requirePlatformAdmin } from '~/utils/db.server';
@@ -72,6 +74,7 @@ const BADGE_TITLE = {
 
 const AdminShell = () => {
   const { admin, webappUrl, badges } = useLoaderData<typeof loader>();
+  const root = useRouteLoaderData<typeof rootLoader>('root');
   const [signingOut, setSigningOut] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const closePalette = useCallback(() => setPaletteOpen(false), []);
@@ -99,6 +102,7 @@ const AdminShell = () => {
     setSigningOut(true);
     try {
       await signOut();
+      await clearSavedCodeAt(root?.savedCodeUrls);
     } finally {
       window.location.href = webappUrl;
     }

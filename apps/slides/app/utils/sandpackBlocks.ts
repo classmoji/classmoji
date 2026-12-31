@@ -28,7 +28,7 @@ const INTER_ELEMENT_WHITESPACE = /^[ \t\n\r\f]*$/;
  * of inter-element whitespace (the stored formatting around `keep`).
  * `keep` must be a direct child of `parent`.
  */
-function keepOnly(parent: Element, keep: Element): void {
+export function keepOnly(parent: Element, keep: Element): void {
   for (const child of Array.from(parent.childNodes)) {
     if (child === keep) continue;
     if (

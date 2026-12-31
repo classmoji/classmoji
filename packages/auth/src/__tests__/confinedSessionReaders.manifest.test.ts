@@ -42,6 +42,9 @@ const CONFINED: Record<string, string> = {
     'its own classroom’s pages; the staff action reads it as signed out',
   'pages/app/routes/$classroomSlug.lexicon/lexiconPageDeps.server.ts':
     'its own classroom’s Lexicon page (`lexiconViewer`)',
+  'pages/app/routes/api.code-exercise-token/route.ts': 'refuses it a token, on any page',
+  'pages/app/routes/code-exercises.signed-out/route.tsx':
+    'whose saved code to keep on the device: only the user id of the caller',
   'pages/app/routes/api.page-comments/route.ts': 'its own classroom’s page comments',
   'pages/app/routes/api.page-sections/route.ts': 'its own ticks and unlocks',
   'pages/app/site/tenant.server.ts': 'a member of its own classroom’s site only',
@@ -49,6 +52,11 @@ const CONFINED: Record<string, string> = {
     '`assertPageAccess`: signed out unless its caller passes `allowConfined`, then its own classroom only',
   'pages/app/utils/lexiconApiDeps.server.ts': 'its own classroom’s lexicon (`lexiconViewer`)',
   'slides/app/root.server.ts': 'its own classroom’s decks; elsewhere no session',
+  'slides/app/routes/api.slides.$slideId.code-exercise-token/route.ts':
+    'refuses it a token, on any deck',
+  'slides/app/routes/code-exercises.signed-out/route.tsx':
+    'whose saved code to keep on the device: only the user id of the caller',
+  'slides/app/utils/codeExercises.server.ts': 'no runner: a deck’s exercises show their code only',
   'slides/app/routes/content.$org.$repo.$/route.tsx':
     'its own classroom’s content, as STUDENT (`confineMemberships`)',
   'slides/server.ts': 'its own classroom’s decks, from our own pages only (`socketSessionUser`)',

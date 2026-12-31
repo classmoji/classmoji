@@ -1,11 +1,11 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import * as real from '../index.js';
 import * as standIn from '../unavailable.js';
-import { mojishellPlugin, mojishellState } from '../vite.js';
+import { MOJISHELL_DEPENDENCIES, mojishellPlugin, mojishellState } from '../vite.js';
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '../../../../..');
 const SEAM = '@classmoji/ui-components/mojishell';
@@ -78,6 +78,23 @@ describe('mojishellPlugin', () => {
   });
 });
 
+describe('pre-bundling in the dev server', () => {
+  const configOf = (files: string[], command: 'serve' | 'build') =>
+    mojishellPlugin({ root: repoWith(files) }).config({}, { command });
+
+  it("lists Mojishell's packages when the submodule is populated", () => {
+    expect(configOf([...manifests, ...compiled], 'serve')).toEqual({
+      optimizeDeps: { include: MOJISHELL_DEPENDENCIES },
+    });
+  });
+
+  it('lists nothing for a build, or without a compiled submodule', () => {
+    expect(configOf([...manifests, ...compiled], 'build')).toBeUndefined();
+    expect(configOf([], 'serve')).toBeUndefined();
+    expect(configOf(manifests, 'serve')).toBeUndefined();
+  });
+});
+
 describe('the stand-in', () => {
   it('is what the package path resolves to without the plugin', () => {
     expect(createRequire(import.meta.url).resolve(SEAM)).toBe(
@@ -102,11 +119,37 @@ describe.skipIf(here === 'empty')('with the submodule populated', () => {
     expect(Object.keys(mojishell).sort()).toEqual([
       'Sandbox',
       'createSandboxRegistry',
+      'deckLevel',
+      'loadAuthoring',
       'loadRunner',
       'preloadEditor',
     ]);
     for (const value of Object.values(mojishell)) expect(value).toBeTypeOf('function');
     expect(await mojishell.loadRunner()).toHaveProperty('createFrameRunnerClient');
+    const authoring = await mojishell.loadAuthoring();
+    for (const name of ['createExercise', 'editExercise', 'normaliseExercise'] as const) {
+      expect(authoring[name]).toBeTypeOf('function');
+    }
+  });
+
+  it('pre-bundles every package the compiled submodule imports', () => {
+    const imported = new Set<string>();
+    for (const name of ['contract', 'core', 'react']) {
+      const dist = path.join(REPO_ROOT, 'vendor/mojishell/packages', name, 'dist');
+      for (const file of readdirSync(dist, { recursive: true, encoding: 'utf8' })) {
+        if (!file.endsWith('.js')) continue;
+        const code = readFileSync(path.join(dist, file), 'utf8');
+        for (const [, source] of code.matchAll(
+          /(?:\bfrom|\bimport|\bimport\()\s*['"]([@\w][^'"\s]*)['"]/g
+        )) {
+          imported.add(source);
+        }
+      }
+    }
+    const others = [...imported].filter(
+      source => !source.startsWith('@mojishell/') && !/^react(-dom)?(\/|$)/.test(source)
+    );
+    expect(others.sort()).toEqual(MOJISHELL_DEPENDENCIES);
   });
 
   it("pins the CodeMirror versions Mojishell's own root pins", () => {

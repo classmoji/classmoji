@@ -21,7 +21,10 @@
  * Schema: `apps/pages/app/components/editor/blocks/index.tsx`
  * (BlockNote defaults minus video/codeBlock/image, plus
  * `multiColumnSchema.blockSpecs`, plus the app's overrides and custom blocks)
- * — 23 distinct types.
+ * — 24 distinct types.
+ *
+ * `codeExercise` holds a whole exercise as a JSON string: its title,
+ * instructions and the code a student sees are the text, never the JSON.
  *
  * `lockedSection` contributes its TITLE (`props.title`) only: its body (children) is shown to
  * a student only after they unlock it, so neither its text nor its references
@@ -36,10 +39,11 @@
  * locked body can change a number in the text, and the text of a whole
  * document is the text of its redacted tree.
  *
- * Imports only those two. Takes JSON in, returns text out.
+ * Imports only pure helpers. Takes JSON in, returns text out.
  */
 
 import { redactLockedSections, stepLayout } from '@classmoji/page-schema/sections';
+import { codeExerciseText } from '@classmoji/utils/code-exercise';
 
 // ─── navGrid entries ─────────────────────────────────────────────────────────
 //
@@ -154,6 +158,7 @@ function parseNavGridReferences(value: unknown): ContentReference[] {
  *   no content, no text props     — divider, embed (url/type only),
  *                                   columnList, column (all text is in children)
  *   cross-references              — pageLink, navGrid (see below)
+ *   a JSON exercise               — codeExercise (`codeExerciseText`: collectBlock)
  *
  * `pageLink.pageTitle` and every `navGrid` label are in the editor schema and
  * are NOT here, deliberately. They are denormalized copies of ANOTHER
@@ -205,6 +210,7 @@ export const KNOWN_BLOCK_TYPES = [
   'pageLink',
   'navGrid',
   'lockedSection',
+  'codeExercise',
 ] as const;
 
 // ─── The walker ──────────────────────────────────────────────────────────────
@@ -319,6 +325,10 @@ function collectBlock(block: unknown, sink: Sink): void {
   for (const key of PROP_TEXT_KEYS[type] ?? []) {
     const value = propText(node.props, key);
     if (value) sink.text.push(value);
+  }
+  if (type === 'codeExercise') {
+    const code = codeExerciseText(propText(node.props, 'exercise'));
+    if (code) sink.text.push(code);
   }
 
   // 3. cross-references — target out, label dropped. See PROP_TEXT_KEYS.

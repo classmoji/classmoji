@@ -1,11 +1,13 @@
-// SEAM: the Mojishell release record goes here.
-//
-// The browser code asks the runner site for one release id and is refused by
-// any other, so the pinned `vendor/mojishell` commit and the deployed runner
-// have to match. Mojishell's deploy script writes the record that ties them
-// together, in a format Mojishell defines. When the first record is committed,
-// import it here in place of null, and turn the todo in
-// __tests__/release.test.ts into the test that its commit is the pinned one.
+// The Mojishell release record: which runner release the pinned
+// `vendor/mojishell` commit was deployed as, and where. A runner site serves
+// only its own releases, so the pointer and the record move in one commit.
+// Mojishell's deploy writes release-record.json; it is never edited here
+// (__tests__/release.test.ts runs Mojishell's own check on it).
+import { preview, release, runner } from './release-record.json';
 
-/** The runner release this build talks to; null while there is no record. */
-export const mojishellRelease = null;
+/**
+ * The runner release this build was made with, and the sites that serve it.
+ * It turns nothing on: a deployment's own settings (`MOJISHELL_*`) name its
+ * runner, and this release is asked for only at the sites named here.
+ */
+export const mojishellRelease = { id: release, site: runner, preview };

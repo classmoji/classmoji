@@ -41,6 +41,7 @@ const NOT_FILE_REFS: Record<string, string> = {
   pageId: 'a page id, resolved by the link resolver',
   pageTitle: 'a denormalized page title',
   entries: 'navGrid JSON: page ids and external links, never files',
+  exercise: 'code exercise JSON: a title and code, never files of the class',
   links: 'profile JSON: external links, never files',
 };
 

@@ -54,6 +54,7 @@ import {
 } from '@classmoji/utils/repo-limits';
 import { MCP_BODY_LIMIT_BYTES } from '../bodyLimit.ts';
 import { z } from 'zod';
+import { readCodeExercise } from '@classmoji/utils/code-exercise';
 import { uuidString } from '@classmoji/utils/zod-formats';
 import { ToolError } from '../mcp/errors.ts';
 import type { ToolContext, ToolDefinition, ToolResult } from '../mcp/registry.ts';
@@ -199,6 +200,11 @@ function collectText(node: unknown, out: string[]): void {
 function blockPreview(block: BlockNode): string {
   const parts: string[] = [];
   collectText(block.content, parts);
+  // A code exercise has no content of its own: its title tells it apart.
+  if (block.type === 'codeExercise') {
+    const props = block.props as { exercise?: unknown } | null | undefined;
+    parts.push(readCodeExercise(props?.exercise)?.title ?? '');
+  }
   const text = parts.join(' ').replace(/\s+/g, ' ').trim();
   return text.length > 80 ? `${text.slice(0, 79)}…` : text;
 }

@@ -1,7 +1,7 @@
 import { Modal, Button as AntdButton } from 'antd';
-import { signOut } from '@classmoji/auth/client';
 import { STAFF_ROLE_NOUN } from '@classmoji/utils';
 import { InlineNotice } from '~/components';
+import { useSignOut } from '~/hooks';
 
 /** The invitation a link is for, as the class picker's loader sends it. */
 export interface OpenStaffInvite {
@@ -51,10 +51,9 @@ export const StaffInviteDialog = ({
         : '',
   }[invite.gitAccount];
 
-  const switchAccount = async () => {
-    await signOut();
-    window.location.href = `/?redirect=${encodeURIComponent(staffInvitePath(invite.token))}`;
-  };
+  const { signOut, signingOut } = useSignOut();
+  const switchAccount = () =>
+    signOut(`/?redirect=${encodeURIComponent(staffInvitePath(invite.token))}`);
 
   return (
     <Modal
@@ -87,9 +86,10 @@ export const StaffInviteDialog = ({
         <button
           type="button"
           onClick={() => void switchAccount()}
-          className="text-accent hover:underline cursor-pointer"
+          disabled={signingOut}
+          className="text-accent enabled:hover:underline cursor-pointer disabled:cursor-default disabled:opacity-60"
         >
-          Use another account
+          {signingOut ? 'Signing out…' : 'Use another account'}
         </button>
       </p>
       {error && (

@@ -45,6 +45,8 @@ const RECORDED_FINGERPRINTS: Record<number, string> = {
   // New `term` style (a string, the lexicon term's id), in the annotation
   // group: inline code does not exclude it.
   8: '252c50de952247ee0845b016158aa7c727d86a5aab1621cdf574721c942abf31',
+  // New `codeExercise` block: one string, the exercise as JSON.
+  9: '25b57839d9105b2e46d25d5c8e0fa331409962aaba29bd75bb4d4f8c21772a19',
 };
 
 /** Sorted-key JSON; functions and undefined are left out (they are not shape). */

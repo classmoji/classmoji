@@ -35,4 +35,36 @@ describe('the content check loader', () => {
       expect.objectContaining({ blockId: 'p1', problem: "inline code can't also be bold" }),
     ]);
   });
+
+  it('names a code exercise that cannot be read, at any depth, and takes the others', async () => {
+    state.fail = false;
+    vi.resetModules();
+    const { pageContentProblems } = await import('../pageContentRules.ts');
+    const block = (id: string, exercise: string) => ({
+      id,
+      type: 'codeExercise',
+      props: { exercise },
+      children: [],
+    });
+    const exercise = {
+      format: 'mojishell.exercise',
+      formatVersion: 1,
+      language: 'javascript',
+      files: [{ path: 'main.js', content: '' }],
+    };
+    const blocks = [
+      block('empty', ''),
+      block('good', JSON.stringify(exercise)),
+      block('no-language', JSON.stringify({ ...exercise, language: undefined })),
+      { id: 'p', type: 'paragraph', content: [], children: [block('bad', '{')] },
+    ];
+    await expect(pageContentProblems(blocks)).resolves.toEqual([
+      {
+        blockId: 'no-language',
+        blockType: 'codeExercise',
+        problem: 'the exercise has no language',
+      },
+      expect.objectContaining({ blockId: 'bad', blockType: 'codeExercise' }),
+    ]);
+  });
 });

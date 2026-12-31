@@ -306,6 +306,19 @@ test.describe('slide html size before a block edit', () => {
     expect(slideHtmlLengthWith(block, '<b>old</b>', '<i>new!</i>')).toBe(before + 1);
   });
 
+  test('counts what is stored, not what the editor drew beside it', () => {
+    const root = slides(
+      '<section class="present"><div class="sl-block" data-block-type="mojishell"><div class="sl-block-content">' +
+        '<div class="mojishell-embed"><script type="application/json" data-mojishell-exercise="">{}</script></div></div></div></section>'
+    );
+    const section = root.querySelector('section') as HTMLElement;
+    const stored = section.innerHTML.length;
+    const embed = section.querySelector('.mojishell-embed') as HTMLElement;
+    embed.insertAdjacentHTML('beforeend', '<div class="mojishell-mount">drawn</div>');
+    expect(slideHtmlLengthWith(embed, '{}', '{"a":1}')).toBe(stored + 5);
+    expect(section.querySelector('.mojishell-mount')).not.toBeNull();
+  });
+
   test('over the cap says by how much, in KB; at or under the cap is fine', () => {
     expect(slideHtmlOverCap(200_000)).toBeNull();
     expect(slideHtmlOverCap(230_400)).toBe(

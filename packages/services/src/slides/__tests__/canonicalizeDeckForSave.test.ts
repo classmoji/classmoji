@@ -95,6 +95,17 @@ describe('canonicalizeDeckForSave — the full pass throws', () => {
     expect(html.split(`media://${MEDIA_ID}`).length - 1).toBe(2);
   });
 
+  it('leaves a code exercise byte for byte while it rewrites around it', async () => {
+    const block =
+      '<div class="sl-block" data-block-type="mojishell"><div class="sl-block-content"><div class="mojishell-embed"><script type="application/json" data-mojishell-exercise="">{"title":"\\u003c/script>","files":[{"path":"a.js","content":"1 > 0 && \\u003c!-- x"}]}</script></div></div></div>';
+    const out = await canonicalizeDeckForSave(
+      slide,
+      deckWith(`<video src="${SIGNED_MEDIA}"></video>${block}`)
+    );
+    expect(out.slides[0].html).toContain(`media://${MEDIA_ID}`);
+    expect(out.slides[0].html).toContain(block);
+  });
+
   it('undoes a media url by parseMediaUrl alone, never through the full resolver', async () => {
     const upper = SIGNED_MEDIA.replace(MEDIA_ID, MEDIA_ID.toUpperCase());
     const out = await canonicalizeDeckForSave(

@@ -9,6 +9,8 @@ import IframeProperties from './IframeProperties';
 import VideoProperties from './VideoProperties';
 import HtmlBlockProperties from './HtmlBlockProperties';
 import SvgProperties from './SvgProperties';
+import CodeExerciseProperties from './CodeExerciseProperties';
+import { CODE_EXERCISE_BLOCK } from '../../../utils/codeExerciseBlocks';
 import { applyUserClasses, parseClassInput, userClassesOf } from '../../../utils/blockClasses';
 
 /**
@@ -22,7 +24,7 @@ import { applyUserClasses, parseClassInput, userClassesOf } from '../../../utils
  */
 
 export default function BlockProperties({ element }: { element: HTMLElement }) {
-  const { onContentChange } = useElementSelection();
+  const { onContentChange, editCodeExercise } = useElementSelection();
 
   // State for position and size
   const [position, setPosition] = useState({ left: 0, top: 0 });
@@ -163,6 +165,7 @@ export default function BlockProperties({ element }: { element: HTMLElement }) {
     if (!element) return 'Block';
     const type = element.dataset.blockType || 'unknown';
     if (type === 'html' || type === 'svg') return type.toUpperCase();
+    if (type === CODE_EXERCISE_BLOCK) return 'Code Exercise';
     return type.charAt(0).toUpperCase() + type.slice(1);
   }, [element]);
 
@@ -209,8 +212,13 @@ export default function BlockProperties({ element }: { element: HTMLElement }) {
     contentEditor = <HtmlBlockProperties block={element} />;
   } else if (blockType === 'svg') {
     contentEditor = <SvgProperties block={element} />;
+  } else if (blockType === CODE_EXERCISE_BLOCK && editCodeExercise) {
+    contentEditor = <CodeExerciseProperties block={element} />;
   }
-  const isSourceBlock = blockType === 'html' || blockType === 'svg';
+  const isSourceBlock =
+    blockType === 'html' ||
+    blockType === 'svg' ||
+    (blockType === CODE_EXERCISE_BLOCK && !editCodeExercise);
 
   return (
     <div className="space-y-4">

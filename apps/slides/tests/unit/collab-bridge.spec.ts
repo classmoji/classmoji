@@ -34,10 +34,18 @@ import {
 } from '@classmoji/collab';
 import type { DeckJson } from '@classmoji/services/slides';
 
+import { exerciseOf, newExerciseBlock } from '../../app/utils/codeExerciseBlocks.ts';
+import {
+  EXERCISE_GONE_MESSAGE,
+  exercisePlace,
+  saveExercise,
+} from '../../app/utils/codeExerciseSave.ts';
 import { lockHolderOf } from '../../app/utils/collab/bridgeDom.ts';
 import {
   BRIDGE_ORIGIN,
   DeckBridge,
+  NOT_SAVED_MESSAGE,
+  SLIDE_GONE_MESSAGE,
   type BridgeSession,
   type BridgeUiState,
   type DeckBridgeOptions,
@@ -1627,6 +1635,142 @@ test.describe('live deck bridge: frames of the repo', () => {
       `${EDITOR}/slides/week-1/games/other.html`
     );
     expect(t.session.pending).toBe(0);
+    t.bridge.destroy();
+  });
+});
+
+test.describe('saving a code exercise from its dialog', () => {
+  const ID = 'eeee0001';
+  const exercise = (title: string) =>
+    JSON.stringify({ title, files: [{ path: 'main.js', content: '</script>' }] });
+  const block = newExerciseBlock(document, 'blk00001', exercise('Opened')).outerHTML;
+  const slide = (heading: string, json = block) => `<h2>${heading}</h2>${json}`;
+
+  /** A deck with the dialog open on its exercise. */
+  function openDialog() {
+    const t = setup({
+      ...DECK,
+      slides: [
+        { id: ID, html: slide('One') },
+        { id: 'eeee0002', html: '<h2>Two</h2>' },
+      ],
+    });
+    const el = t.section(ID).querySelector('.sl-block') as HTMLElement;
+    const place = exercisePlace(el);
+    const opened = exerciseOf(el) as string;
+    el.classList.add('editing-code');
+    const other = { userId: 'user-you', name: 'Grace Hopper', color: '#f00' };
+    return {
+      ...t,
+      opened,
+      /** Saves, with the server answering. */
+      async save(json: string, over = opened) {
+        const saving = saveExercise(place, json, over, (id, edit) => t.bridge.editSlide(id, edit));
+        const relay = setInterval(() => t.session.ack(), 5);
+        const saved = await saving;
+        clearInterval(relay);
+        t.session.ack();
+        return saved;
+      },
+      theyWrite: (html: string) =>
+        t.remote.transact(() => (deckSlides(t.remote).get(ID) as Y.Map<unknown>).set('html', html)),
+      theyHold: () =>
+        acquireLock(
+          t.remote,
+          ID,
+          { ...other, clientId: t.remote.clientID },
+          { now: Date.now(), connected: new Set([t.remote.clientID]) }
+        ),
+      stored: () => {
+        const holder = document.createElement('div');
+        holder.innerHTML = t.remoteHtml(ID) as string;
+        return { text: holder.querySelector('h2')?.textContent, exercise: exerciseOf(holder) };
+      },
+    };
+  }
+
+  test('an undisturbed save is stored', async () => {
+    const t = openDialog();
+    expect(await t.save(exercise('Mine'))).toBeNull();
+    expect(JSON.parse(t.stored().exercise!).title).toBe('Mine');
+    expect(t.remoteHtml(ID)).not.toContain('editing-code');
+    t.bridge.destroy();
+  });
+
+  test('a change made to the slide meanwhile and the exercise are both kept', async () => {
+    const t = openDialog();
+    t.theyWrite(slide('Changed'));
+    t.bridge.render();
+    // Held back while the dialog is open.
+    expect(t.section(ID).querySelector('h2')?.textContent).toBe('One');
+    expect(await t.save(exercise('Mine'))).toBeNull();
+    expect(t.stored().text).toBe('Changed');
+    expect(JSON.parse(t.stored().exercise!).title).toBe('Mine');
+    expect(t.notices).toEqual([]);
+    t.bridge.destroy();
+  });
+
+  test('a slide someone holds is refused by name, and can be saved once they leave', async () => {
+    const t = openDialog();
+    t.theyHold();
+    t.theyWrite(slide('Theirs'));
+    t.bridge.render();
+    expect(await t.save(exercise('Mine'))).toEqual({
+      problem: 'Grace Hopper is editing this slide.',
+    });
+    expect(t.stored().exercise).toBe(t.opened);
+    t.remote.transact(() => t.remote.getMap('locks').delete(ID));
+    expect(await t.save(exercise('Mine'))).toBeNull();
+    expect(t.stored().text).toBe('Theirs');
+    expect(JSON.parse(t.stored().exercise!).title).toBe('Mine');
+    t.bridge.destroy();
+  });
+
+  test('an exercise saved by someone else is handed back, and replaced only when asked', async () => {
+    const t = openDialog();
+    const theirs = newExerciseBlock(document, 'blk00001', exercise('Theirs'));
+    t.theyWrite(slide('One', theirs.outerHTML));
+    const saved = await t.save(exercise('Mine'));
+    expect(saved).toEqual({ changed: exerciseOf(theirs) });
+    expect(JSON.parse(t.stored().exercise!).title).toBe('Theirs');
+    expect(await t.save(exercise('Mine'), exerciseOf(theirs)!)).toBeNull();
+    expect(JSON.parse(t.stored().exercise!).title).toBe('Mine');
+    t.bridge.destroy();
+  });
+
+  test('a block or a slide that is gone is said', async () => {
+    const t = openDialog();
+    t.theyWrite('<h2>One</h2>');
+    expect(await t.save(exercise('Mine'))).toEqual({ problem: EXERCISE_GONE_MESSAGE });
+    t.remote.transact(() => {
+      deckSlides(t.remote).delete(ID);
+    });
+    await tick(20);
+    expect(await t.save(exercise('Mine'))).toEqual({ problem: SLIDE_GONE_MESSAGE });
+    t.bridge.destroy();
+  });
+
+  test('with no answer from the server nothing is written, and that is said', async () => {
+    const t = openDialog();
+    let ran = false;
+    const refused = await t.bridge.editSlide(ID, () => (ran = true), 120);
+    expect(refused).toBe(NOT_SAVED_MESSAGE);
+    expect(ran).toBe(false);
+    t.bridge.destroy();
+  });
+
+  test('outside live editing it is stored in place, or said to be gone', async () => {
+    const t = setup({ ...DECK, slides: [{ id: ID, html: slide('One') }] });
+    const el = t.section(ID).querySelector('.sl-block') as HTMLElement;
+    const place = exercisePlace(el);
+    const opened = exerciseOf(el) as string;
+    expect(await saveExercise(place, exercise('Mine'), opened, null)).toBeNull();
+    expect(JSON.parse(exerciseOf(el)!).title).toBe('Mine');
+    const now = exerciseOf(el) as string;
+    el.remove();
+    expect(await saveExercise(place, exercise('Again'), now, null)).toEqual({
+      problem: EXERCISE_GONE_MESSAGE,
+    });
     t.bridge.destroy();
   });
 });

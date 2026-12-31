@@ -34,7 +34,10 @@ import type * as Y from 'yjs';
 import type { Awareness } from 'y-protocols/awareness';
 import { FRAGMENT } from '@classmoji/page-schema/constants';
 import type { CollabUser } from '@classmoji/collab';
+import { canRun } from '@classmoji/ui-components/code-exercise';
+import { useReaderSurface } from '~/components/reader/readerSurface.ts';
 import { drawableBlocks } from '~/utils/drawableBlocks.ts';
+import type { CodeExerciseEditorAccess } from './codeExerciseSave.ts';
 import { kindOfFilename, type UploadCapability } from '@classmoji/services/media/router';
 
 import {
@@ -142,6 +145,8 @@ export interface PageEditorHandle {
    * (`useStaleTermRecovery`). `removed` means save again.
    */
   recoverUnknownTerms?: RecoverUnknownTerms;
+  /** Where the code exercise dialog saves; null while the page is not editable. */
+  codeExercises: () => CodeExerciseEditorAccess | null;
 }
 
 /**
@@ -460,8 +465,15 @@ const PageEditor = forwardRef(function PageEditor(
       // Plain text a person can paste anywhere (lossy by design).
       getMarkdown: () => editor.blocksToMarkdownLossy(editor.document),
       recoverUnknownTerms: staleTerms.recover,
+      codeExercises: () =>
+        editable
+          ? {
+              getBlock: id => editor.getBlock(id),
+              updateBlock: (id, update) => editor.updateBlock(id, update),
+            }
+          : null,
     }),
-    [editor, staleTerms.recover]
+    [editor, staleTerms.recover, editable]
   );
 
   // Baseline capture (P2): hand the parent this editor's normalized document
@@ -505,6 +517,9 @@ const PageEditor = forwardRef(function PageEditor(
     [pageId, sectionStats]
   );
 
+  // A code exercise is offered only where it would run.
+  const offerExercises = canRun(useReaderSurface().codeExercises?.runner ?? null);
+
   // Slash menu: default + multi-column + custom blocks
   const getAllSlashMenuItems = useMemo(() => {
     return (editor: PageBlockEditor) => {
@@ -536,9 +551,10 @@ const PageEditor = forwardRef(function PageEditor(
       });
 
       // Add custom blocks
+      const customItems = customSlashMenuItems.filter(item => offerExercises || !item.codeExercise);
       const allItems: Array<(typeof filteredItems)[number] & { placeAfter?: string }> = [
         ...filteredItems,
-        ...customSlashMenuItems.map(item => ({
+        ...customItems.map(item => ({
           title: item.title,
           subtext: item.subtext,
           aliases: item.aliases,
@@ -555,7 +571,7 @@ const PageEditor = forwardRef(function PageEditor(
       // after their plain counterparts.
       return arrangeSlashMenuItems(allItems);
     };
-  }, []);
+  }, [offerExercises]);
 
   return (
     // `position: relative` makes this wrapper the containing block of

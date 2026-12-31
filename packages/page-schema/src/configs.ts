@@ -127,6 +127,16 @@ export const lockedSectionConfig = {
   content: 'none' as const,
 };
 
+/** Code a student edits and runs in the page. */
+export const codeExerciseConfig = {
+  type: 'codeExercise' as const,
+  propSchema: {
+    /** JSON string in Mojishell's exercise format (`@classmoji/utils/code-exercise`). */
+    exercise: { default: '' },
+  },
+  content: 'none' as const,
+};
+
 /**
  * The image block keeps BlockNote's own config (the app overrides only its
  * render, to add srcset/sizes). Re-exported so the app takes it from here too.
@@ -150,6 +160,7 @@ export const customBlockConfigs = {
   pageLink: pageLinkConfig,
   navGrid: navGridConfig,
   lockedSection: lockedSectionConfig,
+  codeExercise: codeExerciseConfig,
 } as const;
 
 export type CustomBlockType = keyof typeof customBlockConfigs;

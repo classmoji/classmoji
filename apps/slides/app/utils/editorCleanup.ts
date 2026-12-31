@@ -12,6 +12,7 @@
 
 import { RUNTIME_SECTION_ATTRS } from '@classmoji/services/slides/runtime-attrs';
 
+import { cleanCodeExerciseBlocks } from './codeExerciseBlocks.ts';
 import { cleanSandpackBlocks } from './sandpackBlocks.ts';
 
 export function cleanupEditorContainer(container: Element): void {
@@ -36,6 +37,9 @@ export function cleanupEditorContainer(container: Element): void {
   // Sandpack embeds: strip the live editor's additions (React mount, typed
   // text), keep the stored embed, its attributes and its files payload.
   cleanSandpackBlocks(container);
+
+  // Code exercises: the same, around their stored JSON.
+  cleanCodeExerciseBlocks(container);
 
   // Reveal runtime position classes.
   container.querySelectorAll('.present, .past, .future').forEach(el => {
