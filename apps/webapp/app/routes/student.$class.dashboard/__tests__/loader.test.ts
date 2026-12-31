@@ -444,6 +444,43 @@ describe('student dashboard loader — recent grades', () => {
     expect(JSON.stringify(data.feedback)).not.toContain('Hidden lab');
   });
 
+  it('adds a released file upload grade by when it was graded, and none before release', async () => {
+    listForStudentMock.mockResolvedValue([
+      gradedRepo(),
+      courseworkRow({
+        assignmentId: 'a-essay',
+        type: 'SUBMISSION',
+        title: 'Essay',
+        done: true,
+        scoreEmoji: 'star',
+        scoredAt: '2026-09-21T12:00:00.000Z',
+        href: '/student/test-class/handins/a-essay?from=assignments',
+      }),
+      // Submitted, its grade not released: the row carries none.
+      courseworkRow({ assignmentId: 'a-held', type: 'SUBMISSION', done: true, scoreEmoji: null }),
+    ]);
+
+    const data = await (await loader(loaderArgs())).data;
+
+    const href = '/student/test-class/handins/a-essay?from=dashboard';
+    expect(data.feedback.map(f => f.id)).toEqual(['handin-a-essay', 'ra-old']);
+    expect(data.feedback[0]).toMatchObject({
+      kind: 'SUBMISSION',
+      assignmentTitle: 'Essay',
+      closedAt: '2026-09-21T12:00:00.000Z',
+      scoreEmoji: 'star',
+      href,
+    });
+    // The weekly summary's "Grades for … were just released".
+    expect(data.recentlyGraded[0]).toEqual({
+      assignmentId: 'a-essay',
+      title: 'Essay',
+      gradedAt: '2026-09-21T12:00:00.000Z',
+      href,
+    });
+    expect(data.recentlyGraded).toHaveLength(2);
+  });
+
   it('shows no repo grade before it is released', async () => {
     listForStudentMock.mockResolvedValue([
       gradedRepo({

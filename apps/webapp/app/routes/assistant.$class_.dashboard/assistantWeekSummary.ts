@@ -1,8 +1,19 @@
 import dayjs, { type Dayjs } from 'dayjs';
 import { dayOf, startOfWeek } from '~/components/features/dashboard/daybook/week';
 import type { WeekEvent } from '~/components/features/dashboard/daybook/WeeklyCalendarCard';
-import type { WeekSummaryClause, WeekSummaryResult } from '~/components/features/dashboard/daybook/weekSummary';
-import { assessmentClause, chooseClauses, plain, strong, weekMeetingClause } from '~/components/features/dashboard/daybook/weekSummaryShared';
+import type {
+  WeekSummaryClause,
+  WeekSummaryResult,
+} from '~/components/features/dashboard/daybook/weekSummary';
+import {
+  assessmentClause,
+  chooseClauses,
+  plain,
+  strong,
+  waitingUploadsClause,
+  weekMeetingClause,
+  type WaitingUploadsItem,
+} from '~/components/features/dashboard/daybook/weekSummaryShared';
 
 /** One of this grader's own assigned submissions that needs attention (see `~/utils/gradingNeedsAttention`). */
 export interface AssistantQueueItem {
@@ -26,6 +37,8 @@ export interface AssistantRegradeRequestItem {
  */
 export const generateAssistantWeekSummary = (
   queue: AssistantQueueItem[],
+  /** Every assistant's: file uploads have no assigned grader. The longest waiting first. */
+  waitingUploads: WaitingUploadsItem[],
   openRegradeRequests: AssistantRegradeRequestItem[],
   calendarEvents: WeekEvent[],
   gradingHref: string,
@@ -56,21 +69,39 @@ export const generateAssistantWeekSummary = (
   // clause, but only once the class has had something due to grade — a
   // brand-new class with no past deadline hasn't earned "all caught up", it
   // simply has nothing yet. An open regrade request of this grader's own
-  // also blocks it, same as the owner/teacher summary.
+  // also blocks it, same as the owner/teacher summary, and so does any file
+  // upload waiting for a grade.
+  // While file uploads wait too, both sentences are always shown (`keep`):
+  // one without the other would read as all there is to grade.
+  const keep: WeekSummaryClause[] = [];
   if (queue.length > 0) {
-    candidates.push({
+    const own: WeekSummaryClause = {
       segments: [
         plain("You've got "),
         strong(`${queue.length} submission${queue.length === 1 ? '' : 's'}`),
         plain(' to grade.'),
       ],
       chip: { label: 'Open grading queue', href: gradingHref },
-    });
-  } else if (hasPastDueAssignment && openRegradeRequests.length === 0) {
+    };
+    candidates.push(own);
+    if (waitingUploads.length > 0) keep.push(own);
+  } else if (
+    hasPastDueAssignment &&
+    openRegradeRequests.length === 0 &&
+    waitingUploads.length === 0
+  ) {
     candidates.push({
       segments: [plain("You're all caught up on grading — nice job! ✨")],
       chip: null,
     });
+  }
+
+  // 3.5. File uploads waiting for a grade, whoever grades them. One clause: the
+  // chip opens the assignment waiting longest, and "To grade" lists them all.
+  const uploads = waitingUploadsClause(waitingUploads);
+  if (uploads) {
+    candidates.push(uploads);
+    keep.push(uploads);
   }
 
   // 4. Oldest-waiting callout: the single item that has sat longest,
@@ -104,5 +135,5 @@ export const generateAssistantWeekSummary = (
     });
   }
 
-  return { clauses: chooseClauses(candidates) };
+  return { clauses: chooseClauses(candidates, keep) };
 };

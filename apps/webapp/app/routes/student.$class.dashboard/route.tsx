@@ -269,10 +269,11 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     const laterWindow = laterDaybookWindow(fetchWindow.to, clientCoursework, [], serverNow);
     const laterEventsRaw = laterWindow ? await fetchCalendar(laterWindow) : [];
     const { weekEvents, daybookEvents } = buildWeekAndDaybookEvents(weekEventsRaw, laterEventsRaw);
-    // Recent grades: released repo grades (emoji, as on the Assignments page)
-    // and quiz grades (the counting attempt's grade as the classroom's emoji,
-    // shown as soon as it completes; never the number, E1), newest first. Both come from the coursework rows, so a grade
-    // shows here only for an assignment the student can see there.
+    // Recent grades: released repo and file upload grades (emoji, as on the
+    // Assignments page) and quiz grades (the counting attempt's grade as the
+    // classroom's emoji, shown as soon as it completes; never the number, E1),
+    // newest first. All come from the coursework rows, so a grade shows here
+    // only for an assignment the student can see there.
     const repoFeedback: FeedbackItem[] = coursework.flatMap(row =>
       row.repo && row.repo.gradesReleased && row.repo.grades.length > 0
         ? [
@@ -309,7 +310,20 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
         lateHours: row.numLateHours,
         href: row.href,
       }));
-    const feedback: FeedbackItem[] = [...repoFeedback, ...quizFeedback]
+    // A file upload's row carries its grade only once grades are released.
+    const gradedUploads = coursework.filter(row => row.type === 'SUBMISSION' && row.scoreEmoji);
+    const uploadFeedback: FeedbackItem[] = gradedUploads.map(row => ({
+      id: `handin-${row.assignmentId}`,
+      kind: 'SUBMISSION' as const,
+      assignmentTitle: row.title,
+      closedAt: row.scoredAt,
+      graders: [],
+      grades: [],
+      issueUrl: null,
+      scoreEmoji: row.scoreEmoji ?? null,
+      href: row.href,
+    }));
+    const feedback: FeedbackItem[] = [...repoFeedback, ...quizFeedback, ...uploadFeedback]
       .sort((a, b) => {
         const at = a.closedAt ? new Date(a.closedAt).getTime() : 0;
         const bt = b.closedAt ? new Date(b.closedAt).getTime() : 0;
@@ -332,7 +346,7 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
             },
           ];
         }
-        if (row.type === 'QUIZ' && row.score !== null) {
+        if ((row.type === 'QUIZ' && row.score !== null) || gradedUploads.includes(row)) {
           return [
             {
               assignmentId: row.assignmentId,

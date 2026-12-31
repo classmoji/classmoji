@@ -204,6 +204,13 @@ const StepReview = ({
               </code>
             </div>
           )}
+          {/* The Details step's checkbox, in its own words. */}
+          {noRepositories && (
+            <div className="flex justify-between">
+              <span className="text-ink-3">Students don&rsquo;t need a Github account</span>
+              <span className="font-medium">Yes</span>
+            </div>
+          )}
         </div>
       </Card>
 

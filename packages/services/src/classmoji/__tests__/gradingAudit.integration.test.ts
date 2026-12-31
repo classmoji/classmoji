@@ -823,6 +823,70 @@ describe.skipIf(!RUN)('grading services write their audit rows (integration)', (
   // ─── grade release ─────────────────────────────────────────────────────────
 
   describe('setGradesReleased', () => {
+    it('stores the release date with the flag: kept on a repeat, cleared on hiding', async () => {
+      const { assignmentId } = await makeSubmission(X);
+      const stored = async (id = assignmentId) =>
+        (
+          await prisma.assignment.findUniqueOrThrow({
+            where: { id },
+            select: { grades_released_at: true },
+          })
+        ).grades_released_at;
+      const release = (released: boolean) =>
+        assignmentService.setGradesReleased({
+          assignmentId,
+          classroomId: X.classroomId,
+          released,
+          actor: null,
+        });
+
+      expect(await stored()).toBeNull();
+      const start = Date.now();
+      await release(true);
+      const first = await stored();
+      expect(first!.getTime()).toBeGreaterThanOrEqual(start);
+      // A second release, and a write of other fields, keep the date.
+      await release(true);
+      await assignmentService.update(assignmentId, { weight: 8 });
+      expect(await stored()).toEqual(first);
+      await release(false);
+      expect(await stored()).toBeNull();
+
+      // The other writers of the flag store it too.
+      await assignmentService.updateInClassroom(assignmentId, X.classroomId, {
+        grades_released: true,
+      });
+      const viaClassroom = await stored();
+      expect(viaClassroom).toBeInstanceOf(Date);
+      await assignmentService.updateInClassroom(assignmentId, X.classroomId, { weight: 9 });
+      await assignmentService.releaseGrades(assignmentId);
+      expect(await stored()).toEqual(viaClassroom);
+      await assignmentService.updateInClassroom(assignmentId, X.classroomId, {
+        grades_released: false,
+      });
+      expect(await stored()).toBeNull();
+      await assignmentService.releaseGrades(assignmentId);
+      expect(await stored()).toBeInstanceOf(Date);
+
+      const { module_id, repository_id } = await prisma.assignment.findUniqueOrThrow({
+        where: { id: assignmentId },
+      });
+      const make = async (title: string, grades_released: boolean) =>
+        stored(
+          (
+            await assignmentService.create({
+              module_id,
+              repository_id,
+              type: 'REPO',
+              title,
+              grades_released,
+            })
+          ).id
+        );
+      expect(await make('Made released', true)).toBeInstanceOf(Date);
+      expect(await make('Made hidden', false)).toBeNull();
+    });
+
     it('records a flip once, in assignment_update’s shape with the previous value', async () => {
       const { assignmentId } = await makeSubmission(X);
       const release = (released: boolean, actor: AuditActor | null) =>

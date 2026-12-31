@@ -23,7 +23,7 @@
  */
 import { renderToStaticMarkup } from 'react-dom/server';
 import { createMemoryRouter, RouterProvider } from 'react-router';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RegradeRequestRowData } from '~/components/features/regrade/types';
 
 const role = vi.hoisted(() => ({ current: 'ASSISTANT' }));
@@ -74,6 +74,13 @@ vi.mock('~/components/features/grading/RegradeRequestedButton', () => ({
 vi.mock('@classmoji/ui-components', async importOriginal => ({
   ...(await importOriginal<typeof import('@classmoji/ui-components')>()),
   useCallout: () => ({ show: vi.fn() }),
+}));
+
+// Whether the class's students need no git account (it has no repositories).
+const noRepos = vi.hoisted(() => ({ current: false }));
+vi.mock('@classmoji/utils', async importOriginal => ({
+  ...(await importOriginal<typeof import('@classmoji/utils')>()),
+  studentsWithoutGit: () => noRepos.current,
 }));
 
 const { default: RegradeRequestsTable } = await import('../RegradeRequestsTable');
@@ -184,6 +191,30 @@ const text = (html: string) =>
     .replace(/<[^>]+>/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
+
+describe('RegradeRequestsTable, a student with no requests', () => {
+  beforeEach(() => {
+    role.current = 'STUDENT';
+  });
+  afterEach(() => {
+    noRepos.current = false;
+  });
+
+  it('points to the button where there is one', () => {
+    const flat = text(render([], '/student/cs1/regrade-requests'));
+    expect(flat).toContain('Request regrade/resubmit');
+    expect(flat).toContain('Submit your first request to get started.');
+  });
+
+  it('points to the attempt page and comments in a class without repositories', () => {
+    noRepos.current = true;
+    const flat = text(render([], '/student/cs1/regrade-requests'));
+    expect(flat).not.toContain('Request regrade/resubmit');
+    expect(flat).not.toContain('Submit your first request');
+    expect(flat).toContain('open your attempt and request a regrade there');
+    expect(flat).toContain('leave a comment on your submission');
+  });
+});
 
 describe('RegradeRequestsTable, staff', () => {
   beforeEach(() => {

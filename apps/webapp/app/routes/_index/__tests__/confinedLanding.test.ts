@@ -72,6 +72,16 @@ describe('landing loader, confined launch session', () => {
     expect(data).toMatchObject({ redirectPath: null });
   });
 
+  it('passes on the invite page’s wish for email first, and only that value', async () => {
+    mocks.getSession.mockResolvedValue(null);
+    expect(await load('/?redirect=%2Fjoin%2Fabc&email_first=1')).toMatchObject({
+      redirectPath: '/join/abc',
+      emailFirst: true,
+    });
+    expect(await load('/?email_first=no')).toMatchObject({ emailFirst: false });
+    expect(await load()).toMatchObject({ emailFirst: false });
+  });
+
   it('treats a refused session read as signed out', async () => {
     mocks.getSession.mockRejectedValue(Object.assign(new Error('no'), { name: 'APIError' }));
 

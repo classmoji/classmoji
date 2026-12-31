@@ -2,8 +2,19 @@ import dayjs, { type Dayjs } from 'dayjs';
 import { dayOf, MEETING_TYPES, startOfWeek } from '~/components/features/dashboard/daybook/week';
 import type { WeekEvent } from '~/components/features/dashboard/daybook/WeeklyCalendarCard';
 import type { DaybookEvent } from '~/components/features/dashboard/daybook/daybook';
-import type { WeekSummaryClause, WeekSummaryResult } from '~/components/features/dashboard/daybook/weekSummary';
-import { assessmentClause, chooseClauses, plain, strong, weekMeetingClause } from '~/components/features/dashboard/daybook/weekSummaryShared';
+import type {
+  WeekSummaryClause,
+  WeekSummaryResult,
+} from '~/components/features/dashboard/daybook/weekSummary';
+import {
+  assessmentClause,
+  chooseClauses,
+  plain,
+  strong,
+  waitingUploadsClause,
+  weekMeetingClause,
+  type WaitingUploadsItem,
+} from '~/components/features/dashboard/daybook/weekSummaryShared';
 
 export interface UnpublishedSoonItem {
   assignmentId: string;
@@ -35,7 +46,11 @@ const draftLinkedToMeetingClause = (
   if (!draft) return null;
   const when = dayOf(meeting.start_time, today).isSame(today, 'day') ? "today's" : "tomorrow's";
   return {
-    segments: [plain('Heads up — '), strong(draft.title), plain(` is linked to ${when} class but is still a draft.`)],
+    segments: [
+      plain('Heads up — '),
+      strong(draft.title),
+      plain(` is linked to ${when} class but is still a draft.`),
+    ],
     chip: null,
   };
 };
@@ -51,6 +66,8 @@ const draftLinkedToMeetingClause = (
  */
 export const generateStaffWeekSummary = (
   needsAttentionCount: number,
+  /** File uploads waiting for a grade, the longest waiting first. Null when they could not be read: then nothing claims the grading is done. */
+  waitingUploads: WaitingUploadsItem[] | null,
   openRegradeRequests: number,
   unpublishedSoon: UnpublishedSoonItem[] | null,
   calendarEvents: WeekEvent[],
@@ -90,22 +107,45 @@ export const generateStaffWeekSummary = (
   // brand-new class with no past deadline hasn't earned "all caught up", it
   // simply has nothing yet. Open regrade requests also block it: a grader
   // isn't "all caught up" while a request is still waiting on them, even
-  // with nothing left in the regular queue.
+  // with nothing left in the regular queue. So does any file upload waiting
+  // for a grade: those are not in the repository queue.
+  // Both kinds of work share one sentence. While uploads wait, that sentence is
+  // always shown (`keep`): dropped, it would read as nothing left to grade.
+  let keep: WeekSummaryClause[] = [];
+  const uploadCount = (waitingUploads ?? []).reduce((sum, item) => sum + item.waiting, 0);
   if (needsAttentionCount > 0) {
-    candidates.push({
+    const queue: WeekSummaryClause = {
       segments: [
-        strong(
-          `${needsAttentionCount} submission${needsAttentionCount === 1 ? '' : 's'}`
-        ),
-        plain(' could use a look.'),
+        strong(`${needsAttentionCount} submission${needsAttentionCount === 1 ? '' : 's'}`),
+        ...(uploadCount > 0
+          ? [
+              plain(' could use a look, and '),
+              strong(`${uploadCount} file upload${uploadCount === 1 ? '' : 's'}`),
+              plain(` ${uploadCount === 1 ? 'is' : 'are'} waiting for a grade.`),
+            ]
+          : [plain(' could use a look.')]),
       ],
       chip: { label: 'Open grading queue', href: gradingHref },
-    });
-  } else if (hasPastDueAssignment && openRegradeRequests === 0) {
+    };
+    candidates.push(queue);
+    if (uploadCount > 0) keep = [queue];
+  } else if (
+    hasPastDueAssignment &&
+    openRegradeRequests === 0 &&
+    waitingUploads !== null &&
+    waitingUploads.length === 0
+  ) {
     candidates.push({
       segments: [plain("You're all caught up on grading — nice job! ✨")],
       chip: null,
     });
+  }
+
+  // 3.5. Only file uploads wait: name where, with a link.
+  const uploads = needsAttentionCount > 0 ? null : waitingUploadsClause(waitingUploads ?? []);
+  if (uploads) {
+    candidates.push(uploads);
+    keep = [uploads];
   }
 
   // 4. OWNER only: due or opening this week, still unpublished.
@@ -128,12 +168,14 @@ export const generateStaffWeekSummary = (
     candidates.push({
       segments: [
         plain("You've got "),
-        strong(`${openRegradeRequests} open regrade request${openRegradeRequests === 1 ? '' : 's'}`),
+        strong(
+          `${openRegradeRequests} open regrade request${openRegradeRequests === 1 ? '' : 's'}`
+        ),
         plain(' to look at.'),
       ],
       chip: { label: 'Review requests', href: regradeRequestsHref },
     });
   }
 
-  return { clauses: chooseClauses(candidates) };
+  return { clauses: chooseClauses(candidates, keep) };
 };

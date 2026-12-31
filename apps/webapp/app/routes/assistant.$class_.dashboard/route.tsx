@@ -23,11 +23,15 @@ import {
   type DaybookEvent,
 } from '~/components/features/dashboard/daybook/daybook';
 import { eventFetchWindow, startOfWeek } from '~/components/features/dashboard/daybook/week';
+import type { WaitingUploadsItem } from '~/components/features/dashboard/daybook/weekSummaryShared';
 import { fetchStaffRegradeRequests } from '~/components/features/dashboard/daybook/staffRegradeRequests.server';
 import type { StaffRegradeRequestItem } from '~/components/features/dashboard/StaffRegradeRequestsPanel';
 import type { RecentlyViewedItem } from '@classmoji/services';
 import RecentlyViewedCard from '~/components/features/dashboard/RecentlyViewedCard';
-import { generateAssistantWeekSummary, type AssistantRegradeRequestItem } from './assistantWeekSummary';
+import {
+  generateAssistantWeekSummary,
+  type AssistantRegradeRequestItem,
+} from './assistantWeekSummary';
 import GradingQueueCard, { type GradingQueueItem } from './GradingQueueCard';
 
 interface DashboardData {
@@ -40,6 +44,8 @@ interface DashboardData {
   /** Every published assignment's due/opens dates, classroom-wide — the daybook's regular 'due'/'out' cards. */
   coursework: DaybookCourseworkRow[];
   queue: GradingQueueItem[];
+  /** File uploads waiting for a grade, by assignment; the same for every assistant, less their own work. */
+  waitingUploads: WaitingUploadsItem[];
   recentlyViewed: RecentlyViewedItem[];
   regradeRequests: StaffRegradeRequestItem[];
   /** Open regrade requests on this grader's own assigned repo assignments only — a quiz request has no assigned grader, so none ever land here (see `ownOpenRegradeRequests`'s own comment). */
@@ -71,7 +77,12 @@ export const loader = async ({ request, params, url }: Route.LoaderArgs) => {
   const regradeRequestsHref = `/${rolePrefix}/${classSlug}/regrade-requests`;
   const pagesUrl = process.env.PAGES_URL || 'http://localhost:7100';
   const slidesUrl = process.env.SLIDES_URL || 'http://localhost:6500';
-  const resourceContext: ResourceLinkContext = { classSlug: classSlug!, rolePrefix, pagesUrl, slidesUrl };
+  const resourceContext: ResourceLinkContext = {
+    classSlug: classSlug!,
+    rolePrefix,
+    pagesUrl,
+    slidesUrl,
+  };
 
   const dataPromise = (async (): Promise<DashboardData> => {
     // Read once for `fetchWindow` here and, only when the coursework dates
@@ -89,20 +100,37 @@ export const loader = async ({ request, params, url }: Route.LoaderArgs) => {
           // see draft page/slide links (view-only), never forms management.
           { canSeeDrafts: true }
         )
-        .catch((): Awaited<ReturnType<typeof ClassmojiService.calendar.getClassroomCalendar>> => []);
-    const [weekEventsRaw, assignedGraderItems, allAssignments] = await Promise.all([
+        .catch(
+          (): Awaited<ReturnType<typeof ClassmojiService.calendar.getClassroomCalendar>> => []
+        );
+    const [weekEventsRaw, assignedGraderItems, allAssignments, waitingHandIns] = await Promise.all([
       fetchCalendar(fetchWindow),
       ClassmojiService.gitRepoAssignmentGrader.findAssignedByGrader(userId, classroom.id),
       ClassmojiService.assignment.listForClassroom(classroom.id),
+      ClassmojiService.assignmentSubmission.waitingForStaff(classroom.id, userId),
     ]);
 
-    // Every submission assigned to this grader (student data): recorded once
-    // read, before it is streamed.
+    // Every submission assigned to this grader, and how many file uploads wait
+    // for a grade (student data): recorded once read, before it is streamed.
     await recordView(request, gate, {
       resourceType: 'GIT_REPO_ASSIGNMENT',
       tool: 'web:dashboard.grading',
       data: { count: assignedGraderItems.length },
     });
+    if (waitingHandIns.length > 0) {
+      await recordView(request, gate, {
+        resourceType: 'ASSIGNMENT_SUBMISSION',
+        tool: 'web:dashboard.handins',
+        data: { count: waitingHandIns.reduce((sum, a) => sum + a.waiting, 0) },
+      });
+    }
+    const waitingUploads: WaitingUploadsItem[] = waitingHandIns.map(a => ({
+      assignmentId: a.id,
+      title: a.title,
+      waiting: a.waiting,
+      oldestSubmittedAt: a.oldestSubmittedAt,
+      href: `/${rolePrefix}/${classSlug}/handins/${encodeURIComponent(a.id)}?from=dashboard`,
+    }));
 
     const coursework: DaybookCourseworkRow[] = buildCourseworkRows(allAssignments, {
       rolePrefix,
@@ -147,9 +175,8 @@ export const loader = async ({ request, params, url }: Route.LoaderArgs) => {
     // presence feature, read by the /assistant layout loader): this
     // dashboard card has its own flag, so turning one off never silences
     // the other.
-    const { recentlyViewed: recentlyViewedEnabled } = ClassmojiService.resourceView.resourceViewFlags(
-      classroom.settings
-    );
+    const { recentlyViewed: recentlyViewedEnabled } =
+      ClassmojiService.resourceView.resourceViewFlags(classroom.settings);
     const recentlyViewed = recentlyViewedEnabled
       ? await ClassmojiService.resourceView.getRecentlyViewedByUser({
           userId,
@@ -190,7 +217,9 @@ export const loader = async ({ request, params, url }: Route.LoaderArgs) => {
       assignedGraderItems.map(item => item.git_repo_assignment.id)
     );
     const ownOpenRegradeRequests: AssistantRegradeRequestItem[] = allRequests
-      .filter(r => r.git_repo_assignment_id && assignedRepoAssignmentIds.has(r.git_repo_assignment_id))
+      .filter(
+        r => r.git_repo_assignment_id && assignedRepoAssignmentIds.has(r.git_repo_assignment_id)
+      )
       .map(r => ({ id: r.id, createdAt: r.created_at }));
 
     const hasPastDueAssignment = computeHasPastDueAssignment(allAssignments, serverNow);
@@ -203,6 +232,7 @@ export const loader = async ({ request, params, url }: Route.LoaderArgs) => {
       resourceContext,
       coursework,
       queue,
+      waitingUploads,
       recentlyViewed,
       regradeRequests,
       ownOpenRegradeRequests,
@@ -240,6 +270,7 @@ const AssistantDashboard = ({ loaderData }: Route.ComponentProps) => {
                       title: q.title,
                       lastTouchedAt: q.lastTouchedAt,
                     })),
+                    d.waitingUploads,
                     d.ownOpenRegradeRequests,
                     d.weekEvents,
                     gradingHref,
@@ -261,6 +292,7 @@ const AssistantDashboard = ({ loaderData }: Route.ComponentProps) => {
                 <RecentlyViewedCard items={d.recentlyViewed} />
                 <GradingQueueCard
                   queue={d.queue}
+                  waitingUploads={d.waitingUploads}
                   regradeRequests={d.regradeRequests}
                   gradingHref={gradingHref}
                 />

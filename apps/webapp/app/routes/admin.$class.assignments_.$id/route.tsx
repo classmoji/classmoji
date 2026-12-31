@@ -28,6 +28,7 @@ import SubmissionsTable, {
   type SubmissionsRepo,
   matchesFilter,
 } from './SubmissionsTable';
+import { submissionCounts } from './submissionCounts';
 import type { Route } from './+types/route';
 import { classroomForClient } from '~/utils/classroomForClient';
 import { withContributions } from '~/utils/repoContributions.server';
@@ -198,7 +199,8 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
   ]);
   const instructionsPage = primaryPages[assignment.id] ?? null;
 
-  // The creator's own Student view: listed like any student, tagged in the table.
+  // The creator's own Student view: listed like any student, tagged in the
+  // table, and left out of the counts.
   const testStudentIds = new Set(students.filter(s => s.is_test_student).map(s => s.id));
   return {
     assignment,
@@ -217,7 +219,7 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     // viewing as someone (it is shown under its author's name).
     canWriteFeedback: canMutate(classroom, membership?.role) && !impersonatedBy,
     autogradingTestCount: autogradingTests.length,
-    studentCount: students.length,
+    studentCount: students.length - testStudentIds.size,
     modules: modules.map(m => ({ id: m.id, title: m.title })),
     repositories: repositories.map(r => ({
       id: r.id,
@@ -295,24 +297,8 @@ const AssignmentPage = ({ loaderData, params }: Route.ComponentProps) => {
   const gitOrgLogin = classroom.git_organization?.login;
   const rows = repos as unknown as SubmissionsRepo[];
 
-  const stats = useMemo(() => {
-    let submitted = 0;
-    let late = 0;
-    let graded = 0;
-    let ungraded = 0;
-    for (const repo of rows) {
-      const s = repo.submission;
-      if (!s) continue;
-      const hasGrades = (s.grades?.length ?? 0) > 0;
-      if (s.status === 'CLOSED') submitted += 1;
-      if (s.is_late && !s.is_late_override) late += 1;
-      if (hasGrades) graded += 1;
-      // Waiting on a grader: submitted and not yet graded. An unsubmitted
-      // row is not "ungraded", it is missing (its own tile and filter).
-      if (s.status === 'CLOSED' && !hasGrades) ungraded += 1;
-    }
-    return { submitted, late, graded, ungraded };
-  }, [rows]);
+  // Independent of the search box; test students left out.
+  const stats = useMemo(() => submissionCounts(rows), [rows]);
 
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -325,15 +311,6 @@ const AssignmentPage = ({ loaderData, params }: Route.ComponentProps) => {
       return `${who} ${repo.name}`.toLowerCase().includes(q);
     });
   }, [rows, filter, query, isIndividual]);
-
-  // Independent of the search box, like the stat tiles above.
-  const filterCounts = useMemo(() => {
-    const counts = {} as Record<SubmissionFilter, number>;
-    for (const f of FILTERS) {
-      counts[f.key] = rows.filter(repo => matchesFilter(repo, f.key)).length;
-    }
-    return counts;
-  }, [rows]);
 
   // Scope the loading state to the autograde request (the fetcher is shared).
   const isAutograding =
@@ -527,7 +504,7 @@ const AssignmentPage = ({ loaderData, params }: Route.ComponentProps) => {
             <span>
               {isIndividual ? 'Student' : 'Team'} {web.isGitLab ? 'projects' : 'repos'}{' '}
               <span className="text-ink-1 font-medium">
-                {rows.length}
+                {stats.total}
                 {isIndividual ? ` of ${studentCount}` : ''}
               </span>
             </span>
@@ -570,27 +547,31 @@ const AssignmentPage = ({ loaderData, params }: Route.ComponentProps) => {
           value={
             <>
               {stats.submitted}{' '}
-              <span className="text-sm font-medium text-ink-3">of {rows.length}</span>
+              <span className="text-sm font-medium text-ink-3">of {stats.total}</span>
             </>
           }
         />
-        <Stat label="Late" value={stats.late} tone={stats.late ? 'text-amber-600' : undefined} />
+        <Stat
+          label="Late"
+          value={stats.filters.late}
+          tone={stats.filters.late ? 'text-amber-600' : undefined}
+        />
         <Stat
           label="Graded"
           value={
             <>
               {stats.graded}{' '}
-              <span className="text-sm font-medium text-ink-3">of {rows.length}</span>
+              <span className="text-sm font-medium text-ink-3">of {stats.total}</span>
             </>
           }
         />
-        <Stat label="Ungraded" value={stats.ungraded} />
+        <Stat label="Ungraded" value={stats.filters.ungraded} />
       </div>
 
       {/* Toolbar */}
       <div className="flex items-center justify-between gap-3 mb-3 flex-wrap">
         <SegmentedControl
-          items={FILTERS.map(f => ({ key: f.key, label: f.label, count: filterCounts[f.key] }))}
+          items={FILTERS.map(f => ({ key: f.key, label: f.label, count: stats.filters[f.key] }))}
           activeKey={filter}
           onChange={setFilter}
           ariaLabel="Filter submissions"
@@ -621,6 +602,7 @@ const AssignmentPage = ({ loaderData, params }: Route.ComponentProps) => {
           canDeleteSubmissions={canManage}
           canWriteFeedback={canWriteFeedback}
           total={rows.length}
+          counted={stats.total}
         />
       </Panel>
 

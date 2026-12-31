@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
-import { Link, redirect, useFetcher } from 'react-router';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { data, isRouteErrorResponse, Link, redirect, useFetcher } from 'react-router';
 import { Input } from 'antd';
 import dayjs from 'dayjs';
 import {
@@ -59,7 +59,9 @@ import type { Route } from './+types/route';
  *
  * Files go from the browser straight to the media bucket: each is started at
  * `api.handin-upload.$class.$assignmentId`, put to the URL it answers, and
- * named in the submission by its upload id.
+ * named in the submission by its upload id. The student may open another page
+ * of the app meanwhile: the upload and the submission go on, and a callout says
+ * how it went. A reload or a closed tab would stop them, so the browser asks.
  *
  * Who: the student gate (STUDENT; a staff member also enrolled reaches it
  * through their STUDENT membership). Only an assignment of this classroom
@@ -252,6 +254,56 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
   }
 };
 
+/**
+ * What the last submit of each assignment answered, by assignment id. A submit
+ * outlives the page (the student may go elsewhere while files upload), and a
+ * fetcher of a page that is gone keeps no answer, so `submit` reads it here.
+ */
+const answers = new Map<string, ActionResult>();
+
+export const clientAction = async ({ params, serverAction }: Route.ClientActionArgs) => {
+  try {
+    const answer = (await serverAction()) as ActionResult;
+    answers.set(params.id!, answer);
+    return answer;
+  } catch (error) {
+    // A redirect still goes where it points.
+    if (error instanceof Response && error.status >= 300 && error.status < 400) throw error;
+    // Thrown on, it would replace whatever page the student is on by then.
+    const answer: ActionResult = {
+      ok: false,
+      error:
+        isRouteErrorResponse(error) && error.status === 403
+          ? 'This class is not taking submissions from you right now.'
+          : 'Your submission could not be saved. Check your connection and try again in a moment.',
+    };
+    answers.set(params.id!, answer);
+    // An error status, so nothing reloads: offline, that would fail too and put
+    // the error page over the student's.
+    return data(answer, { status: 503 });
+  }
+};
+
+/**
+ * The assignments with a submit under way, by id. It outlives the page, and a
+ * page opened again must not start a second one: the first would land after it
+ * and put its older files and notes back.
+ */
+const underWay = new Set<string>();
+const underWayListeners = new Set<() => void>();
+const setUnderWay = (id: string, on: boolean) => {
+  if (on) underWay.add(id);
+  else underWay.delete(id);
+  for (const listener of underWayListeners) listener();
+};
+const onUnderWayChange = (listener: () => void) => {
+  underWayListeners.add(listener);
+  return () => void underWayListeners.delete(listener);
+};
+
+/** The last submission posted: the server takes one at a time per student. */
+let lastPost: Promise<void> = Promise.resolve();
+
 const MB = 1024 * 1024;
 
 /**
@@ -300,7 +352,12 @@ const HandInPage = ({ loaderData }: Route.ComponentProps) => {
   const [uploadError, setUploadError] = useState<string | null>(null);
   // Files already in the bucket, so a submission tried again uploads none twice.
   const uploaded = useRef(new Map<File, string>());
-  const busy = fetcher.state !== 'idle' || uploading !== null;
+  const submitUnderWay = useSyncExternalStore(
+    onUnderWayChange,
+    () => underWay.has(assignment.id),
+    () => false
+  );
+  const busy = fetcher.state !== 'idle' || uploading !== null || submitUnderWay;
   const [text, setText] = useState(submission?.body ?? '');
   const [keep, setKeep] = useState<string[]>(submission?.files.map(f => f.id) ?? []);
   const [picked, setPicked] = useState<File[]>([]);
@@ -315,6 +372,14 @@ const HandInPage = ({ loaderData }: Route.ComponentProps) => {
   };
 
   const callout = useCallout();
+  // Whether the student is still on this page: a submit goes on without it.
+  const here = useRef(true);
+  useEffect(() => {
+    here.current = true;
+    return () => {
+      here.current = false;
+    };
+  }, []);
   const status = useRef<HTMLElement>(null);
   // The answer already told to the student, so a re-render tells it once.
   const told = useRef<ActionResult | undefined>(undefined);
@@ -358,30 +423,78 @@ const HandInPage = ({ loaderData }: Route.ComponentProps) => {
     keptBytes + picked.reduce((sum, f) => sum + f.size, 0) > HANDIN_SUBMISSION_MAX_BYTES;
   const empty = text.trim() === '' && fileCount === 0;
 
+  /**
+   * Upload the files, then submit. Leaving for another page of the app stops
+   * neither: the submission is posted to this assignment's own address, never
+   * the page the student is on by then, and what came of it is told there.
+   */
   const submit = async () => {
+    if (underWay.has(assignment.id)) return;
     setUploadError(null);
-    const uploadIds: string[] = [];
+    const failed = (error: string, whenAway = error) => {
+      setUploadError(error);
+      if (here.current) return;
+      callout.show({
+        variant: 'error',
+        title: `${assignment.title} was not submitted`,
+        message: whenAway,
+      });
+    };
+    // Browsers ask before a reload or a closed tab while this is listening. Its
+    // own listener: another assignment's submit may be under way too.
+    const askBeforeLeaving = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener('beforeunload', askBeforeLeaving);
+    setUnderWay(assignment.id, true);
     try {
-      for (const [index, file] of picked.entries()) {
-        let id = uploaded.current.get(file);
-        if (!id) {
-          setUploading({ done: index, total: picked.length });
-          id = await uploadFile(classSlug, assignment.id, file);
-          uploaded.current.set(file, id);
+      const uploadIds: string[] = [];
+      try {
+        for (const [index, file] of picked.entries()) {
+          let id = uploaded.current.get(file);
+          if (!id) {
+            setUploading({ done: index, total: picked.length });
+            id = await uploadFile(classSlug, assignment.id, file);
+            uploaded.current.set(file, id);
+          }
+          uploadIds.push(id);
         }
-        uploadIds.push(id);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'Could not upload your files.';
+        // The files chosen went with the page.
+        failed(message, `${message} Open the assignment and choose your files again.`);
+        return;
+      } finally {
+        setUploading(null);
       }
-    } catch (error) {
-      setUploadError(error instanceof Error ? error.message : 'Could not upload your files.');
-      return;
+      const form = new FormData();
+      form.set('body', text);
+      for (const id of keep) form.append('keep', id);
+      for (const id of uploadIds) form.append('upload', id);
+      answers.delete(assignment.id);
+      const post = lastPost.then(() =>
+        fetcher.submit(form, {
+          method: 'post',
+          action: `/student/${encodeURIComponent(classSlug)}/handins/${encodeURIComponent(assignment.id)}`,
+        })
+      );
+      lastPost = post.catch(() => {});
+      await post;
+      // Still here: the page tells it (the receipt, or the error by the button).
+      if (here.current) return;
+      const answer = answers.get(assignment.id);
+      if (answer?.ok) {
+        callout.show({
+          variant: 'success',
+          title: `${assignment.title} submitted`,
+          message: answer.message,
+          autoDismissMs: 5000,
+        });
+      } else {
+        failed(answer?.error ?? 'Your submission could not be saved.');
+      }
     } finally {
-      setUploading(null);
+      window.removeEventListener('beforeunload', askBeforeLeaving);
+      setUnderWay(assignment.id, false);
     }
-    const form = new FormData();
-    form.set('body', text);
-    for (const id of keep) form.append('keep', id);
-    for (const id of uploadIds) form.append('upload', id);
-    fetcher.submit(form, { method: 'post' });
   };
 
   const due = assignment.studentDeadline;
@@ -507,6 +620,7 @@ const HandInPage = ({ loaderData }: Route.ComponentProps) => {
                         <FileTypeIcon name={f.filename} />
                         <a
                           href={`/api/handin-file/${classSlug}/${f.id}`}
+                          download
                           className={`min-w-0 flex-1 max-sm:basis-4/5 truncate hover:underline ${kept ? 'text-ink-1 font-medium' : 'text-ink-4 line-through'}`}
                         >
                           {f.filename}
@@ -515,7 +629,7 @@ const HandInPage = ({ loaderData }: Route.ComponentProps) => {
                           {formatBytes(f.sizeBytes)}
                         </span>
                         <span className="text-xs text-ink-3 shrink-0">
-                          {kept ? 'Submitted' : 'Will be removed'}
+                          {kept ? `Uploaded ${fmt(f.createdAt)}` : 'Will be removed'}
                         </span>
                         {previewKind(f.filename) !== 'none' && (
                           <button
@@ -528,6 +642,7 @@ const HandInPage = ({ loaderData }: Route.ComponentProps) => {
                         )}
                         <a
                           href={`/api/handin-file/${classSlug}/${f.id}`}
+                          download
                           className="text-ink-3 hover:text-ink-1 shrink-0"
                           aria-label={`Download ${f.filename}`}
                         >
@@ -716,6 +831,11 @@ const HandInPage = ({ loaderData }: Route.ComponentProps) => {
                           ? 'Submit again'
                           : 'Submit'}
                   </button>
+                  {submitUnderWay && uploading === null && fetcher.state === 'idle' && (
+                    <span role="status" className="text-sm text-ink-3">
+                      Your last submit is still going through. You can change it once it is done.
+                    </span>
+                  )}
                   {pastDue && (
                     <span className="text-sm text-amber-ink">
                       The due date has passed: this submission will be marked late.
@@ -741,4 +861,9 @@ const HandInPage = ({ loaderData }: Route.ComponentProps) => {
   );
 };
 
-export default HandInPage;
+/** One page per assignment: files chosen for one never show on another's. */
+const HandInRoute = (props: Route.ComponentProps) => (
+  <HandInPage key={props.loaderData.own.assignment.id} {...props} />
+);
+
+export default HandInRoute;

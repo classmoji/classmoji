@@ -32,18 +32,26 @@ const clauseLength = (segments: WeekSummarySegment[]) =>
  * further against `CHAR_BUDGET` — always keeping at least the single
  * highest-priority clause even if it alone is over budget (a short sentence
  * never realistically is).
+ *
+ * `keep` names candidates that must be shown whatever comes before them: their
+ * places and length are set aside first, the others share what is left, and
+ * each stays in its own position.
  */
-export const chooseClauses = (candidates: WeekSummaryClause[]): WeekSummaryClause[] => {
-  const chosen: WeekSummaryClause[] = [];
-  let chars = 0;
+export const chooseClauses = (
+  candidates: WeekSummaryClause[],
+  keep: WeekSummaryClause[] = []
+): WeekSummaryClause[] => {
+  const chosen = new Set<WeekSummaryClause>(keep);
+  let chars = keep.reduce((sum, clause) => sum + clauseLength(clause.segments), 0);
   for (const clause of candidates) {
-    if (chosen.length >= MAX_CLAUSES) break;
+    if (keep.includes(clause)) continue;
+    if (chosen.size >= MAX_CLAUSES) break;
     const nextChars = chars + clauseLength(clause.segments);
-    if (chosen.length > 0 && nextChars > CHAR_BUDGET) break;
-    chosen.push(clause);
+    if (chosen.size > 0 && nextChars > CHAR_BUDGET) break;
+    chosen.add(clause);
     chars = nextChars;
   }
-  return chosen;
+  return candidates.filter(clause => chosen.has(clause));
 };
 
 /**
@@ -131,7 +139,10 @@ const ASSESSMENT_BARE_LABEL_PATTERN = /^(quiz|midterm|final exam|final|exam|test
 const parseAssessmentTitle = (title: string): { article: string; topic: string | null } => {
   const labeled = title.match(ASSESSMENT_LABEL_PATTERN);
   if (labeled) {
-    return { article: ASSESSMENT_LABELS[labeled[1].toLowerCase()] ?? 'a quiz', topic: labeled[2].trim() };
+    return {
+      article: ASSESSMENT_LABELS[labeled[1].toLowerCase()] ?? 'a quiz',
+      topic: labeled[2].trim(),
+    };
   }
   const bare = title.match(ASSESSMENT_BARE_LABEL_PATTERN);
   if (bare) {
@@ -173,5 +184,39 @@ export const assessmentClause = (
       ? [plain(`Heads up — there's ${article} on `), strong(topic), plain(' today in class.')]
       : [plain(`Heads up — there's ${article} on `), strong(topic), plain(' later this week.')],
     chip: null,
+  };
+};
+
+/** A file upload assignment with ungraded work anyone on the teaching team can grade (`waitingForStaff`). */
+export interface WaitingUploadsItem {
+  assignmentId: string;
+  title: string;
+  /** Ungraded submissions. */
+  waiting: number;
+  oldestSubmittedAt: string | Date;
+  /** Its grading page. */
+  href: string;
+}
+
+/**
+ * File uploads waiting for a grade, for every teaching-team summary (they have
+ * no assigned grader). One clause for them all: `waitingUploads` comes with the
+ * longest waiting first, and the chip opens that one. Null when none waits.
+ */
+export const waitingUploadsClause = (
+  waitingUploads: WaitingUploadsItem[]
+): WeekSummaryClause | null => {
+  const [first] = waitingUploads;
+  if (!first) return null;
+  const n = waitingUploads.reduce((sum, item) => sum + item.waiting, 0);
+  const others = waitingUploads.length - 1;
+  return {
+    segments: [
+      strong(`${n} file upload${n === 1 ? '' : 's'}`),
+      plain(` ${n === 1 ? 'is' : 'are'} waiting for a grade in `),
+      strong(first.title),
+      plain(others > 0 ? ` and ${others} other assignment${others === 1 ? '' : 's'}.` : '.'),
+    ],
+    chip: { label: `Grade ${first.title}`, href: first.href },
   };
 };

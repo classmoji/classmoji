@@ -395,6 +395,7 @@ const HandInFileViewer = ({
             <span className="min-w-0 truncate">{file.filename}</span>
             <a
               href={href}
+              download
               className="inline-flex shrink-0 items-center gap-1 text-sm font-normal text-ink-2 hover:text-ink-1"
             >
               <IconDownload size={15} /> Download

@@ -30,6 +30,13 @@ const NO_STORE = { 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex' } as c
 
 export const headers = () => NO_STORE;
 
+/**
+ * The sign-in page, coming back to this link. A class whose students need no
+ * git account asks it to offer email first (`email_first`, a layout hint only).
+ */
+const signInUrlFor = (code: string, noGit: boolean) =>
+  `/?redirect=${encodeURIComponent(`/join/${code}`)}${noGit ? '&email_first=1' : ''}`;
+
 const isImpersonating = (authData: Awaited<ReturnType<typeof accountSession>>) =>
   !!(authData?.session as { session?: { impersonatedBy?: string | null } } | undefined)?.session
     ?.impersonatedBy;
@@ -57,7 +64,7 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
       {
         state: 'signed_out' as const,
         classroom: shown,
-        signInUrl: `/?redirect=${encodeURIComponent(`/join/${code}`)}`,
+        signInUrl: signInUrlFor(code, shown.noGit),
       },
       { headers: NO_STORE }
     );
@@ -91,7 +98,8 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
   const code = params.code ?? '';
   const authData = await accountSession(request);
   if (!authData?.userId) {
-    return redirect(`/?redirect=${encodeURIComponent(`/join/${code}`)}`);
+    const lookup = await ClassmojiService.joinLink.findJoinableClassroom(code);
+    return redirect(signInUrlFor(code, lookup.ok && studentsWithoutGit(lookup.classroom)));
   }
   const userId = authData.userId;
   // Staff viewing as someone are looking, not joining.
@@ -266,7 +274,7 @@ const JoinPage = ({ loaderData, actionData }: Route.ComponentProps) => {
 
       <p className="mt-6 text-xs text-ink-3">
         {classroom.noGit
-          ? 'You can open the class as soon as you join.'
+          ? `You don't need a ${platform} account for this class. You can open it as soon as you join.`
           : classroom.provider === 'GITLAB'
             ? 'Your Gitlab repositories are created as soon as you join.'
             : 'After joining, Github asks you to accept the class organization. Accept it there and come back.'}

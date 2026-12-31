@@ -123,6 +123,21 @@ describe('loader', () => {
     expect(JSON.stringify(data)).not.toContain('class-x');
   });
 
+  it('asks sign-in for email first only where students need no git account', async () => {
+    mocks.getAuthSession.mockResolvedValue(null);
+    mocks.findJoinableClassroom.mockResolvedValue({
+      ok: true,
+      classroom: { ...CLASS_X, students_use_git: false },
+    });
+    const url = `/?redirect=${encodeURIComponent(`/join/${CODE}`)}&email_first=1`;
+    expect(payload(await loader(args()))).toMatchObject({
+      classroom: { noGit: true },
+      signInUrl: url,
+    });
+    // The button pressed after the session ended goes the same way.
+    expect(location(await action(args('POST')))).toBe(url);
+  });
+
   it('sends someone already settled in the class on, and asks a Github-less user to connect', async () => {
     mocks.getAuthSession.mockResolvedValue({ userId: 'teacher' });
     mocks.membershipFindMany.mockResolvedValue([{ role: 'TEACHER', has_accepted_invite: true }]);

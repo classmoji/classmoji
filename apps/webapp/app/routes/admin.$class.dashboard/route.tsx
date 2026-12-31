@@ -29,6 +29,7 @@ import {
   type DaybookUnpublishedItem,
 } from '~/components/features/dashboard/daybook/daybook';
 import { dayOf, eventFetchWindow, startOfWeek } from '~/components/features/dashboard/daybook/week';
+import type { WaitingUploadsItem } from '~/components/features/dashboard/daybook/weekSummaryShared';
 import { fetchStaffRegradeRequests } from '~/components/features/dashboard/daybook/staffRegradeRequests.server';
 import type { StaffRegradeRequestItem } from '~/components/features/dashboard/StaffRegradeRequestsPanel';
 import type { RecentlyEditedItem, RecentlyViewedItem } from '@classmoji/services';
@@ -54,6 +55,8 @@ interface DashboardData {
   /** OWNER only (the "Recently edited" tab); empty for TEACHER. */
   recentlyEdited: RecentlyEditedItem[];
   needsAttentionCount: number;
+  /** File uploads waiting for a grade; null when they could not be read. */
+  waitingUploads: WaitingUploadsItem[] | null;
   hasPastDueAssignment: boolean;
   regradeRequestsHref: string;
 }
@@ -145,6 +148,7 @@ export const loader = async ({ params, request, url }: Route.LoaderArgs) => {
       submissions,
       gradingProgressRaw,
       handInProgress,
+      waitingHandIns,
       recentlyViewed,
       recentlyEdited,
     ] = await Promise.all([
@@ -154,8 +158,13 @@ export const loader = async ({ params, request, url }: Route.LoaderArgs) => {
       // File upload assignments with work handed in: counts only. A failed
       // read leaves them out, and the panel still shows the rest.
       ClassmojiService.assignmentSubmission
-        .gradingProgressForStaff(classroom.id)
+        .gradingProgressForStaff(classroom.id, userId)
         .catch((): { id: string; title: string; progress: number }[] => []),
+      // Those still waiting for a grade, for the summary. A failed read is
+      // null, so the summary does not say the grading is done.
+      ClassmojiService.assignmentSubmission
+        .waitingForStaff(classroom.id, userId)
+        .catch((): null => null),
       // This viewer's own browsing history — not other people's data
       // outside View as, so no audit row there (Ship Runbook: "A user
       // reading their own state on a normal page load is not logged").
@@ -195,6 +204,22 @@ export const loader = async ({ params, request, url }: Route.LoaderArgs) => {
       tool: 'web:dashboard.view',
       data: { submissions: submissions.length },
     });
+    if (waitingHandIns && waitingHandIns.length > 0) {
+      await recordView(request, gate, {
+        resourceType: 'ASSIGNMENT_SUBMISSION',
+        tool: 'web:dashboard.handins',
+        data: { count: waitingHandIns.reduce((sum, a) => sum + a.waiting, 0) },
+      });
+    }
+    const waitingUploads: WaitingUploadsItem[] | null =
+      waitingHandIns &&
+      waitingHandIns.map(a => ({
+        assignmentId: a.id,
+        title: a.title,
+        waiting: a.waiting,
+        oldestSubmittedAt: a.oldestSubmittedAt,
+        href: `/${rolePrefix}/${classSlug}/handins/${encodeURIComponent(a.id)}?from=dashboard`,
+      }));
 
     // Recently viewed/edited is the signed-in user's own state, so it is
     // audited only under View as — there, it is a staff read of someone
@@ -302,6 +327,7 @@ export const loader = async ({ params, request, url }: Route.LoaderArgs) => {
       recentlyViewed,
       recentlyEdited,
       needsAttentionCount,
+      waitingUploads,
       hasPastDueAssignment,
       regradeRequestsHref,
     };
@@ -383,6 +409,7 @@ const AdminDashboard = ({ loaderData, params }: Route.ComponentProps) => {
                 generateSummary={now =>
                   generateStaffWeekSummary(
                     d.needsAttentionCount,
+                    d.waitingUploads,
                     d.regradeRequests.length,
                     isOwner
                       ? d.unpublishedSoon.map((u): UnpublishedSoonItem => ({
@@ -395,8 +422,7 @@ const AdminDashboard = ({ loaderData, params }: Route.ComponentProps) => {
                     gradingHref,
                     regradeRequestsHref,
                     assignmentsHref,
-                    // Hand-ins are not in this count: never "all caught up".
-                    !noRepos && d.hasPastDueAssignment,
+                    d.hasPastDueAssignment,
                     now
                   )
                 }

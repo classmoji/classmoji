@@ -370,6 +370,49 @@ describe.skipIf(!RUN)('hand-ins, against the database', () => {
     expect(await prisma.assignmentSubmissionFile.count({ where: { id: bFile.id } })).toBe(1);
   });
 
+  it('keeps two files of one name, each with its time, the newest first for the grader', async () => {
+    const essay = await makeAssignment(ids.x, 'Same name', {});
+    const submit = async (text: string, keepFileIds: string[]) => {
+      const out = await svc.submitOwn({
+        classroomId: ids.x,
+        assignmentId: essay,
+        studentId: ids.a,
+        body: '',
+        keepFileIds,
+        uploadIds: [await upload(ids.x, essay, ids.a, 'essay.txt', text)],
+        actor: actor(ids.a, 'STUDENT'),
+      });
+      if (!out.ok) throw new Error(out.reason);
+      return out.submissionId;
+    };
+    const own = async () =>
+      (await svc.findOwn({ classroomId: ids.x, assignmentId: essay, studentId: ids.a }))!
+        .submission!.files;
+
+    const submissionId = await submit('one', []);
+    const [older] = await own();
+    // Clearly older than the next one, whatever the clock's resolution.
+    await prisma.assignmentSubmissionFile.update({
+      where: { id: older!.id },
+      data: { created_at: new Date(Date.now() - HOUR) },
+    });
+    await submit('second', [older!.id]);
+
+    const files = await own();
+    expect(files.map(f => f.filename)).toEqual(['essay.txt', 'essay.txt']);
+    const newer = files.find(f => f.id !== older!.id)!;
+    expect(newer.createdAt.getTime()).toBeGreaterThan(
+      files.find(f => f.id === older!.id)!.createdAt.getTime()
+    );
+    const graded = await svc.findForStaff({
+      classroomId: ids.x,
+      submissionId,
+      viewerId: ids.owner,
+    });
+    expect(graded!.files.map(f => f.id)).toEqual([newer.id, older!.id]);
+    expect(graded!.files[0]!.sizeBytes).toBe('second'.length);
+  });
+
   it('refuses what is not open, another classroom’s assignment, and who may not hand in', async () => {
     const base = { body: 'x', actor: actor(ids.a, 'STUDENT' as const) };
     const tryFor = (classroomId: string, assignmentId: string, studentId: string) =>
@@ -561,11 +604,52 @@ describe.skipIf(!RUN)('hand-ins, against the database', () => {
     // Frozen (no more hand-ins), without saying it is graded before release.
     expect(hidden!.submission!.frozen).toBe(true);
     expect(hidden!.submission).not.toHaveProperty('graded');
-
-    await prisma.assignment.update({
-      where: { id: ids.handin },
-      data: { grades_released: true },
+    // Nor do their coursework rows: neither the grade nor when it was given.
+    const state = async (grades_released: boolean, grades_released_at: Date | null = null) =>
+      (
+        await svc.ownStatesForStudent({
+          classroomId: ids.x,
+          studentId: ids.a,
+          assignments: [
+            { id: ids.handin, student_deadline: null, grades_released, grades_released_at },
+          ],
+        })
+      ).get(ids.handin);
+    expect(await state(false)).toMatchObject({ gradeEmoji: null, gradeShownAt: null });
+    expect(await state(true)).toMatchObject({
+      gradeEmoji: 'thumbsup',
+      gradeShownAt: expect.any(Date),
     });
+    // The date it shows from: its release when that came after the grading,
+    // the grading when that came later or no release date is stored.
+    const { graded_at } = await prisma.assignmentSubmission.findUniqueOrThrow({
+      where: { id: sid },
+    });
+    const later = new Date(graded_at!.getTime() + 30 * 86_400_000);
+    const earlier = new Date(graded_at!.getTime() - 30 * 86_400_000);
+    expect((await state(true, later))!.gradeShownAt).toEqual(later);
+    expect((await state(true, earlier))!.gradeShownAt).toEqual(graded_at);
+    expect((await state(true))!.gradeShownAt).toEqual(graded_at);
+    expect((await state(false, later))!.gradeShownAt).toBeNull();
+
+    // Graded a month before the release: the coursework read dates it by the release.
+    await prisma.assignmentSubmission.update({ where: { id: sid }, data: { graded_at: earlier } });
+    const { setGradesReleased } = await import('../assignment.service.ts');
+    const { listPublishedAssignments } = await import('../studentCoursework.service.ts');
+    await setGradesReleased({
+      assignmentId: ids.handin,
+      classroomId: ids.x,
+      released: true,
+      actor: null,
+    });
+    const own = await svc.ownStatesForStudent({
+      classroomId: ids.x,
+      studentId: ids.a,
+      assignments: await listPublishedAssignments(ids.x),
+    });
+    const released = await prisma.assignment.findUniqueOrThrow({ where: { id: ids.handin } });
+    expect(released.grades_released_at!.getTime()).toBeGreaterThan(earlier.getTime());
+    expect(own.get(ids.handin)!.gradeShownAt).toEqual(released.grades_released_at);
     const shown = await svc.findOwn({
       classroomId: ids.x,
       assignmentId: ids.handin,
@@ -810,7 +894,15 @@ describe.skipIf(!RUN)('hand-ins, against the database', () => {
       assignmentId: own,
       viewerId: creator,
     });
-    expect(view!.rows.find(r => r.student.id === creator)).toMatchObject({ isOwn: false });
+    expect(view!.rows.find(r => r.student.id === creator)).toMatchObject({
+      isOwn: false,
+      isTestStudent: true,
+    });
+    // The only one marked: a real student, or staff enrolled as one, is not.
+    expect(view!.rows.filter(r => r.isTestStudent)).toHaveLength(1);
+    // Listed, and in no count of the class.
+    const progress = await svc.gradingProgressForStaff(ids.x, ids.owner);
+    expect(progress.some(row => row.id === own)).toBe(false);
     const item = (
       (
         await svc.loadGradeItems({ classroomId: ids.x, quizzesVisible: false, viewerId: creator })
@@ -948,7 +1040,7 @@ describe.skipIf(!RUN)('hand-ins, against the database', () => {
   });
 
   it('lists for the staff dashboard the assignments with work handed in, by share graded', async () => {
-    const progress = await svc.gradingProgressForStaff(ids.x);
+    const progress = await svc.gradingProgressForStaff(ids.x, ids.owner);
     for (const row of progress) {
       const [all, graded] = await Promise.all([
         prisma.assignmentSubmission.count({ where: { assignment_id: row.id } }),
@@ -962,9 +1054,104 @@ describe.skipIf(!RUN)('hand-ins, against the database', () => {
     }
     expect(progress.length).toBeGreaterThan(0);
     // Another classroom's hand-ins are not in it, and a bad id reads nothing.
-    const other = await svc.gradingProgressForStaff(ids.y);
+    const other = await svc.gradingProgressForStaff(ids.y, ids.owner);
     expect(other.some(row => progress.some(mine => mine.id === row.id))).toBe(false);
-    expect(await svc.gradingProgressForStaff('nope')).toEqual([]);
+    expect(await svc.gradingProgressForStaff('nope', ids.owner)).toEqual([]);
+  });
+
+  it('leaves the viewer’s own hand-in out of the share graded', async () => {
+    const theirs = await makeAssignment(ids.x, 'Of the teacher too', {});
+    const idOf = async (studentId: string) => {
+      const out = await svc.submitOwn({
+        classroomId: ids.x,
+        assignmentId: theirs,
+        studentId,
+        body: 'work',
+        actor: actor(studentId, 'STUDENT'),
+      });
+      if (!out.ok) throw new Error(out.reason);
+      return out.submissionId;
+    };
+    await idOf(ids.a);
+    const own = await idOf(ids.teacher);
+    const seenBy = async (viewerId: string) =>
+      (await svc.gradingProgressForStaff(ids.x, viewerId)).find(row => row.id === theirs)?.progress;
+    expect(await seenBy(ids.teacher)).toBe(0);
+    await prisma.assignmentSubmission.update({
+      where: { id: own },
+      data: { grade_emoji: 'star', graded_at: new Date() },
+    });
+    // Graded and unreleased: nothing moves for them, while others see it.
+    expect(await seenBy(ids.teacher)).toBe(0);
+    expect(await seenBy(ids.owner)).toBe(50);
+  });
+
+  it('counts what waits for a grade: real, ungraded, published, and never the viewer’s own', async () => {
+    const waiting = await makeAssignment(ids.x, 'Waiting', {});
+    const draft = await makeAssignment(ids.x, 'Now a draft', {});
+    const submit = async (studentId: string, assignmentId = waiting) => {
+      const out = await svc.submitOwn({
+        classroomId: ids.x,
+        assignmentId,
+        studentId,
+        body: 'work',
+        actor: actor(studentId, 'STUDENT'),
+      });
+      if (!out.ok) throw new Error(out.reason);
+      return out.submissionId;
+    };
+    const tester = await makeUser('tester');
+    await prisma.classroomMembership.create({
+      data: {
+        classroom_id: ids.x,
+        user_id: tester,
+        role: 'STUDENT',
+        has_accepted_invite: true,
+        is_test_student: true,
+      },
+    });
+    const ofA = await submit(ids.a);
+    await submit(ids.b);
+    await submit(ids.teacher);
+    await submit(tester);
+    await submit(ids.a, draft);
+    await prisma.assignment.update({ where: { id: draft }, data: { is_published: false } });
+    await prisma.assignmentSubmission.update({
+      where: { id: ofA },
+      data: { submitted_at: new Date('2026-01-01T00:00:00Z') },
+    });
+    const seenBy = async (viewerId: string) =>
+      (await svc.waitingForStaff(ids.x, viewerId)).find(row => row.id === waiting);
+
+    // A, B and the teacher's: not the test student's.
+    expect(await seenBy(ids.owner)).toEqual({
+      id: waiting,
+      title: 'Waiting',
+      waiting: 3,
+      oldestSubmittedAt: new Date('2026-01-01T00:00:00Z'),
+    });
+    // The teacher, also enrolled, never has their own to grade.
+    expect((await seenBy(ids.teacher))?.waiting).toBe(2);
+    const all = await svc.waitingForStaff(ids.x, ids.owner);
+    expect(all[0]!.id).toBe(waiting);
+    expect(all.some(row => row.id === draft)).toBe(false);
+    // Nothing of X in Y.
+    expect((await svc.waitingForStaff(ids.y, ids.ownerY)).some(r => r.id === waiting)).toBe(false);
+
+    await svc.setGrade({
+      classroomId: ids.x,
+      submissionId: ofA,
+      graderId: ids.owner,
+      emoji: 'star',
+      actor: actor(ids.owner, 'OWNER'),
+    });
+    expect((await seenBy(ids.owner))?.waiting).toBe(2);
+    // Someone who left the class: their work waits for nobody.
+    await prisma.classroomMembership.deleteMany({
+      where: { classroom_id: ids.x, user_id: ids.b, role: 'STUDENT' },
+    });
+    expect((await seenBy(ids.owner))?.waiting).toBe(1);
+    await member(ids.x, ids.b, 'STUDENT');
   });
 
   describe('uploads', () => {

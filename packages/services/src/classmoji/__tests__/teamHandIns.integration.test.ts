@@ -447,6 +447,47 @@ describe.skipIf(!RUN)('team hand-ins, against the database', () => {
     ).toBeNull();
   });
 
+  it('counts a team once among what waits, not its member’s, nor a team out of the set', async () => {
+    const waitingFor = async (viewerId: string) =>
+      (await svc.waitingForStaff(ids.x, viewerId)).find(r => r.id === ids.teamWork)?.waiting ?? 0;
+    expect(await waitingFor(ids.owner)).toBe(2);
+    // The teacher is on Beta.
+    expect(await waitingFor(ids.teacher)).toBe(1);
+
+    // Nor does the dashboard's share tell a member that their team is graded.
+    const shareFor = async (viewerId: string) =>
+      (await svc.gradingProgressForStaff(ids.x, viewerId)).find(r => r.id === ids.teamWork)
+        ?.progress;
+    const beta = { assignment_id: ids.teamWork, team_id: ids.beta };
+    await prisma.assignmentSubmission.updateMany({ where: beta, data: { grade_emoji: 'star' } });
+    expect(await shareFor(ids.owner)).toBe(50);
+    expect(await shareFor(ids.teacher)).toBe(0);
+    await prisma.assignmentSubmission.updateMany({ where: beta, data: { grade_emoji: null } });
+
+    // Alpha leaves the set: its page lists it no more, so it waits for nobody.
+    await prisma.teamTag.deleteMany({ where: { team_id: ids.alpha, tag_id: ids.tag } });
+    expect(await waitingFor(ids.owner)).toBe(1);
+    await prisma.teamTag.create({ data: { team_id: ids.alpha, tag_id: ids.tag } });
+
+    // A team is a test one only when every member is a test student.
+    const asTest = (userIds: string[], is_test_student: boolean) =>
+      prisma.classroomMembership.updateMany({
+        where: { classroom_id: ids.x, user_id: { in: userIds }, role: 'STUDENT' },
+        data: { is_test_student },
+      });
+    const alphaIsTest = async () =>
+      (await svc.listForStaff({
+        classroomId: ids.x,
+        assignmentId: ids.teamWork,
+        viewerId: ids.owner,
+      }))!.rows.find(r => r.team?.id === ids.alpha)!.isTestStudent;
+    await asTest([ids.a], true);
+    expect([await alphaIsTest(), await waitingFor(ids.owner)]).toEqual([false, 2]);
+    await asTest([ids.b], true);
+    expect([await alphaIsTest(), await waitingFor(ids.owner)]).toEqual([true, 1]);
+    await asTest([ids.a, ids.b], false);
+  });
+
   it('gives one grade to every member, and refuses a staff member on the team', async () => {
     const rows = await rowsOf(ids.teamWork);
     const alphaRow = rows.find(r => r.team_id === ids.alpha)!;
