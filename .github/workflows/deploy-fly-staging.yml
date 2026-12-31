@@ -82,6 +82,9 @@ jobs:
               - '.github/workflows/build-fly-staging.yml'
               - 'apps/slides/**'
               - 'packages/**'
+              # Bundled in the browser build (a pointer bump redeploys).
+              - 'vendor/mojishell'
+              - 'vendor/mojishell/**'
             pages:
               - 'package.json'
               - 'package-lock.json'
@@ -93,6 +96,9 @@ jobs:
               - '.github/workflows/build-fly-staging.yml'
               - 'apps/pages/**'
               - 'packages/**'
+              # Bundled in the browser build (a pointer bump redeploys).
+              - 'vendor/mojishell'
+              - 'vendor/mojishell/**'
             admin:
               - 'package.json'
               - 'package-lock.json'

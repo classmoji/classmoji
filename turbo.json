@@ -71,25 +71,38 @@
       "dependsOn": ["^db:ensure"]
     },
     "slides:dev": {
-      "dependsOn": ["^db:ensure"],
+      "dependsOn": ["^db:ensure", "^mojishell:ensure"],
       "persistent": true,
       "cache": false
     },
-    // See web:build.
+    // See web:build and pages:build.
     "slides:build": {
-      "dependsOn": ["^db:ensure"],
+      "dependsOn": ["^db:ensure", "^mojishell:ensure"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/vendor/mojishell/tsconfig.base.json",
+        "$TURBO_ROOT$/vendor/mojishell/packages/{contract,core,react}/{src/**,package.json,tsconfig.json,styles.css}"
+      ],
       "env": ["ACTION_ORIGIN_HOSTS"]
     },
     "slides:start": {
       "dependsOn": ["^db:ensure"]
     },
     "pages:dev": {
-      "dependsOn": ["^db:ensure"],
+      "dependsOn": ["^db:ensure", "^mojishell:ensure"],
       "persistent": true,
       "cache": false
     },
+    // The browser build bundles the vendor/mojishell submodule through
+    // `@classmoji/ui-components/mojishell`. No package.json names it as a
+    // dependency, so turbo has to be told which files count.
     "pages:build": {
-      "dependsOn": ["^db:ensure"]
+      "dependsOn": ["^db:ensure", "^mojishell:ensure"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/vendor/mojishell/tsconfig.base.json",
+        "$TURBO_ROOT$/vendor/mojishell/packages/{contract,core,react}/{src/**,package.json,tsconfig.json,styles.css}"
+      ]
     },
     "pages:start": {
       "dependsOn": ["^db:ensure"]
@@ -129,6 +142,16 @@
       // strict env mode keeps it from the script.
       "env": ["DB_ENSURE"]
     },
+    // Compiles the vendor/mojishell packages into their own dist/, writing only
+    // what is out of date; nothing when the submodule is empty
+    // (scripts/compile-mojishell.mjs). Never cached, like db:ensure.
+    "mojishell:ensure": {
+      "cache": false,
+      // REQUIRE_MOJISHELL=1 makes an empty submodule an error: the deploy jobs
+      // set it on the pages and slides images. Named here for the same reason
+      // as DB_ENSURE.
+      "env": ["REQUIRE_MOJISHELL"]
+    },
     "db:start": {},
     "db:deploy": {
       "cache": false
@@ -146,8 +169,9 @@
       // when someone remembered. This makes the root `npm run test` run them
       // first: turbo resolves an unprefixed dependency within the SAME package,
       // and simply skips it for the workspaces that define no such script.
-      // And the generated Prisma client (see db:ensure).
-      "dependsOn": ["web:test:unit", "^db:ensure", "db:ensure"],
+      // And the generated Prisma client (see db:ensure), and for
+      // packages/ui-components' own suite the compiled Mojishell packages.
+      "dependsOn": ["web:test:unit", "^db:ensure", "db:ensure", "mojishell:ensure"],
       // turbo hands a task only the environment it has been told about, so an
       // E2E_* variable set on the command line simply does not reach Playwright
       // unless it is named here. The failure mode is quiet and expensive: the

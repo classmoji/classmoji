@@ -18,6 +18,7 @@ mode are in [AGENTS.md](../../AGENTS.md), Coding Style.
 | `/upload` | The multipart media upload client (`src/upload/`); browser bundles import this path. |
 | `/media-options` | Video options UI and rules shared by pages and slides (`src/mediaOptions/`). |
 | `/click-burst` | The click-burst effect (`src/clickBurst/`). |
+| `/mojishell` | Runnable code exercises from the `vendor/mojishell` submodule (`src/mojishell/`). The path itself is a stand-in without exercises; `mojishellPlugin()` from `/mojishell/vite`, in the app's Vite config, swaps in the real entry for browser code when the submodule is populated. |
 | `/styles/*` | The CSS files in `styles/`. |
 
 `react`, `react-dom` and `framer-motion` are peer dependencies.

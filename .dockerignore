@@ -37,3 +37,17 @@ apps/site/src/content
 # live dev stack, never inside an image.
 **/tests
 **/playwright.config.ts
+
+# Of the vendor/mojishell submodule, only the three packages Classmoji uses and
+# the compiler options they extend. The pages and slides images compile them; a
+# dist/ from a developer machine could be stale. Later lines win, so the
+# node_modules rule is repeated after the `!` lines, which would undo it.
+vendor/mojishell/*
+!vendor/mojishell/tsconfig.base.json
+!vendor/mojishell/packages
+vendor/mojishell/packages/*
+!vendor/mojishell/packages/contract
+!vendor/mojishell/packages/core
+!vendor/mojishell/packages/react
+vendor/mojishell/packages/*/dist
+vendor/mojishell/packages/*/node_modules

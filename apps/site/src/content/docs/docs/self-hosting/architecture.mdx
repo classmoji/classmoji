@@ -52,7 +52,7 @@ The main app: classrooms, assignments, grading, quizzes, settings, sign-in. It i
 
 Course pages (the block editor and the reader), forms, and public class sites at `{subdomain}.{SITE_BASE_DOMAIN}`, including instructors' custom domains.
 
-- **Deploy:** `apps/pages/Dockerfile`, `apps/pages/fly.toml`, `npm run fly:pages`.
+- **Deploy:** `apps/pages/Dockerfile`, `apps/pages/fly.toml`, `npm run fly:pages` (needs the private `vendor/mojishell` submodule; [deploy without it](/docs/self-hosting/docker#the-supported-path-today-flyio)).
 - **Talks to:** Postgres, Github and Gitlab, Trigger.dev, collab.
 - **Key variables:** the webapp's core set, plus `COLLAB_URL`, `COLLAB_WS_URL`, `COLLAB_INTERNAL_SECRET`, and `SITE_BASE_DOMAIN` for class sites.
 
@@ -60,7 +60,7 @@ Course pages (the block editor and the reader), forms, and public class sites at
 
 Slide decks: the Reveal.js editor, the presenter and the viewer.
 
-- **Deploy:** `apps/slides/Dockerfile`, `apps/slides/fly.toml`, `npm run fly:slides`.
+- **Deploy:** `apps/slides/Dockerfile`, `apps/slides/fly.toml`, `npm run fly:slides` (needs the private `vendor/mojishell` submodule; [deploy without it](/docs/self-hosting/docker#the-supported-path-today-flyio)).
 - **Talks to:** Postgres, Github and Gitlab, Trigger.dev, collab.
 - **Key variables:** the webapp's core set, plus the `COLLAB_*` values. Behind a TLS proxy, build it with `ACTION_ORIGIN_HOSTS`.
 

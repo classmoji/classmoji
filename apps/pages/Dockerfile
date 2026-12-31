@@ -39,6 +39,10 @@ COPY packages/tasks/package.json packages/tasks/
 COPY packages/ui-components/package.json packages/ui-components/
 COPY packages/utils/package.json packages/utils/
 COPY packages/workers/package.json packages/workers/
+# Optional: the brackets let an empty submodule match nothing.
+COPY vendo[r]/mojishell/packages/contract/package.json vendor/mojishell/packages/contract/
+COPY vendo[r]/mojishell/packages/core/package.json vendor/mojishell/packages/core/
+COPY vendo[r]/mojishell/packages/react/package.json vendor/mojishell/packages/react/
 
 # Keep the Docker install layer cached, but use a fresh npm download cache on
 # a cache miss. Unpacking the populated cache exhausted the 4 GB build host.
@@ -54,6 +58,11 @@ RUN ./node_modules/.bin/prisma generate --schema packages/database/schema.prisma
 ENV DB_ENSURE=off
 
 COPY . .
+
+# 1 (the deploy jobs) fails the build when vendor/mojishell is empty; unset
+# builds the image without code exercises (scripts/compile-mojishell.mjs).
+ARG REQUIRE_MOJISHELL
+ENV REQUIRE_MOJISHELL=${REQUIRE_MOJISHELL}
 
 # Build the pages app. With the SENTRY_AUTH_TOKEN build secret (CI deploys) the
 # build uploads its source maps to Sentry and deletes them; without it (or

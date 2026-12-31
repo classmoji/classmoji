@@ -30,6 +30,9 @@ jobs:
         with:
           submodules: true
           token: ${{ secrets.PERSONAL_ACCESS_TOKEN }}
+      # Fails early; REQUIRE_MOJISHELL below checks the image's own copy.
+      - name: Check that vendor/mojishell was fetched
+        run: test -f vendor/mojishell/packages/react/package.json || { echo "::error::vendor/mojishell is empty."; exit 1; }
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
@@ -74,6 +77,11 @@ jobs:
           case "$SERVICE" in
             webapp) set -- "$@" --build-arg "ACTION_ORIGIN_HOSTS=staging.classmoji.io" ;;
             slides) set -- "$@" --build-arg "ACTION_ORIGIN_HOSTS=slides.staging.classmoji.io" ;;
+          esac
+          # Without vendor/mojishell in the build context these two images
+          # would build without code exercises; this makes that an error.
+          case "$SERVICE" in
+            pages|slides) set -- "$@" --build-arg "REQUIRE_MOJISHELL=1" ;;
           esac
           LABEL="staging-${GITHUB_SHA}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           flyctl deploy --config "apps/${SERVICE}/fly.toml" --dockerfile "$DOCKERFILE" \

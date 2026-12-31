@@ -41,12 +41,15 @@ const OPENING: UIMessageChunk[] = [
   { type: 'finish' },
 ];
 
+/** Set by a test that decides itself when the transport answers. */
+let answered: Promise<void> | null = null;
+
 const fakeTransport = {
   sendMessages: async (options: SendOptions) => {
     sends.push(options);
     // The real transport fetches a session token and appends the action
     // before it subscribes: the action reaches the server either way.
-    await new Promise(resolve => setTimeout(resolve, 20));
+    await (answered ?? new Promise(resolve => setTimeout(resolve, 20)));
     const signal = options.abortSignal;
     return new ReadableStream<UIMessageChunk>({
       async start(controller) {
@@ -105,6 +108,7 @@ beforeEach(() => {
   document.body.appendChild(container);
   root = createRoot(container);
   sends.length = 0;
+  answered = null;
   window.sessionStorage.clear();
   vi.stubGlobal(
     'fetch',
@@ -144,6 +148,11 @@ describe('QuizChat begin under StrictMode', () => {
   });
 
   it('shows the typing indicator from the moment begin is sent', async () => {
+    // Held until the checks are done: a timer could run out during the render.
+    let answer!: () => void;
+    answered = new Promise(resolve => {
+      answer = resolve;
+    });
     await act(async () => {
       root.render(
         <StrictMode>
@@ -165,6 +174,7 @@ describe('QuizChat begin under StrictMode', () => {
     expect(
       container.querySelector('[data-testid="quiz-chat"]')?.getAttribute('data-quiz-status')
     ).toBe('streaming');
+    answer();
     await settle(120);
   });
 });

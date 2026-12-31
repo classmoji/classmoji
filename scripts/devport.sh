@@ -173,6 +173,13 @@ EOF
   # Step 7: Run npm install
   echo -e "${GREEN}[7/8] Installing dependencies (this may take a minute)...${CLEAR}"
   cd "$worktree_dir"
+  # A new worktree has empty submodules, and an install without them strips
+  # their dependencies from package-lock.json.
+  local submodule
+  for submodule in apps/ai-agent vendor/mojishell; do
+    git submodule update --init "$submodule" >/dev/null 2>&1 || \
+      echo -e "  ${YELLOW}⚠️  Could not fetch $submodule: do not commit package-lock.json from here${CLEAR}"
+  done
   # The packageManager npm (10.9.9), as CI uses. Node 24 bundles npm 11,
   # which writes `libc` fields into lockfile entries it re-resolves.
   npx -y npm@10.9.9 install --silent
