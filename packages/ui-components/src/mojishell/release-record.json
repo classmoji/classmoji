@@ -1,0 +1,19 @@
+{
+  "format": 1,
+  "deployment": "classmoji-staging",
+  "commit": "64e1c92d0b74b19c25e4b066dd0fc3fc569e8488",
+  "release": "1729c07dddb35f22",
+  "contractVersion": 1,
+  "runner": "https://classmojiusercontent.com",
+  "preview": "https://classmojipreview.com",
+  "packages": [
+    "pkg/react-dom@19.3.1/1/client-1757df82a78ca935.js",
+    "pkg/react-dom@19.3.1/1/index-ecf094c68a43b657.js",
+    "pkg/react-redux@9.3.1/1/index-4fd57e6f0d619644.js",
+    "pkg/react@19.3.1/1/index-7b00f876ebd79f80.js",
+    "pkg/react@19.3.1/1/jsx-runtime-b4511b507d0d8adc.js",
+    "pkg/redux@5.0.1/1/index-3ccfbcea5b4436fe.js",
+    "pkg/scheduler@0.28.0/1/index-ab58a96b3411a145.js",
+    "pkg/use-sync-external-store@1.7.0/1/with-selector-js-d3702b404c218bab.js"
+  ]
+}

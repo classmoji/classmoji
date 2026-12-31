@@ -7,6 +7,7 @@ import type { CodeExerciseRunner } from '../runner.ts';
 
 const seam = vi.hoisted(() => ({
   available: true,
+  release: null as { id: string; site: string; preview: string } | null,
   load: vi.fn(),
   client: vi.fn(),
   registries: vi.fn(),
@@ -17,7 +18,9 @@ vi.mock('@classmoji/ui-components/mojishell', () => ({
   get mojishellAvailable() {
     return seam.available;
   },
-  mojishellRelease: null,
+  get mojishellRelease() {
+    return seam.release;
+  },
   loadMojishell: seam.load,
 }));
 
@@ -51,6 +54,7 @@ beforeEach(async () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   vi.resetModules();
   seam.available = true;
+  seam.release = null;
   seam.sandboxes = [];
   seam.client.mockReset().mockReturnValue({});
   seam.registries.mockReset().mockImplementation((options: unknown) => ({ options }));
@@ -130,6 +134,23 @@ describe('CodeExercise', () => {
   it('shows the code when no release is known to ask for', async () => {
     await show({ runner: { ...runner, release: null } });
     expect(seam.load).not.toHaveBeenCalled();
+  });
+
+  it('asks for this build’s release at the sites in its record, and at no others', async () => {
+    const { site, preview } = runner;
+    const deployed = { ...runner, release: null };
+    seam.release = { id: 'built', site: 'https://other.example', preview };
+    expect(ui.canRun(deployed)).toBe(false);
+    seam.release = { id: 'built', site, preview: 'https://other.example' };
+    expect(ui.canRun(deployed)).toBe(false);
+    await show({ runner: deployed });
+    expect(seam.load).not.toHaveBeenCalled();
+
+    seam.release = { id: 'built', site, preview };
+    expect(ui.canRun(null)).toBe(false);
+    await show({ runner: { ...deployed } });
+    await seam.registries.mock.calls[0][0].runner();
+    expect(seam.client.mock.calls[0][0].release).toEqual({ id: 'built', site, preview });
   });
 
   describe('in a frame', () => {

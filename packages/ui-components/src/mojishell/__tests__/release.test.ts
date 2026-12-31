@@ -1,11 +1,33 @@
+import { spawnSync } from 'node:child_process';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import record from '../release-record.json';
 import { mojishellRelease } from '../release.js';
+import { mojishellState } from '../vite.js';
 
-// SEAM: see release.js. The todo becomes a real test with the first record.
+const REPO_ROOT = path.resolve(import.meta.dirname, '../../../../..');
+
 describe('the Mojishell release record', () => {
-  it('is absent', () => {
-    expect(mojishellRelease).toBeNull();
+  it('gives the browser its release and sites', () => {
+    expect(mojishellRelease).toEqual({
+      id: record.release,
+      site: record.runner,
+      preview: record.preview,
+    });
   });
 
-  it.todo("names the commit that vendor/mojishell is pinned to (`git ls-tree HEAD`'s)");
+  it.skipIf(mojishellState() === 'empty')('belongs to the vendor/mojishell commit', () => {
+    const { status, stderr } = spawnSync(
+      process.execPath,
+      [
+        path.join(REPO_ROOT, 'vendor/mojishell/scripts/release-record.mjs'),
+        'check',
+        '--record',
+        path.resolve(import.meta.dirname, '../release-record.json'),
+      ],
+      { encoding: 'utf8' }
+    );
+    expect(stderr).toBe('');
+    expect(status).toBe(0);
+  });
 });

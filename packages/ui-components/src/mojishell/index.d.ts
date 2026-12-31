@@ -118,5 +118,5 @@ export const mojishellAvailable: boolean;
 /** Rejects when `mojishellAvailable` is false. */
 export const loadMojishell: () => Promise<MojishellModule>;
 
-/** The runner release this build talks to (release.js); null while there is no record. */
-export const mojishellRelease: { id: string } | null;
+/** The runner release this build was made with and its sites (release.js); null in the stand-in. */
+export const mojishellRelease: { id: string; site: string; preview: string } | null;

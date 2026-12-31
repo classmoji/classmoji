@@ -8,7 +8,7 @@ import {
 
 /** What a page or deck needs to run its exercises. Its server decides whether to give one. */
 export interface CodeExerciseRunner {
-  /** The runner release to ask for; null = the one this build was made with. */
+  /** The runner release to ask for; null = this build's own, where these sites serve it. */
   release: string | null;
   site: string;
   preview: string;
@@ -20,7 +20,12 @@ export interface CodeExerciseRunner {
   user: string | null;
 }
 
-const releaseOf = (runner: CodeExerciseRunner) => runner.release ?? mojishellRelease?.id ?? null;
+/** The release to ask `runner` for. This build's own is served only by the sites in its record. */
+const releaseOf = ({ release, site, preview }: CodeExerciseRunner): string | null => {
+  if (release !== null) return release;
+  const built = mojishellRelease;
+  return built?.site === site && built.preview === preview ? built.id : null;
+};
 
 /**
  * Whether another site holds this document in a frame, at any depth: the browser
