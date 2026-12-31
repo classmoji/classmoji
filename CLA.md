@@ -33,4 +33,4 @@ You understand that the decision to include your Contribution in the Project is 
 
 ## 5. Agreement
 
-By submitting a Contribution, you acknowledge that you have read and agree to this Agreement. This Agreement is enforced via [CLA Assistant](https://github.com/cla-assistant/cla-assistant) on all pull requests.
+By submitting a Contribution, you acknowledge that you have read and agree to this Agreement.
