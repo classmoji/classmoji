@@ -290,6 +290,19 @@ html.dark body {
 :root[data-auto-height] .lxp-dialog {
   max-height: calc(100dvh - var(--embed-viewport-top, 0px) - 64px);
 }
+/* The code exercise dialog is as high as what shows of the frame, and is
+   centered there. It moves with the host's scrolling, so nothing of it may
+   reach past the window: scrolling would never bring that into view. Only at
+   the frame's start, where scrolling does, it keeps a height to work in. */
+:root[data-embedded][data-auto-height] body:has(.code-exercise-dialog[open]) {
+  min-height: 740px;
+}
+:root[data-auto-height] .code-exercise-dialog {
+  --shown-top: max(0px, var(--embed-viewport-top, 0px));
+  --shown: calc(min(var(--embed-viewport-bottom, 100dvh), 100dvh) - var(--shown-top));
+  height: min(860px, max(var(--shown) - 48px, 320px - var(--shown-top)));
+  margin-block: calc(var(--shown-top) + max(24px, (var(--shown) - 860px) / 2)) 0;
+}
 
 /* react-toastify's container is `position: fixed`, pinned to a spot in THIS
    document's own (now very tall) box — not the browser's viewport, which
