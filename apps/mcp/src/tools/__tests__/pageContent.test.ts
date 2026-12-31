@@ -2584,7 +2584,7 @@ describe('code exercises on a page', () => {
   const saved = (id = 'ex1') =>
     JSON.parse(
       (
-        mocks.savePageContent.mock.calls.at(-1)?.[1] as Array<{
+        (mocks.savePageContent.mock.calls.at(-1)?.[1] ?? []) as Array<{
           id: string;
           props: { exercise: string };
         }>

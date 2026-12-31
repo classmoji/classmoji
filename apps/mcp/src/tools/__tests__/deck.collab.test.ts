@@ -349,7 +349,7 @@ describe('live apply', () => {
       } as never,
       CTX
     );
-    const [op] = calls.find(call => call.method === 'POST')?.body?.ops as Array<
+    const [op] = (calls.find(call => call.method === 'POST')?.body?.ops ?? []) as Array<
       Record<string, string>
     >;
     expect(op).not.toHaveProperty('exercise');

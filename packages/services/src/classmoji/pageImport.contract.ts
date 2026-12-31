@@ -57,6 +57,7 @@ export const PAGE_IMPORT_MESSAGES = {
   failed: 'This page could not be converted. Check the file and try again.',
   timeout: 'Converting this page took too long. Please try again.',
   title_too_long: `The page title is longer than 1,000 characters. Shorten it and try again.`,
+  bad_exercise: 'A code exercise in this file can’t be read. Take it out and try again.',
 } as const;
 
 export type PageImportFailureCode = keyof typeof PAGE_IMPORT_MESSAGES;

@@ -537,7 +537,7 @@ describe('live apply', () => {
       } as never,
       CTX
     );
-    const [op] = calls.find(call => call.method === 'POST')?.body?.ops as Array<{
+    const [op] = (calls.find(call => call.method === 'POST')?.body?.ops ?? []) as Array<{
       blocks: Array<{ props: { exercise: string } }>;
     }>;
     expect(JSON.parse(op.blocks[0].props.exercise)).toMatchObject({
