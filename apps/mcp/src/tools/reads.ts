@@ -178,7 +178,9 @@ export const getClassroomInfoTool = mirrorResourceTool({
   description:
     'Classroom name, status, archive flag, sanitized settings (feature flags, model choices, ' +
     'has_anthropic_key/has_openai_key booleans — never raw keys), your role in it, its time ' +
-    "zone (UTC when unset), learner_names (how learners see each other's names) and `url`, " +
+    "zone (UTC when unset), learner_names (how learners see each other's names), " +
+    'code_exercises_enabled (readers can run code exercises), code_exercises_available (this ' +
+    'server has a runner for them) and `url`, ' +
     "the classroom's home in the app for your role. Any member.",
 });
 

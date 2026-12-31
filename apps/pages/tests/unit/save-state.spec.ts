@@ -120,6 +120,13 @@ test.describe('saveRefusalNotice', () => {
     expect(saveRefusalNotice({ error: SENTENCE, tooLarge: true })).toBe(SENTENCE);
   });
 
+  test('the sentence of a save refused for a code exercise, never a fallback or a repair', () => {
+    const refused = { error: 'A code exercise is not valid.', badExercise: true };
+    expect(saveRefusalNotice(refused)).toBe(refused.error);
+    expect(isCodeFallbackRefusal(refused)).toBe(false);
+    expect(isTermMarkRefusal(refused)).toBe(false);
+  });
+
   test('nothing for any other failure, a fallback in flight, or success', () => {
     // A failure without the flag keeps the header's status alone: its text
     // comes from wherever the save failed.

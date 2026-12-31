@@ -90,6 +90,11 @@ import { getThemeUrls } from '~/utils/themeService.server';
 import { loadUploadCapability } from '~/utils/uploadCapability.server';
 import { askMojiHostData } from '~/utils/askMoji.server';
 import { deckCodeExercises } from '~/utils/codeExercises.server';
+import {
+  deckSaveExerciseFault,
+  exercisesOfOps,
+  exercisesOfSlides,
+} from '~/utils/codeExerciseSaveCheck.server';
 import CodeExerciseMounts from '~/components/blocks/CodeExerciseMounts';
 import {
   appFrameHosts,
@@ -2320,6 +2325,11 @@ export const action = async ({
     }
 
     try {
+      const fault = await deckSaveExerciseFault(
+        exercisesOfOps(ops),
+        async () => (await loadDeck(slide, { skipCache: true })).deck.slides
+      );
+      if (fault) return data({ error: fault }, { status: 422 });
       const result = await saveDeckFromOps({
         slide,
         ops,
@@ -2469,6 +2479,11 @@ export const action = async ({
         { status: 400 }
       );
     }
+    const fault = await deckSaveExerciseFault(
+      exercisesOfSlides(slides),
+      async () => currentDeck?.slides ?? []
+    );
+    if (fault) return data({ error: fault }, { status: 422 });
 
     // Resolve shared-theme URLs (stays in the action — the engine never calls
     // services; URLs are caller-resolved, plan §2).

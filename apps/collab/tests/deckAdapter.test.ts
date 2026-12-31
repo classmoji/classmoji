@@ -453,6 +453,21 @@ describe('applyOps', () => {
       adapter.applyOps(liveCtx(), adapter.parseOps([{ op: 'update', id: 'missing', html: 'x' }]))
     ).rejects.toMatchObject({ status: 422 });
   });
+
+  it('a code exercise that is not a JSON object is a 422, by block or by html', async () => {
+    const adapter = createDeckAdapter(makeDeps());
+    const box = { left: 0, top: 0, width: 400, height: 300 };
+    const block = { op: 'block_add', slide: 'aaaa0001', type: 'mojishell', box };
+    const cut = '<script type="application/json" data-mojishell-exercise="">{not json</script>';
+    for (const op of [
+      { ...block, source: '{not json' },
+      { op: 'update', id: 'aaaa0001', html: cut },
+    ]) {
+      await expect(adapter.applyOps(liveCtx(), adapter.parseOps([op]))).rejects.toMatchObject({
+        status: 422,
+      });
+    }
+  });
 });
 
 function liveCtx() {

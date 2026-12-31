@@ -51,8 +51,7 @@ export const MOJISHELL_DEPENDENCIES = [
  * not hold it.
  *
  * A submodule that is populated but not compiled is an error here. An empty
- * one is not: it builds with the stand-in. The deploy jobs refuse that with
- * REQUIRE_MOJISHELL=1, which scripts/compile-mojishell.mjs reads.
+ * one is not: scripts/compile-mojishell.mjs reports that.
  *
  * @param {{ root?: string }} [options]
  */

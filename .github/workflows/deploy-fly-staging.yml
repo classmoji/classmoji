@@ -68,6 +68,9 @@ jobs:
               - '.github/workflows/build-fly-staging.yml'
               - 'apps/mcp/**'
               - 'packages/**'
+              # Holds the code exercise validator (a pointer bump redeploys).
+              - 'vendor/mojishell'
+              - 'vendor/mojishell/**'
             site:
               - '.github/workflows/deploy-fly-staging.yml'
               - 'apps/site/**'

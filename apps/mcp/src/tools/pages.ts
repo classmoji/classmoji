@@ -29,6 +29,7 @@ import { closeLiveDocBeforeDelete, notifyLiveMetaChanged } from '../collab/lifec
 import { ToolError } from '../mcp/errors.ts';
 import { linksFor } from '../links.ts';
 import type { ToolDefinition } from '../mcp/registry.ts';
+import { prepareExerciseBlocks } from './codeExercises.ts';
 import { writableConvertedBlocks } from './pageContentRules.ts';
 import {
   loadPageInClassroom,
@@ -122,9 +123,11 @@ export const pageCreateTool: ToolDefinition<PageCreateArgs> = {
           title: args.title,
         });
         blocks = await writableConvertedBlocks(
-          await ClassmojiService.pageImport.convertHtml(
-            { html: args.html, title: args.title },
-            { timeoutMs: PAGE_HTML_CONVERT_WAIT_MS }
+          prepareExerciseBlocks(
+            await ClassmojiService.pageImport.convertHtml(
+              { html: args.html, title: args.title },
+              { timeoutMs: PAGE_HTML_CONVERT_WAIT_MS }
+            )
           )
         );
       }

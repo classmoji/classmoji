@@ -76,8 +76,9 @@ Details and revocation: AGENTS.md, The MCP server's OAuth.
 
 `Dockerfile`, `fly.toml`: Fly app `classmoji-mcp`, internal port 8100, one
 machine always running. The `mcp` job in `deploy-fly-staging.yml` and
-`deploy-fly-prod.yml` runs when `apps/mcp/**`, `packages/**` or the root
-install files change.
+`deploy-fly-prod.yml` runs when `apps/mcp/**`, `packages/**`,
+`vendor/mojishell` or the root install files change. The image needs that
+submodule: the page and deck tools check code exercises with it.
 
 ## Constraints
 
@@ -85,5 +86,8 @@ install files change.
   (AGENTS.md, Quizzes).
 - Links to slides and forms need `SLIDES_URL` and `PAGES_URL`; unset in
   production they come back `null`.
+- `classroom_settings_update` turns code exercises on only where they can run:
+  it reads the four `MOJISHELL_*` values and the three app addresses, as the
+  webapp does.
 - Tool descriptions live here; the chat agents' own prompts live in the
   private `apps/ai-agent` submodule.

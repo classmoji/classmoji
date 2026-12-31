@@ -30,7 +30,7 @@
  * each time, since a restarted runner may have other keys, and never when
  * NODE_ENV is production.
  *
- * Nothing here imports Mojishell: server images do not hold it.
+ * Nothing here imports Mojishell: the webapp's image does not hold it.
  */
 
 import { createPrivateKey, createPublicKey } from 'node:crypto';

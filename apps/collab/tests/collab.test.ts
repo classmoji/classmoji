@@ -393,6 +393,47 @@ describe('internal API', () => {
     expect(server.store.storeCalls).toBe(0);
   });
 
+  it('answers 422 for a code exercise that cannot be read, writing nothing', async () => {
+    const insert = (exercise: string) =>
+      internal(server, 'POST', `/page/${PAGE}/ops`, {
+        actor,
+        ops: [
+          {
+            op: 'insert',
+            position: { at: 'end' },
+            blocks: [{ id: 'ex1', type: 'codeExercise', props: { exercise } }],
+          },
+        ],
+      });
+    for (const exercise of ['{not json', '[]', '{"files":{}}']) {
+      const res = await insert(exercise);
+      expect(res.status).toBe(422);
+      expect(res.body).toMatchObject({ error: 'invalid-op', code: 'INVALID_EXERCISE' });
+      expect(res.body.message).toContain('Code exercise block ex1: ');
+    }
+    expect(server.store.storeCalls).toBe(0);
+
+    const readable = {
+      format: 'mojishell.exercise',
+      formatVersion: 1,
+      language: 'python',
+      files: [{ path: 'main.py', content: 'print(1)' }],
+    };
+    expect((await insert(JSON.stringify(readable))).status).toBe(200);
+  });
+
+  it('keeps a page that already holds an unreadable code exercise editable', async () => {
+    const broken = { id: 'ex1', type: 'codeExercise', props: { exercise: '{not json' } };
+    server.world.content.set(PAGE, { blocks: [paragraph('p1', 'One'), broken] });
+    const res = await internal(server, 'POST', `/page/${PAGE}/ops`, {
+      actor,
+      ops: [{ op: 'delete', id: 'p1' }],
+    });
+    expect(res.status).toBe(200);
+    const after = await internal(server, 'GET', `/page/${PAGE}/snapshot`);
+    expect((after.body.content as { blocks: unknown[] }).blocks).toMatchObject([broken]);
+  });
+
   it('answers 400 for malformed ops', async () => {
     const res = await internal(server, 'POST', `/page/${PAGE}/ops`, {
       actor,

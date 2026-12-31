@@ -36,6 +36,19 @@ describe('the content check loader', () => {
     ]);
   });
 
+  it('names the code exercise block for a type that reads like a guess at it', async () => {
+    state.fail = false;
+    vi.resetModules();
+    const { assertWritablePageContent } = await import('../pageContentRules.ts');
+    const refusal = (type: string) =>
+      assertWritablePageContent([], [{ id: 'x', type, props: {} }]).then(
+        () => '',
+        error => (error as Error).message
+      );
+    expect(await refusal('exercise')).toContain("type: 'codeExercise', props: { exercise }");
+    expect(await refusal('widget')).not.toContain('codeExercise');
+  });
+
   it('names a code exercise that cannot be read, at any depth, and takes the others', async () => {
     state.fail = false;
     vi.resetModules();
@@ -46,15 +59,12 @@ describe('the content check loader', () => {
       props: { exercise },
       children: [],
     });
-    const exercise = {
-      format: 'mojishell.exercise',
-      formatVersion: 1,
-      language: 'javascript',
-      files: [{ path: 'main.js', content: '' }],
-    };
+    const { prepareCodeExercise } = await import('@classmoji/services/code-exercise-check');
+    const good = prepareCodeExercise({ starter: 'javascript' });
+    const exercise = JSON.parse(good);
     const blocks = [
       block('empty', ''),
-      block('good', JSON.stringify(exercise)),
+      block('good', good),
       block('no-language', JSON.stringify({ ...exercise, language: undefined })),
       { id: 'p', type: 'paragraph', content: [], children: [block('bad', '{')] },
     ];
@@ -62,7 +72,7 @@ describe('the content check loader', () => {
       {
         blockId: 'no-language',
         blockType: 'codeExercise',
-        problem: 'the exercise has no language',
+        problem: '“/language” is missing',
       },
       expect.objectContaining({ blockId: 'bad', blockType: 'codeExercise' }),
     ]);

@@ -15,6 +15,7 @@
  *     or dark answers 400 with no content-service call.
  */
 import { test, expect } from '@playwright/test';
+import { prepareCodeExercise } from '@classmoji/services/code-exercise-check';
 
 import { callsTo, importRouteWithStubs, resetRouteStubs } from '../helpers/routeStubs.helpers.ts';
 
@@ -32,6 +33,7 @@ const KEEP = [
   '@classmoji/utils/repo-limits',
   '@classmoji/utils/return-path',
   '~/utils/slideDocumentAccess',
+  '~/utils/codeExerciseSaveCheck.server',
 ];
 
 const DECK_ID = '11111111-1111-4111-8111-111111111111';
@@ -236,6 +238,89 @@ test.describe('deck action file intents (ACTIVE classroom, teacher)', () => {
     expect(callsTo('ContentService.delete').map(c => (c.args[0] as { path: string }).path)).toEqual(
       ['.slidesthemes/My Theme-light.css', '.slidesthemes/snippets/My Snip.html']
     );
+  });
+});
+
+test.describe('a deck save that brings a code exercise readers could not run', () => {
+  const exercise = (change: object) => {
+    const json = { ...JSON.parse(prepareCodeExercise({ starter: 'python' })), ...change };
+    return `<div class="mojishell-embed"><script type="application/json" data-mojishell-exercise>${JSON.stringify(json)}</script></div>`;
+  };
+  const broken = exercise({ entry: 'nope.py' });
+
+  /** A deck that holds `held`, saved with `brought` as ops and as a whole. */
+  const save = async (
+    held: string,
+    brought: string,
+    kind: 'ops' | 'whole',
+    given?: Record<string, unknown>[]
+  ) => {
+    resetRouteStubs({
+      ...setup('ACTIVE', 'TEACHER').returns,
+      loadDeck: async () => ({ deck: { slides: [{ id: 's', children: [{ html: held }] }] } }),
+      'deckOpsPayloadSchema.parse': (ops: unknown) => ops,
+      parseSlidesFragment: () => ({ theme: 'white', slides: [{ html: brought }], warnings: [] }),
+    });
+    const ops = JSON.stringify(
+      given ?? [
+        { op: 'delete', id: 'x' },
+        { op: 'insert', slides: [{ children: [{ html: brought }] }] },
+      ]
+    );
+    const token = { base_sha: 'a', content_sha: 'a', sha_source: 'deck' };
+    return postDeck({ ...token, ...(kind === 'ops' ? { ops } : { content: '<div></div>' }) });
+  };
+  const saves = () => callsTo('saveDeck');
+
+  for (const kind of ['ops', 'whole'] as const) {
+    test(`${kind}: refused with the reason, nothing saved`, async () => {
+      const result = await save('<p>x</p>', broken, kind);
+      expect(statusOf(result)).toBe(422);
+      const { data } = result as { data: { error: string; code?: string } };
+      // The editor adds the full stop; a code would make it send the deck again.
+      expect(data.error).toMatch(/nope\.py[^.]*$/);
+      expect(data).not.toHaveProperty('code');
+      expect(saves()).toEqual([]);
+    });
+
+    test(`${kind}: one the deck holds already, and a good one, are saved`, async () => {
+      await save(broken, broken, kind);
+      expect(saves()).toHaveLength(1);
+      await save('<p>x</p>', exercise({}), kind);
+      expect(saves()).toHaveLength(1);
+    });
+  }
+
+  const jsonOf = (html: string) => html.replace(/^.*?exercise>|<\/script.*$/g, '');
+  const at = { slide: 's', block_id: 'b' };
+  for (const [name, op] of [
+    ['a new block', { op: 'block_add', slide: 's', type: 'mojishell' }],
+    ['a changed block', { op: 'block_update', ...at }],
+  ] as const) {
+    test(`block ops: ${name} goes through the same check`, async () => {
+      const send = (json: string) => save('<p>x</p>', '', 'ops', [{ ...op, source: json }]);
+      const result = await send(jsonOf(broken));
+      expect(statusOf(result)).toBe(422);
+      expect((result as { data: { error: string } }).data.error).toMatch(/nope\.py/);
+      expect(saves()).toEqual([]);
+      await send(jsonOf(exercise({})));
+      expect(saves()).toHaveLength(1);
+    });
+  }
+
+  test('block ops of other blocks, and moves, are not judged', async () => {
+    await save('<p>x</p>', '', 'ops', [
+      { op: 'block_add', slide: 's', type: 'svg', source: '<svg></svg>' },
+      { op: 'block_update', ...at, source: '<svg></svg>' },
+      { op: 'block_update', ...at, box: { left: 1 } },
+    ]);
+    expect(saves()).toHaveLength(1);
+  });
+
+  test('speaker notes go through the same check', async () => {
+    const op = { op: 'update', id: 's', notes: broken };
+    expect(statusOf(await save('<p>x</p>', '', 'ops', [op]))).toBe(422);
+    expect(saves()).toEqual([]);
   });
 });
 

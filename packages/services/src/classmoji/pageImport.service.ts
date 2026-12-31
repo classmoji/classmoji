@@ -19,6 +19,7 @@
  * carries a short `ttl` in case it was still queued.
  */
 import { runs, tasks } from '@trigger.dev/sdk';
+import { codeExerciseProblem, pageCodeExercises } from '@classmoji/utils/code-exercise';
 import { waitForRunOutcome } from '../helper/runWait.ts';
 import { isTriggerConfigured } from '../helper/triggerConfig.ts';
 import {
@@ -227,6 +228,11 @@ export async function convertMarkdown(
     },
     options
   );
+  // Only HTML copied out of the page editor can hold one. The outer shape: the
+  // web app's image does not hold Mojishell (MCP checks its `html` in full).
+  if (pageCodeExercises(output.blocks).some(({ exercise }) => codeExerciseProblem(exercise))) {
+    throw new PageImportError('bad_exercise', { runId });
+  }
   return readMarkdownAnswer(output as unknown as Record<string, unknown> & { blocks: unknown[] }, {
     uploads: imageNames.length,
     assetsFolder: importOptions.assetsFolder,

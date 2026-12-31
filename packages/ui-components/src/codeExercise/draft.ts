@@ -32,6 +32,32 @@ export function authorCopy(exercise: MojishellExercise, id: string): MojishellEx
   };
 }
 
+/** The files that can be the one that runs: all but a SQL exercise's tables. */
+export const runnable = ({ files, seed }: MojishellExercise): string[] =>
+  files.map(file => file.path).filter(path => path !== seed);
+
+const extension = (path: string) => path.slice(path.lastIndexOf('.') + 1).toLowerCase();
+
+/**
+ * A stored exercise whose one fault is that the file it runs is not there,
+ * with another in its place for the author to check: the first of its kind, or
+ * none for a web page, which starts from its index.html. Null for any other.
+ */
+export function mendEntry(authoring: MojishellAuthoring, input: unknown): MojishellExercise | null {
+  const { entry, ...rest } = (input ?? {}) as Partial<MojishellExercise>;
+  if (typeof entry !== 'string') return null;
+  const result = authoring.normaliseExercise(rest);
+  if (!result.ok) return null;
+  const { exercise } = result;
+  if (exercise.files.some(({ path }) => path === entry)) return null;
+  if (exercise.files.some(({ path }) => path === 'index.html')) return exercise;
+  const paths = runnable(exercise);
+  return {
+    ...exercise,
+    entry: paths.find(path => extension(path) === extension(entry)) ?? paths[0],
+  };
+}
+
 /** `exercise` with the text the author has typed. */
 export function withFiles(
   authoring: MojishellAuthoring,

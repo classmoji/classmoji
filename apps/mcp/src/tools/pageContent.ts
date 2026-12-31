@@ -58,6 +58,12 @@ import { readCodeExercise } from '@classmoji/utils/code-exercise';
 import { uuidString } from '@classmoji/utils/zod-formats';
 import { ToolError } from '../mcp/errors.ts';
 import type { ToolContext, ToolDefinition, ToolResult } from '../mcp/registry.ts';
+import {
+  EXERCISE_HELP,
+  exerciseWarnings,
+  pageExerciseProblems,
+  prepareExerciseOps,
+} from './codeExercises.ts';
 import { renderAfterPageApply } from './pageRender.ts';
 import {
   assertTermMarksAddable,
@@ -389,6 +395,7 @@ export const pageContentOutlineTool: ToolDefinition<PageContentOutlineArgs> = {
           cover_image: await coverPayload(page, cover),
           preview: previewPayload(status),
           blocks: outline,
+          ...pageExerciseProblems(live.snapshot.content.blocks),
         });
       }
       if (live.fallbackNote) fallback = { live_unavailable: true, note: live.fallbackNote };
@@ -437,6 +444,7 @@ export const pageContentOutlineTool: ToolDefinition<PageContentOutlineArgs> = {
       cover_image: await coverPayload(page, content.coverImage),
       preview: previewPayload(status),
       blocks: outline,
+      ...pageExerciseProblems(blocks),
       ...fallback,
     });
   },
@@ -572,13 +580,20 @@ function selectBlocks(
       }
       selected.push(block);
     }
-    return { ...head, block_count: totalCount, cover_image: cover, blocks: selected };
+    return {
+      ...head,
+      block_count: totalCount,
+      cover_image: cover,
+      blocks: selected,
+      ...pageExerciseProblems(selected),
+    };
   }
   return {
     ...head,
     block_count: totalCount,
     cover_image: cover,
     blocks,
+    ...pageExerciseProblems(blocks),
     ...(totalCount >= 100
       ? {
           warning: `This document has ${totalCount} blocks — prefer page_content_outline + block_ids to keep responses small`,
@@ -669,6 +684,8 @@ async function applyLive(
   const priorBlocks = ClassmojiService.pageContent.ensureBlockIds(
     snapshot.content.blocks as BlockNode[]
   ) as BlockNode[];
+  const { ops, exercises } = prepareExerciseOps(args.ops, priorBlocks);
+  args = { ...args, ops };
   // A term mark the live page does not hold that is no term of the page's
   // classroom is refused before anything is sent.
   await assertTermMarksAddable(args.ops, priorBlocks, page.classroom_id);
@@ -757,6 +774,7 @@ async function applyLive(
     ...(!insertedIds && Array.isArray(response.insertedIds) && response.insertedIds.length > 0
       ? { inserted_ids: response.insertedIds }
       : {}),
+    ...exerciseWarnings(exercises, page.classroom),
     ...(structureRepairs.length > 0
       ? { structure_repairs: structureRepairs, note: STRUCTURE_REPAIR_NOTE }
       : {}),
@@ -806,7 +824,11 @@ export const pageContentApplyTool: ToolDefinition<PageContentApplyArgs> = {
       .array(opSchema)
       .min(1)
       .max(25)
-      .describe('Block operations, applied sequentially (later ops see earlier effects)'),
+      .describe(
+        'Block operations, applied sequentially (later ops see earlier effects). A code ' +
+          'exercise, which readers edit and run, is the block ' +
+          `{ type: 'codeExercise', props: { exercise } }, exercise being ${EXERCISE_HELP}`
+      ),
     mode: z
       .enum(['live', 'preview'])
       .optional()
@@ -909,6 +931,9 @@ async function applyPageEdits(args: PageContentApplyArgs, ctx: ToolContext): Pro
       ? (ClassmojiService.pageContent.ensureBlockIds(content.blocks as BlockNode[]) as BlockNode[])
       : [];
   const priorCount = countBlocks(priorBlocks);
+
+  const { ops, exercises } = prepareExerciseOps(args.ops, priorBlocks);
+  args = { ...args, ops };
 
   // A term mark the document read above does not hold that is no term of the
   // page's classroom is refused before a preview branch is made; the save
@@ -1059,6 +1084,7 @@ async function applyPageEdits(args: PageContentApplyArgs, ctx: ToolContext): Pro
     committed_to: committedTo,
     ...(previewUrl ? { preview_url: previewUrl } : {}),
     applied,
+    ...exerciseWarnings(exercises, page.classroom),
     ...(structureRepairs.length > 0
       ? { structure_repairs: structureRepairs, note: STRUCTURE_REPAIR_NOTE }
       : {}),

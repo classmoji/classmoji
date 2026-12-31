@@ -3,9 +3,10 @@
 // vendor/mojishell submodule (contract, core, react) into their dist/, which
 // is not in git.
 //
-// Does nothing when the submodule is empty, unless REQUIRE_MOJISHELL=1: then
-// it fails. The deploy jobs and `npm run fly:pages` / `fly:slides` set that on
-// the images, so one whose build context lost the submodule is never deployed.
+// With an empty submodule it only warns, unless REQUIRE_MOJISHELL=1: then it
+// fails. Pages, slides, mcp and packages/services do not build without it; the
+// deploy jobs and `npm run fly:pages` / `fly:slides` set the variable on their
+// images so the build stops here, with the reason.
 //
 // `tsc -b` writes only what is out of date, so running it again is cheap and
 // does not disturb a dev server. Turbo runs it (`mojishell:ensure` in
@@ -22,16 +23,11 @@ const root = path.resolve(import.meta.dirname, '..');
 const project = path.join(root, 'vendor/mojishell/packages/react');
 
 if (!existsSync(path.join(project, 'package.json'))) {
-  if (process.env.REQUIRE_MOJISHELL === '1') {
-    console.error(
-      'vendor/mojishell is empty, and REQUIRE_MOJISHELL=1 needs it in this build. ' +
-        'Run `git submodule update --init vendor/mojishell`, or build without ' +
-        'REQUIRE_MOJISHELL to leave out code exercises.'
-    );
-    process.exit(1);
-  }
-  console.warn('vendor/mojishell is empty: building without code exercises.');
-  process.exit(0);
+  console.error(
+    'vendor/mojishell is empty: pages, slides, mcp and packages/services cannot be built. ' +
+      'Run `git submodule update --init vendor/mojishell`.'
+  );
+  process.exit(process.env.REQUIRE_MOJISHELL === '1' ? 1 : 0);
 }
 
 const tsc = path.join(root, 'node_modules/typescript/bin/tsc');

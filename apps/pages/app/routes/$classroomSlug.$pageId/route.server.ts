@@ -26,6 +26,7 @@ import {
   textOverBytes,
   uploadBodyLimit,
 } from '@classmoji/utils/upload-limit';
+import { blocksOfOps, exerciseRefusal } from '~/utils/codeExerciseSaveCheck.server.ts';
 import { OPS_MALFORMED_ANSWER, readCanonicalSaveOps } from '~/utils/saveOps.server.ts';
 import { uploadRefusalStatus } from '@classmoji/services';
 import { ClassmojiService, getAuthSession } from '~/utils/db.server.ts';
@@ -1251,6 +1252,9 @@ async function pageAction({ params, request }: PageActionArgs, slot: { held: boo
       // its local copy lacks the folded-in concurrent changes, and a fresh
       // token over a stale document would clobber them on the NEXT save.
       let mergedDocument: unknown[] | null = null;
+      // What main holds now, asked only when a save brings a faulty exercise.
+      const storedBlocks = async () =>
+        (await loadPageContent(actionPage, { skipCache: true })).content;
 
       if (saveOps) {
         // ── Ops save ──────────────────────────────────────────────────────
@@ -1270,6 +1274,8 @@ async function pageAction({ params, request }: PageActionArgs, slot: { held: boo
             { status: 409 }
           );
         }
+        const refused = await exerciseRefusal(blocksOfOps(saveOps), storedBlocks);
+        if (refused) return refused;
         const mergeResult = await ClassmojiService.pageContent.savePageContentFromOps(actionPage, {
           ops: saveOps as Parameters<
             typeof ClassmojiService.pageContent.savePageContentFromOps
@@ -1326,6 +1332,8 @@ async function pageAction({ params, request }: PageActionArgs, slot: { held: boo
             return Response.json({ error: LEGACY_PAGE_WRITE_REFUSAL }, { status: 422 });
           }
         }
+        const refused = await exerciseRefusal(blocks, storedBlocks);
+        if (refused) return refused;
 
         // Semantic save-merge (Phase 7.5): the token IS the 3-way base — a
         // stale save merges against fresh main instead of refusing outright.

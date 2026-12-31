@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   CODE_EXERCISE_FALLBACK_TITLE,
   CODE_EXERCISE_MAX_BYTES,
+  codeExerciseNotice,
   codeExerciseProblem,
   codeExerciseText,
   readCodeExercise,
@@ -74,6 +75,18 @@ describe('codeExerciseText', () => {
   });
 });
 
+describe('codeExerciseNotice', () => {
+  it('stands in for an exercise with the words given', () => {
+    const view = readCodeExercise(codeExerciseNotice(json(), 'It cannot run.', true));
+    expect(view).toEqual({ ...readCodeExercise(json()), notice: 'It cannot run.' });
+    expect(readCodeExercise(codeExerciseNotice(json(), 'No.', false))?.files).toEqual([]);
+  });
+
+  it('is told apart from a stored exercise that has a notice field', () => {
+    expect(readCodeExercise(json({ notice: 'x' }))).not.toHaveProperty('notice');
+  });
+});
+
 describe('codeExerciseProblem', () => {
   it('takes a well-formed exercise', () => {
     expect(codeExerciseProblem(json())).toBeNull();
@@ -87,6 +100,7 @@ describe('codeExerciseProblem', () => {
     ['no language', json({ language: undefined }), /no language/],
     ['a blank language', json({ language: ' ' }), /no language/],
     ['no files', json({ files: [] }), /no files/],
+    ['files as an object', json({ files: { 'a.sql': 'x' } }), /must be a list/],
     ['a file with no text', json({ files: [{ path: 'a' }] }), /path and content/],
     [
       'too many files',

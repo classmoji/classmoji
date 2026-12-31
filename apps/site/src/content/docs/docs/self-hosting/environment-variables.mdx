@@ -110,7 +110,7 @@ If neither gitlab.com sign-in nor an approved Gitlab exists yet, the sign-in pag
 
 ### Code exercises
 
-Code exercises in pages and slides run on two sites of their own (Mojishell), never on Classmoji's. They are optional: with any of the first four values missing or malformed, exercises show their code and do not run, and the class setting is not shown. They also need `WEBAPP_URL`, `PAGES_URL` and `SLIDES_URL`, and in production every address must be `https://`. The app's log names a value that is wrong. The admin app needs only `MOJISHELL_RUNNER_URL`, `PAGES_URL` and `SLIDES_URL`, to delete the code a device keeps when someone signs out there.
+Code exercises in pages and slides run on two sites of their own (Mojishell), never on Classmoji's. They are optional: with any of the first four values missing or malformed, exercises show their code and do not run, and the class setting is not shown. They also need `WEBAPP_URL`, `PAGES_URL` and `SLIDES_URL`, and in production every address must be `https://`. The app's log names a value that is wrong. The webapp, pages, slides and the MCP server read them; without them on the MCP server, its settings tool cannot turn code exercises on. The admin app needs only `MOJISHELL_RUNNER_URL`, `PAGES_URL` and `SLIDES_URL`, to delete the code a device keeps when someone signs out there.
 
 | Name | Required | Default | Description |
 |------|----------|---------|-------------|

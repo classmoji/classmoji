@@ -520,6 +520,32 @@ describe('live apply', () => {
     });
   });
 
+  it('a code exercise is sent whole, not as the starter the client named', async () => {
+    const exercise = { starter: 'python', title: 'Squares' };
+    await pageContentApplyTool.handler(
+      {
+        classroom: 'org/x',
+        page_id: PAGE_ID,
+        expected_sha: 'live:1.7',
+        ops: [
+          {
+            op: 'insert',
+            blocks: [{ type: 'codeExercise', props: { exercise } }],
+            position: { at: 'end' },
+          },
+        ],
+      } as never,
+      CTX
+    );
+    const [op] = (calls.find(call => call.method === 'POST')?.body?.ops ?? []) as Array<{
+      blocks: Array<{ props: { exercise: string } }>;
+    }>;
+    expect(JSON.parse(op.blocks[0].props.exercise)).toMatchObject({
+      title: 'Squares',
+      revision: 1,
+    });
+  });
+
   it('accepts a bare version number as expected_sha', async () => {
     const result = parse(
       await pageContentApplyTool.handler(

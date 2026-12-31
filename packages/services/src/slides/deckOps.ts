@@ -47,6 +47,9 @@ import {
 import {
   BUILTIN_THEMES,
   SlideBlockError,
+  assertCodeExercisesParse,
+  codeExerciseEmbed,
+  mayHoldSlideBlocks,
   mintSlideId,
   normalizeSlideHtml,
   normalizeSvgBlockSource,
@@ -158,7 +161,8 @@ const BLOCK_TYPE_DESCRIPTION =
   '(one self-contained document; stored as a file in the deck, blocks/<id>.html) or src ' +
   '(an .html file in the repo: multi-file games, shared libraries — upload with ' +
   'file_upload_start slide_id + folder). iframe: an https page or a file of the deck, ' +
-  'loaded lazily. svg: static vector art (SMIL ok, scripts stripped)';
+  'loaded lazily. svg: static vector art (SMIL ok, scripts stripped). mojishell: a code ' +
+  'exercise readers edit and run';
 
 const BLOCK_SOURCE_DESCRIPTION =
   'html: the whole document (<!doctype html>…; scripts run, no same-origin access, ' +
@@ -279,7 +283,7 @@ export const deckOpSchema = z.discriminatedUnion('op', [
   z.strictObject({
     op: z.literal('block_add'),
     slide: blockSlideSchema,
-    type: z.enum(['html', 'svg', 'iframe']).describe(BLOCK_TYPE_DESCRIPTION),
+    type: z.enum(['html', 'svg', 'iframe', 'mojishell']).describe(BLOCK_TYPE_DESCRIPTION),
     box: blockBoxSchema,
     source: blockSourceSchema.optional().describe(BLOCK_SOURCE_DESCRIPTION),
     src: z.string().max(2_000).optional().describe(BLOCK_SRC_DESCRIPTION),
@@ -666,7 +670,7 @@ export function prepareDeckOps(
  * block already has its own id.
  */
 export function ensureSlideBlockIds(html: string): string {
-  if (!html.includes('sl-block')) return html;
+  if (!mayHoldSlideBlocks(html)) return html;
   const $ = cheerio.load(html, null, false);
   const top = ($('.sl-block').toArray() as Element[]).filter(
     el => $(el).parents('.sl-block').length === 0
@@ -759,6 +763,17 @@ function blockEdit(slideId: string, edit: () => string): string {
   }
 }
 
+/** Slide html an op brings, as stored; `where` names the slide in a refusal. */
+function incomingHtml(html: string, deck: DeckJson, where: string): string {
+  try {
+    assertCodeExercisesParse(html, deck.slides);
+  } catch (error) {
+    if (error instanceof SlideBlockError) throw new DeckOpError(`${error.message} (${where})`);
+    throw error;
+  }
+  return normalizeSlideHtml(html);
+}
+
 /** A new block's markup for a block_add op. */
 function newBlockMarkup(
   op: Extract<DeckOp, { op: 'block_add' }>,
@@ -790,6 +805,10 @@ function newBlockMarkup(
   }
   if (op.source === undefined || op.source.trim() === '') {
     throw new DeckOpError(`A ${op.type} block needs source`);
+  }
+  if (op.type === 'mojishell') {
+    const json = op.source;
+    return blockEdit(op.slide, () => blockMarkup('mojishell', id, box, codeExerciseEmbed(json)));
   }
   return blockMarkup('svg', id, box, normalizeSvgBlockSource(op.source));
 }
@@ -844,7 +863,7 @@ export function applyDeckOps(
           );
         }
         if (op.html !== undefined) {
-          target.slide.html = normalizeSlideHtml(op.html);
+          target.slide.html = incomingHtml(op.html, currentDeck, `slide '${op.id}'`);
         }
         if (op.notes !== undefined) {
           if (op.notes == null || op.notes === '') {
@@ -921,7 +940,10 @@ export function applyDeckOps(
           hidden?: boolean;
           attrs?: Record<string, string>;
         }): DeckSlide => {
-          const leaf: DeckSlide = { id: mint(), html: normalizeSlideHtml(spec.html) };
+          const leaf: DeckSlide = {
+            id: mint(),
+            html: incomingHtml(spec.html, currentDeck, 'a new slide'),
+          };
           if (spec.notes != null && spec.notes !== '') {
             leaf.notes = normalizeSlideHtml(spec.notes);
           }
@@ -1092,13 +1114,16 @@ export function applyDeckOps(
         if (hasBox) edit.box = op.box;
         if (op.source !== undefined) {
           if (block.type === 'html') throw new DeckOpError(HTML_SOURCE_REFUSAL);
-          if (block.type !== 'svg') {
+          if (block.type === 'mojishell') {
+            edit.exercise = op.source;
+          } else if (block.type === 'svg') {
+            edit.svg = op.source;
+          } else {
             throw new DeckOpError(
               `Block '${op.block_id}' is ${block.type}; source applies to html and svg blocks` +
                 (block.type === 'iframe' ? ' (an iframe block takes src)' : '')
             );
           }
-          edit.svg = op.source;
         }
         if (op.rev !== undefined && (block.type !== 'html' || op.src === undefined)) {
           throw new DeckOpError(`rev goes with src on an html block ('${op.block_id}')`);

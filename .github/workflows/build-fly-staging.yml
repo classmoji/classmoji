@@ -78,8 +78,8 @@ jobs:
             webapp) set -- "$@" --build-arg "ACTION_ORIGIN_HOSTS=staging.classmoji.io" ;;
             slides) set -- "$@" --build-arg "ACTION_ORIGIN_HOSTS=slides.staging.classmoji.io" ;;
           esac
-          # Without vendor/mojishell in the build context these two images
-          # would build without code exercises; this makes that an error.
+          # These two images need vendor/mojishell in the build context; this
+          # makes a missing one fail with the reason.
           case "$SERVICE" in
             pages|slides) set -- "$@" --build-arg "REQUIRE_MOJISHELL=1" ;;
           esac

@@ -78,12 +78,7 @@ npm run fly:hooks
 npm run fly:site
 ```
 
-`fly:slides` and `fly:pages` fail without the private `vendor/mojishell` submodule, which holds the runnable code exercises. If you cannot fetch it, deploy those two directly; they build without code exercises:
-
-```bash
-fly deploy --config apps/slides/fly.toml --dockerfile apps/slides/Dockerfile --no-cache
-fly deploy --config apps/pages/fly.toml --dockerfile apps/pages/Dockerfile --no-cache
-```
+Slides, pages and the MCP server do not build without the private `vendor/mojishell` submodule: it holds the runnable code exercises and the rules those three check them with. Fetch it first with `git submodule update --init vendor/mojishell`.
 
 The webapp's release command runs database migrations on each deploy.
 
@@ -103,7 +98,7 @@ Each `fly.toml` is the hosted service's own configuration. Before your first dep
 1. Create your apps: `fly apps create my-classmoji-webapp`, and one each for pages, slides, the webhook service (`apps/hook-station`), and whichever of the MCP server, collab, admin and site you run.
 2. Set `app = '…'` in each `apps/<app>/fly.toml` to your app's name, and review the rest of the file: region, machine size and scaling.
 3. Set each app's secrets with `fly secrets set … --app <name>`. The hosted service syncs them from a secrets manager (Infisical); you do not need one.
-4. Deploy. The root scripts cover `fly:webapp`, `fly:slides`, `fly:pages`, `fly:hooks`, `fly:admin` and `fly:site`. Without the private `vendor/mojishell` submodule, deploy slides and pages with [the direct commands](#the-supported-path-today-flyio) instead. The MCP server and collab have no root script. Run these from the repository root; they are the commands the project's own deploy workflows run (`.github/workflows/deploy-fly-prod.yml`), without the `--remote-only` flag CI adds:
+4. Deploy. The root scripts cover `fly:webapp`, `fly:slides`, `fly:pages`, `fly:hooks`, `fly:admin` and `fly:site`. The MCP server and collab have no root script. Run these from the repository root; they are the commands the project's own deploy workflows run (`.github/workflows/deploy-fly-prod.yml`), without the `--remote-only` flag CI adds:
 
 ```bash
 fly deploy --config apps/mcp/fly.toml --dockerfile apps/mcp/Dockerfile
