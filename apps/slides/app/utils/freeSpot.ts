@@ -21,8 +21,8 @@ export interface Taken {
 export const DEFAULT_SPOT: Spot = { left: 30, top: 100, width: 900, height: 500 };
 const GAP = 20;
 const LOWEST = 700 - GAP;
-/** Less than this is too low to show code and its output. */
-const MIN_HEIGHT = 240;
+/** An exercise draws no lower than about 355: in a lower block it would reach past the slide. */
+const MIN_HEIGHT = 360;
 /**
  * A code block in the slide's text is higher when read than when edited: its
  * highlighting, left out of the editor, comes with padding.
@@ -33,7 +33,7 @@ const PICTURE = 'img, video, audio, iframe, .iframe-wrapper, svg, canvas, table,
 
 /**
  * The highest free band that has room for the default height, else the
- * tallest one. With no band to speak of, the foot of the slide, where it
+ * tallest one. When none is high enough, the foot of the slide, where it
  * covers the least.
  */
 export function freeSpot(taken: Taken[]): Spot {

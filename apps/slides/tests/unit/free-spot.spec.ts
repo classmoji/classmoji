@@ -32,7 +32,10 @@ test('above a block at the foot of the slide', () => {
 });
 
 test('on a full slide: at its foot, still high enough to use', () => {
-  expect(freeSpot([{ top: 0, bottom: 690 }])).toEqual({ ...DEFAULT_SPOT, top: 440, height: 240 });
+  const foot = { ...DEFAULT_SPOT, top: 320, height: 360 };
+  expect(freeSpot([{ top: 0, bottom: 690 }])).toEqual(foot);
+  // Room for 300 is not enough either.
+  expect(freeSpot([{ top: 0, bottom: 360 }])).toEqual(foot);
 });
 
 /** The spot for a slide of `html`, drawn at 1.25 times its size. */
