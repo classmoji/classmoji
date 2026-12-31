@@ -330,9 +330,13 @@ export const deckOpsPayloadSchema = capElements(
 
 /** Typed error for deck op failures (unknown ids, bad positions, bad values). */
 export class DeckOpError extends Error {
-  constructor(message: string) {
+  /** Set when the op names a slide or block the deck does not have. */
+  code?: 'UNKNOWN_TARGET';
+
+  constructor(message: string, code?: 'UNKNOWN_TARGET') {
     super(message);
     this.name = 'DeckOpError';
+    if (code) this.code = code;
   }
 }
 
@@ -365,7 +369,7 @@ export function collectIds(slides: DeckSlide[], out = new Set<string>()): Set<st
 function mustFindSlide(slides: DeckSlide[], id: string, opName: string) {
   const found = findSlide(slides, id);
   if (!found) {
-    throw new DeckOpError(`Unknown slide id '${id}' in ${opName} op`);
+    throw new DeckOpError(`Unknown slide id '${id}' in ${opName} op`, 'UNKNOWN_TARGET');
   }
   return found;
 }
@@ -1107,7 +1111,8 @@ export function applyDeckOps(
         const block = readSlideBlocks(html, { content: false }).find(b => b.id === op.block_id);
         if (!block) {
           throw new DeckOpError(
-            `No block '${op.block_id}' on slide '${op.slide}' — deck_outline lists block ids`
+            `No block '${op.block_id}' on slide '${op.slide}' — deck_outline lists block ids`,
+            'UNKNOWN_TARGET'
           );
         }
         const edit: SlideBlockEdit = {};

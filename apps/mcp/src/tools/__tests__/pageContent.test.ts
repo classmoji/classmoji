@@ -970,10 +970,34 @@ describe('page_content_apply', () => {
       op: 'insert',
       reminted_ids: [{ from: 'h1', to: expect.stringMatching(/^b[0-9a-f]{10}$/) }],
     });
+    expect(payload.applied[0].ids).toEqual([payload.applied[0].reminted_ids[0].to]);
     // The saved doc has no duplicate ids.
     const savedBlocks = mocks.savePageContent.mock.calls[0][1] as Array<{ id: string }>;
     const ids = savedBlocks.map(b => b.id);
     expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  it('an insert answers with the ids of its blocks, given or not', async () => {
+    const plain = { type: 'paragraph', content: [{ type: 'text', text: 'Same' }] };
+    const insert = (...blocks: unknown[]) => ({
+      op: 'insert' as const,
+      blocks,
+      position: { at: 'start' as const },
+    });
+    // Two inserts of the same text: the second gets an id of its own.
+    const ops = [insert({ id: 'mine', ...plain }, plain), insert({ id: 'x2', ...plain }, plain)];
+    const payload = parse(await pageContentApplyTool.handler({ ...APPLY_ARGS, ops } as never, CTX));
+    const saved = mocks.savePageContent.mock.calls[0][1] as Array<{ id: string }>;
+    const [x2, second, mine, first] = saved.map(block => block.id);
+    expect([x2, mine]).toEqual(['x2', 'mine']);
+    expect(second).not.toBe(first);
+    expect(payload.applied).toEqual([
+      { op: 'insert', count: 2, ids: [mine, first] },
+      { op: 'insert', count: 2, ids: [x2, second] },
+    ]);
+    // The audit row says the same.
+    const { data } = mocks.auditCreate.mock.calls[0][0] as { data: { ops: unknown } };
+    expect(data.ops).toEqual(payload.applied);
   });
 
   it('unknown block id in an op → invalid_params naming it, no write', async () => {
@@ -2605,6 +2629,17 @@ describe('code exercises on a page', () => {
     // With a type it is replaced, as any block is.
     await apply(await update({ type: 'paragraph', content: 'Gone' }));
     expect(mocks.savePageContent.mock.calls.at(-1)?.[1]).toMatchObject([{ type: 'paragraph' }]);
+  });
+
+  it('that are not on the page are an unknown block, not a bad exercise', async () => {
+    const update = (id: string) => ({ op: 'update', id, block: block({ title: 'New' }, id) });
+    expect((await refused(update('gone'))).message).toMatch(/^Unknown block id 'gone' in update/);
+    expect((await refused(insert(block(SHORT)), update('gone'))).message).toMatch(/^Unknown block/);
+    // One an earlier op brings is there.
+    await apply(insert(block(SHORT)), update('ex1'));
+    expect(saved()).toMatchObject({ title: 'New' });
+    // On a block that is there, the exercise is what is wrong.
+    expect(await refused(update('h1'))).toMatchObject({ code: 'INVALID_EXERCISE' });
   });
 
   it('are built from a starter and files, with the rest filled in', async () => {

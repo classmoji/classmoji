@@ -902,6 +902,28 @@ describe('block ops', () => {
     expect(mocks.deleteHtmlBlockFile).not.toHaveBeenCalled();
   });
 
+  it('a preview edit of a block not in the last saved version yet names it, an exercise too', async () => {
+    mocks.slideFindById.mockResolvedValue(LIVE_SLIDE);
+    mocks.loadDeck.mockResolvedValue({
+      deck: deckWithBlock(),
+      sha: 'git-sha-1',
+      sha_source: 'deck',
+    });
+    serve(4, deckWithBlock());
+    await read();
+    for (const change of [{ box: { top: 1 } }, { exercise: { title: 'New' } }]) {
+      await expect(
+        apply([{ op: 'block_update', slide: 'bbb', block_id: 'new1', ...change }])
+      ).rejects.toMatchObject({
+        kind: 'invalid_params',
+        message: expect.stringMatching(
+          /^No block 'new1' on slide 'bbb'.*may not have recently added slides and blocks yet/
+        ),
+      });
+    }
+    expect(mocks.saveDeck).not.toHaveBeenCalled();
+  });
+
   it('frame URLs made for display travel as the stored deck-relative references', async () => {
     serve(4, DECK());
     await read();

@@ -21,6 +21,8 @@ import {
 } from '@classmoji/services/code-exercise-check';
 import type { DeckJson, DeckSlide } from '@classmoji/services/slides';
 import {
+  DeckOpError,
+  applyDeckOps,
   collectIds,
   ensureSlideBlockIds,
   findSlide,
@@ -36,11 +38,13 @@ import { ToolError } from '../mcp/errors.ts';
 
 /** What `exercise` takes, for the tools' parameter descriptions. */
 export const EXERCISE_HELP =
-  '{ starter, title, instructions?, files: [{ path, content }], entry? }. starter: ' +
-  `${CODE_EXERCISE_STARTERS.join(', ')}. files are all its files (left out: the starter's own); ` +
-  'entry is the file that runs (left out: chosen for you). To change one that is there, leave ' +
-  'starter out and send only the fields that change (files: always the whole list). A whole ' +
-  "exercise in Mojishell's format works too. Every file reaches readers: no answers in it";
+  '{ starter, title, instructions?, files: [{ path, content, role? }], entry?, layout?, ' +
+  `packages? }. starter: ${CODE_EXERCISE_STARTERS.join(', ')}. files are all its files (left ` +
+  "out: the starter's own); role: starter (readers edit it), read-only, or hidden. entry is the " +
+  'file that runs (left out: chosen for you). layout, for a web page: preview-right, ' +
+  "preview-bottom or preview-only. packages: Python's, such as ['numpy']. To change one that is " +
+  'there, leave starter out and send only the fields that change (files: always the whole ' +
+  "list). A whole exercise in Mojishell's format works too. Every file reaches readers: no answers in it";
 
 type Obj = Record<string, unknown>;
 
@@ -224,8 +228,33 @@ export type AgentDeckOp = DeckOp & { exercise?: unknown };
  * Deck ops with the code exercises in them made ready to store, in block ops
  * and in slide html, and those exercises. `deck` is the deck they apply to. One
  * in speaker notes, which are only ever text, is refused.
+ *
+ * @throws {DeckOpError} for an op on a slide or block the deck does not have,
+ * ahead of what is wrong with an exercise: an edit of one that is not there
+ * reads as an incomplete new one.
  */
 export function prepareExerciseDeckOps(
+  ops: AgentDeckOp[],
+  deck: DeckJson
+): { ops: DeckOp[]; exercises: string[] } {
+  try {
+    return prepareDeckExercises(ops, deck);
+  } catch (refusal) {
+    try {
+      applyDeckOps(
+        deck,
+        ops.map(({ exercise, ...op }) => {
+          return (exercise === undefined ? op : { ...op, source: '{}' }) as DeckOp;
+        })
+      );
+    } catch (error) {
+      if (error instanceof DeckOpError && error.code === 'UNKNOWN_TARGET') throw error;
+    }
+    throw refusal;
+  }
+}
+
+function prepareDeckExercises(
   ops: AgentDeckOp[],
   deck: DeckJson
 ): { ops: DeckOp[]; exercises: string[] } {

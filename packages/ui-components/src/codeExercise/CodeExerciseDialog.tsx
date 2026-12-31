@@ -1,5 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { codeExerciseStartProblem } from '@classmoji/utils/code-exercise';
 import type {
   MojishellAuthoring,
   MojishellEdit,
@@ -256,6 +257,8 @@ export function CodeExerciseDialog({
     setTheirs(null);
     if (!result.ok) return setProblems(result.problems);
     if (over === opened && !differs(stored, result.exercise)) return onClose();
+    const cannotStart = codeExerciseStartProblem(result.exercise);
+    if (cannotStart) return setProblems([{ field: 'entry', message: cannotStart }]);
     setProblems([]);
     setSaving(true);
     try {
@@ -357,10 +360,18 @@ export function CodeExerciseDialog({
               </select>
             </label>
           )}
-          {draft?.entry !== undefined && (
+          {draft && (draft.entry !== undefined || codeExerciseStartProblem(draft)) && (
             <label>
               File that runs
-              <select value={draft.entry} onChange={event => edit({ entry: event.target.value })}>
+              <select
+                value={draft.entry ?? ''}
+                onChange={event => edit({ entry: event.target.value })}
+              >
+                {draft.entry === undefined && (
+                  <option value="" disabled>
+                    Choose a file
+                  </option>
+                )}
                 {runnable(draft).map(path => (
                   <option key={path} value={path}>
                     {path}

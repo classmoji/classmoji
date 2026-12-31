@@ -1095,8 +1095,8 @@ async function applyDeckEdits(args: DeckApplyArgs, ctx: ToolContext): Promise<To
       throw new ToolError(
         'invalid_params',
         liveRead && error instanceof DeckOpError
-          ? `${error.message}. A preview starts from the last saved version, which may not ` +
-              "have slides added in the last minute yet — retry shortly or use mode: 'live'."
+          ? `${error.message}. A preview starts from the last saved version, which may not have ` +
+              "recently added slides and blocks yet — retry shortly or use mode: 'live'."
           : error.message
       );
     }

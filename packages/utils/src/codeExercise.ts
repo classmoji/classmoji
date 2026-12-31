@@ -129,6 +129,68 @@ export function codeExerciseText(json: unknown): string {
 export const mayHoldCodeExercise = (html: string | null | undefined): html is string =>
   !!html && /mojishell|&/i.test(html);
 
+/** What decides which file of an exercise runs. */
+export interface StartableExercise {
+  files: ReadonlyArray<{ path: string }>;
+  /** 'python' or 'sql'; any other runs scripts. */
+  language?: unknown;
+  /** Set for a web page, React included. */
+  template?: unknown;
+  entry?: string;
+  /** The file that makes a SQL exercise's tables. */
+  seed?: string;
+}
+
+const SCRIPT = /\.[cm]?[jt]sx?$/i;
+
+/** Per language: the files that can run, and those tried when no entry is named. */
+const RUNS: Record<string, { can: RegExp; first: string[]; needs: string }> = {
+  python: {
+    can: /\.py$/i,
+    first: ['main.py'],
+    needs: 'A Python exercise needs a .py file as the file that runs.',
+  },
+  sql: {
+    can: /\.sql$/i,
+    first: ['query.sql', 'main.sql'],
+    needs: 'A SQL exercise needs a .sql file of queries, not its tables, as the file that runs.',
+  },
+};
+const PAGE_NEEDS = 'A web page needs a file named “index.html”, or a script as the file that runs.';
+const SCRIPT_NEEDS =
+  'A JavaScript exercise needs a script, such as index.js, as the file that runs.';
+const PAGE_FIRST = /^(src\/index|index|main)\.[jt]s$/;
+const REACT_FIRST = /^(src\/)?App\.([jt]sx|js)$/;
+
+const runsOf = ({ language }: StartableExercise) =>
+  typeof language === 'string' && Object.hasOwn(RUNS, language) ? RUNS[language] : undefined;
+
+/** Whether `path` can be the file that runs; a SQL exercise's tables never are. */
+export const codeExerciseCanStart = (exercise: StartableExercise, path: string): boolean =>
+  path !== exercise.seed && (runsOf(exercise)?.can ?? SCRIPT).test(path);
+
+/**
+ * What an exercise with no file its runner can start needs, as a sentence for
+ * its author, or null. Mojishell's own validator leaves this to the run.
+ */
+export function codeExerciseStartProblem(exercise: StartableExercise): string | null {
+  const { files, entry, template } = exercise;
+  const paths = files.map(file => file.path);
+  const can = (path: string | undefined) =>
+    path !== undefined && codeExerciseCanStart(exercise, path);
+  if (template !== undefined) {
+    if (paths.includes('index.html')) return null;
+    const react = template === 'react' || template === 'react-ts';
+    const usual = (path: string) => PAGE_FIRST.test(path) || (react && REACT_FIRST.test(path));
+    return (entry === undefined ? paths.some(usual) : can(entry)) ? null : PAGE_NEEDS;
+  }
+  const runs = runsOf(exercise);
+  if (!runs) return (entry === undefined ? paths.some(can) : can(entry)) ? null : SCRIPT_NEEDS;
+  // With no entry the runner takes one of these names, else the first file.
+  const started = entry ?? runs.first.find(path => paths.includes(path)) ?? paths[0];
+  return can(started) ? null : runs.needs;
+}
+
 /** The block type of a code exercise on a page; its one prop is `exercise`. */
 export const CODE_EXERCISE_BLOCK = 'codeExercise';
 

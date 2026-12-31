@@ -1474,6 +1474,25 @@ describe('pageContent.applyBlockOps', () => {
       expect(new Set(ids(result)).size).toBe(4);
     });
 
+    it('reports the ids of the top-level blocks an insert brings, re-minted ones included', () => {
+      const inserts: unknown[] = [];
+      const blocks = [
+        { id: 'n1', type: 'paragraph', children: [{ id: 'n2', type: 'paragraph' }] },
+        { id: 'a', type: 'paragraph' },
+        { type: 'paragraph' },
+      ];
+      const result = applyBlockOps(
+        doc(),
+        [
+          { op: 'delete', id: 'b' },
+          { op: 'insert', blocks, position: { at: 'end' } },
+        ],
+        { onInsert: insert => inserts.push(insert) }
+      );
+      expect(inserts).toEqual([{ op_index: 1, ids: ['n1', ids(result)[3], null] }]);
+      expect(ids(result)[3]).not.toBe('a');
+    });
+
     it('re-mints deterministically — the same doc + ops always yield the same id', () => {
       const run = () =>
         applyBlockOps(doc(), [

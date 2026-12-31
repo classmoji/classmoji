@@ -184,10 +184,11 @@ describe('the file that runs', () => {
     act(async () =>
       root.render(
         <CodeExerciseDialog
-          key={entry}
+          key={entry ?? 'none'}
           exercise={JSON.stringify({
             ...JSON.parse(exercise('Opened')),
             files: ['data.sql', 'a.sql', 'b.sql'].map(path => ({ path, content: '1' })),
+            language: 'sql',
             seed: 'data.sql',
             entry,
           })}
@@ -223,9 +224,25 @@ describe('the file that runs', () => {
     expect(saved()).toMatchObject({ entry: 'a.sql', revision: 3 });
   });
 
-  it('has no field where none is named', async () => {
-    await open();
+  it('has no field where none is named and one runs anyway', () => {
     expect(picker()).toBeUndefined();
+  });
+
+  it('can be chosen where none is named and none would run', async () => {
+    await open();
+    expect(picker()!.value).toBe('');
+    expect([...picker()!.options].map(option => option.value)).toEqual(['', 'a.sql', 'b.sql']);
+    await typeTitle('Mine');
+    await press('Save');
+    expect(dialog().textContent).toContain('as the file that runs');
+    expect(onSave).not.toHaveBeenCalled();
+    await act(async () => {
+      picker()!.value = 'b.sql';
+      picker()!.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    expect([...picker()!.options].map(option => option.value)).toEqual(['a.sql', 'b.sql']);
+    await press('Save');
+    expect(saved()).toMatchObject({ entry: 'b.sql' });
   });
 });
 
@@ -243,6 +260,27 @@ describe('saving from the dialog', () => {
     expect(JSON.parse(saved)).toMatchObject({ title: 'Mine', revision: 3 });
     expect(over).toBe(exercise('Opened'));
     expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it('stays open and says so when no file can run', async () => {
+    const stored = { ...JSON.parse(exercise('Text')), files: [{ path: 'a.txt', content: '' }] };
+    await act(async () =>
+      root.render(
+        <CodeExerciseDialog
+          key="text"
+          exercise={JSON.stringify(stored)}
+          runner={runner}
+          mojishell={mojishell}
+          onSave={onSave}
+          onClose={onClose}
+        />
+      )
+    );
+    await typeTitle('Mine');
+    await press('Save');
+    expect(dialog().textContent).toContain('needs a script, such as index.js');
+    expect(onSave).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
   });
 
   it('stays open with the draft when the save is refused, or fails', async () => {

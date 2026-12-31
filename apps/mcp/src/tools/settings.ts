@@ -117,7 +117,7 @@ export const classroomSettingsUpdateTool: ToolDefinition<ClassroomSettingsUpdate
   title: 'Update classroom settings',
   description:
     'Updates classroom settings: the display name, feature toggles (modules, pages, repos, ' +
-    'slides, Ask Moji, quizzes, recent viewers, recently viewed), token and late-penalty defaults, the student ' +
+    'slides, Ask Moji, quizzes, code exercises, recent viewers, recently viewed), token and late-penalty defaults, the student ' +
     'landing page, the theme, the Ask Moji instructions, and how learner names show. Owner only. Provide at least one ' +
     'field; omitted fields are left alone. Turning a feature off hides it from students but ' +
     'deletes nothing. show_grades_to_students shows each student an estimated grade from ' +

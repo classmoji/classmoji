@@ -451,6 +451,7 @@ describe('classroom_settings_update', () => {
 
   it('keeps its description under the 1,500-byte cut', () => {
     expect(Buffer.byteLength(classroomSettingsUpdateTool.description, 'utf8')).toBeLessThan(1500);
+    expect(classroomSettingsUpdateTool.description).toContain('code exercises');
     expect(classroomSettingsUpdateTool.description).toContain('show_grades_to_students');
     expect(classroomSettingsUpdateTool.description).toContain('final_grades_released');
     // The estimate never shows the override; only the released final grade does.

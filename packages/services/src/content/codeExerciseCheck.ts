@@ -30,7 +30,9 @@ import {
   CODE_EXERCISE_MAX_BYTES,
   CODE_EXERCISE_UNREADABLE,
   CODE_EXERCISE_WORDS,
+  codeExerciseCanStart,
   codeExerciseNotice,
+  codeExerciseStartProblem,
   mayHoldCodeExercise,
 } from '@classmoji/utils/code-exercise';
 
@@ -76,6 +78,8 @@ const starters = STARTER_KINDS.map(kind => {
 /** The languages the runner runs, each with the runtime its starters name. */
 const RUNTIMES = new Map(starters.map(({ language, runtime }) => [language, runtime]));
 const LANGUAGES = [...RUNTIMES.keys()].sort();
+/** The one format version this Mojishell reads. */
+const VERSION = starters[0].formatVersion;
 
 // ─── Judging a stored exercise ───────────────────────────────────────────────
 
@@ -92,9 +96,14 @@ function judge(value: unknown): { exercise: Exercise } | { fault: CodeExerciseFa
   const result = normaliseExercise(value);
   if (!result.ok) {
     const newer = result.problems.some(problem => problem.code === 'newer-version');
+    const { format, formatVersion } = isObject(value) ? value : ({} as Obj);
+    const versioned = format === CODE_EXERCISE_FORMAT && formatVersion !== VERSION;
     return {
       fault: {
-        problem: sentences(result.problems),
+        problem: versioned
+          ? `formatVersion must be ${VERSION}` +
+            (newer ? `; ${formatVersion} is from a newer version of Mojishell.` : '.')
+          : sentences(result.problems),
         shown: newer ? CODE_EXERCISE_WORDS.newer : CODE_EXERCISE_WORDS.invalid,
         codeShown: newer,
       },
@@ -111,6 +120,11 @@ function judge(value: unknown): { exercise: Exercise } | { fault: CodeExerciseFa
         codeShown: true,
       },
     };
+  }
+  // Mojishell's validator leaves this one to the run.
+  const problem = codeExerciseStartProblem(exercise);
+  if (problem) {
+    return { fault: { problem, shown: 'This exercise has no file to run.', codeShown: true } };
   }
   return { exercise };
 }
@@ -200,11 +214,14 @@ function givenFiles(files: unknown, shape: string): Obj[] {
 
 const extension = (path: string) => path.slice(path.lastIndexOf('.') + 1).toLowerCase();
 
-/** The file to run where `ran` is not there: the first of its kind, never a SQL exercise's tables. */
-function runsInstead(files: ReadonlyArray<{ path: string }>, ran: string, seed?: unknown): string {
-  const own = files.filter(file => file.path !== seed);
-  const same = own.find(file => extension(file.path) === extension(ran));
-  return (same ?? own[0] ?? files[0]).path;
+/** The file to run where `ran` is not there: the first of its kind that can, else any that can. */
+function runsInstead(
+  exercise: Exercise,
+  files: ReadonlyArray<{ path: string }>,
+  ran: string
+): string | null {
+  const can = files.map(file => file.path).filter(path => codeExerciseCanStart(exercise, path));
+  return can.find(path => extension(path) === extension(ran)) ?? can[0] ?? null;
 }
 
 /** The changes that leave `exercise` with exactly `files`, and the fields that follow them. */
@@ -224,11 +241,13 @@ function fileEdit(exercise: Exercise, files: GivenFile[], entry: string | undefi
   const edit: ExerciseEdit = { files: changes };
 
   // The file that runs: the one named, else the one that ran, else the first
-  // of its kind.
+  // of its kind. With none, the check of the result says what it needs.
   const ran = exercise.entry;
-  if (entry === undefined && ran !== undefined && !given.has(ran)) {
-    edit.entry = runsInstead(files, ran, exercise.seed);
-  }
+  const kept =
+    ran === undefined
+      ? exercise.template !== undefined || !codeExerciseStartProblem({ ...exercise, files })
+      : given.has(ran);
+  if (entry === undefined && !kept) edit.entry = runsInstead(exercise, files, ran ?? '');
   if (exercise.seed && !given.has(exercise.seed)) {
     if (files.length > 1) {
       throw new CodeExerciseError(
@@ -297,7 +316,8 @@ function editable(json: string): Exercise {
   }
   // A web page starts from its index.html.
   if (!missing || files.some(file => file.path === 'index.html')) return found.exercise;
-  return { ...found.exercise, entry: runsInstead(files, String(entry), raw.seed) };
+  const instead = runsInstead(found.exercise, files, String(entry));
+  return instead === null ? found.exercise : { ...found.exercise, entry: instead };
 }
 
 /** A whole exercise with the fields a client may leave out filled in. */
@@ -354,7 +374,7 @@ function underIdOf(before: Obj, exercise: Exercise): Exercise {
  * - a whole exercise in Mojishell's format, as an object or JSON text. `id`,
  *   `revision`, `runtime`, a file's `role` and the format are filled in.
  *
- * The result passed Mojishell's validator. Over `current` it keeps its id and
+ * The result passed Mojishell's validator and has a file to run. Over `current` it keeps its id and
  * has a later revision, which is what a reader's sandbox goes by.
  *
  * @throws {CodeExerciseError} with the validator's reason.

@@ -4,6 +4,7 @@ import { CodeExercise, type CodeExerciseRunner } from '@classmoji/ui-components/
 
 import {
   CODE_EXERCISE_MOUNT_CLASS,
+  exerciseEmbeds,
   exerciseOf,
   exerciseSaveId,
 } from '~/utils/codeExerciseBlocks.ts';
@@ -57,7 +58,7 @@ function readDeck(deckId: string): View {
     section => !section.querySelector('section')
   );
   const shown: Shown[] = [];
-  for (const embed of reveal.querySelectorAll('.slides .mojishell-embed')) {
+  for (const embed of exerciseEmbeds(reveal)) {
     const exercise = exerciseOf(embed);
     if (exercise === null) continue;
     const mount = mountOf(embed);
