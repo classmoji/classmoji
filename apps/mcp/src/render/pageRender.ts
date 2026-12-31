@@ -237,6 +237,8 @@ export async function renderPage(request: PageRenderRequest): Promise<PageRender
               const hx = Math.max(0, el.scrollWidth - el.clientWidth);
               const hy = Math.max(0, el.scrollHeight - el.clientHeight);
               if (hx <= 1 && hy <= 1) return;
+              // A code exercise scrolls for its reader: more code than fits is not cut off.
+              if (el.closest('.code-exercise-code')) return;
               const owner = el.closest('.bn-block-outer');
               clipped.push({
                 block_id: owner?.getAttribute('data-id') ?? null,

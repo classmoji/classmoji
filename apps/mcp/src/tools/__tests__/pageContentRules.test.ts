@@ -36,6 +36,19 @@ describe('the content check loader', () => {
     ]);
   });
 
+  it('names the code exercise block for a type that reads like a guess at it', async () => {
+    state.fail = false;
+    vi.resetModules();
+    const { assertWritablePageContent } = await import('../pageContentRules.ts');
+    const refusal = (type: string) =>
+      assertWritablePageContent([], [{ id: 'x', type, props: {} }]).then(
+        () => '',
+        error => (error as Error).message
+      );
+    expect(await refusal('exercise')).toContain("type: 'codeExercise', props: { exercise }");
+    expect(await refusal('widget')).not.toContain('codeExercise');
+  });
+
   it('names a code exercise that cannot be read, at any depth, and takes the others', async () => {
     state.fail = false;
     vi.resetModules();

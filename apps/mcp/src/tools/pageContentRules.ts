@@ -158,6 +158,16 @@ function isTermStyleGuess(problem: string): boolean {
   return ['term', 'lexicon', 'gloss', 'defin'].some(word => lower.includes(word));
 }
 
+/** Unknown block types that read like a guess at `codeExercise`. */
+const EXERCISE_GUESSES = new Set([
+  'exercise',
+  'code_exercise',
+  'code-exercise',
+  'mojishell',
+  'sandpack',
+  'playground',
+]);
+
 /** How to fix what the problems name: only the hints that apply. */
 function hints(problems: PageContentProblem[]): string[] {
   const out: string[] = [];
@@ -177,6 +187,9 @@ function hints(problems: PageContentProblem[]): string[] {
     out.push(
       "A lexicon term is the text style term, its value a term id from lexicon_list: { term: '<id>' }."
     );
+  }
+  if (problems.some(p => EXERCISE_GUESSES.has(String(p.blockType).toLowerCase()))) {
+    out.push("A code exercise is the block { type: 'codeExercise', props: { exercise } }.");
   }
   return out;
 }
