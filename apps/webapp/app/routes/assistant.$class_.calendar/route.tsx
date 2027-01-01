@@ -11,9 +11,8 @@ import PageTitle from '~/components/ui/display/PageTitle';
 // admin action and the MCP calendar tools apply too.
 import {
   ASSISTANT_EVENT_TYPE_MESSAGE,
-  assistantMayChangeEventType,
   assistantMayCreateEventType,
-  eventTypeBeingEdited,
+  assistantMayEditEventType,
   isCalendarWriteRefusal,
   scopeCarriesLinks,
   toFeaturedLinkRef,
@@ -288,12 +287,7 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
       // the create form: an assistant could add office hours and then retype
       // the event as a lecture. This route serves assistants only, so the check
       // is unconditional here.
-      if (
-        !assistantMayChangeEventType(
-          updateData.event_type,
-          eventTypeBeingEdited(event, editScope, occurrenceDate)
-        )
-      ) {
+      if (!assistantMayEditEventType(updateData.event_type, event, editScope, occurrenceDate)) {
         await refuse('role');
         return data({ success: false, error: ASSISTANT_EVENT_TYPE_MESSAGE }, { status: 403 });
       }
@@ -345,8 +339,8 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
           )
         : null;
 
-      // A save that changed nothing is not recorded.
-      if (updatedFields.length > 0 || hasLinkUpdates) {
+      // A save that stored nothing is not recorded; one that split the series is.
+      if (updatedFields.length > 0 || hasLinkUpdates || linkTargetId !== eventId) {
         await audit(
           'UPDATE',
           eventId,

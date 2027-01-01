@@ -417,6 +417,8 @@ export const EDIT_SCOPE_THIS_ONLY = 'this_only';
 /** What one date of a repeating event holds instead of its series' values; null: as the series. */
 export interface DateOverride {
   date: Date | string;
+  new_start_time: Date | string | null;
+  new_end_time: Date | string | null;
   new_title: string | null;
   /** Empty: this date has no description. */
   new_description: string | null;
@@ -430,30 +432,40 @@ export const overrideForDate = <T extends { date: Date | string }>(
   overrides: readonly T[] | null | undefined,
   occurrence: Date | string
 ): T | undefined => {
-  const day = (value: Date | string) => new Date(value).toISOString().slice(0, 10);
+  const day = (value: Date | string) => Math.floor(new Date(value).getTime() / 86_400_000);
   return overrides?.find(o => day(o.date) === day(occurrence));
 };
 
 /**
- * The type an edit starts from, for `assistantMayChangeEventType`: an edit of
- * one date changes that date's own type, any other the event's.
+ * `assistantMayChangeEventType` for an edit at a scope. An edit of one date
+ * changes that date's own type. A series edit changes the series' type and
+ * replaces the date's own, so it has to be allowed against both.
  */
-export const eventTypeBeingEdited = (
+export const assistantMayEditEventType = (
+  requested: string | null | undefined,
   event: { event_type: string; overrides?: readonly DateOverride[] | null },
   editScope?: string | null,
   occurrence?: Date | string | null
-): string =>
-  (editScope === EDIT_SCOPE_THIS_ONLY && occurrence
-    ? overrideForDate(event.overrides, occurrence)?.new_event_type
-    : null) ?? event.event_type;
+): boolean => {
+  const own =
+    editScope && occurrence
+      ? overrideForDate(event.overrides, occurrence)?.new_event_type
+      : undefined;
+  if (own && editScope === EDIT_SCOPE_THIS_ONLY) return assistantMayChangeEventType(requested, own);
+  return (
+    assistantMayChangeEventType(requested, event.event_type) &&
+    (!own || assistantMayChangeEventType(requested, own))
+  );
+};
 
 /**
  * The fields a form saved from one date means for the whole series.
  *
  * The edit form is filled in with what the date shows and sends every field
  * back. For a series scope, a value that is the date's own and comes back
- * untouched is not an edit: it is left out, so it stays on its date. Not for
- * the MCP tool, whose callers send only the fields they mean.
+ * untouched is not an edit: it is left out, so it stays on its date. Not when
+ * the event stops repeating, which leaves only what the form shows. Not for the
+ * MCP tool, whose callers send only the fields they mean.
  */
 export const withoutDateOwnValues = <T extends Record<string, unknown>>(
   sent: T,
@@ -462,10 +474,18 @@ export const withoutDateOwnValues = <T extends Record<string, unknown>>(
   occurrence?: Date | string | null
 ): Partial<T> => {
   const own =
-    editScope && editScope !== EDIT_SCOPE_THIS_ONLY && occurrence
+    editScope && editScope !== EDIT_SCOPE_THIS_ONLY && occurrence && sent.is_recurring !== false
       ? overrideForDate(event.overrides, occurrence)
       : undefined;
   if (!own) return sent;
+
+  // The times are one value: a start with its end.
+  const sameTime = (value: unknown, ownTime: Date | string | null) =>
+    !ownTime || new Date(value as string).getTime() === new Date(ownTime).getTime();
+  const ownTimesSent =
+    own.new_start_time !== null &&
+    sameTime(sent.start_time, own.new_start_time) &&
+    sameTime(sent.end_time, own.new_end_time);
 
   const ownValues: Record<string, string | null> = {
     title: own.new_title,
@@ -477,6 +497,7 @@ export const withoutDateOwnValues = <T extends Record<string, unknown>>(
   };
   return Object.fromEntries(
     Object.entries(sent).filter(([field, value]) => {
+      if (field === 'start_time' || field === 'end_time') return !ownTimesSent;
       const ownValue = ownValues[field] ?? null;
       return ownValue === null || (value ?? '') !== ownValue;
     })

@@ -798,13 +798,16 @@ const seriesOccurrenceOn = (
   if (!series) return null;
 
   const near = Math.floor((date.getTime() - series.start.getTime()) / DAY_MS);
+  const distance = (start: Date) => Math.abs(start.getTime() - date.getTime());
+  let found: Date | null = null;
   for (let day = Math.max(0, near - 1); day <= near + 2; day += 1) {
     const start = series.occurrenceAt(day);
     if (!series.happensOn(day) || !isSameDate(start, date)) continue;
     if (series.limit && start > series.limit) continue;
-    return { start, end: new Date(start.getTime() + series.duration) };
+    // Around a clock change two evenings can share a UTC day: the nearest.
+    if (!found || distance(start) < distance(found)) found = start;
   }
-  return null;
+  return found && { start: found, end: new Date(found.getTime() + series.duration) };
 };
 
 /**
@@ -937,7 +940,7 @@ const expandRecurringEvent = (
     if (templateOccurrence > effectiveEndDate) break;
     if (!series.happensOn(day) || templateOccurrence < rangeStart) continue;
 
-    const override = event.overrides?.find(o => isSameDate(new Date(o.date), templateOccurrence));
+    const override = overrideForDate(event.overrides, templateOccurrence);
     if (override?.is_cancelled) continue;
 
     // Filter and map links for this specific occurrence
@@ -1670,18 +1673,75 @@ const OVERRIDE_COLUMNS = Object.keys(OVERRIDE_FIELDS) as OverrideColumn[];
 type StoredOverride = Prisma.CalendarEventOverrideGetPayload<object>;
 type OverrideValues = Pick<StoredOverride, OverrideColumn>;
 
-/** Write an override's changed columns, or remove the row when nothing of its own is left. */
+/**
+ * Write an override's changed columns, then remove the row if nothing of its
+ * own is left. That is decided by the row as it then stands, so a change or a
+ * cancellation another save made meanwhile is never removed with it.
+ */
 const saveOverride = async (
   db: Prisma.TransactionClient,
-  stored: StoredOverride,
+  id: string,
   changes: Partial<OverrideValues>
 ): Promise<void> => {
-  const next = { ...stored, ...changes };
-  if (!next.is_cancelled && OVERRIDE_COLUMNS.every(column => (next[column] ?? null) === null)) {
-    await db.calendarEventOverride.delete({ where: { id: stored.id } });
-  } else {
-    await db.calendarEventOverride.update({ where: { id: stored.id }, data: changes });
-  }
+  await db.calendarEventOverride.update({ where: { id }, data: changes });
+  if (Object.values(changes).some(value => value !== null)) return;
+  await db.calendarEventOverride.deleteMany({
+    where: {
+      id,
+      is_cancelled: false,
+      new_title: null,
+      new_description: null,
+      new_event_type: null,
+      new_start_time: null,
+      new_end_time: null,
+      new_location: null,
+      new_meeting_link: null,
+    },
+  });
+};
+
+/**
+ * The times a series edit writes, from the ones sent for the date it was made
+ * on. Undefined where the series' times stay as they are.
+ *
+ * A form sends the absolute times of the date it was opened on. Written to the
+ * series as they are they would start it on that date and lose the dates before
+ * it, so for 'all' a time within a day of that date's own moves the series'
+ * times by as much. 'this_and_future' starts a series on that date, at the
+ * date's times as the series sets them unless others were sent.
+ */
+const seriesTimesFor = (
+  event: { start_time: Date; end_time: Date },
+  occurrence: { start: Date; end: Date } | null,
+  sent: CalendarEventUpdateData,
+  editScope: Exclude<CalendarEditScope, 'this_only'>
+): { start?: Date; end?: Date } => {
+  const sentStart = toOptionalUpdateDate(sent.start_time);
+  const sentEnd = toOptionalUpdateDate(sent.end_time);
+  // An event that stops repeating is the one date the form showed.
+  if (!occurrence || sent.is_recurring === false) return { start: sentStart, end: sentEnd };
+
+  const unchanged =
+    (!sentStart || sentStart.getTime() === occurrence.start.getTime()) &&
+    (!sentEnd || sentEnd.getTime() === occurrence.end.getTime());
+  if (unchanged) return {};
+
+  const start = sentStart ?? occurrence.start;
+  const end =
+    sentEnd ?? new Date(start.getTime() + occurrence.end.getTime() - occurrence.start.getTime());
+  if (editScope === 'this_and_future') return { start, end };
+
+  const shift = start.getTime() - occurrence.start.getTime();
+  const ofThisDate = sentStart
+    ? Math.abs(shift) < DAY_MS
+    : Math.abs(end.getTime() - occurrence.end.getTime()) < DAY_MS;
+  if (!ofThisDate) return { start: sentStart, end: sentStart ? end : sentEnd };
+
+  const seriesStart = new Date(event.start_time.getTime() + shift);
+  return {
+    start: seriesStart,
+    end: new Date(seriesStart.getTime() + end.getTime() - start.getTime()),
+  };
 };
 
 /**
@@ -1761,7 +1821,7 @@ const sameStored = (a: unknown, b: unknown): boolean =>
 /**
  * Update a recurring event with scope handling
  *
- * Returns the event the edit landed on (a new one for 'this_and_future') with
+ * Returns the id of the event the edit landed on (a new one for 'this_and_future') and
  * `updated_fields`: what was really stored. For 'this_only' that is what
  * changed on that date; empty when the date already read that way.
  * @param {number} eventId - The event ID
@@ -1799,33 +1859,60 @@ export const updateEventWithScope = async (
     const asOccurrence = checkMeetingLink(eventData.meeting_link, overrideMeetingLink);
     return asOccurrence.ok && asOccurrence.unchangedNote;
   };
+  // Sent back as the form showed it, a one-date link is no edit at all: an
+  // older stored value is not tidied into a difference of that date.
+  const shownLink = overrideMeetingLink || event.meeting_link;
   const link =
     editScope === 'this_only'
       ? await decideMeetingLink(
-          eventData.meeting_link,
-          () => overrideMeetingLink || event.meeting_link
+          shownLink && eventData.meeting_link === shownLink ? undefined : eventData.meeting_link,
+          () => shownLink
         )
       : sendsOverrideNote()
         ? null
         : await decideMeetingLink(eventData.meeting_link, () => event.meeting_link);
 
+  const occurrence = seriesOccurrenceOn(
+    event,
+    occurrenceDate,
+    await classroomTimeZone(event.classroom_id)
+  );
+  const notOnThisDate = () =>
+    new CalendarDateEditError(
+      getRecurrenceRule(event.recurrence_rule)?.days
+        ? 'The event does not happen on this date. Use the date of one of its occurrences.'
+        : 'This event has no repeat days, so there is no single date to edit. Edit all events instead.'
+    );
+
+  const times =
+    editScope === 'this_only' ? {} : seriesTimesFor(event, occurrence, eventData, editScope);
+  assertEndAfterStart(times.start, times.end);
+  const ownTimesReplaced =
+    Boolean(eventData.start_time || eventData.end_time) &&
+    Boolean(existingOverride?.new_start_time || existingOverride?.new_end_time);
+
   // The fields a series edit writes. A link left out (null) is not one, and a
   // pasted invitation also writes the description.
-  const seriesFields = EVENT_FIELDS.filter(field =>
-    field === 'meeting_link'
-      ? link !== null
-      : eventData[field] !== undefined || (field === 'description' && Boolean(link?.text))
-  );
-  // A title, description or type set for the series from this date shows on it
-  // too: the date's own one is dropped, not left covering the edit.
+  const seriesFields = EVENT_FIELDS.filter(field => {
+    if (field === 'meeting_link') return link !== null;
+    if (field === 'start_time') return Boolean(times.start) || ownTimesReplaced;
+    if (field === 'end_time') return Boolean(times.end) || ownTimesReplaced;
+    return eventData[field] !== undefined || (field === 'description' && Boolean(link?.text));
+  });
+  // What the edit sets for the series from this date shows on it too: the
+  // date's own value is dropped, not left covering the edit. Only for a field
+  // the edit names, so a pasted link leaves the date's own description.
   const replacedOnDate: Partial<OverrideValues> = {
-    ...(seriesFields.includes('title') ? { new_title: null } : {}),
-    ...(seriesFields.includes('description') ? { new_description: null } : {}),
-    ...(seriesFields.includes('event_type') ? { new_event_type: null } : {}),
+    ...(eventData.title !== undefined ? { new_title: null } : {}),
+    ...(eventData.description !== undefined ? { new_description: null } : {}),
+    ...(eventData.event_type !== undefined ? { new_event_type: null } : {}),
+    ...(eventData.location !== undefined ? { new_location: null } : {}),
+    ...(link ? { new_meeting_link: null } : {}),
+    ...(ownTimesReplaced ? { new_start_time: null, new_end_time: null } : {}),
   };
   const dropReplacedOnDate = async (tx: Prisma.TransactionClient) => {
     if (existingOverride && Object.keys(replacedOnDate).length > 0) {
-      await saveOverride(tx, existingOverride, replacedOnDate);
+      await saveOverride(tx, existingOverride.id, replacedOnDate);
     }
   };
 
@@ -1834,16 +1921,7 @@ export const updateEventWithScope = async (
       if (existingOverride?.is_cancelled) {
         throw new CalendarDateEditError("This date was cancelled, so it can't be edited.");
       }
-      const occurrence = seriesOccurrenceOn(
-        event,
-        occurrenceDate,
-        await classroomTimeZone(event.classroom_id)
-      );
-      if (!occurrence) {
-        throw new CalendarDateEditError(
-          'The event does not happen on this date. Use the date of one of its occurrences.'
-        );
-      }
+      if (!occurrence) throw notOnThisDate();
 
       // An unchanged note in the link field is left where it is: editing one
       // date does not rewrite the series.
@@ -1860,19 +1938,25 @@ export const updateEventWithScope = async (
 
       if (changed.length > 0) {
         if (existingOverride) {
-          await saveOverride(getPrisma(), existingOverride, values);
+          const { id } = existingOverride;
+          await getPrisma().$transaction(tx => saveOverride(tx, id, values));
         } else {
           await getPrisma().calendarEventOverride.create({
             data: { event_id: eventId, date: occurrenceDate, ...values },
           });
         }
       }
-      return { ...event, updated_fields: changed.map(column => OVERRIDE_FIELDS[column]) };
+      return { id: event.id, updated_fields: changed.map(column => OVERRIDE_FIELDS[column]) };
     }
 
     case 'this_and_future': {
       // Update the recurrence rule to end just before this occurrence
-      // and create a new event starting from this date
+      // and create a new event starting from this date. Its first date is this
+      // one, not the original series' first, which would show earlier dates twice.
+      const first = times.start ? null : occurrence;
+      if (!times.start && !first && seriesDates(event, null)) throw notOnThisDate();
+      const newStart = times.start ?? first?.start ?? event.start_time;
+      const newEnd = times.end ?? first?.end ?? event.end_time;
       const untilBefore = await untilDayBefore(event.classroom_id, occurrenceDate);
 
       // Links and overrides are both stored per occurrence date, so the split
@@ -1908,8 +1992,8 @@ export const updateEventWithScope = async (
               eventData.description !== undefined ? eventData.description : event.description,
               event.description
             ),
-            start_time: eventData.start_time ? toDate(eventData.start_time) : event.start_time,
-            end_time: eventData.end_time ? toDate(eventData.end_time) : event.end_time,
+            start_time: newStart,
+            end_time: newEnd,
             location: eventData.location !== undefined ? eventData.location : event.location,
             // A cleared field clears the link here too; only a write that does
             // not mention the link carries the old one over.
@@ -1952,7 +2036,7 @@ export const updateEventWithScope = async (
         });
         await dropReplacedOnDate(tx);
 
-        return { ...newEvent, updated_fields: [...seriesFields] };
+        return { id: newEvent.id, updated_fields: [...seriesFields] };
       });
     }
 
@@ -1968,8 +2052,8 @@ export const updateEventWithScope = async (
             event_type: eventData.event_type,
             title: eventData.title,
             description: descriptionWithMeetingText(link, eventData.description, event.description),
-            start_time: toOptionalUpdateDate(eventData.start_time),
-            end_time: toOptionalUpdateDate(eventData.end_time),
+            start_time: times.start,
+            end_time: times.end,
             location: eventData.location,
             meeting_link: link?.meetingLink,
             is_recurring: eventData.is_recurring,
@@ -1983,7 +2067,7 @@ export const updateEventWithScope = async (
         });
         await dropReplacedOnDate(tx);
 
-        return { ...updated, updated_fields: [...seriesFields] };
+        return { id: updated.id, updated_fields: [...seriesFields] };
       });
     }
 
@@ -2015,9 +2099,7 @@ export const deleteEventWithScope = async (
   switch (editScope) {
     case 'this_only': {
       // Create a cancellation override for this specific occurrence
-      const existingOverride = event.overrides?.find(o =>
-        isSameDate(new Date(o.date), occurrenceDate)
-      );
+      const existingOverride = overrideForDate(event.overrides, occurrenceDate);
 
       if (existingOverride) {
         await getPrisma().calendarEventOverride.update({
@@ -2120,7 +2202,7 @@ export const createOverride = async (
 ) => {
   const { is_cancelled, new_start_time, new_end_time, new_location, new_meeting_link } =
     overrideData;
-  // An override has no description, so only the link of pasted text is kept.
+  // Only the link of pasted text is kept here.
   const link = await decideMeetingLink(new_meeting_link, () => null);
 
   return getPrisma().calendarEventOverride.create({
@@ -2142,7 +2224,7 @@ export const createOverride = async (
 export const updateOverride = async (overrideId: string, overrideData: CalendarOverrideData) => {
   const { is_cancelled, new_start_time, new_end_time, new_location, new_meeting_link } =
     overrideData;
-  // An override has no description, so only the link of pasted text is kept.
+  // Only the link of pasted text is kept here.
   const link = await decideMeetingLink(new_meeting_link, () => null);
 
   return getPrisma().calendarEventOverride.update({

@@ -35,9 +35,8 @@ import { ClassmojiService } from '@classmoji/services';
 // web calendar actions apply too.
 import {
   ASSISTANT_EVENT_TYPE_MESSAGE,
-  assistantMayChangeEventType,
   assistantMayCreateEventType,
-  eventTypeBeingEdited,
+  assistantMayEditEventType,
   FEATURED_LINK_KINDS,
   type FeaturedLinkKind,
   type FeaturedLinkRef,
@@ -301,7 +300,7 @@ export const calendarEventUpdateTool: ToolDefinition<CalendarEventUpdateArgs> = 
     "events you must pass edit_scope ('this_only' | 'this_and_future' | 'all') and " +
     "occurrence_date. 'this_only' changes that date alone; fields you leave out keep what the " +
     "date has, and a field set to the series' value follows the series again. updated_fields " +
-    'lists what was stored (empty: it already read that way).',
+    'lists what was stored (empty for a date that already read that way).',
   scope: 'write',
   roles: TEACHING_TEAM,
   inputSchema: {
@@ -317,17 +316,16 @@ export const calendarEventUpdateTool: ToolDefinition<CalendarEventUpdateArgs> = 
     edit_scope: z.enum(EDIT_SCOPES).optional().describe('Required for recurring events'),
     occurrence_date: isoDateTime()
       .optional()
-      .describe('The occurrence being edited (required for recurring events)'),
+      .describe(
+        'The occurrence being edited: its occurrence_date from the calendar, unchanged (required for recurring events)'
+      ),
   },
   handler: async (args, ctx) => {
     const event = await loadCalendarEventInClassroom(args.event_id, ctx);
     await assertCanModifyEvent(ctx, event.created_by);
     await assertEventTypeAllowed(
       ctx,
-      assistantMayChangeEventType(
-        args.event_type,
-        eventTypeBeingEdited(event, args.edit_scope, args.occurrence_date)
-      )
+      assistantMayEditEventType(args.event_type, event, args.edit_scope, args.occurrence_date)
     );
 
     const updates = {
@@ -395,7 +393,9 @@ export const calendarEventUpdateTool: ToolDefinition<CalendarEventUpdateArgs> = 
       // does not have their change.
       writtenEventId = result.id;
       // Without the recurrence fields carried through above.
-      updatedFields = result.updated_fields.filter(field => field in updates);
+      updatedFields = result.updated_fields.filter(
+        field => field !== 'is_recurring' && field !== 'recurrence_rule'
+      );
     } else {
       await ClassmojiService.calendar.updateEvent(event.id, updates);
     }

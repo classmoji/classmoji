@@ -12,7 +12,7 @@ const calendarEvent = {
   update: vi.fn(),
   create: vi.fn(),
 };
-const calendarEventOverride = { create: vi.fn(), update: vi.fn() };
+const calendarEventOverride = { create: vi.fn(), update: vi.fn(), deleteMany: vi.fn() };
 
 vi.mock('@classmoji/database', () => ({
   GIT_IDENTITY: {},

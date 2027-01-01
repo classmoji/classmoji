@@ -183,6 +183,32 @@ describe.skipIf(!RUN)('calendar_event_update on one date (database)', () => {
     expect((await read(id)).map(e => e.title)).toEqual(['Weekly', 'Weekly', 'Weekly']);
   });
 
+  it('refuses a cancelled date with the reason', async () => {
+    const id = await makeSeries(ownerId, 'LECTURE');
+    await prisma.calendarEventOverride.create({
+      data: { event_id: id, date: new Date(OCCURRENCE), is_cancelled: true },
+    });
+    const result = await update(ownerId, id, { title: 'Guest speaker' });
+
+    expect(result.isError).toBe(true);
+    expect(JSON.stringify(result.json)).toMatch(/invalid_params.*cancelled/);
+  });
+
+  it('a start moved alone reports the end it moved too', async () => {
+    const id = await makeSeries(ownerId, 'LECTURE');
+    const result = await update(ownerId, id, { start_time: '2026-09-28T16:00:00.000Z' });
+    expect([...result.json.updated_fields].sort()).toEqual(['end_time', 'start_time']);
+  });
+
+  it("'this and future' with a title alone leaves the dates before it once each", async () => {
+    const id = await makeSeries(ownerId, 'LECTURE');
+    await update(ownerId, id, { title: `Seminar ${id}`, edit_scope: 'this_and_future' });
+
+    expect((await read(id)).map(e => e.title)).toEqual(['Weekly']);
+    const next = await prisma.calendarEvent.findFirstOrThrow({ where: { title: `Seminar ${id}` } });
+    expect(next.start_time).toEqual(new Date(OCCURRENCE));
+  });
+
   it('an explicit series title is applied, even one this date already has', async () => {
     const id = await makeSeries(ownerId, 'LECTURE');
     await update(ownerId, id, { title: 'Guest speaker' });
@@ -214,10 +240,15 @@ describe.skipIf(!RUN)('calendar_event_update on one date (database)', () => {
     ]);
   });
 
-  it('an assistant may not copy the series type onto a date that is office hours', async () => {
-    const id = await makeSeries(assistantId, 'LECTURE');
-    await update(ownerId, id, { event_type: 'OFFICE_HOURS' });
+  it.each(['this_only', 'all', 'this_and_future'])(
+    "an assistant may not put the series' type over a date that is office hours: %s",
+    async edit_scope => {
+      const id = await makeSeries(assistantId, 'LECTURE');
+      await update(ownerId, id, { event_type: 'OFFICE_HOURS' });
 
-    expect((await update(assistantId, id, { event_type: 'LECTURE' })).isError).toBe(true);
-  });
+      const result = await update(assistantId, id, { event_type: 'LECTURE', edit_scope });
+      expect(result.isError).toBe(true);
+      expect((await read(id))[1].event_type).toBe('OFFICE_HOURS');
+    }
+  );
 });

@@ -189,19 +189,14 @@ describe('what a drag-to-move submits', () => {
     is_recurring: false,
   };
 
-  it('sends the new times and leaves the meeting link and description out', () => {
+  it('sends the new times and nothing else the event shows', () => {
     const payload = buildMovePayload(EVENT, START, END);
 
     expect(payload).toEqual({
-      title: 'Office hours',
-      event_type: 'OFFICE_HOURS',
       start_time: START.toISOString(),
       end_time: END.toISOString(),
-      location: 'Room 101',
       recurrence_rule: null,
     });
-    expect(payload).not.toHaveProperty('meeting_link');
-    expect(payload).not.toHaveProperty('description');
   });
 
   it('moves a recurring occurrence on its own, named by an ISO date', () => {
@@ -217,7 +212,8 @@ describe('what a drag-to-move submits', () => {
     );
 
     expect(payload).toMatchObject({ editScope: 'this_only', occurrenceDate: OCCURRENCE });
-    expect(payload).not.toHaveProperty('meeting_link');
-    expect(payload).not.toHaveProperty('description');
+    for (const field of ['title', 'event_type', 'location', 'meeting_link', 'description']) {
+      expect(payload).not.toHaveProperty(field);
+    }
   });
 });

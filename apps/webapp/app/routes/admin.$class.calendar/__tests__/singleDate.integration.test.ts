@@ -139,17 +139,22 @@ describe.skipIf(!RUN).each([
       })
     ).id;
 
-  const shown = async (title?: string) =>
+  const shown = async () =>
     (
       (await service.getClassroomCalendar(
         state.classroom!.id,
         at('2026-09-01', '00:00'),
         at('2026-10-31', '00:00')
       )) as unknown as Row[]
-    )
-      .filter(e => (title ? e.title === title : true))
-      .sort((a, b) => a.start_time.getTime() - b.start_time.getTime());
+    ).sort((a, b) => a.start_time.getTime() - b.start_time.getTime());
   const rowsOf = async (...ids: string[]) => (await shown()).filter(e => ids.includes(e.id));
+  const eventIds = async () =>
+    (
+      await prisma.calendarEvent.findMany({
+        where: { classroom_id: state.classroom!.id },
+        select: { id: true },
+      })
+    ).map(e => e.id);
   const dateOf = async (id: string) =>
     (await rowsOf(id)).find(e => e.occurrence_date?.toISOString().startsWith(DATE))!;
 
@@ -210,6 +215,7 @@ describe.skipIf(!RUN).each([
     "'%s' saved from a changed date leaves that date's own text and type on that date",
     async scope => {
       const id = await makeSeries();
+      const before = await eventIds();
       // Set by an owner: an assistant may not choose the type.
       await service.updateEventWithScope(
         id,
@@ -218,6 +224,8 @@ describe.skipIf(!RUN).each([
           description: 'Past papers',
           event_type: 'LAB',
           location: 'Hall',
+          start_time: at(DATE, '18:00'),
+          end_time: at(DATE, '19:00'),
         },
         'this_only',
         at(DATE, '14:00')
@@ -229,18 +237,86 @@ describe.skipIf(!RUN).each([
       );
 
       expect(answer.data).toEqual({ success: true });
-      const rows = (await shown()).filter(r => r.meeting_link === 'https://zoom.us/j/123456789');
-      const ids = [...new Set([id, ...rows.map(r => r.id)])];
-      const all = (await rowsOf(...ids)).filter(r => r.start_time >= at(DATE, '00:00'));
-      expect(all.map(r => [r.title, r.description, r.event_type, r.location])).toEqual([
-        ['Exam review', 'Past papers', 'LAB', 'Hall'],
-        ['Office hours', 'Drop in', 'OFFICE_HOURS', 'Room 1'],
+      const created = (await eventIds()).filter(other => !before.includes(other));
+      expect(created).toHaveLength(scope === 'all' ? 0 : 1);
+      const link = 'https://zoom.us/j/123456789';
+      expect(
+        (await rowsOf(id, ...created)).map(r => [
+          r.start_time.toISOString().slice(0, 16),
+          r.title,
+          r.description,
+          r.event_type,
+          r.location,
+          r.meeting_link,
+        ])
+      ).toEqual([
+        [
+          '2026-09-21T14:00',
+          'Office hours',
+          'Drop in',
+          'OFFICE_HOURS',
+          'Room 1',
+          scope === 'all' ? link : null,
+        ],
+        [`${DATE}T18:00`, 'Exam review', 'Past papers', 'LAB', 'Hall', link],
+        ['2026-10-05T14:00', 'Office hours', 'Drop in', 'OFFICE_HOURS', 'Room 1', link],
       ]);
       expect(fields()).toContain('meeting_link');
       expect(fields()).not.toContain('title');
-      await service.deleteEvent(rows[0].id);
     }
   );
+
+  it("'all' with a new time moves every date, the ones before it included", async () => {
+    const id = await makeSeries();
+    await save(
+      await dateOf(id),
+      { start_time: at(DATE, '16:00').toISOString(), end_time: at(DATE, '17:00').toISOString() },
+      'all'
+    );
+    expect((await rowsOf(id)).map(r => r.start_time)).toEqual([
+      at('2026-09-21', '16:00'),
+      at(DATE, '16:00'),
+      at('2026-10-05', '16:00'),
+    ]);
+  });
+
+  it('an event that stops repeating keeps what the form showed', async () => {
+    const id = await makeSeries();
+    await submit(
+      id,
+      buildScopedEventData(
+        {
+          title: 'Exam review',
+          start_time: at(DATE, '14:00').toISOString(),
+          end_time: at(DATE, '15:00').toISOString(),
+        },
+        'this_only',
+        at(DATE, '14:00').toISOString(),
+        NO_LINKS
+      )
+    );
+    await save(await dateOf(id), { is_recurring: false, recurrence_rule: null }, 'all');
+
+    expect(await rowsOf(id)).toMatchObject([
+      { title: 'Exam review', start_time: at(DATE, '14:00') },
+    ]);
+  });
+
+  it('records a split even when it changed no field', async () => {
+    const id = await makeSeries();
+    await submit(id, { editScope: 'this_and_future', occurrenceDate: at(DATE, '14:00') });
+    expect(state.audit).toHaveBeenCalledTimes(1);
+  });
+
+  it('answers a cancelled date with the reason', async () => {
+    const id = await makeSeries();
+    const row = await dateOf(id);
+    await service.deleteEventWithScope(id, 'this_only', at(DATE, '14:00'));
+    const answer = await save(row, { title: 'Exam review' }, 'this_only');
+
+    expect(answer.init?.status).toBe(400);
+    expect(answer.data.error).toMatch(/cancelled/);
+  });
 
   it('a drag stores the new time and nothing else', async () => {
     const id = await makeSeries();
