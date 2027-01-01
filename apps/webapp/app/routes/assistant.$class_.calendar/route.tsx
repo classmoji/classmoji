@@ -13,10 +13,11 @@ import {
   ASSISTANT_EVENT_TYPE_MESSAGE,
   assistantMayChangeEventType,
   assistantMayCreateEventType,
-  isCalendarMeetingLinkError,
-  isCalendarTimeRangeError,
+  eventTypeBeingEdited,
+  isCalendarWriteRefusal,
   scopeCarriesLinks,
   toFeaturedLinkRef,
+  withoutDateOwnValues,
 } from '@classmoji/services/calendar-policy';
 import { Button, useCallout } from '@classmoji/ui-components';
 import getPrisma from '@classmoji/database';
@@ -210,8 +211,8 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
     } catch (error: unknown) {
       // A refused time range or meeting link is the user's to fix, so it comes
       // back as a message the fetcher shows rather than as a 500.
-      if (isCalendarTimeRangeError(error) || isCalendarMeetingLinkError(error)) {
-        return data({ success: false, error: (error as Error).message }, { status: 400 });
+      if (isCalendarWriteRefusal(error)) {
+        return data({ success: false, error: error.message }, { status: 400 });
       }
       throw error;
     }
@@ -276,14 +277,23 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
         linkedAssignmentIds,
         featuredKind,
         featuredId,
-        ...updateData
+        ...sentData
       } = eventData;
+
+      // The form sends back every field the date shows. Saved for the series, the
+      // ones that are that date's own stay on the date.
+      const updateData = withoutDateOwnValues(sentData, event, editScope, occurrenceDate);
 
       // The office-hours limit holds on update too, or it is only as strong as
       // the create form: an assistant could add office hours and then retype
       // the event as a lecture. This route serves assistants only, so the check
       // is unconditional here.
-      if (!assistantMayChangeEventType(updateData.event_type, event.event_type)) {
+      if (
+        !assistantMayChangeEventType(
+          updateData.event_type,
+          eventTypeBeingEdited(event, editScope, occurrenceDate)
+        )
+      ) {
         await refuse('role');
         return data({ success: false, error: ASSISTANT_EVENT_TYPE_MESSAGE }, { status: 403 });
       }
@@ -292,6 +302,7 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
       // event and returns a NEW one carrying the occurrences from this date on.
       // Any link write below has to land on that event, not on the old id.
       let linkTargetId = eventId as string;
+      let updatedFields = Object.keys(updateData);
       if (editScope && occurrenceDate) {
         const scoped = await ClassmojiService.calendar.updateEventWithScope(
           eventId as string,
@@ -299,7 +310,8 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
           editScope,
           new Date(occurrenceDate)
         );
-        linkTargetId = scoped?.id ?? linkTargetId;
+        linkTargetId = scoped.id;
+        updatedFields = scoped.updated_fields;
       } else {
         await ClassmojiService.calendar.updateEvent(eventId as string, updateData);
       }
@@ -333,22 +345,25 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
           )
         : null;
 
-      await audit(
-        'UPDATE',
-        eventId,
-        calendarUpdateAudit(
-          updateData,
-          { editScope, occurrenceDate, linksUpdated: Boolean(hasLinkUpdates) },
-          saved
-        )
-      );
+      // A save that changed nothing is not recorded.
+      if (updatedFields.length > 0 || hasLinkUpdates) {
+        await audit(
+          'UPDATE',
+          eventId,
+          calendarUpdateAudit(
+            updatedFields,
+            { editScope, occurrenceDate, linksUpdated: Boolean(hasLinkUpdates) },
+            saved
+          )
+        );
+      }
 
       return data({ success: true });
     } catch (error: unknown) {
       // A refused time range or meeting link is the user's to fix, not a
       // server fault.
-      if (isCalendarTimeRangeError(error) || isCalendarMeetingLinkError(error)) {
-        return data({ success: false, error: (error as Error).message }, { status: 400 });
+      if (isCalendarWriteRefusal(error)) {
+        return data({ success: false, error: error.message }, { status: 400 });
       }
       console.error('Update event error:', error);
       return data(

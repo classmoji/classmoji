@@ -1,0 +1,353 @@
+/**
+ * Editing ONE date of a repeating event, against a REAL Postgres: every test
+ * writes through the service and reads the date back the way people see it
+ * (the calendar expansion, and the subscription feed), since an edit that is
+ * accepted and then not shown is the bug these pin.
+ *
+ * SAFETY: fixtures are namespaced with a fresh uuid and torn down in afterAll
+ * (deleting the organization cascades its classroom and events). Skipped
+ * unless DATABASE_URL names a LOCAL, non-shared database.
+ */
+
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { randomUUID } from 'node:crypto';
+
+import getPrisma from '@classmoji/database';
+import * as calendarService from '../calendar.service.ts';
+import { generateCalendarFeed } from '../icsGenerator.service.ts';
+
+const DATABASE_URL = process.env.DATABASE_URL ?? '';
+const isLocal = /@(localhost|127\.0\.0\.1)[:/]/.test(DATABASE_URL);
+const isSharedDevDb = /\/classmoji(\?|$)/.test(DATABASE_URL);
+const RUN = Boolean(DATABASE_URL) && isLocal && !isSharedDevDb;
+
+/** Three Mondays of a weekly 14:00 to 15:00 UTC series; edits are on the second. */
+const FIRST = '2026-09-21';
+const DATE = '2026-09-28';
+const THIRD = '2026-10-05';
+const at = (day: string, time: string) => new Date(`${day}T${time}:00.000Z`);
+const OCCURRENCE = at(DATE, '14:00');
+
+describe.skipIf(!RUN)('editing one date of a repeating event (integration)', () => {
+  const suite = randomUUID().slice(0, 8);
+  const prisma = getPrisma();
+  let orgId = '';
+  let classroomId = '';
+  let ownerId = '';
+
+  beforeAll(async () => {
+    const org = await prisma.gitOrganization.create({
+      data: { provider: 'GITHUB', provider_id: `caldate-${suite}`, login: `caldate-org-${suite}` },
+    });
+    orgId = org.id;
+    const classroom = await prisma.classroom.create({
+      data: {
+        slug: `caldate-${suite}`,
+        git_org_id: orgId,
+        name: `Single date ${suite}`,
+        content_namespace: `caldate-${suite}`,
+        content_repo: `content-caldate-${suite}`,
+      },
+    });
+    classroomId = classroom.id;
+    const user = await prisma.user.create({
+      data: { email: `caldate-${suite}@example.test`, name: 'Calendar Owner' },
+    });
+    ownerId = user.id;
+  });
+
+  afterAll(async () => {
+    if (orgId) await prisma.gitOrganization.delete({ where: { id: orgId } });
+    if (ownerId) await prisma.user.delete({ where: { id: ownerId } });
+  });
+
+  const makeSeries = async (
+    extra: Partial<Parameters<typeof calendarService.createEvent>[2]> = {}
+  ) =>
+    (
+      await calendarService.createEvent(classroomId, ownerId, {
+        event_type: 'LECTURE',
+        title: 'Lecture',
+        description: 'Weekly notes',
+        location: 'Room 1',
+        start_time: at(FIRST, '14:00'),
+        end_time: at(FIRST, '15:00'),
+        is_recurring: true,
+        recurrence_rule: { days: ['monday'], until: THIRD },
+        ...extra,
+      })
+    ).id;
+
+  /** What the calendar shows for these events, one row per date. */
+  const shown = async (...eventIds: string[]) =>
+    (
+      await calendarService.getClassroomCalendar(
+        classroomId,
+        at('2026-09-01', '00:00'),
+        at('2026-10-31', '00:00')
+      )
+    )
+      .filter(e => eventIds.includes(String(e.id)))
+      .sort((a, b) => new Date(a.start_time).getTime() - new Date(b.start_time).getTime());
+  const titles = async (...ids: string[]) => (await shown(...ids)).map(e => e.title);
+  const dateOf = async (eventId: string) =>
+    (await shown(eventId)).find(
+      e => 'occurrence_date' in e && e.occurrence_date?.toISOString().startsWith(DATE)
+    )!;
+  const overrides = (eventId: string) =>
+    prisma.calendarEventOverride.findMany({ where: { event_id: eventId } });
+  const editDate = (
+    eventId: string,
+    data: Parameters<typeof calendarService.updateEventWithScope>[1],
+    date = OCCURRENCE
+  ) => calendarService.updateEventWithScope(eventId, data, 'this_only', date);
+
+  it('shows a new title, description and type on that date only', async () => {
+    const id = await makeSeries();
+    const result = await editDate(id, {
+      title: 'Guest speaker',
+      description: 'Bring questions',
+      event_type: 'LAB',
+    });
+
+    const rows = await shown(id);
+    expect(rows.map(r => [r.title, 'description' in r && r.description, r.event_type])).toEqual([
+      ['Lecture', 'Weekly notes', 'LECTURE'],
+      ['Guest speaker', 'Bring questions', 'LAB'],
+      ['Lecture', 'Weekly notes', 'LECTURE'],
+    ]);
+    expect([...result.updated_fields].sort()).toEqual(['description', 'event_type', 'title']);
+  });
+
+  it('puts the new title and description in the calendar feed', async () => {
+    const id = await makeSeries({ title: `Feed ${suite}` });
+    await editDate(id, { title: `Guest ${suite}`, description: 'Bring questions' });
+
+    // The feed covers the dates around today.
+    vi.useFakeTimers({ toFake: ['Date'], now: OCCURRENCE });
+    const feed = String(
+      await generateCalendarFeed(classroomId, `caldate-${suite}`).finally(() => vi.useRealTimers())
+    ).replace(/\r\n[ \t]/g, '');
+    expect(feed.match(new RegExp(`SUMMARY:.*Guest ${suite}`, 'g'))).toHaveLength(1);
+    expect(feed.match(new RegExp(`SUMMARY:.*Feed ${suite}`, 'g'))).toHaveLength(2);
+    expect(feed).toContain('Bring questions');
+  });
+
+  it('keeps an earlier time change when a later edit leaves the times out', async () => {
+    const id = await makeSeries();
+    await editDate(id, { start_time: at(DATE, '16:00'), end_time: at(DATE, '17:30') });
+    await editDate(id, { title: 'Guest speaker' });
+
+    const row = await dateOf(id);
+    expect(row.title).toBe('Guest speaker');
+    expect(row.start_time).toEqual(at(DATE, '16:00'));
+    expect(row.end_time).toEqual(at(DATE, '17:30'));
+  });
+
+  it('keeps an earlier title when a later edit moves only the time', async () => {
+    const id = await makeSeries();
+    await editDate(id, { title: 'Guest speaker' });
+    await editDate(id, { start_time: at(DATE, '16:00'), end_time: at(DATE, '17:00') });
+
+    expect((await dateOf(id)).title).toBe('Guest speaker');
+  });
+
+  it("keeps the date's own length when only the start moves, and checks a lone end", async () => {
+    const id = await makeSeries();
+    await editDate(id, { start_time: at(DATE, '16:00'), end_time: at(DATE, '18:00') });
+    await editDate(id, { start_time: at(DATE, '17:00') });
+    expect((await dateOf(id)).end_time).toEqual(at(DATE, '19:00'));
+
+    await expect(editDate(id, { end_time: at(DATE, '16:30') })).rejects.toBeInstanceOf(
+      calendarService.CalendarTimeRangeError
+    );
+  });
+
+  it('a move that sends the unchanged title, type and location stores the time alone', async () => {
+    const id = await makeSeries();
+    const result = await editDate(id, {
+      title: 'Lecture',
+      event_type: 'LECTURE',
+      location: 'Room 1',
+      start_time: at(DATE, '16:00'),
+      end_time: at(DATE, '17:00'),
+    });
+    expect([...result.updated_fields].sort()).toEqual(['end_time', 'start_time']);
+
+    await calendarService.updateEventWithScope(
+      id,
+      { title: 'Seminar', event_type: 'LAB', location: 'Room 9' },
+      'all',
+      at(FIRST, '14:00')
+    );
+    expect(await dateOf(id)).toMatchObject({
+      title: 'Seminar',
+      event_type: 'LAB',
+      location: 'Room 9',
+      start_time: at(DATE, '16:00'),
+    });
+  });
+
+  it('setting a field back to the series value clears the stored difference', async () => {
+    const id = await makeSeries();
+    await editDate(id, { title: 'Guest speaker', event_type: 'LAB', description: 'Other' });
+    const result = await editDate(id, {
+      title: 'Lecture',
+      event_type: 'LECTURE',
+      description: 'Weekly notes',
+    });
+
+    expect([...result.updated_fields].sort()).toEqual(['description', 'event_type', 'title']);
+    expect(await overrides(id)).toEqual([]);
+    expect(await dateOf(id)).toMatchObject({ is_overridden: false });
+  });
+
+  it('stores nothing, and says so, for an edit that changes nothing', async () => {
+    const id = await makeSeries();
+    const result = await editDate(id, {
+      title: 'Lecture',
+      start_time: OCCURRENCE,
+      end_time: at(DATE, '15:00'),
+    });
+
+    expect(result.updated_fields).toEqual([]);
+    expect(await overrides(id)).toEqual([]);
+  });
+
+  it('a description can be emptied for one date', async () => {
+    const id = await makeSeries();
+    await editDate(id, { description: null });
+
+    const rows = await shown(id);
+    expect(rows.map(r => 'description' in r && r.description)).toEqual([
+      'Weekly notes',
+      null,
+      'Weekly notes',
+    ]);
+  });
+
+  it("adds a pasted invitation to that date's description, not the series'", async () => {
+    const id = await makeSeries();
+    const paste = 'Join us: https://zoom.us/j/123456789 passcode 42';
+    const result = await editDate(id, { meeting_link: paste });
+
+    expect(await dateOf(id)).toMatchObject({
+      meeting_link: 'https://zoom.us/j/123456789',
+      description: `Weekly notes\n\n${paste}`,
+    });
+    expect((await shown(id))[0]).toMatchObject({ description: 'Weekly notes' });
+    expect([...result.updated_fields].sort()).toEqual(['description', 'meeting_link']);
+  });
+
+  it.each([
+    ['location', { location: '' }],
+    ['meeting link', { meeting_link: '' }],
+  ])('refuses to clear the %s the series has, and stores nothing', async (_name, change) => {
+    const id = await makeSeries({ meeting_link: 'https://zoom.us/j/1' });
+
+    await expect(editDate(id, { title: 'Guest speaker', ...change })).rejects.toThrow(
+      /all events/i
+    );
+    expect(await titles(id)).toEqual(['Lecture', 'Lecture', 'Lecture']);
+  });
+
+  it("clears a date's own location when the series has none", async () => {
+    const id = await makeSeries({ location: null });
+    await editDate(id, { location: 'Room 2' });
+    await editDate(id, { location: null });
+
+    expect(await dateOf(id)).toMatchObject({ location: null });
+  });
+
+  it('refuses a cancelled date', async () => {
+    const id = await makeSeries();
+    await calendarService.deleteEventWithScope(id, 'this_only', OCCURRENCE);
+
+    await expect(editDate(id, { title: 'Guest speaker' })).rejects.toThrow(/cancelled/i);
+  });
+
+  it.each([
+    ['another weekday', at('2026-09-29', '14:00')],
+    ['before the series starts', at('2026-09-14', '14:00')],
+    ['after the series ends', at('2026-10-12', '14:00')],
+  ])('refuses a date the event does not happen on: %s', async (_name, date) => {
+    const id = await makeSeries();
+
+    await expect(editDate(id, { title: 'Guest speaker' }, date)).rejects.toThrow(
+      /does not happen on/i
+    );
+    expect(await overrides(id)).toEqual([]);
+  });
+
+  it('finds an evening date that falls on the next UTC day', async () => {
+    await prisma.classroomSettings.create({
+      data: { classroom_id: classroomId, timezone: 'America/New_York' },
+    });
+    try {
+      // Mondays 20:30 in New York: 00:30 UTC on Tuesday.
+      const id = await makeSeries({
+        start_time: at('2026-09-22', '00:30'),
+        end_time: at('2026-09-22', '01:30'),
+      });
+      await editDate(id, { title: 'Guest speaker' }, at('2026-09-29', '00:30'));
+      expect(await titles(id)).toEqual(['Lecture', 'Guest speaker', 'Lecture']);
+    } finally {
+      await prisma.classroomSettings.delete({ where: { classroom_id: classroomId } });
+    }
+  });
+
+  describe('a later edit of the series', () => {
+    it("'this and future': the date keeps its own title, and the rest take the new one", async () => {
+      const id = await makeSeries();
+      await editDate(id, { title: 'Guest speaker' }, at(THIRD, '14:00'));
+      const next = await calendarService.updateEventWithScope(
+        id,
+        { title: 'Seminar', start_time: OCCURRENCE, end_time: at(DATE, '15:00') },
+        'this_and_future',
+        OCCURRENCE
+      );
+
+      expect(await titles(id, next.id)).toEqual(['Lecture', 'Seminar', 'Guest speaker']);
+    });
+
+    it.each(['all', 'this_and_future'] as const)(
+      "'%s' with a new title replaces the edited date's own title",
+      async scope => {
+        const id = await makeSeries();
+        await editDate(id, { title: 'Guest speaker', event_type: 'LAB' });
+        const next = await calendarService.updateEventWithScope(
+          id,
+          {
+            title: 'Seminar',
+            ...(scope === 'all' ? {} : { start_time: OCCURRENCE, end_time: at(DATE, '15:00') }),
+          },
+          scope,
+          OCCURRENCE
+        );
+
+        const rows = await shown(id, next.id);
+        expect(rows.map(r => r.title)).toEqual([
+          scope === 'all' ? 'Seminar' : 'Lecture',
+          'Seminar',
+          'Seminar',
+        ]);
+        // What the edit did not mention stays the date's own.
+        expect(rows.map(r => r.event_type)).toEqual(['LECTURE', 'LAB', 'LECTURE']);
+      }
+    );
+
+    it("'this and future' can empty the description", async () => {
+      const id = await makeSeries();
+      const next = await calendarService.updateEventWithScope(
+        id,
+        { description: null, start_time: OCCURRENCE, end_time: at(DATE, '15:00') },
+        'this_and_future',
+        OCCURRENCE
+      );
+      expect((await shown(next.id)).map(r => 'description' in r && r.description)).toEqual([
+        null,
+        null,
+      ]);
+    });
+  });
+});

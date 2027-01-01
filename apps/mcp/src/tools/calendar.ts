@@ -37,9 +37,11 @@ import {
   ASSISTANT_EVENT_TYPE_MESSAGE,
   assistantMayChangeEventType,
   assistantMayCreateEventType,
+  eventTypeBeingEdited,
   FEATURED_LINK_KINDS,
   type FeaturedLinkKind,
   type FeaturedLinkRef,
+  isCalendarWriteRefusal,
   isMeetingLinkUrl,
   MEETING_LINK_MESSAGE,
 } from '@classmoji/services/calendar-policy';
@@ -297,7 +299,9 @@ export const calendarEventUpdateTool: ToolDefinition<CalendarEventUpdateArgs> = 
   description:
     'Updates a calendar event. Assistants can only update events they created. For recurring ' +
     "events you must pass edit_scope ('this_only' | 'this_and_future' | 'all') and " +
-    'occurrence_date.',
+    "occurrence_date. 'this_only' changes that date alone; fields you leave out keep what the " +
+    "date has, and a field set to the series' value follows the series again. updated_fields " +
+    'lists what was stored (empty: it already read that way).',
   scope: 'write',
   roles: TEACHING_TEAM,
   inputSchema: {
@@ -320,7 +324,10 @@ export const calendarEventUpdateTool: ToolDefinition<CalendarEventUpdateArgs> = 
     await assertCanModifyEvent(ctx, event.created_by);
     await assertEventTypeAllowed(
       ctx,
-      assistantMayChangeEventType(args.event_type, event.event_type)
+      assistantMayChangeEventType(
+        args.event_type,
+        eventTypeBeingEdited(event, args.edit_scope, args.occurrence_date)
+      )
     );
 
     const updates = {
@@ -339,13 +346,11 @@ export const calendarEventUpdateTool: ToolDefinition<CalendarEventUpdateArgs> = 
     // end_time must be after start_time. When BOTH edges are supplied we can
     // compare them directly (recurrence-independent). When only one edge moves,
     // we can only validate against the stored bound for a NON-recurring event —
-    // for a recurring occurrence override (this_only / this_and_future) the
-    // stored event.start_time/end_time are the SERIES TEMPLATE's absolute
-    // datetimes (dated at the series start), not this occurrence's, so comparing
-    // a single new edge against them is meaningless (it would reject valid
-    // edits). A start-only recurring override is always valid anyway (the
-    // service derives end = start + template duration); a both-edges override is
-    // still fully validated by the first branch.
+    // for a recurring event the stored event.start_time/end_time are the SERIES
+    // TEMPLATE's absolute datetimes (dated at the series start), not this
+    // occurrence's, so comparing a single new edge against them is meaningless
+    // (it would reject valid edits). For 'this_only' the service checks it
+    // against the date's own times.
     if (args.start_time !== undefined && args.end_time !== undefined) {
       assertEndAfterStart(new Date(args.start_time), new Date(args.end_time));
     } else if (
@@ -360,6 +365,7 @@ export const calendarEventUpdateTool: ToolDefinition<CalendarEventUpdateArgs> = 
 
     const scoped = resolveScope(event.is_recurring, args.edit_scope, args.occurrence_date);
     let writtenEventId = event.id;
+    let updatedFields = Object.keys(updates);
     if (scoped) {
       // 'all' rewrites the event template, and the service derives
       // recurrence_rule from is_recurring (undefined → falsy → SQL NULL). This
@@ -375,36 +381,42 @@ export const calendarEventUpdateTool: ToolDefinition<CalendarEventUpdateArgs> = 
               recurrence_rule: event.recurrence_rule as Prisma.InputJsonObject | null,
             }
           : updates;
-      const result = await ClassmojiService.calendar.updateEventWithScope(
-        event.id,
-        scopedUpdates,
-        scoped.scope,
-        scoped.occurrence
-      );
+      const result = await ClassmojiService.calendar
+        .updateEventWithScope(event.id, scopedUpdates, scoped.scope, scoped.occurrence)
+        .catch((error: unknown) => {
+          // The calendar's own refusals say what to change.
+          if (isCalendarWriteRefusal(error)) throw new ToolError('invalid_params', error.message);
+          throw error;
+        });
       // 'this_and_future' SPLITS the series: the occurrences from this date on
       // move to a NEW event, and that is the row the edit landed on. Reporting
       // the id the request came in with would file the audit against a series
       // that no longer covers the date, and hand the caller an id whose event
       // does not have their change.
-      writtenEventId = result?.id ?? writtenEventId;
+      writtenEventId = result.id;
+      // Without the recurrence fields carried through above.
+      updatedFields = result.updated_fields.filter(field => field in updates);
     } else {
       await ClassmojiService.calendar.updateEvent(event.id, updates);
     }
 
-    await writeAudit(ctx, {
-      resource_type: 'CALENDAR',
-      resource_id: writtenEventId,
-      action: 'UPDATE',
-      data: {
-        tool: 'calendar_event_update',
-        fields: Object.keys(updates),
-        ...(scoped ? { edit_scope: scoped.scope } : {}),
-        // Which row the request named, when the edit moved to another one.
-        ...(writtenEventId === event.id ? {} : { split_from_event_id: event.id }),
-      },
-    });
+    // A call that changed nothing is not recorded.
+    if (updatedFields.length > 0) {
+      await writeAudit(ctx, {
+        resource_type: 'CALENDAR',
+        resource_id: writtenEventId,
+        action: 'UPDATE',
+        data: {
+          tool: 'calendar_event_update',
+          fields: updatedFields,
+          ...(scoped ? { edit_scope: scoped.scope } : {}),
+          // Which row the request named, when the edit moved to another one.
+          ...(writtenEventId === event.id ? {} : { split_from_event_id: event.id }),
+        },
+      });
+    }
 
-    return ok({ success: true, event_id: writtenEventId, updated_fields: Object.keys(updates) });
+    return ok({ success: true, event_id: writtenEventId, updated_fields: updatedFields });
   },
 };
 

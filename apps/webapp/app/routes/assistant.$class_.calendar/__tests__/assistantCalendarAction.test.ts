@@ -128,8 +128,16 @@ const ownOfficeHours = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
+/** The scoped write, which answers with the event it landed on and what it stored. */
+const scopedWriteLandsOn = (id: string) =>
+  mocks.updateEventWithScope.mockImplementation(async (_id: string, updates: object) => ({
+    id,
+    updated_fields: Object.keys(updates),
+  }));
+
 beforeEach(() => {
   for (const m of Object.values(mocks)) m.mockReset();
+  scopedWriteLandsOn('event-1');
   mocks.assertClassroomAccess.mockResolvedValue({
     userId: 'ta-1',
     classroom: CLASSROOM,
@@ -245,7 +253,7 @@ describe('a refused meeting link reaches the user', () => {
 
 describe('resource links follow the scope here too', () => {
   it.each(['all', 'this_and_future'])('ignores link keys sent with a %s edit', async scope => {
-    mocks.updateEventWithScope.mockResolvedValue({ id: 'event-2' });
+    scopedWriteLandsOn('event-2');
 
     await submit({
       intent: 'update',
@@ -262,7 +270,7 @@ describe('resource links follow the scope here too', () => {
   });
 
   it('writes them for a this-only edit, against the event the service returned', async () => {
-    mocks.updateEventWithScope.mockResolvedValue({ id: 'event-2' });
+    scopedWriteLandsOn('event-2');
 
     await submit({
       intent: 'update',
@@ -285,7 +293,7 @@ describe('resource links follow the scope here too', () => {
   });
 
   it('carries the starred link to the same write', async () => {
-    mocks.updateEventWithScope.mockResolvedValue({ id: 'event-2' });
+    scopedWriteLandsOn('event-2');
 
     await submit({
       intent: 'update',

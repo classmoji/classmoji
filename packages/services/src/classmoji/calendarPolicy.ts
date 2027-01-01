@@ -68,6 +68,33 @@ export const isCalendarMeetingLinkError = (error: unknown): boolean =>
     (error as { reason?: unknown }).reason === 'invalid_meeting_link');
 
 /**
+ * An edit of ONE date of a repeating event that cannot be stored on that date:
+ * the date was cancelled, the event does not happen on it, or the edit would
+ * leave it without the location or meeting link its series has. Nothing is
+ * written. The message is for the person who made the edit.
+ */
+export class CalendarDateEditError extends Error {
+  readonly reason = 'date_edit_refused';
+
+  constructor(message: string) {
+    super(message);
+    this.name = 'CalendarDateEditError';
+  }
+}
+
+/**
+ * Is this one of the calendar's own refusals, whose message the caller shows
+ * as the answer, rather than a fault?
+ */
+export const isCalendarWriteRefusal = (error: unknown): error is Error =>
+  isCalendarTimeRangeError(error) ||
+  isCalendarMeetingLinkError(error) ||
+  error instanceof CalendarDateEditError ||
+  (typeof error === 'object' &&
+    error !== null &&
+    (error as { reason?: unknown }).reason === 'date_edit_refused');
+
+/**
  * Characters pasted text can carry invisibly: zero-width spaces and joiners,
  * the word joiner, soft hyphens, byte-order marks and direction marks. They
  * are removed where a link is checked or picked out of text, never from text
@@ -386,6 +413,75 @@ export const assistantMayChangeEventType = (
 
 /** The edit scope that owns ONE occurrence, and therefore its links. */
 export const EDIT_SCOPE_THIS_ONLY = 'this_only';
+
+/** What one date of a repeating event holds instead of its series' values; null: as the series. */
+export interface DateOverride {
+  date: Date | string;
+  new_title: string | null;
+  /** Empty: this date has no description. */
+  new_description: string | null;
+  new_event_type: string | null;
+  new_location: string | null;
+  new_meeting_link: string | null;
+}
+
+/** The stored override for an occurrence's date: the same UTC day, as the calendar reads it. */
+export const overrideForDate = <T extends { date: Date | string }>(
+  overrides: readonly T[] | null | undefined,
+  occurrence: Date | string
+): T | undefined => {
+  const day = (value: Date | string) => new Date(value).toISOString().slice(0, 10);
+  return overrides?.find(o => day(o.date) === day(occurrence));
+};
+
+/**
+ * The type an edit starts from, for `assistantMayChangeEventType`: an edit of
+ * one date changes that date's own type, any other the event's.
+ */
+export const eventTypeBeingEdited = (
+  event: { event_type: string; overrides?: readonly DateOverride[] | null },
+  editScope?: string | null,
+  occurrence?: Date | string | null
+): string =>
+  (editScope === EDIT_SCOPE_THIS_ONLY && occurrence
+    ? overrideForDate(event.overrides, occurrence)?.new_event_type
+    : null) ?? event.event_type;
+
+/**
+ * The fields a form saved from one date means for the whole series.
+ *
+ * The edit form is filled in with what the date shows and sends every field
+ * back. For a series scope, a value that is the date's own and comes back
+ * untouched is not an edit: it is left out, so it stays on its date. Not for
+ * the MCP tool, whose callers send only the fields they mean.
+ */
+export const withoutDateOwnValues = <T extends Record<string, unknown>>(
+  sent: T,
+  event: { overrides?: readonly DateOverride[] | null },
+  editScope?: string | null,
+  occurrence?: Date | string | null
+): Partial<T> => {
+  const own =
+    editScope && editScope !== EDIT_SCOPE_THIS_ONLY && occurrence
+      ? overrideForDate(event.overrides, occurrence)
+      : undefined;
+  if (!own) return sent;
+
+  const ownValues: Record<string, string | null> = {
+    title: own.new_title,
+    description: own.new_description,
+    event_type: own.new_event_type,
+    // An empty one shows the series' value, so it is not the date's own.
+    location: own.new_location || null,
+    meeting_link: own.new_meeting_link || null,
+  };
+  return Object.fromEntries(
+    Object.entries(sent).filter(([field, value]) => {
+      const ownValue = ownValues[field] ?? null;
+      return ownValue === null || (value ?? '') !== ownValue;
+    })
+  ) as Partial<T>;
+};
 
 /**
  * Does an edit at this scope have an occurrence to save links — and the star —

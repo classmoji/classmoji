@@ -278,12 +278,13 @@ describe('updating a recurring event', () => {
     });
   });
 
-  it("'this_only': the occurrence keeps the link (it has no description)", async () => {
+  it("'this_only': the occurrence keeps the link, and the paste joins its own description", async () => {
     await updateEventWithScope('event-1', { meeting_link: INVITATION }, 'this_only', OCCURRENCE);
 
     const data = calendarEventOverride.create.mock.calls[0][0].data;
     expect(data.new_meeting_link).toBe(ZOOM);
-    expect(data).not.toHaveProperty('description');
+    expect(data.new_description).toBe(`Stored notes\n\n${INVITATION}`);
+    expect(calendarEvent.update).not.toHaveBeenCalled();
   });
 
   it.each(SERIES_SCOPES)("'%s': an emptied field clears the link", async scope => {
@@ -298,12 +299,14 @@ describe('updating a recurring event', () => {
     expect(createdData().meeting_link).toBe('https://old.example.edu/room');
   });
 
-  it("'this_only': an emptied field stores null on the occurrence, which shows the series link", async () => {
+  it("'this_only': refuses an emptied field, since the occurrence would show the series link", async () => {
     // Null on an override means "as the series", not "no link": the calendar
     // expands an occurrence's link as `new_meeting_link || series link`.
-    await updateEventWithScope('event-1', { meeting_link: null }, 'this_only', OCCURRENCE);
+    await expect(
+      updateEventWithScope('event-1', { meeting_link: null }, 'this_only', OCCURRENCE)
+    ).rejects.toThrow(/meeting link/);
 
-    expect(calendarEventOverride.create.mock.calls[0][0].data.new_meeting_link).toBeNull();
+    expect(calendarEventOverride.create).not.toHaveBeenCalled();
     expect(calendarEvent.update).not.toHaveBeenCalled();
   });
 });
@@ -355,8 +358,7 @@ describe('a recurring event whose stored link is a note with no link in it', () 
 
     await updateEventWithScope('event-1', { meeting_link: 'TBD' }, 'this_only', OCCURRENCE);
 
-    const data = calendarEventOverride.update.mock.calls[0][0].data;
-    expect(data).toHaveProperty('new_meeting_link', undefined);
+    expect(calendarEventOverride.update).not.toHaveBeenCalled();
   });
 
   it('compares against the link the occurrence showed, which an override can set', async () => {
@@ -367,9 +369,14 @@ describe('a recurring event whose stored link is a note with no link in it', () 
       })
     );
 
-    await updateEventWithScope('event-1', { meeting_link: 'Room TBD' }, 'this_only', OCCURRENCE);
+    const result = await updateEventWithScope(
+      'event-1',
+      { meeting_link: 'Room TBD' },
+      'this_only',
+      OCCURRENCE
+    );
 
-    expect(calendarEventOverride.update).toHaveBeenCalled();
+    expect(result.updated_fields).toEqual([]);
   });
 
   it('still refuses a changed note', async () => {
