@@ -12,6 +12,7 @@ import {
   filterLinksForOccurrence,
   isExpandedOccurrence,
   linkSelectionChanged,
+  seriesEnd,
   type EventLinkIds,
 } from './eventScope';
 import {
@@ -273,9 +274,7 @@ const EditEventModal = ({
             days: values.recurrence_days || [],
             until:
               hasEndDate && values.recurrence_until
-                ? // The day, which the series runs through. An instant would be the
-                  // start of it, and end the series before that day's class.
-                  values.recurrence_until.format('YYYY-MM-DD')
+                ? seriesEnd(values.recurrence_until, event?.recurrence_rule?.until)
                 : null,
           }
         : null,

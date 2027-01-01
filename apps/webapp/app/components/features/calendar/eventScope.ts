@@ -8,6 +8,7 @@
  * to that occurrence.
  */
 
+import dayjs from 'dayjs';
 import { scopeCarriesLinks } from '@classmoji/services/calendar-policy';
 
 /**
@@ -141,7 +142,6 @@ export const buildScopedEventData = <T extends object>(
  */
 export const buildMovePayload = (
   event: {
-    recurrence_rule?: unknown;
     is_recurring?: boolean | null;
     occurrence_date?: string | Date | null;
   },
@@ -150,7 +150,6 @@ export const buildMovePayload = (
 ): Record<string, unknown> => ({
   start_time: newStartTime.toISOString(),
   end_time: newEndTime.toISOString(),
-  recurrence_rule: event.recurrence_rule,
   ...(event.is_recurring && event.occurrence_date
     ? {
         editScope: EDIT_SCOPES.THIS_ONLY,
@@ -158,3 +157,11 @@ export const buildMovePayload = (
       }
     : {}),
 });
+
+/**
+ * The end date the edit form sends for a series: as stored when it was not
+ * touched, otherwise the day picked, which the series runs through. The picker's
+ * instant is the start of that day, and would end the series before its class.
+ */
+export const seriesEnd = (picked: dayjs.Dayjs, stored: string | null | undefined): string =>
+  stored && picked.isSame(dayjs(stored)) ? stored : picked.format('YYYY-MM-DD');

@@ -1708,11 +1708,12 @@ const saveOverride = async (
  * series as they are they would start it on that date and lose the dates before
  * it. So the series keeps its first day ('all') or starts on this date
  * ('this_and_future'), and takes the new time of day. Which weekdays it meets is
- * the rule's to say: a date moved forward leaves the first day alone, one moved
- * back takes it along. A date moved by a week or more is a new start, as sent.
+ * the rule's to say, so the first day only moves when a date was moved back and
+ * the rule no longer names that first weekday. A date moved by a week or more is
+ * a new start, as sent.
  */
 const seriesTimesFor = (
-  event: { start_time: Date },
+  event: { start_time: Date; recurrence_rule: Prisma.JsonValue | null },
   occurrence: { start: Date; end: Date } | null,
   ownStart: Date | null | undefined,
   sent: CalendarEventUpdateData,
@@ -1729,7 +1730,9 @@ const seriesTimesFor = (
     (!sentEnd || sentEnd.getTime() === occurrence.end.getTime());
   if (unchanged) return {};
 
-  const start = sentStart ?? occurrence.start;
+  // An end sent alone belongs to the start the date shows.
+  const shownStart = ownStart ?? occurrence.start;
+  const start = sentStart ?? shownStart;
   const end =
     sentEnd ?? new Date(start.getTime() + occurrence.end.getTime() - occurrence.start.getTime());
   assertEndAfterStart(start, end);
@@ -1737,15 +1740,22 @@ const seriesTimesFor = (
   const localDay = ({ year, month, day }: ReturnType<typeof localTimeParts>) =>
     Date.UTC(year, month - 1, day) / DAY_MS;
   const time = localTimeParts(start, timeZone);
-  const shownStart = sentStart ? (ownStart ?? occurrence.start) : occurrence.start;
-  const daysMoved = localDay(time) - localDay(localTimeParts(shownStart, timeZone));
+  const daysFrom = (from: Date) => localDay(time) - localDay(localTimeParts(from, timeZone));
+  // Not moved: on the day the date shows, or back on the series' own.
+  const daysMoved = daysFrom(occurrence.start) === 0 ? 0 : daysFrom(shownStart);
   if (Math.abs(daysMoved) >= 7) return { start, end };
 
   const first = localTimeParts(editScope === 'all' ? event.start_time : occurrence.start, timeZone);
+  const { days } =
+    getRecurrenceRule(
+      (sent.recurrence_rule as Prisma.JsonValue | undefined) ?? event.recurrence_rule
+    ) ?? {};
+  const firstWeekday = new Date(Date.UTC(first.year, first.month - 1, first.day)).getUTCDay();
+  const keepsFirstDay = days?.includes(DAY_NAMES[firstWeekday]);
   const seriesStart = zonedWallClockToInstant(
     first.year,
     first.month,
-    first.day + Math.min(0, daysMoved),
+    first.day + (keepsFirstDay ? 0 : Math.min(0, daysMoved)),
     time.hour,
     time.minute,
     timeZone
@@ -1758,8 +1768,8 @@ const seriesTimesFor = (
 
 /**
  * Does an edit of one date also ask for a different repeat pattern? The form
- * sends the pattern with every save. An end date is compared only as a date: an
- * older one stored as an instant comes back in another form.
+ * sends the pattern with every save, an end date it did not touch as stored. A
+ * page opened before that was so sends a stored day back as an instant.
  */
 const changesRepeat = (
   event: { is_recurring: boolean; recurrence_rule: Prisma.JsonValue | null },
@@ -1773,8 +1783,8 @@ const changesRepeat = (
   if (days(stored) !== days(asked)) return true;
   const [from, to] = [stored?.until ?? null, asked?.until ?? null];
   if (!from || !to) return from !== to;
-  const isDate = (value: string) => /^\d{4}-\d{2}-\d{2}$/.test(value);
-  return isDate(from) && isDate(to) && from !== to;
+  const isDay = (value: string) => /^\d{4}-\d{2}-\d{2}$/.test(value);
+  return from !== to && !(isDay(from) && !isDay(to));
 };
 
 /**
