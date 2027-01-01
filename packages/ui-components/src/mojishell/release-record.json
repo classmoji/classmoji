@@ -1,8 +1,8 @@
 {
   "format": 1,
   "deployment": "classmoji-staging",
-  "commit": "2199b4a65ad7c2bf826991b8b179e28558313ef4",
-  "release": "05c78b76a115f5ff",
+  "commit": "b8f900e5ee87766fbe953aa8fd3dc9746d507853",
+  "release": "c7adb4d2d9b0bc39",
   "contractVersion": 1,
   "runner": "https://classmojiusercontent.com",
   "preview": "https://classmojipreview.com",

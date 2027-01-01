@@ -79,8 +79,10 @@ COPY --from=build /app/turbo.json ./
 COPY --from=build /app/packages ./packages
 COPY --from=build /app/apps/mcp ./apps/mcp
 # node_modules/@mojishell/contract links here. The build fails, not the
-# server's start, if the link and the compiled package do not resolve.
-COPY --from=build /app/vendor/mojishell/packages/contract ./vendor/mojishell/packages/contract
+# server's start, if the link and the compiled package do not resolve. It has
+# no dependencies; its node_modules holds only what Mojishell's tests need.
+COPY --from=build /app/vendor/mojishell/packages/contract/package.json ./vendor/mojishell/packages/contract/
+COPY --from=build /app/vendor/mojishell/packages/contract/dist ./vendor/mojishell/packages/contract/dist
 RUN node -e "import('@mojishell/contract/authoring').catch(e => { console.error(e); process.exit(1); })"
 
 # S8: ENABLE_TEST_LOGIN must NEVER be set in deploy config — the dev

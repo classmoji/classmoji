@@ -176,13 +176,16 @@ describe('package-lock.json', () => {
   });
 
   // `npm install` with the submodule empty can remove these entries from the
-  // working copy; pr-lockfile-check guards the committed file.
-  it.skipIf(here === 'empty')('holds the Mojishell workspaces, nothing nested in them', () => {
-    const vendor = paths.filter(p => p.startsWith('vendor/mojishell/')).sort();
-    expect(vendor).toEqual([
+  // working copy; pr-lockfile-check guards the committed file. What only
+  // Mojishell's own tests need may be nested: no build here takes it in.
+  it.skipIf(here === 'empty')('holds the Mojishell workspaces, nothing we ship nested', () => {
+    const vendor = paths.filter(p => p.startsWith('vendor/mojishell/'));
+    expect(vendor.filter(p => !lock.packages[p].dev).sort()).toEqual([
       'vendor/mojishell/packages/contract',
       'vendor/mojishell/packages/core',
       'vendor/mojishell/packages/react',
     ]);
+    const names = vendor.map(p => p.split('/node_modules/')[1]);
+    expect(names.filter(name => /^(@types\/)?react(-dom)?$/.test(name))).toEqual([]);
   });
 });

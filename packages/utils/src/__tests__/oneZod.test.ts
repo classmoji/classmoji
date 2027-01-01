@@ -11,7 +11,7 @@ import { describe, expect, it } from 'vitest';
  * passes every other test.
  */
 
-type LockPackage = { version?: string };
+type LockPackage = { version?: string; dev?: boolean };
 const lock = JSON.parse(
   readFileSync(new URL('../../../../package-lock.json', import.meta.url), 'utf8')
 ) as { packages: Record<string, LockPackage> };
@@ -27,8 +27,10 @@ describe('one zod', () => {
   });
 
   it('no other copy is installed', () => {
+    // Mojishell's own tests bring one inside its submodule, which nothing here loads.
     const others = zodEntries
       .filter(([path]) => path !== 'node_modules/zod')
+      .filter(([path, entry]) => !(entry.dev && path.startsWith('vendor/mojishell/')))
       .map(([path, entry]) => `${path} ${entry.version}`);
     expect(others).toEqual([]);
   });
