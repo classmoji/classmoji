@@ -1700,6 +1700,10 @@ const saveOverride = async (
   });
 };
 
+/** The weekdays a rule names, in one order, to compare two rules by. */
+const repeatDays = (rule: Prisma.JsonValue | null): string =>
+  [...(getRecurrenceRule(rule)?.days ?? [])].sort().join();
+
 /**
  * The times a series edit writes, from the ones sent for the date it was made
  * on. Undefined where the series' times stay as they are.
@@ -1708,9 +1712,10 @@ const saveOverride = async (
  * series as they are they would start it on that date and lose the dates before
  * it. So the series keeps its first day ('all') or starts on this date
  * ('this_and_future'), and takes the new time of day. Which weekdays it meets is
- * the rule's to say, so the first day only moves when a date was moved back and
- * the rule no longer names that first weekday. A date moved by a week or more is
- * a new start, as sent.
+ * the rule's to say: a date moved to another day is refused unless the repeat
+ * days change with it, and then the first day only moves when the date was moved
+ * back and the rule no longer names that first weekday. A date moved by a week or
+ * more is a new start, as sent.
  */
 const seriesTimesFor = (
   event: { start_time: Date; recurrence_rule: Prisma.JsonValue | null },
@@ -1746,12 +1751,14 @@ const seriesTimesFor = (
   if (Math.abs(daysMoved) >= 7) return { start, end };
 
   const first = localTimeParts(editScope === 'all' ? event.start_time : occurrence.start, timeZone);
-  const { days } =
-    getRecurrenceRule(
-      (sent.recurrence_rule as Prisma.JsonValue | undefined) ?? event.recurrence_rule
-    ) ?? {};
+  const rule = (sent.recurrence_rule as Prisma.JsonValue | undefined) ?? event.recurrence_rule;
+  if (daysMoved !== 0 && repeatDays(event.recurrence_rule) === repeatDays(rule)) {
+    throw new CalendarDateEditError(
+      'To move the series to another day, change its repeat days too. To move one date, save it for only this event.'
+    );
+  }
   const firstWeekday = new Date(Date.UTC(first.year, first.month - 1, first.day)).getUTCDay();
-  const keepsFirstDay = days?.includes(DAY_NAMES[firstWeekday]);
+  const keepsFirstDay = getRecurrenceRule(rule)?.days?.includes(DAY_NAMES[firstWeekday]);
   const seriesStart = zonedWallClockToInstant(
     first.year,
     first.month,
@@ -1779,8 +1786,9 @@ const changesRepeat = (
   if (!sent.recurrence_rule) return false;
   const stored = getRecurrenceRule(event.recurrence_rule);
   const asked = getRecurrenceRule(sent.recurrence_rule as Prisma.JsonValue);
-  const days = (rule: typeof stored) => [...(rule?.days ?? [])].sort().join();
-  if (days(stored) !== days(asked)) return true;
+  if (repeatDays(event.recurrence_rule) !== repeatDays(sent.recurrence_rule as Prisma.JsonValue)) {
+    return true;
+  }
   const [from, to] = [stored?.until ?? null, asked?.until ?? null];
   if (!from || !to) return from !== to;
   const isDay = (value: string) => /^\d{4}-\d{2}-\d{2}$/.test(value);
