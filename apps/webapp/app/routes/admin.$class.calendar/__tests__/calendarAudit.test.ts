@@ -152,8 +152,16 @@ const auditEntry = () =>
     metadata: Record<string, unknown>;
   };
 
+/** The scoped write, which answers with the event it landed on and what it stored. */
+const scopedWriteLandsOn = (id: string) =>
+  mocks.updateEventWithScope.mockImplementation(async (_id: string, updates: object) => ({
+    id,
+    updated_fields: Object.keys(updates),
+  }));
+
 beforeEach(() => {
   for (const m of Object.values(mocks)) m.mockReset();
+  scopedWriteLandsOn('event-1');
   mocks.assertClassroomAccess.mockResolvedValue({
     userId: 'owner-1',
     classroom: CLASSROOM,
@@ -403,7 +411,7 @@ describe('calendar action — which event a link write lands on', () => {
     // the undated bucket that a recurring event's occurrences never read: it
     // would look like saving the links and behave like discarding them. The
     // modal no longer sends them, and the action would not write them if it did.
-    mocks.updateEventWithScope.mockResolvedValue({ id: 'event-2' });
+    scopedWriteLandsOn('event-2');
 
     await submit({
       intent: 'update',
@@ -426,7 +434,7 @@ describe('calendar action — which event a link write lands on', () => {
   it('follows a split onto the returned event when a link write does happen', async () => {
     // 'this_only' is the scope that carries links. The id still has to be the
     // one the service wrote, since a scoped call is what returns it.
-    mocks.updateEventWithScope.mockResolvedValue({ id: 'event-2' });
+    scopedWriteLandsOn('event-2');
 
     await submit({
       intent: 'update',
@@ -452,7 +460,7 @@ describe('calendar action — which event a link write lands on', () => {
     // The modal sends the link arrays only for a 'this only' edit, and the
     // action keys off their presence — so a series-wide edit must leave every
     // date's links exactly as they were.
-    mocks.updateEventWithScope.mockResolvedValue({ id: 'event-1' });
+    scopedWriteLandsOn('event-1');
 
     await submit({
       intent: 'update',
@@ -527,7 +535,7 @@ describe('calendar action — the starred link', () => {
     async scope => {
       // A star is stored on a link row. A scope that has no occurrence to save a
       // link against has nowhere to put a star either.
-      mocks.updateEventWithScope.mockResolvedValue({ id: 'event-2' });
+      scopedWriteLandsOn('event-2');
 
       await submit({
         intent: 'update',

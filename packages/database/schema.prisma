@@ -2709,6 +2709,10 @@ model CalendarEventOverride {
   new_end_time     DateTime?
   new_location     String?
   new_meeting_link String?
+  /// Null: as the series. Empty: this date has no description.
+  new_description  String?
+  new_title        String?
+  new_event_type   EventType?
   created_at       DateTime  @default(now())
   updated_at       DateTime  @default(now()) @updatedAt
 

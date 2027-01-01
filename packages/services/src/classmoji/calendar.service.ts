@@ -17,10 +17,12 @@ import * as entitlementService from './entitlement.service.ts';
 import { isLaunchOnlyUser } from './launchOnly.ts';
 import {
   addToDescription,
+  CalendarDateEditError,
   CalendarMeetingLinkError,
   CalendarTimeRangeError,
   checkMeetingLink,
   isFeaturedLinkRow,
+  overrideForDate,
   resolveFeaturedLink,
   type FeaturedLinkKind,
   type FeaturedLinkRef,
@@ -193,6 +195,9 @@ interface CalendarEventOverrideShape {
   new_end_time: Date | string | null;
   new_location: string | null;
   new_meeting_link: string | null;
+  new_title: string | null;
+  new_description: string | null;
+  new_event_type: EventType | null;
 }
 
 interface CalendarRecurrenceRule {
@@ -375,6 +380,7 @@ export {
   ASSISTANT_EVENT_TYPE_MESSAGE,
   assistantMayChangeEventType,
   assistantMayCreateEventType,
+  CalendarDateEditError,
   CalendarMeetingLinkError,
   CalendarTimeRangeError,
   EDIT_SCOPE_THIS_ONLY,
@@ -723,6 +729,88 @@ const mapLinksToDisplayFormat = (
 };
 
 /**
+ * The description one date shows. An empty one on the override is "no
+ * description on this date"; null is "as the series".
+ */
+const descriptionForDate = (
+  event: { description: string | null },
+  override: { new_description: string | null } | undefined
+): string | null =>
+  override?.new_description === '' ? null : (override?.new_description ?? event.description);
+
+/**
+ * The dates a repeating event happens on, in the classroom's zone; null when
+ * its rule names no weekdays (it is then shown once, off its own date).
+ *
+ * The series is a local date, a time of day and a weekday set, so each
+ * occurrence's instant is worked out for its own date. Adding 24 hours to the
+ * first one would hold the UTC time of day and put every occurrence after a
+ * daylight-saving change an hour off.
+ */
+const seriesDates = (
+  event: {
+    start_time: Date | string;
+    end_time: Date | string;
+    is_recurring: boolean;
+    recurrence_rule: Prisma.JsonValue | null;
+  },
+  timeZone: string | null
+) => {
+  const { days, until } = getRecurrenceRule(event.recurrence_rule) ?? {};
+  if (!event.is_recurring || !days) return null;
+
+  const start = new Date(event.start_time);
+  const template = localTimeParts(start, timeZone);
+  return {
+    start,
+    duration: new Date(event.end_time).getTime() - start.getTime(),
+    /** The last instant of the series; null when it has no (readable) end. */
+    limit: until ? recurrenceUntilLimit(until, timeZone) : null,
+    /** The instant `day` days after the first. */
+    occurrenceAt: (day: number): Date =>
+      zonedWallClockToInstant(
+        template.year,
+        template.month,
+        template.day + day,
+        template.hour,
+        template.minute,
+        timeZone
+      ),
+    /** Whether the series happens on that day's weekday. */
+    happensOn: (day: number): boolean => {
+      const weekday = new Date(Date.UTC(template.year, template.month - 1, template.day + day));
+      return days.includes(DAY_NAMES[weekday.getUTCDay()]);
+    },
+  };
+};
+
+/**
+ * The occurrence an edit names by its date, as the series sets it: when it
+ * starts and ends before any change of its own. Null when the event does not
+ * happen on that date. Matched on the UTC day, as overrides and links are.
+ */
+const seriesOccurrenceOn = (
+  event: Parameters<typeof seriesDates>[0],
+  date: Date,
+  timeZone: string | null
+): { start: Date; end: Date } | null => {
+  const series = seriesDates(event, timeZone);
+  if (!series) return null;
+
+  const near = Math.floor((date.getTime() - series.start.getTime()) / DAY_MS);
+  const distance = (start: Date) => Math.abs(start.getTime() - date.getTime());
+  let found: Date | null = null;
+  for (let day = Math.max(0, near - 1); day <= near + 2; day += 1) {
+    const start = series.occurrenceAt(day);
+    if (!series.happensOn(day) || !isSameDate(start, date)) continue;
+    if (series.limit && start > series.limit) continue;
+    // Around a clock change two evenings can share a UTC day: the nearest.
+    if (!found || distance(start) < distance(found)) found = start;
+  }
+  return found && { start: found, end: new Date(found.getTime() + series.duration) };
+};
+
+/**
  * Build one occurrence's display object from the stored row.
  *
  * The stored row's own relations (`pageLinks`, `slideLinks`, `assignmentLinks`,
@@ -738,17 +826,18 @@ const buildOccurrence = (
     location: string | null;
     meeting_link: string | null;
     occurrence_date?: Date;
-    is_overridden?: boolean;
+    override?: CalendarEventOverrideShape;
   },
   links: CalendarDisplayLinksWithFeatured,
   includeRawLinks: boolean
 ): CalendarExpandedEvent => {
+  const { override } = occurrence;
   const expanded: CalendarExpandedEvent = {
     id: event.id,
     created_by: event.created_by,
-    event_type: event.event_type,
-    title: event.title,
-    description: event.description,
+    event_type: override?.new_event_type ?? event.event_type,
+    title: override?.new_title ?? event.title,
+    description: descriptionForDate(event, override),
     start_time: occurrence.start_time,
     end_time: occurrence.end_time,
     location: occurrence.location,
@@ -756,7 +845,7 @@ const buildOccurrence = (
     is_recurring: event.is_recurring,
     recurrence_rule: event.recurrence_rule,
     creator: event.creator ?? null,
-    is_overridden: occurrence.is_overridden ?? false,
+    is_overridden: Boolean(override),
     ...(occurrence.occurrence_date ? { occurrence_date: occurrence.occurrence_date } : {}),
     pages: links.pages,
     slides: links.slides,
@@ -831,60 +920,27 @@ const expandRecurringEvent = (
     ),
   ];
 
-  // For non-recurring events, just map links to display format
-  if (!event.is_recurring || !event.recurrence_rule) {
-    return singleOccurrence();
-  }
+  // A single event, or a rule that names no weekdays: shown once, off its own date.
+  const series = seriesDates(event, timeZone);
+  if (!series) return singleOccurrence();
 
   const occurrences = [];
-  const recurrenceRule = getRecurrenceRule(event.recurrence_rule);
-  const { days, until } = recurrenceRule ?? {};
-
-  if (!days || !Array.isArray(days)) {
-    return singleOccurrence();
-  }
-
-  // Handle missing or invalid 'until' date - default to rangeEnd if not set
-  const endDateLimit = until ? recurrenceUntilLimit(until, timeZone) : null;
   const rangeStart = new Date(startDate);
   const rangeEnd = new Date(endDate);
-
-  // Use the earlier of endDateLimit or rangeEnd, handling case where endDateLimit is not set
-  const effectiveEndDate = endDateLimit && endDateLimit < rangeEnd ? endDateLimit : rangeEnd;
-
-  // The series is a local date, a time of day and a weekday set, in the
-  // classroom's zone, so each occurrence's instant is worked out for its own
-  // date. Adding 24 hours to the first one would hold the UTC time of day and
-  // put every occurrence after a daylight-saving change an hour off.
-  const templateStart = new Date(event.start_time);
-  const template = localTimeParts(templateStart, timeZone);
-  const duration = new Date(event.end_time).getTime() - templateStart.getTime();
-  const occurrenceAt = (day: number) =>
-    zonedWallClockToInstant(
-      template.year,
-      template.month,
-      template.day + day,
-      template.hour,
-      template.minute,
-      timeZone
-    );
+  const effectiveEndDate = series.limit && series.limit < rangeEnd ? series.limit : rangeEnd;
   // Nothing before the range is shown, so start a day short of it, not at the
   // series' first day.
   const firstDay = Math.max(
     0,
-    Math.floor((rangeStart.getTime() - templateStart.getTime()) / DAY_MS) - 1
+    Math.floor((rangeStart.getTime() - series.start.getTime()) / DAY_MS) - 1
   );
 
   for (let day = firstDay; ; day += 1) {
-    const templateOccurrence = occurrenceAt(day);
+    const templateOccurrence = series.occurrenceAt(day);
     if (templateOccurrence > effectiveEndDate) break;
+    if (!series.happensOn(day) || templateOccurrence < rangeStart) continue;
 
-    const weekday = new Date(Date.UTC(template.year, template.month - 1, template.day + day));
-    if (!days.includes(DAY_NAMES[weekday.getUTCDay()]) || templateOccurrence < rangeStart) {
-      continue;
-    }
-
-    const override = event.overrides?.find(o => isSameDate(new Date(o.date), templateOccurrence));
+    const override = overrideForDate(event.overrides, templateOccurrence);
     if (override?.is_cancelled) continue;
 
     // Filter and map links for this specific occurrence
@@ -896,7 +952,7 @@ const expandRecurringEvent = (
       : templateOccurrence;
     const occurrenceEnd = override?.new_end_time
       ? new Date(override.new_end_time)
-      : new Date(occurrenceStart.getTime() + duration);
+      : new Date(occurrenceStart.getTime() + series.duration);
 
     occurrences.push(
       buildOccurrence(
@@ -908,7 +964,7 @@ const expandRecurringEvent = (
           meeting_link: override
             ? override.new_meeting_link || event.meeting_link
             : event.meeting_link,
-          ...(override ? { is_overridden: true } : {}),
+          override,
           occurrence_date: occurrenceDate,
         },
         links,
@@ -1585,8 +1641,246 @@ export const deleteEvent = async (eventId: string) => {
   });
 };
 
+/** The event columns an edit can write, in the order `updated_fields` lists them. */
+const EVENT_FIELDS = [
+  'title',
+  'description',
+  'event_type',
+  'start_time',
+  'end_time',
+  'location',
+  'meeting_link',
+  'is_recurring',
+  'recurrence_rule',
+] as const satisfies ReadonlyArray<keyof CalendarEventUpdateData>;
+
+type EventField = (typeof EVENT_FIELDS)[number];
+
+/** Which event field each override column changes. */
+const OVERRIDE_FIELDS = {
+  new_title: 'title',
+  new_description: 'description',
+  new_event_type: 'event_type',
+  new_start_time: 'start_time',
+  new_end_time: 'end_time',
+  new_location: 'location',
+  new_meeting_link: 'meeting_link',
+} as const satisfies Record<string, EventField>;
+
+type OverrideColumn = keyof typeof OVERRIDE_FIELDS;
+const OVERRIDE_COLUMNS = Object.keys(OVERRIDE_FIELDS) as OverrideColumn[];
+
+type StoredOverride = Prisma.CalendarEventOverrideGetPayload<object>;
+type OverrideValues = Pick<StoredOverride, OverrideColumn>;
+
+/**
+ * Write an override's changed columns, then remove the row if nothing of its
+ * own is left. That is decided by the row as it then stands, so a change or a
+ * cancellation another save made meanwhile is never removed with it.
+ */
+const saveOverride = async (
+  db: Prisma.TransactionClient,
+  id: string,
+  changes: Partial<OverrideValues>
+): Promise<void> => {
+  await db.calendarEventOverride.update({ where: { id }, data: changes });
+  if (Object.values(changes).some(value => value !== null)) return;
+  await db.calendarEventOverride.deleteMany({
+    where: {
+      id,
+      is_cancelled: false,
+      new_title: null,
+      new_description: null,
+      new_event_type: null,
+      new_start_time: null,
+      new_end_time: null,
+      new_location: null,
+      new_meeting_link: null,
+    },
+  });
+};
+
+/** The weekdays a rule names, in one order, to compare two rules by. */
+const repeatDays = (rule: Prisma.JsonValue | null): string =>
+  [...(getRecurrenceRule(rule)?.days ?? [])].sort().join();
+
+/**
+ * The times a series edit writes, from the ones sent for the date it was made
+ * on. Undefined where the series' times stay as they are.
+ *
+ * A form sends the absolute times of the date it was opened on. Written to the
+ * series as they are they would start it on that date and lose the dates before
+ * it. So the series keeps its first day ('all') or starts on this date
+ * ('this_and_future'), and takes the new time of day. Which weekdays it meets is
+ * the rule's to say: a date moved to another day is refused unless it is where
+ * the edit starts and the rule names the new day (the series then starts there),
+ * or the repeat days change with it, and then the first day only moves when the date was moved
+ * back and the rule no longer names that first weekday. A date moved by a week or
+ * more is a new start, as sent.
+ */
+const seriesTimesFor = (
+  event: { start_time: Date; recurrence_rule: Prisma.JsonValue | null },
+  occurrence: { start: Date; end: Date } | null,
+  ownStart: Date | null | undefined,
+  sent: CalendarEventUpdateData,
+  editScope: Exclude<CalendarEditScope, 'this_only'>,
+  timeZone: string | null
+): { start?: Date; end?: Date } => {
+  const sentStart = toOptionalUpdateDate(sent.start_time);
+  const sentEnd = toOptionalUpdateDate(sent.end_time);
+  // An event that stops repeating is the one date the form showed.
+  if (!occurrence || sent.is_recurring === false) return { start: sentStart, end: sentEnd };
+
+  const unchanged =
+    (!sentStart || sentStart.getTime() === occurrence.start.getTime()) &&
+    (!sentEnd || sentEnd.getTime() === occurrence.end.getTime());
+  if (unchanged) return {};
+
+  // An end sent alone belongs to the start the date shows.
+  const shownStart = ownStart ?? occurrence.start;
+  const start = sentStart ?? shownStart;
+  const end =
+    sentEnd ?? new Date(start.getTime() + occurrence.end.getTime() - occurrence.start.getTime());
+  assertEndAfterStart(start, end);
+
+  const localDay = ({ year, month, day }: ReturnType<typeof localTimeParts>) =>
+    Date.UTC(year, month - 1, day) / DAY_MS;
+  const time = localTimeParts(start, timeZone);
+  const daysFrom = (from: Date) => localDay(time) - localDay(localTimeParts(from, timeZone));
+  // Not moved: on the day the date shows, or back on the series' own.
+  const daysMoved = daysFrom(occurrence.start) === 0 ? 0 : daysFrom(shownStart);
+  if (Math.abs(daysMoved) >= 7) return { start, end };
+
+  const first = localTimeParts(editScope === 'all' ? event.start_time : occurrence.start, timeZone);
+  const rule = (sent.recurrence_rule as Prisma.JsonValue | undefined) ?? event.recurrence_rule;
+  if (daysMoved !== 0 && repeatDays(event.recurrence_rule) === repeatDays(rule)) {
+    // Starting on another of its own days: the start was moved, not the pattern.
+    const isStart =
+      editScope === 'this_and_future' || daysFrom(event.start_time) === daysFrom(occurrence.start);
+    const sentDay = DAY_NAMES[new Date(localDay(time) * DAY_MS).getUTCDay()];
+    if (isStart && getRecurrenceRule(rule)?.days?.includes(sentDay)) return { start, end };
+    throw new CalendarDateEditError(
+      'To move the series to another day, change its repeat days too. To move one date, save it for only this event.'
+    );
+  }
+  const firstWeekday = new Date(Date.UTC(first.year, first.month - 1, first.day)).getUTCDay();
+  const keepsFirstDay = getRecurrenceRule(rule)?.days?.includes(DAY_NAMES[firstWeekday]);
+  const seriesStart = zonedWallClockToInstant(
+    first.year,
+    first.month,
+    first.day + (keepsFirstDay ? 0 : Math.min(0, daysMoved)),
+    time.hour,
+    time.minute,
+    timeZone
+  );
+  return {
+    start: seriesStart,
+    end: new Date(seriesStart.getTime() + end.getTime() - start.getTime()),
+  };
+};
+
+/**
+ * Does an edit of one date also ask for a different repeat pattern? The form
+ * sends the pattern with every save, an end date it did not touch as stored. A
+ * page opened before that was so sends a stored day back as an instant.
+ */
+const changesRepeat = (
+  event: { is_recurring: boolean; recurrence_rule: Prisma.JsonValue | null },
+  sent: CalendarEventUpdateData
+): boolean => {
+  if (sent.is_recurring !== undefined && sent.is_recurring !== event.is_recurring) return true;
+  if (!sent.recurrence_rule) return false;
+  const stored = getRecurrenceRule(event.recurrence_rule);
+  const asked = getRecurrenceRule(sent.recurrence_rule as Prisma.JsonValue);
+  if (repeatDays(event.recurrence_rule) !== repeatDays(sent.recurrence_rule as Prisma.JsonValue)) {
+    return true;
+  }
+  const [from, to] = [stored?.until ?? null, asked?.until ?? null];
+  if (!from || !to) return from !== to;
+  const isDay = (value: string) => /^\d{4}-\d{2}-\d{2}$/.test(value);
+  return from !== to && !(isDay(from) && !isDay(to));
+};
+
+/**
+ * What an edit of one date stores on its override: each field only where it
+ * differs from the series, and null where it matches, so the date follows the
+ * series in everything it did not change. A field the edit does not mention is
+ * absent from the result and keeps what the date has.
+ */
+const overrideValuesFor = (
+  event: Prisma.CalendarEventGetPayload<object>,
+  occurrence: { start: Date; end: Date },
+  stored: StoredOverride | undefined,
+  sent: CalendarEventUpdateData,
+  link: MeetingLinkDecision | null
+): Partial<OverrideValues> => {
+  const values: Partial<OverrideValues> = {};
+
+  if (sent.title) values.new_title = sent.title === event.title ? null : sent.title;
+  if (sent.event_type) {
+    values.new_event_type = sent.event_type === event.event_type ? null : sent.event_type;
+  }
+
+  const description = descriptionWithMeetingText(
+    link,
+    sent.description,
+    descriptionForDate(event, stored)
+  );
+  if (description !== undefined) {
+    // '' is this date having none, where the series does.
+    values.new_description =
+      (description || '') === (event.description || '') ? null : description || '';
+  }
+
+  // An override's empty location or link shows the series' one, so neither can
+  // be emptied for one date while the series has it.
+  const placeValue = (value: string | null, ofSeries: string | null, name: string) => {
+    if (!value && ofSeries) {
+      throw new CalendarDateEditError(
+        `One date can't be left without the ${name} the event has. Enter another ${name} for this date, or clear it for all events.`
+      );
+    }
+    return !value || value === ofSeries ? null : value;
+  };
+  if (sent.location !== undefined) {
+    values.new_location = placeValue(sent.location, event.location, 'location');
+  }
+  if (link)
+    values.new_meeting_link = placeValue(link.meetingLink, event.meeting_link, 'meeting link');
+
+  if (sent.start_time || sent.end_time) {
+    const currentStart = stored?.new_start_time ?? occurrence.start;
+    const currentEnd =
+      stored?.new_end_time ??
+      new Date(currentStart.getTime() + occurrence.end.getTime() - occurrence.start.getTime());
+    const start = sent.start_time ? toDate(sent.start_time) : currentStart;
+    // A start moved on its own takes the date's length with it.
+    const end = sent.end_time
+      ? toDate(sent.end_time)
+      : new Date(start.getTime() + currentEnd.getTime() - currentStart.getTime());
+    assertEndAfterStart(start, end);
+
+    const asSeries =
+      start.getTime() === occurrence.start.getTime() && end.getTime() === occurrence.end.getTime();
+    values.new_start_time = asSeries ? null : start;
+    values.new_end_time = asSeries ? null : end;
+  }
+
+  return values;
+};
+
+/** Same stored value? Dates by their instant; a missing one as null. */
+const sameStored = (a: unknown, b: unknown): boolean =>
+  a instanceof Date && b instanceof Date
+    ? a.getTime() === b.getTime()
+    : (a ?? null) === (b ?? null);
+
 /**
  * Update a recurring event with scope handling
+ *
+ * Returns the id of the event the edit landed on (a new one for 'this_and_future') and
+ * `updated_fields`: what was really stored. For 'this_only' that is what
+ * changed on that date; empty when the date already read that way.
  * @param {number} eventId - The event ID
  * @param {object} eventData - The updated event data
  * @param {string} editScope - 'this_only', 'this_and_future', or 'all'
@@ -1609,7 +1903,7 @@ export const updateEventWithScope = async (
     throw new Error('Event not found');
   }
 
-  const existingOverride = event.overrides?.find(o => isSameDate(new Date(o.date), occurrenceDate));
+  const existingOverride = overrideForDate(event.overrides, occurrenceDate);
   const overrideMeetingLink = existingOverride?.new_meeting_link ?? null;
 
   // A one-date edit is compared with the link the form showed for that date, as
@@ -1622,54 +1916,122 @@ export const updateEventWithScope = async (
     const asOccurrence = checkMeetingLink(eventData.meeting_link, overrideMeetingLink);
     return asOccurrence.ok && asOccurrence.unchangedNote;
   };
+  // Sent back as the form showed it, a one-date link is no edit at all: an
+  // older stored value is not tidied into a difference of that date.
+  const shownLink = overrideMeetingLink || event.meeting_link;
   const link =
     editScope === 'this_only'
       ? await decideMeetingLink(
-          eventData.meeting_link,
-          () => overrideMeetingLink || event.meeting_link
+          shownLink && eventData.meeting_link === shownLink ? undefined : eventData.meeting_link,
+          () => shownLink
         )
       : sendsOverrideNote()
         ? null
         : await decideMeetingLink(eventData.meeting_link, () => event.meeting_link);
 
+  const timeZone = await classroomTimeZone(event.classroom_id);
+  const occurrence = seriesOccurrenceOn(event, occurrenceDate, timeZone);
+  const notOnThisDate = () =>
+    new CalendarDateEditError(
+      getRecurrenceRule(event.recurrence_rule)?.days
+        ? 'The event does not happen on this date. Use the date of one of its occurrences.'
+        : 'This event has no repeat days, so there is no single date to edit. Edit all events instead.'
+    );
+
+  const sendsTimes = Boolean(eventData.start_time || eventData.end_time);
+  // A split, or times to move the series by, need the date they are read from.
+  if (
+    !occurrence &&
+    seriesDates(event, timeZone) &&
+    eventData.is_recurring !== false &&
+    (editScope === 'this_and_future' || (editScope === 'all' && sendsTimes))
+  ) {
+    throw notOnThisDate();
+  }
+
+  const times =
+    editScope === 'this_only'
+      ? {}
+      : seriesTimesFor(
+          event,
+          occurrence,
+          existingOverride?.new_start_time,
+          eventData,
+          editScope,
+          timeZone
+        );
+  const ownTimesReplaced =
+    sendsTimes && Boolean(existingOverride?.new_start_time || existingOverride?.new_end_time);
+
+  // The fields a series edit writes. A link left out (null) is not one, and a
+  // pasted invitation also writes the description.
+  const seriesFields = EVENT_FIELDS.filter(field => {
+    if (field === 'meeting_link') return link !== null;
+    if (field === 'start_time') return Boolean(times.start) || ownTimesReplaced;
+    if (field === 'end_time') return Boolean(times.end) || ownTimesReplaced;
+    return eventData[field] !== undefined || (field === 'description' && Boolean(link?.text));
+  });
+  // What the edit sets for the series from this date shows on it too: the
+  // date's own value is dropped, not left covering the edit. Only for a field
+  // the edit names, so a pasted link leaves the date's own description.
+  const replacedOnDate: Partial<OverrideValues> = {
+    ...(eventData.title !== undefined ? { new_title: null } : {}),
+    ...(eventData.description !== undefined ? { new_description: null } : {}),
+    ...(eventData.event_type !== undefined ? { new_event_type: null } : {}),
+    ...(eventData.location !== undefined ? { new_location: null } : {}),
+    ...(link ? { new_meeting_link: null } : {}),
+    ...(ownTimesReplaced ? { new_start_time: null, new_end_time: null } : {}),
+  };
+  const dropReplacedOnDate = async (tx: Prisma.TransactionClient) => {
+    if (existingOverride && Object.keys(replacedOnDate).length > 0) {
+      await saveOverride(tx, existingOverride.id, replacedOnDate);
+    }
+  };
+
   switch (editScope) {
     case 'this_only': {
-      // Create or update an override for this specific occurrence. An override
-      // has no description, so pasted invitation text has nowhere to go here —
-      // the same as a description edit at this scope; only its link is kept.
-      // An unchanged note is left where it is: editing one date does not
-      // rewrite the series. A null link is not "no link" on an override — the
-      // occurrence then shows the series link.
-      const overrideLink = link?.unchangedNote ? undefined : link?.meetingLink;
-
-      if (existingOverride) {
-        await getPrisma().calendarEventOverride.update({
-          where: { id: existingOverride.id },
-          data: {
-            new_start_time: toOptionalDate(eventData.start_time, true),
-            new_end_time: toOptionalDate(eventData.end_time, true),
-            new_location: eventData.location,
-            new_meeting_link: overrideLink,
-          },
-        });
-      } else {
-        await getPrisma().calendarEventOverride.create({
-          data: {
-            event_id: eventId,
-            date: occurrenceDate,
-            new_start_time: toOptionalDate(eventData.start_time, true),
-            new_end_time: toOptionalDate(eventData.end_time, true),
-            new_location: eventData.location,
-            new_meeting_link: overrideLink,
-          },
-        });
+      if (existingOverride?.is_cancelled) {
+        throw new CalendarDateEditError("This date was cancelled, so it can't be edited.");
       }
-      return event;
+      if (!occurrence) throw notOnThisDate();
+      if (changesRepeat(event, eventData)) {
+        throw new CalendarDateEditError(
+          "How the event repeats can't be changed for one date. Save it for all events, or for this and future events."
+        );
+      }
+
+      // An unchanged note in the link field is left where it is: editing one
+      // date does not rewrite the series.
+      const values = overrideValuesFor(
+        event,
+        occurrence,
+        existingOverride,
+        eventData,
+        link?.unchangedNote ? null : link
+      );
+      const changed = OVERRIDE_COLUMNS.filter(
+        column => column in values && !sameStored(values[column], existingOverride?.[column])
+      );
+
+      if (changed.length > 0) {
+        if (existingOverride) {
+          const { id } = existingOverride;
+          await getPrisma().$transaction(tx => saveOverride(tx, id, values));
+        } else {
+          await getPrisma().calendarEventOverride.create({
+            data: { event_id: eventId, date: occurrenceDate, ...values },
+          });
+        }
+      }
+      return { id: event.id, updated_fields: changed.map(column => OVERRIDE_FIELDS[column]) };
     }
 
     case 'this_and_future': {
       // Update the recurrence rule to end just before this occurrence
-      // and create a new event starting from this date
+      // and create a new event starting from this date. Its first date is this
+      // one, not the original series' first, which would show earlier dates twice.
+      const newStart = times.start ?? occurrence?.start ?? event.start_time;
+      const newEnd = times.end ?? occurrence?.end ?? event.end_time;
       const untilBefore = await untilDayBefore(event.classroom_id, occurrenceDate);
 
       // Links and overrides are both stored per occurrence date, so the split
@@ -1702,12 +2064,12 @@ export const updateEventWithScope = async (
             title: eventData.title || event.title,
             description: descriptionWithMeetingText(
               link,
-              eventData.description ?? event.description,
+              eventData.description !== undefined ? eventData.description : event.description,
               event.description
             ),
-            start_time: eventData.start_time ? toDate(eventData.start_time) : event.start_time,
-            end_time: eventData.end_time ? toDate(eventData.end_time) : event.end_time,
-            location: eventData.location ?? event.location,
+            start_time: newStart,
+            end_time: newEnd,
+            location: eventData.location !== undefined ? eventData.location : event.location,
             // A cleared field clears the link here too; only a write that does
             // not mention the link carries the old one over.
             meeting_link: link ? link.meetingLink : event.meeting_link,
@@ -1747,8 +2109,9 @@ export const updateEventWithScope = async (
           where: { event_id: eventId, date: { gte: splitFrom } },
           data: moveToNewEvent,
         });
+        await dropReplacedOnDate(tx);
 
-        return newEvent;
+        return { id: newEvent.id, updated_fields: [...seriesFields] };
       });
     }
 
@@ -1757,24 +2120,29 @@ export const updateEventWithScope = async (
       // recurrence at all (is_recurring undefined), leave recurrence_rule
       // untouched — forcing JsonNull here would wipe a recurring series on a
       // partial (e.g. title-only) update while is_recurring stayed true.
-      return getPrisma().calendarEvent.update({
-        where: { id: eventId },
-        data: {
-          event_type: eventData.event_type,
-          title: eventData.title,
-          description: descriptionWithMeetingText(link, eventData.description, event.description),
-          start_time: toOptionalUpdateDate(eventData.start_time),
-          end_time: toOptionalUpdateDate(eventData.end_time),
-          location: eventData.location,
-          meeting_link: link?.meetingLink,
-          is_recurring: eventData.is_recurring,
-          recurrence_rule:
-            eventData.is_recurring === undefined
-              ? undefined
-              : eventData.is_recurring
-                ? toNullableJsonInput(eventData.recurrence_rule)
-                : Prisma.JsonNull,
-        },
+      return getPrisma().$transaction(async tx => {
+        const updated = await tx.calendarEvent.update({
+          where: { id: eventId },
+          data: {
+            event_type: eventData.event_type,
+            title: eventData.title,
+            description: descriptionWithMeetingText(link, eventData.description, event.description),
+            start_time: times.start,
+            end_time: times.end,
+            location: eventData.location,
+            meeting_link: link?.meetingLink,
+            is_recurring: eventData.is_recurring,
+            recurrence_rule:
+              eventData.is_recurring === undefined
+                ? undefined
+                : eventData.is_recurring
+                  ? toNullableJsonInput(eventData.recurrence_rule)
+                  : Prisma.JsonNull,
+          },
+        });
+        await dropReplacedOnDate(tx);
+
+        return { id: updated.id, updated_fields: [...seriesFields] };
       });
     }
 
@@ -1806,9 +2174,7 @@ export const deleteEventWithScope = async (
   switch (editScope) {
     case 'this_only': {
       // Create a cancellation override for this specific occurrence
-      const existingOverride = event.overrides?.find(o =>
-        isSameDate(new Date(o.date), occurrenceDate)
-      );
+      const existingOverride = overrideForDate(event.overrides, occurrenceDate);
 
       if (existingOverride) {
         await getPrisma().calendarEventOverride.update({
@@ -1911,7 +2277,7 @@ export const createOverride = async (
 ) => {
   const { is_cancelled, new_start_time, new_end_time, new_location, new_meeting_link } =
     overrideData;
-  // An override has no description, so only the link of pasted text is kept.
+  // Only the link of pasted text is kept here.
   const link = await decideMeetingLink(new_meeting_link, () => null);
 
   return getPrisma().calendarEventOverride.create({
@@ -1933,15 +2299,15 @@ export const createOverride = async (
 export const updateOverride = async (overrideId: string, overrideData: CalendarOverrideData) => {
   const { is_cancelled, new_start_time, new_end_time, new_location, new_meeting_link } =
     overrideData;
-  // An override has no description, so only the link of pasted text is kept.
+  // Only the link of pasted text is kept here.
   const link = await decideMeetingLink(new_meeting_link, () => null);
 
   return getPrisma().calendarEventOverride.update({
     where: { id: overrideId },
     data: {
       is_cancelled,
-      new_start_time: toOptionalDate(new_start_time, true),
-      new_end_time: toOptionalDate(new_end_time, true),
+      new_start_time: toOptionalDate(new_start_time),
+      new_end_time: toOptionalDate(new_end_time),
       new_location,
       new_meeting_link: link?.meetingLink,
     },

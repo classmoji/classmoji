@@ -130,10 +130,18 @@ const OWN_OFFICE_HOURS = {
   end_time: new Date('2026-07-20T11:00:00-04:00'),
 };
 
+/** The scoped write, which answers with the event it landed on and what it stored. */
+const scopedWriteLandsOn = (id: string) =>
+  mocks.updateEventWithScope.mockImplementation(async (_id: string, updates: object) => ({
+    ...RECURRING_EVENT,
+    id,
+    updated_fields: Object.keys(updates),
+  }));
+
 beforeEach(() => {
   for (const m of Object.values(mocks)) m.mockReset();
   mocks.getEventById.mockResolvedValue(RECURRING_EVENT);
-  mocks.updateEventWithScope.mockResolvedValue(RECURRING_EVENT);
+  scopedWriteLandsOn(RECURRING_EVENT.id);
   mocks.auditCreate.mockResolvedValue(undefined);
   // No second membership unless a test says otherwise.
   mocks.findByClassroomAndUser.mockResolvedValue(null);
@@ -414,7 +422,7 @@ describe('calendar_event_update after a this_and_future split', () => {
     // on to a new event. Reporting the old id would file the audit against a
     // series that no longer covers the date, and hand the caller an id whose
     // event does not carry their change.
-    mocks.updateEventWithScope.mockResolvedValue({ ...RECURRING_EVENT, id: 'event-new' });
+    scopedWriteLandsOn('event-new');
 
     const result = await calendarEventUpdateTool.handler(
       {
@@ -442,7 +450,7 @@ describe('calendar_event_update after a this_and_future split', () => {
   });
 
   it('keeps reporting the same id when no split happened', async () => {
-    mocks.updateEventWithScope.mockResolvedValue(RECURRING_EVENT);
+    scopedWriteLandsOn(RECURRING_EVENT.id);
 
     const result = await calendarEventUpdateTool.handler(
       {
