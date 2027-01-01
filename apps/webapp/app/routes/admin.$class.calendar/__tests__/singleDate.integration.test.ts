@@ -280,6 +280,22 @@ describe.skipIf(!RUN).each([
     ]);
   });
 
+  it('reads an older row that holds only a start time as the date shows it', async () => {
+    const id = await makeSeries();
+    await prisma.calendarEventOverride.create({
+      data: { event_id: id, date: at(DATE, '14:00'), new_start_time: at(DATE, '18:00') },
+    });
+    const row = await dateOf(id);
+    // Untouched: the date's own time stays its own.
+    await save(row, { location: 'Room 9' }, 'all');
+    expect((await rowsOf(id)).map(r => r.start_time.getUTCHours())).toEqual([14, 18, 14]);
+    // Changed: the times are one value, so the series takes both.
+    await save(await dateOf(id), { end_time: at(DATE, '19:30').toISOString() }, 'all');
+    expect((await rowsOf(id)).map(r => r.end_time.toISOString().slice(11, 16))).toEqual(
+      Array(3).fill('19:30')
+    );
+  });
+
   it('an event that stops repeating keeps what the form showed', async () => {
     const id = await makeSeries();
     await submit(

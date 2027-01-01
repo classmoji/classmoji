@@ -469,7 +469,11 @@ export const assistantMayEditEventType = (
  */
 export const withoutDateOwnValues = <T extends Record<string, unknown>>(
   sent: T,
-  event: { overrides?: readonly DateOverride[] | null },
+  event: {
+    start_time: Date | string;
+    end_time: Date | string;
+    overrides?: readonly DateOverride[] | null;
+  },
   editScope?: string | null,
   occurrence?: Date | string | null
 ): Partial<T> => {
@@ -479,13 +483,16 @@ export const withoutDateOwnValues = <T extends Record<string, unknown>>(
       : undefined;
   if (!own) return sent;
 
-  // The times are one value: a start with its end.
-  const sameTime = (value: unknown, ownTime: Date | string | null) =>
-    !ownTime || new Date(value as string).getTime() === new Date(ownTime).getTime();
+  // The times are one value: a start with its end, as the date shows them.
+  const ms = (value: unknown) => new Date(value as string).getTime();
+  const shownStart = ms(own.new_start_time ?? occurrence);
+  const shownEnd = own.new_end_time
+    ? ms(own.new_end_time)
+    : shownStart + ms(event.end_time) - ms(event.start_time);
   const ownTimesSent =
-    own.new_start_time !== null &&
-    sameTime(sent.start_time, own.new_start_time) &&
-    sameTime(sent.end_time, own.new_end_time);
+    Boolean(own.new_start_time || own.new_end_time) &&
+    ms(sent.start_time) === shownStart &&
+    ms(sent.end_time) === shownEnd;
 
   const ownValues: Record<string, string | null> = {
     title: own.new_title,

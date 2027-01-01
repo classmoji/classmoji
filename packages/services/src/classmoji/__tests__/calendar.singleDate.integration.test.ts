@@ -259,6 +259,16 @@ describe.skipIf(!RUN)('editing one date of a repeating event (integration)', () 
     expect(await dateOf(id)).toMatchObject({ location: null });
   });
 
+  it.each([
+    ['the days', { recurrence_rule: { days: ['tuesday'], until: THIRD } }],
+    ['the end date', { recurrence_rule: { days: ['monday'], until: DATE } }],
+    ['whether it repeats', { is_recurring: false, recurrence_rule: null }],
+  ])('refuses to change %s for one date', async (_name, change) => {
+    const id = await makeSeries();
+    await expect(editDate(id, { title: 'Guest speaker', ...change })).rejects.toThrow(/repeats/);
+    expect(await overrides(id)).toEqual([]);
+  });
+
   it('refuses a cancelled date', async () => {
     const id = await makeSeries();
     await calendarService.deleteEventWithScope(id, 'this_only', OCCURRENCE);
@@ -315,7 +325,7 @@ describe.skipIf(!RUN)('editing one date of a repeating event (integration)', () 
     );
   });
 
-  it('tells two evenings on one UTC day apart when the clocks change', async () => {
+  it('finds the nearer of two evenings that share a UTC day when the clocks change', async () => {
     await prisma.classroomSettings.create({
       data: { classroom_id: classroomId, timezone: 'America/New_York' },
     });
@@ -370,6 +380,80 @@ describe.skipIf(!RUN)('editing one date of a repeating event (integration)', () 
       }
     );
 
+    it.each([
+      ['a later weekday', ['tuesday'], '2026-09-29', ['2026-09-22', '2026-09-29']],
+      ['an earlier weekday', ['sunday'], '2026-09-27', ['2026-09-20', '2026-09-27', '2026-10-04']],
+      ['a day the rule does not name', ['monday'], '2026-09-29', [FIRST, DATE, THIRD]],
+    ])(
+      "'all' saved with the date moved to %s keeps the earlier dates",
+      async (_name, days, movedTo, expected) => {
+        const id = await makeSeries();
+        await editSeries(
+          id,
+          {
+            start_time: at(movedTo, '10:00'),
+            end_time: at(movedTo, '11:00'),
+            is_recurring: true,
+            recurrence_rule: { days, until: THIRD },
+          },
+          'all'
+        );
+        expect(await times(id)).toEqual(expected.map(day => [`${day}T10:00`, `${day}T11:00`]));
+      }
+    );
+
+    it.each(['all', 'this_and_future'] as const)(
+      "'%s' with a new time, saved from a date moved to another day, loses no date",
+      async scope => {
+        const id = await makeSeries();
+        await editDate(id, {
+          start_time: at('2026-09-30', '14:00'),
+          end_time: at('2026-09-30', '15:00'),
+        });
+        const next = await editSeries(
+          id,
+          { start_time: at('2026-09-30', '16:00'), end_time: at('2026-09-30', '17:00') },
+          scope
+        );
+        expect((await times(id, next.id)).map(([start]) => start)).toEqual([
+          `${FIRST}T${scope === 'all' ? '16:00' : '14:00'}`,
+          `${DATE}T16:00`,
+          `${THIRD}T16:00`,
+        ]);
+      }
+    );
+
+    it("'all' moves the local time, not the UTC one, across a clock change", async () => {
+      await prisma.classroomSettings.create({
+        data: { classroom_id: classroomId, timezone: 'America/New_York' },
+      });
+      try {
+        // Mondays at 10:00 in New York, from before the clocks go back on Nov 1.
+        const id = await makeSeries({
+          start_time: at('2026-10-19', '14:00'),
+          end_time: at('2026-10-19', '15:00'),
+          recurrence_rule: { days: ['monday'], until: '2026-11-09' },
+        });
+        // 11:00 on Nov 9.
+        await editSeries(
+          id,
+          { start_time: at('2026-11-09', '16:00'), end_time: at('2026-11-09', '17:00') },
+          'all',
+          at('2026-11-09', '15:00')
+        );
+        expect((await times(id))[0]).toEqual(['2026-10-19T15:00', '2026-10-19T16:00']);
+      } finally {
+        await prisma.classroomSettings.delete({ where: { classroom_id: classroomId } });
+      }
+    });
+
+    it("'all' with times refuses a date the event does not happen on", async () => {
+      const id = await makeSeries();
+      await expect(
+        editSeries(id, { start_time: at('2026-09-29', '16:00') }, 'all', at('2026-09-29', '14:00'))
+      ).rejects.toThrow(/does not happen on/i);
+    });
+
     it("'all' with a start alone keeps the length", async () => {
       const id = await makeSeries();
       const result = await editSeries(id, { start_time: at(DATE, '16:00') }, 'all');
@@ -404,7 +488,9 @@ describe.skipIf(!RUN)('editing one date of a repeating event (integration)', () 
       const id = await makeSeries();
       await editDate(id, { location: 'Hall' });
       await editSeries(id, { location: 'Room 9' }, 'all');
-      expect((await shown(id)).map(r => r.location)).toEqual(Array(3).fill('Room 9'));
+      expect((await shown(id)).map(r => 'location' in r && r.location)).toEqual(
+        Array(3).fill('Room 9')
+      );
     });
 
     it("an invitation pasted for the series leaves the date's own description", async () => {

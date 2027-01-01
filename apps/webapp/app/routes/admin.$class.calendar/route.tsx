@@ -373,7 +373,7 @@ export const action = async ({ request, params }: Route.ActionArgs) => {
         )
       : null;
 
-    // A save that stored nothing is not recorded; one that split the series is.
+    // Recorded when it stored a field, sent the date's links or split the series.
     if (updatedFields.length > 0 || hasLinkUpdates || linkTargetId !== eventId) {
       await audit(
         'UPDATE',

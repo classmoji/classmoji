@@ -273,7 +273,9 @@ const EditEventModal = ({
             days: values.recurrence_days || [],
             until:
               hasEndDate && values.recurrence_until
-                ? values.recurrence_until.toDate().toISOString()
+                ? // The day, which the series runs through. An instant would be the
+                  // start of it, and end the series before that day's class.
+                  values.recurrence_until.format('YYYY-MM-DD')
                 : null,
           }
         : null,

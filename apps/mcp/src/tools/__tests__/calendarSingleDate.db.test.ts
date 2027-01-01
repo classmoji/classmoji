@@ -209,6 +209,17 @@ describe.skipIf(!RUN)('calendar_event_update on one date (database)', () => {
     expect(next.start_time).toEqual(new Date(OCCURRENCE));
   });
 
+  it('records a split that changed no field', async () => {
+    const id = await makeSeries(ownerId, 'LECTURE');
+    const result = await update(ownerId, id, {
+      start_time: OCCURRENCE,
+      end_time: '2026-09-28T15:00:00.000Z',
+      edit_scope: 'this_and_future',
+    });
+    expect(result.json.event_id).not.toBe(id);
+    expect(await auditRows(result.json.event_id)).toHaveLength(1);
+  });
+
   it('an explicit series title is applied, even one this date already has', async () => {
     const id = await makeSeries(ownerId, 'LECTURE');
     await update(ownerId, id, { title: 'Guest speaker' });

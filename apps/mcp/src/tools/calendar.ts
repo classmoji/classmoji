@@ -400,8 +400,8 @@ export const calendarEventUpdateTool: ToolDefinition<CalendarEventUpdateArgs> = 
       await ClassmojiService.calendar.updateEvent(event.id, updates);
     }
 
-    // A call that changed nothing is not recorded.
-    if (updatedFields.length > 0) {
+    // A call that stored nothing is not recorded; one that split the series is.
+    if (updatedFields.length > 0 || writtenEventId !== event.id) {
       await writeAudit(ctx, {
         resource_type: 'CALENDAR',
         resource_id: writtenEventId,

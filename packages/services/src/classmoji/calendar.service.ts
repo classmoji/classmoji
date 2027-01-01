@@ -1706,15 +1706,18 @@ const saveOverride = async (
  *
  * A form sends the absolute times of the date it was opened on. Written to the
  * series as they are they would start it on that date and lose the dates before
- * it, so for 'all' a time within a day of that date's own moves the series'
- * times by as much. 'this_and_future' starts a series on that date, at the
- * date's times as the series sets them unless others were sent.
+ * it. So the series keeps its first day ('all') or starts on this date
+ * ('this_and_future'), and takes the new time of day. Which weekdays it meets is
+ * the rule's to say: a date moved forward leaves the first day alone, one moved
+ * back takes it along. A date moved by a week or more is a new start, as sent.
  */
 const seriesTimesFor = (
-  event: { start_time: Date; end_time: Date },
+  event: { start_time: Date },
   occurrence: { start: Date; end: Date } | null,
+  ownStart: Date | null | undefined,
   sent: CalendarEventUpdateData,
-  editScope: Exclude<CalendarEditScope, 'this_only'>
+  editScope: Exclude<CalendarEditScope, 'this_only'>,
+  timeZone: string | null
 ): { start?: Date; end?: Date } => {
   const sentStart = toOptionalUpdateDate(sent.start_time);
   const sentEnd = toOptionalUpdateDate(sent.end_time);
@@ -1729,19 +1732,49 @@ const seriesTimesFor = (
   const start = sentStart ?? occurrence.start;
   const end =
     sentEnd ?? new Date(start.getTime() + occurrence.end.getTime() - occurrence.start.getTime());
-  if (editScope === 'this_and_future') return { start, end };
+  assertEndAfterStart(start, end);
 
-  const shift = start.getTime() - occurrence.start.getTime();
-  const ofThisDate = sentStart
-    ? Math.abs(shift) < DAY_MS
-    : Math.abs(end.getTime() - occurrence.end.getTime()) < DAY_MS;
-  if (!ofThisDate) return { start: sentStart, end: sentStart ? end : sentEnd };
+  const localDay = ({ year, month, day }: ReturnType<typeof localTimeParts>) =>
+    Date.UTC(year, month - 1, day) / DAY_MS;
+  const time = localTimeParts(start, timeZone);
+  const shownStart = sentStart ? (ownStart ?? occurrence.start) : occurrence.start;
+  const daysMoved = localDay(time) - localDay(localTimeParts(shownStart, timeZone));
+  if (Math.abs(daysMoved) >= 7) return { start, end };
 
-  const seriesStart = new Date(event.start_time.getTime() + shift);
+  const first = localTimeParts(editScope === 'all' ? event.start_time : occurrence.start, timeZone);
+  const seriesStart = zonedWallClockToInstant(
+    first.year,
+    first.month,
+    first.day + Math.min(0, daysMoved),
+    time.hour,
+    time.minute,
+    timeZone
+  );
   return {
     start: seriesStart,
     end: new Date(seriesStart.getTime() + end.getTime() - start.getTime()),
   };
+};
+
+/**
+ * Does an edit of one date also ask for a different repeat pattern? The form
+ * sends the pattern with every save. An end date is compared only as a date: an
+ * older one stored as an instant comes back in another form.
+ */
+const changesRepeat = (
+  event: { is_recurring: boolean; recurrence_rule: Prisma.JsonValue | null },
+  sent: CalendarEventUpdateData
+): boolean => {
+  if (sent.is_recurring !== undefined && sent.is_recurring !== event.is_recurring) return true;
+  if (!sent.recurrence_rule) return false;
+  const stored = getRecurrenceRule(event.recurrence_rule);
+  const asked = getRecurrenceRule(sent.recurrence_rule as Prisma.JsonValue);
+  const days = (rule: typeof stored) => [...(rule?.days ?? [])].sort().join();
+  if (days(stored) !== days(asked)) return true;
+  const [from, to] = [stored?.until ?? null, asked?.until ?? null];
+  if (!from || !to) return from !== to;
+  const isDate = (value: string) => /^\d{4}-\d{2}-\d{2}$/.test(value);
+  return isDate(from) && isDate(to) && from !== to;
 };
 
 /**
@@ -1872,11 +1905,8 @@ export const updateEventWithScope = async (
         ? null
         : await decideMeetingLink(eventData.meeting_link, () => event.meeting_link);
 
-  const occurrence = seriesOccurrenceOn(
-    event,
-    occurrenceDate,
-    await classroomTimeZone(event.classroom_id)
-  );
+  const timeZone = await classroomTimeZone(event.classroom_id);
+  const occurrence = seriesOccurrenceOn(event, occurrenceDate, timeZone);
   const notOnThisDate = () =>
     new CalendarDateEditError(
       getRecurrenceRule(event.recurrence_rule)?.days
@@ -1884,12 +1914,30 @@ export const updateEventWithScope = async (
         : 'This event has no repeat days, so there is no single date to edit. Edit all events instead.'
     );
 
+  const sendsTimes = Boolean(eventData.start_time || eventData.end_time);
+  // A split, or times to move the series by, need the date they are read from.
+  if (
+    !occurrence &&
+    seriesDates(event, timeZone) &&
+    eventData.is_recurring !== false &&
+    (editScope === 'this_and_future' || (editScope === 'all' && sendsTimes))
+  ) {
+    throw notOnThisDate();
+  }
+
   const times =
-    editScope === 'this_only' ? {} : seriesTimesFor(event, occurrence, eventData, editScope);
-  assertEndAfterStart(times.start, times.end);
+    editScope === 'this_only'
+      ? {}
+      : seriesTimesFor(
+          event,
+          occurrence,
+          existingOverride?.new_start_time,
+          eventData,
+          editScope,
+          timeZone
+        );
   const ownTimesReplaced =
-    Boolean(eventData.start_time || eventData.end_time) &&
-    Boolean(existingOverride?.new_start_time || existingOverride?.new_end_time);
+    sendsTimes && Boolean(existingOverride?.new_start_time || existingOverride?.new_end_time);
 
   // The fields a series edit writes. A link left out (null) is not one, and a
   // pasted invitation also writes the description.
@@ -1922,6 +1970,11 @@ export const updateEventWithScope = async (
         throw new CalendarDateEditError("This date was cancelled, so it can't be edited.");
       }
       if (!occurrence) throw notOnThisDate();
+      if (changesRepeat(event, eventData)) {
+        throw new CalendarDateEditError(
+          "How the event repeats can't be changed for one date. Save it for all events, or for this and future events."
+        );
+      }
 
       // An unchanged note in the link field is left where it is: editing one
       // date does not rewrite the series.
@@ -1953,10 +2006,8 @@ export const updateEventWithScope = async (
       // Update the recurrence rule to end just before this occurrence
       // and create a new event starting from this date. Its first date is this
       // one, not the original series' first, which would show earlier dates twice.
-      const first = times.start ? null : occurrence;
-      if (!times.start && !first && seriesDates(event, null)) throw notOnThisDate();
-      const newStart = times.start ?? first?.start ?? event.start_time;
-      const newEnd = times.end ?? first?.end ?? event.end_time;
+      const newStart = times.start ?? occurrence?.start ?? event.start_time;
+      const newEnd = times.end ?? occurrence?.end ?? event.end_time;
       const untilBefore = await untilDayBefore(event.classroom_id, occurrenceDate);
 
       // Links and overrides are both stored per occurrence date, so the split
