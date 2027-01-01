@@ -1712,8 +1712,9 @@ const repeatDays = (rule: Prisma.JsonValue | null): string =>
  * series as they are they would start it on that date and lose the dates before
  * it. So the series keeps its first day ('all') or starts on this date
  * ('this_and_future'), and takes the new time of day. Which weekdays it meets is
- * the rule's to say: a date moved to another day is refused unless the repeat
- * days change with it, and then the first day only moves when the date was moved
+ * the rule's to say: a date moved to another day is refused unless it is where
+ * the edit starts and the rule names the new day (the series then starts there),
+ * or the repeat days change with it, and then the first day only moves when the date was moved
  * back and the rule no longer names that first weekday. A date moved by a week or
  * more is a new start, as sent.
  */
@@ -1753,6 +1754,11 @@ const seriesTimesFor = (
   const first = localTimeParts(editScope === 'all' ? event.start_time : occurrence.start, timeZone);
   const rule = (sent.recurrence_rule as Prisma.JsonValue | undefined) ?? event.recurrence_rule;
   if (daysMoved !== 0 && repeatDays(event.recurrence_rule) === repeatDays(rule)) {
+    // Starting on another of its own days: the start was moved, not the pattern.
+    const isStart =
+      editScope === 'this_and_future' || daysFrom(event.start_time) === daysFrom(occurrence.start);
+    const sentDay = DAY_NAMES[new Date(localDay(time) * DAY_MS).getUTCDay()];
+    if (isStart && getRecurrenceRule(rule)?.days?.includes(sentDay)) return { start, end };
     throw new CalendarDateEditError(
       'To move the series to another day, change its repeat days too. To move one date, save it for only this event.'
     );

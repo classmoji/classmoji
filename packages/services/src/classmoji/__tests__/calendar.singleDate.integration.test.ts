@@ -469,6 +469,32 @@ describe.skipIf(!RUN)('editing one date of a repeating event (integration)', () 
       }
     );
 
+    it.each([
+      ['all', FIRST, '2026-09-23', ['2026-09-23', DATE, '2026-09-30', THIRD]],
+      ['this_and_future', DATE, '2026-09-30', [FIRST, '2026-09-23', '2026-09-30', THIRD]],
+    ] as const)(
+      "'%s' from %s can start the series on another of its repeat days",
+      async (scope, from, to, days) => {
+        const rule = { days: ['monday', 'wednesday'], until: THIRD };
+        const id = await makeSeries({ recurrence_rule: rule });
+        const next = await editSeries(
+          id,
+          {
+            start_time: at(to, '14:00'),
+            end_time: at(to, '15:00'),
+            is_recurring: true,
+            recurrence_rule: rule,
+          },
+          scope,
+          at(from, '14:00')
+        );
+        const ids = [...new Set([id, next.id])];
+        expect((await times(...ids)).map(([start]) => start)).toEqual(
+          days.map(day => `${day}T14:00`)
+        );
+      }
+    );
+
     it("'all' with a date moved back adds no class before the first", async () => {
       const id = await makeSeries({
         recurrence_rule: { days: ['monday', 'friday'], until: THIRD },
