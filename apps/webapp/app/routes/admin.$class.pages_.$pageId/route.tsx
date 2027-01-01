@@ -16,6 +16,7 @@ import {
   buildEmbedUrl,
   buildViewportMessage,
   originOf,
+  pageFrameAllow,
   readPagesMessage,
   useFrameJump,
   LEXICON_TITLE,
@@ -687,8 +688,7 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
               ref={frameRef}
               src={src}
               title={(lexiconTitle ?? current.title) || 'Page'}
-              // Cross-origin frames need this for the code blocks' Copy buttons.
-              allow="clipboard-write"
+              allow={pageFrameAllow(pagesUrl, slidesUrl)}
               onLoad={() => setLoaded(true)}
               // Sized to the document's own reported content height (`autoHeight`
               // in the embed URL, `classmoji:page-height` messages) instead of a

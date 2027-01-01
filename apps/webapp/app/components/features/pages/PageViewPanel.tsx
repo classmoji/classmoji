@@ -16,6 +16,7 @@ import {
   LEXICON_PAGE_REF,
   LEXICON_TITLE,
   originOf,
+  pageFrameAllow,
   READER_FALLBACK_MS,
   readerPageUrl,
   readPagesMessage,
@@ -597,8 +598,7 @@ const PageViewPanel = ({
             ref={frameRef}
             src={src}
             title={shownTitle || 'Page'}
-            // Cross-origin frames need this for the code blocks' Copy buttons.
-            allow="clipboard-write"
+            allow={pageFrameAllow(pagesUrl, slidesUrl)}
             onLoad={() => setLoaded(true)}
             style={autoHeight ? { height: frameHeight ?? 420 } : undefined}
             className={autoHeight ? 'w-full border-0 bg-panel' : 'h-full w-full border-0 bg-panel'}

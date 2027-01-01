@@ -423,8 +423,11 @@ export function prepareCodeExercise(input: unknown, current?: string | null): st
   return json;
 }
 
-/** Every field the format has: a type this must hold in full. */
-const FIELDS: Record<keyof Exercise, 1> = {
+/**
+ * Every field the format has, which the type makes this hold in full, but
+ * `requires`: it asks for a run on a server, and here all run in the browser.
+ */
+const FIELDS: Record<Exclude<keyof Exercise, 'requires'>, 1> = {
   format: 1,
   formatVersion: 1,
   id: 1,
@@ -455,7 +458,7 @@ const FIELDS: Record<keyof Exercise, 1> = {
 
 /**
  * What the author of a valid exercise should know, since all of it reaches a
- * reader's browser: files marked hidden, and fields the format does not have.
+ * reader's browser: files marked hidden, and fields that do nothing here.
  */
 export function codeExerciseWarnings(json: string): string[] {
   const exercise = parseJson(json);
@@ -472,8 +475,8 @@ export function codeExerciseWarnings(json: string): string[] {
       : []),
     ...(unknown.length > 0
       ? [
-          `${name}: ${unknown.join(', ')} is not part of the exercise format, so it does ` +
-            'nothing, and every reader is sent it.',
+          `${name}: ${unknown.join(', ')} is not used here, so it does nothing, and every ` +
+            'reader is sent it.',
         ]
       : []),
   ];

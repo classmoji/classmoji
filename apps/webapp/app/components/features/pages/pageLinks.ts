@@ -162,6 +162,19 @@ export function originOf(rawUrl: string | null | undefined): string | null {
 }
 
 /**
+ * The `allow` of a frame that shows a page, and a deck opened from it: the code
+ * blocks' Copy buttons, and full screen for an exercise's output. Full screen
+ * names both apps, since without a list it covers only the origin of the
+ * frame's `src` and stops applying once the frame goes on to another.
+ */
+export function pageFrameAllow(pagesUrl: string, slidesUrl: string | null): string {
+  const origins = [originOf(pagesUrl), originOf(slidesUrl)].filter(origin => origin !== null);
+  return ['clipboard-write', ...(origins.length ? [`fullscreen ${origins.join(' ')}`] : [])].join(
+    '; '
+  );
+}
+
+/**
  * The public URL of a page on the class site.
  *
  * Null is the meaningful answer, not a failure: no site, site switched off, or

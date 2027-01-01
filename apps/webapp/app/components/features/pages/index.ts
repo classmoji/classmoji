@@ -12,6 +12,7 @@ export {
   lexiconPageUrl,
   LEXICON_TITLE,
   originOf,
+  pageFrameAllow,
   readPagesMessage,
   resolveOpenTarget,
   sitePageUrl,
