@@ -15,6 +15,7 @@ import { isDeckBack } from '@classmoji/utils/deck-back';
 import {
   buildEmbedUrl,
   buildViewportMessage,
+  nextFrameHeight,
   originOf,
   pageFrameAllow,
   readPagesMessage,
@@ -373,7 +374,7 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
         return;
       }
       if (message.type === 'classmoji:page-height') {
-        setFrameHeight(message.height);
+        setFrameHeight(current => nextFrameHeight(frameRef.current, current, message.height));
         heightReported();
         // The card just reflowed (or is about to): last frame's viewport slice
         // is stale the instant the frame grows or shrinks — a cover style
@@ -675,11 +676,14 @@ const PageEditorWindow = ({ loaderData, params }: Route.ComponentProps) => {
         )}
 
         <div
-          className={`relative z-10 min-h-[420px] overflow-hidden rounded-2xl ring-1 ring-inset cm-cover-fade-card ${
+          className={`relative z-10 overflow-hidden rounded-2xl ring-1 ring-inset cm-cover-fade-card ${
             // Over a cover it is the lower part of the one window (clear, so the glass
             // layer shows through); otherwise its own white card.
             cover ? 'bg-transparent ring-transparent' : 'bg-panel ring-line'
           }`}
+          // The frame's height too: a frame with the whole screen takes no room
+          // here, and this window would scroll to its top.
+          style={{ minHeight: Math.max(420, frameHeight ?? 0) }}
         >
           {(!loaded || frameHeight === null) && <PageFramePlaceholder lines={2} />}
           {src ? (

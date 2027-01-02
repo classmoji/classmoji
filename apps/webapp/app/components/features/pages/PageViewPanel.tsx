@@ -7,7 +7,7 @@ import { useDarkMode } from '~/hooks';
 import { isDeckBack, readDeckNav } from '@classmoji/utils/deck-back';
 import PageFramePlaceholder from './PageFramePlaceholder';
 import { linksStayInFrame as linksStayInFrameOf } from './linksStayInFrame';
-import { nearestScroller } from './domScroll';
+import { nearestScroller, nextFrameHeight } from './domScroll';
 import { useFrameJump } from './frameJump';
 import { useReaderNavigated } from '~/components/layout/navigation/readerNavigation';
 import {
@@ -339,7 +339,7 @@ const PageViewPanel = ({
       }
       if (message.type === 'classmoji:page-height') {
         setFallback(readerLoaded);
-        setFrameHeight(message.height);
+        setFrameHeight(current => nextFrameHeight(frameRef.current, current, message.height));
         heightReported();
         // The card just reflowed (or is about to): last frame's viewport
         // slice is stale the instant the frame grows or shrinks — re-post
@@ -566,8 +566,13 @@ const PageViewPanel = ({
       )}
 
       {/* Body: the page itself — autoHeight grows the card to fit it instead
-          of scrolling inside a fixed box. */}
-      <div className={autoHeight ? 'relative' : 'relative min-h-0 flex-1'}>
+          of scrolling inside a fixed box. The box has the frame's height too:
+          a frame with the whole screen takes no room here, and the page
+          around it would scroll to its top. */}
+      <div
+        className={autoHeight ? 'relative' : 'relative min-h-0 flex-1'}
+        style={autoHeight ? { minHeight: frameHeight ?? undefined } : undefined}
+      >
         {fallback === 'no-session' ? (
           <div className="absolute inset-0 z-10 flex flex-col items-center justify-center bg-paper py-12 text-center">
             <p className="font-medium text-ink-1">This page can&rsquo;t open here.</p>
