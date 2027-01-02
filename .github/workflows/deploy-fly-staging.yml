@@ -24,6 +24,7 @@ jobs:
       pages: ${{ steps.filter.outputs.pages == 'true' || github.event_name == 'workflow_dispatch' }}
       admin: ${{ steps.filter.outputs.admin == 'true' || github.event_name == 'workflow_dispatch' }}
       tasks: ${{ steps.filter.outputs.tasks == 'true' || github.event_name == 'workflow_dispatch' }}
+      mojishell: ${{ steps.filter.outputs.mojishell == 'true' || github.event_name == 'workflow_dispatch' }}
     steps:
       - uses: actions/checkout@v4
       - uses: dorny/paths-filter@v3
@@ -136,6 +137,9 @@ jobs:
               # The chat agents mint their MCP tokens with this package
               # (@classmoji/auth/mcp-token), which apps/mcp checks them with.
               - 'packages/auth/**'
+            mojishell:
+              - 'vendor/mojishell'
+              - 'vendor/mojishell/**'
 
   # Build images before the migration barrier; only rollouts wait for webapp.
   # At most six monorepo builds: collab takes hook-station's slot when it
@@ -223,13 +227,13 @@ jobs:
   #
   # The upload holds this release only, and ends the one that the pages and
   # slides still running ask for. So it waits for the images, and does not
-  # start when one failed to build.
+  # start unless both apps can follow at once.
   #
-  # When this job fails, webapp, pages and slides stay as they are, and so does
-  # whatever waits for the webapp. Run the failed jobs again at once if the
-  # upload itself failed: the two sites may be on different releases.
+  # When this job fails, pages and slides stay as they are; nothing else waits
+  # for it. Run the failed jobs again at once if the upload itself failed: the
+  # two sites may be on different releases.
   deploy-mojishell-runner:
-    needs: [changes, build-webapp, build-pages, build-slides]
+    needs: [changes, deploy-webapp, build-pages, build-slides]
     if: always() && !cancelled() && (needs.changes.outputs.pages == 'true' || needs.changes.outputs.slides == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -248,53 +252,79 @@ jobs:
           token: ${{ secrets.PERSONAL_ACCESS_TOKEN }}
           persist-credentials: false
 
-      # Asked of both sites, not read from the changed files: the run that moved
-      # the submodule may have failed, or been replaced by a newer one while it
+      # Both sites are asked, even when the submodule did not change: the run
+      # that moved it may have failed, or been replaced by a newer one while it
       # waited. Each site is uploaded on its own, the runner's first.
+      #
+      # A changed submodule is published even when its release is served: the
+      # release id does not cover the code and settings of the two Workers.
+      #
+      # A run started again checks the sites again, because the check after the
+      # upload may be what failed.
       - name: Is the recorded release served?
         id: release
+        env:
+          MOJISHELL_CHANGED: ${{ needs.changes.outputs.mojishell }}
         run: |
           set -euo pipefail
           RECORD=packages/ui-components/src/mojishell/release-record.json
           ID="$(jq -er .release "$RECORD")"
           RUNNER="$(jq -er .runner "$RECORD")"
           PREVIEW="$(jq -er .preview "$RECORD")"
-          served=true
+          publish="$MOJISHELL_CHANGED"
           for url in "$RUNNER/r/$ID/manifest.json" "$PREVIEW/r/$ID/preview-closed.html"; do
-            status="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 20 --retry 3 "$url" || true)"
-            echo "$url: ${status:-none}"
-            [ "$status" = "200" ] || served=false
+            status="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 20 --retry 3 --retry-all-errors "$url" || true)"
+            echo "$url: $status"
+            case "$status" in
+              200) ;;
+              404) publish=true ;;
+              *)
+                echo "::error::$url answered $status, not 200 or 404 (000 is no answer). Run this job again."
+                exit 1
+                ;;
+            esac
           done
-          echo "served=$served" >> "$GITHUB_OUTPUT"
+          check="$publish"
+          [ "$GITHUB_RUN_ATTEMPT" = 1 ] || check=true
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
+          echo "check=$check" >> "$GITHUB_OUTPUT"
 
-      - name: Stop when an image failed to build
-        if: steps.release.outputs.served != 'true' && contains(needs.*.result, 'failure')
+      # An app that does not roll out in this run would go on asking for the
+      # release that the upload ends.
+      - name: Stop unless pages and slides both roll out
+        if: >-
+          steps.release.outputs.publish == 'true' && !(
+          needs.build-pages.result == 'success' && needs.build-slides.result == 'success' &&
+          (needs.deploy-webapp.result == 'success' ||
+          (needs.changes.outputs.webapp != 'true' && needs.deploy-webapp.result == 'skipped')))
         run: |
-          echo "::error::An image failed to build, so the release it would ask for is not published."
+          echo "::error::Not every app is ready to move to this release. Start this workflow by hand on staging."
           exit 1
 
       - name: Build the release and compare the record
-        if: steps.release.outputs.served != 'true'
+        if: steps.release.outputs.check == 'true'
         uses: ./.github/actions/mojishell-release
 
       # An old run started again would put back the release it was built from
-      # and end the current one.
-      - name: Stop unless this is the tip of staging
-        if: steps.release.outputs.served != 'true'
+      # and end the current one. The record names the submodule's commit too.
+      - name: Stop unless staging still has this record
+        if: steps.release.outputs.publish == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          TIP="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/staging" --jq .object.sha)"
-          if [ "$TIP" != "$GITHUB_SHA" ]; then
-            echo "::error::staging is at $TIP, not $GITHUB_SHA. If its own run does not roll out every app, start this workflow by hand on staging."
+          RECORD=packages/ui-components/src/mojishell/release-record.json
+          gh api -H 'Accept: application/vnd.github.raw+json' \
+            "repos/$GITHUB_REPOSITORY/contents/$RECORD?ref=staging" > "$RUNNER_TEMP/staging-record.json"
+          if ! diff "$RUNNER_TEMP/staging-record.json" "$RECORD"; then
+            echo "::error::staging has another release record now. If its own run does not publish it, start this workflow by hand on staging."
             exit 1
           fi
 
       # The only step with Cloudflare credentials. It builds again, then
       # uploads the two Workers.
       - name: Publish the release
-        if: steps.release.outputs.served != 'true'
+        if: steps.release.outputs.publish == 'true'
         working-directory: vendor/mojishell
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -302,7 +332,7 @@ jobs:
         run: npm run deploy -- classmoji-staging --only-this-release --upload
 
       - name: Compare the record with what was uploaded
-        if: steps.release.outputs.served != 'true'
+        if: steps.release.outputs.publish == 'true'
         working-directory: vendor/mojishell
         run: |
           node scripts/release-record.mjs check \
@@ -312,7 +342,7 @@ jobs:
       # Every file and header of both sites. The runner document needs a token
       # that only the apps can sign, so that one part is not checked.
       - name: Check both sites
-        if: steps.release.outputs.served != 'true'
+        if: steps.release.outputs.check == 'true'
         working-directory: vendor/mojishell
         run: |
           for attempt in 1 2 3 4 5; do
@@ -323,11 +353,9 @@ jobs:
           echo "::error::the runner and preview sites do not serve the release as it was built"
           exit 1
 
-  # The runner job is skipped when neither pages nor slides rolls out. `always()`
-  # because a skipped job before this one would otherwise skip it too.
   deploy-webapp:
-    needs: [changes, build-webapp, deploy-mojishell-runner]
-    if: always() && !cancelled() && needs.changes.outputs.webapp == 'true' && needs.build-webapp.result == 'success' && (needs.deploy-mojishell-runner.result == 'success' || needs.deploy-mojishell-runner.result == 'skipped')
+    needs: [changes, build-webapp]
+    if: needs.changes.outputs.webapp == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
