@@ -6,6 +6,7 @@ import {
   inAppPageUrl,
   lexiconPageUrl,
   originOf,
+  pageFrameAllow,
   peekReducer,
   readPagesMessage,
   readerPageUrl,
@@ -39,6 +40,22 @@ describe('originOf', () => {
     expect(originOf('')).toBeNull();
     expect(originOf(undefined)).toBeNull();
     expect(originOf('not a url')).toBeNull();
+  });
+});
+
+describe('pageFrameAllow', () => {
+  // A bare `fullscreen` stops applying once the frame leaves its `src`'s origin.
+  it('names the pages and slides origins for full screen', () => {
+    expect(pageFrameAllow('https://pages.test/x', 'https://slides.test/')).toBe(
+      'clipboard-write; fullscreen https://pages.test https://slides.test'
+    );
+  });
+
+  it('leaves out an origin that is not configured, never leaving full screen without one', () => {
+    expect(pageFrameAllow('https://pages.test', null)).toBe(
+      'clipboard-write; fullscreen https://pages.test'
+    );
+    expect(pageFrameAllow('', null)).toBe('clipboard-write');
   });
 });
 

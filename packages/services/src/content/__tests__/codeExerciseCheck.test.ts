@@ -414,7 +414,18 @@ describe('codeExerciseWarnings', () => {
     const warnings = codeExerciseWarnings(json);
     expect(warnings).toHaveLength(2);
     expect(warnings[0]).toMatch(/“T”: answers\.py .*every reader/);
-    expect(warnings[1]).toMatch(/hiddenTests is not part of the exercise format/);
+    expect(warnings[1]).toMatch(/hiddenTests is not used here, so it does nothing/);
+  });
+
+  // In the format, for runs on a server: here every exercise runs in the browser.
+  it('names a need for a server run', () => {
+    const json = prepareCodeExercise({
+      ...make({ starter: 'javascript', title: 'T' }),
+      requires: ['server'],
+    });
+    expect(codeExerciseWarnings(json)).toEqual([
+      expect.stringMatching(/requires is not used here, so it does nothing/),
+    ]);
   });
 
   it.each(CODE_EXERCISE_STARTERS)('says nothing of the %s starter', starter => {

@@ -1,0 +1,45 @@
+name: PR Mojishell Release Check
+
+# A pull request that moves vendor/mojishell also commits the record of the
+# runner release its commit builds (release-record.json). This builds that
+# release and fails when the record is of another one. The staging deploy
+# publishes it after the merge (deploy-mojishell-runner in
+# deploy-fly-staging.yml). Nothing is uploaded here, and the job has no
+# Cloudflare credentials.
+
+on:
+  pull_request:
+    branches:
+      - dev
+      - staging
+    paths:
+      - '.github/workflows/pr-mojishell-release.yml'
+      - '.github/actions/mojishell-release/**'
+      - 'packages/ui-components/src/mojishell/release-record.json'
+      - 'vendor/mojishell'
+
+permissions: {}
+
+concurrency:
+  group: pr-mojishell-release-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  check-release:
+    # The submodule is a private repository, which a fork's run cannot read.
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      # The token is for the submodules only, and is not left in the git
+      # configuration for the steps after this one.
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+          token: ${{ secrets.PERSONAL_ACCESS_TOKEN }}
+          persist-credentials: false
+
+      - name: Build the release and compare the record
+        uses: ./.github/actions/mojishell-release

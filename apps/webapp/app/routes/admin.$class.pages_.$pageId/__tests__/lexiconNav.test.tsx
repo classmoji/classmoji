@@ -183,6 +183,13 @@ const avatars = () => container.querySelector('[data-recent-viewers]');
 
 const LEXICON_NAV = { type: 'classmoji:lexicon-nav', classroomSlug: 'cs52', title: 'Lexicon' };
 
+it('lets the page, and a deck opened in its frame, go full screen', async () => {
+  await mount();
+  expect(frame().getAttribute('allow')).toBe(
+    `clipboard-write; fullscreen ${PAGES_URL} https://slides.test`
+  );
+});
+
 describe('the page editor window on the Lexicon page', () => {
   it("names the Lexicon and drops the page's controls until the frame is on a page again", async () => {
     await mount();

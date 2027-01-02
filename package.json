@@ -88,7 +88,7 @@
     "@types/lodash": "^4.17.24",
     "@types/node": "^24.19.2",
     "@types/papaparse": "^5.5.2",
-    "@types/react": "19.3.3",
+    "@types/react": "19.3.4",
     "@types/react-dom": "^19.3.0",
     "concurrently": "^9.2.0",
     "dotenv-cli": "^7.3.0",

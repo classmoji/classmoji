@@ -1,7 +1,7 @@
 // The Mojishell release record: which runner release the pinned
-// `vendor/mojishell` commit was deployed as, and where. A runner site serves
-// only its own releases, so the pointer and the record move in one commit.
-// Mojishell's deploy writes release-record.json; it is never edited here
+// `vendor/mojishell` commit builds, and the sites that serve it. A runner site
+// serves only its own releases, so the pointer and the record move in one
+// commit. Mojishell's script writes release-record.json; it is never edited here
 // (__tests__/release.test.ts runs Mojishell's own check on it).
 import { preview, release, runner } from './release-record.json';
 

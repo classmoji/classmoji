@@ -116,6 +116,11 @@ const send = (
 const BACK = { type: 'classmoji:deck-back' };
 const src = () => frame().getAttribute('src') ?? '';
 
+it('lets the page, and a deck opened in its frame, go full screen', () => {
+  mount();
+  expect(frame().getAttribute('allow')).toBe(`clipboard-write; fullscreen ${PAGES_URL} ${SLIDES}`);
+});
+
 describe('PageViewPanel and a deck’s back arrow', () => {
   // MUTATION: drop the deck-back branch → the frame stays on the deck; this fails.
   it('shows again, in a new frame, the page the deck was opened from', () => {
