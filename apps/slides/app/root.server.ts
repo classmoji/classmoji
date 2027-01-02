@@ -5,6 +5,7 @@ import { sentryBrowserConfig } from '@classmoji/utils/sentry';
 import { frameCookieMiddleware, getAuthSession } from '@classmoji/auth/server';
 import type { Prisma } from '@classmoji/database/client';
 import { redirect, type MiddlewareFunction, type RouterContextProvider } from 'react-router';
+import { SIGNED_OUT_PATH } from '@classmoji/ui-components/code-exercise-sign-out';
 import { ownHostOrigins } from '@classmoji/utils/lti-frame';
 import { allowConfinedFrame } from '~/utils/frameAncestors.server';
 
@@ -88,6 +89,9 @@ const loadRoot = async ({ request, url, context }: RootArgs) => {
   // These routes handle their own authorization via shareCode validation
   const isFollowRoute = url.pathname.match(/^\/[^/]+\/follow$/);
   const hasShareCode = url.searchParams.has('shareCode');
+
+  // What signing out opens; it reads its own session.
+  if (url.pathname === SIGNED_OUT_PATH) return { user: null, isPublicAccess: true };
 
   if (isFollowRoute && hasShareCode) {
     // Skip auth for public follow links - route will validate shareCode

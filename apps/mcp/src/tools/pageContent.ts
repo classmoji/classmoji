@@ -54,9 +54,16 @@ import {
 } from '@classmoji/utils/repo-limits';
 import { MCP_BODY_LIMIT_BYTES } from '../bodyLimit.ts';
 import { z } from 'zod';
+import { readCodeExercise } from '@classmoji/utils/code-exercise';
 import { uuidString } from '@classmoji/utils/zod-formats';
 import { ToolError } from '../mcp/errors.ts';
 import type { ToolContext, ToolDefinition, ToolResult } from '../mcp/registry.ts';
+import {
+  EXERCISE_HELP,
+  exerciseWarnings,
+  pageExerciseProblems,
+  prepareExerciseOps,
+} from './codeExercises.ts';
 import { renderAfterPageApply } from './pageRender.ts';
 import {
   assertTermMarksAddable,
@@ -199,6 +206,11 @@ function collectText(node: unknown, out: string[]): void {
 function blockPreview(block: BlockNode): string {
   const parts: string[] = [];
   collectText(block.content, parts);
+  // A code exercise has no content of its own: its title tells it apart.
+  if (block.type === 'codeExercise') {
+    const props = block.props as { exercise?: unknown } | null | undefined;
+    parts.push(readCodeExercise(props?.exercise)?.title ?? '');
+  }
   const text = parts.join(' ').replace(/\s+/g, ' ').trim();
   return text.length > 80 ? `${text.slice(0, 79)}…` : text;
 }
@@ -383,6 +395,7 @@ export const pageContentOutlineTool: ToolDefinition<PageContentOutlineArgs> = {
           cover_image: await coverPayload(page, cover),
           preview: previewPayload(status),
           blocks: outline,
+          ...pageExerciseProblems(live.snapshot.content.blocks),
         });
       }
       if (live.fallbackNote) fallback = { live_unavailable: true, note: live.fallbackNote };
@@ -431,6 +444,7 @@ export const pageContentOutlineTool: ToolDefinition<PageContentOutlineArgs> = {
       cover_image: await coverPayload(page, content.coverImage),
       preview: previewPayload(status),
       blocks: outline,
+      ...pageExerciseProblems(blocks),
       ...fallback,
     });
   },
@@ -566,13 +580,20 @@ function selectBlocks(
       }
       selected.push(block);
     }
-    return { ...head, block_count: totalCount, cover_image: cover, blocks: selected };
+    return {
+      ...head,
+      block_count: totalCount,
+      cover_image: cover,
+      blocks: selected,
+      ...pageExerciseProblems(selected),
+    };
   }
   return {
     ...head,
     block_count: totalCount,
     cover_image: cover,
     blocks,
+    ...pageExerciseProblems(blocks),
     ...(totalCount >= 100
       ? {
           warning: `This document has ${totalCount} blocks — prefer page_content_outline + block_ids to keep responses small`,
@@ -613,6 +634,44 @@ function summarizeOps(ops: PageContentOp[]): Array<Record<string, unknown>> {
         return { op: op.op, id: op.id };
     }
   });
+}
+
+type EngineOps = Parameters<typeof ClassmojiService.pageContent.applyBlockOps>[1];
+
+/**
+ * The tool error for an op the block engine refused; any other error as it
+ * is. `liveRead`: the ops were written from the live page but apply to the
+ * last saved version, which can be behind it.
+ */
+function blockOpRefusal(error: unknown, liveRead = false): unknown {
+  if (!(error instanceof Error) || error.name !== 'BlockOpError') return error;
+  return new ToolError(
+    'invalid_params',
+    liveRead && (error as { code?: string }).code === 'UNKNOWN_BLOCK_ID'
+      ? `${error.message}. A preview starts from the last saved version, which may not have ` +
+          "recently added blocks yet — retry shortly or use mode: 'live'."
+      : error.message
+  );
+}
+
+/**
+ * `prepareExerciseOps`, except that an op on a block the page does not have is
+ * answered as that: an edit of an exercise that is not there reads as an
+ * incomplete new one.
+ */
+function prepareOps(ops: PageContentOp[], priorBlocks: BlockNode[], liveRead = false) {
+  try {
+    return prepareExerciseOps(ops, priorBlocks);
+  } catch (refusal) {
+    try {
+      ClassmojiService.pageContent.applyBlockOps(priorBlocks, ops as EngineOps);
+    } catch (error) {
+      if ((error as { code?: string }).code === 'UNKNOWN_BLOCK_ID') {
+        throw blockOpRefusal(error, liveRead);
+      }
+    }
+    throw refusal;
+  }
 }
 
 /** The note a repaired column layout gets in the apply result. */
@@ -663,6 +722,8 @@ async function applyLive(
   const priorBlocks = ClassmojiService.pageContent.ensureBlockIds(
     snapshot.content.blocks as BlockNode[]
   ) as BlockNode[];
+  const { ops, exercises } = prepareOps(args.ops, priorBlocks);
+  args = { ...args, ops };
   // A term mark the live page does not hold that is no term of the page's
   // classroom is refused before anything is sent.
   await assertTermMarksAddable(args.ops, priorBlocks, page.classroom_id);
@@ -670,19 +731,12 @@ async function applyLive(
   const structureRepairs: Array<{ kind: string; id?: string }> = [];
   let newBlocks: unknown[];
   try {
-    newBlocks = ClassmojiService.pageContent.applyBlockOps(
-      priorBlocks,
-      args.ops as Parameters<typeof ClassmojiService.pageContent.applyBlockOps>[1],
-      {
-        onIdRemint: remint => idRemints.push(remint),
-        onStructureRepair: repair => structureRepairs.push(repair),
-      }
-    );
+    newBlocks = ClassmojiService.pageContent.applyBlockOps(priorBlocks, args.ops as EngineOps, {
+      onIdRemint: remint => idRemints.push(remint),
+      onStructureRepair: repair => structureRepairs.push(repair),
+    });
   } catch (error) {
-    if (error instanceof Error && error.name === 'BlockOpError') {
-      throw new ToolError('invalid_params', error.message);
-    }
-    throw error;
+    throw blockOpRefusal(error);
   }
   // Content the page editor cannot open is refused before anything is sent.
   await assertWritablePageContent(
@@ -751,6 +805,7 @@ async function applyLive(
     ...(!insertedIds && Array.isArray(response.insertedIds) && response.insertedIds.length > 0
       ? { inserted_ids: response.insertedIds }
       : {}),
+    ...exerciseWarnings(exercises, page.classroom),
     ...(structureRepairs.length > 0
       ? { structure_repairs: structureRepairs, note: STRUCTURE_REPAIR_NOTE }
       : {}),
@@ -800,7 +855,11 @@ export const pageContentApplyTool: ToolDefinition<PageContentApplyArgs> = {
       .array(opSchema)
       .min(1)
       .max(25)
-      .describe('Block operations, applied sequentially (later ops see earlier effects)'),
+      .describe(
+        'Block operations, applied sequentially (later ops see earlier effects). A code ' +
+          'exercise, which readers edit and run, is the block ' +
+          `{ type: 'codeExercise', props: { exercise } }, exercise being ${EXERCISE_HELP}`
+      ),
     mode: z
       .enum(['live', 'preview'])
       .optional()
@@ -904,6 +963,16 @@ async function applyPageEdits(args: PageContentApplyArgs, ctx: ToolContext): Pro
       : [];
   const priorCount = countBlocks(priorBlocks);
 
+  const { ops: prepared, exercises } = prepareOps(args.ops, priorBlocks, liveRead);
+  // Inserted blocks get their (deterministic) ids up front, so the ids the
+  // result reports are the ones saved.
+  const ops = prepared.map(op =>
+    op.op === 'insert'
+      ? { ...op, blocks: ClassmojiService.pageContent.ensureBlockIds(op.blocks) }
+      : op
+  );
+  args = { ...args, ops };
+
   // A term mark the document read above does not hold that is no term of the
   // page's classroom is refused before a preview branch is made; the save
   // service checks the whole document again.
@@ -913,6 +982,7 @@ async function applyPageEdits(args: PageContentApplyArgs, ctx: ToolContext): Pro
   // re-minted deterministically inside applyBlockOps — collected here so the
   // result/audit report the re-mints.
   const idRemints: Array<{ op_index: number; from: string; to: string }> = [];
+  const inserted = new Map<number, Array<string | null>>();
 
   // Ops that would leave the document unopenable (a columnList dropped below
   // two columns, a stray block parked directly in one, a whole row inserted
@@ -924,25 +994,19 @@ async function applyPageEdits(args: PageContentApplyArgs, ctx: ToolContext): Pro
 
   let newBlocks: unknown[];
   try {
-    newBlocks = ClassmojiService.pageContent.applyBlockOps(
-      priorBlocks,
-      args.ops as Parameters<typeof ClassmojiService.pageContent.applyBlockOps>[1],
-      {
-        onIdRemint: remint => idRemints.push(remint),
-        onStructureRepair: repair => structureRepairs.push(repair),
-      }
-    );
+    newBlocks = ClassmojiService.pageContent.applyBlockOps(priorBlocks, args.ops as EngineOps, {
+      onIdRemint: remint => {
+        // Only ids the caller sent: an inserted block may have got its own above.
+        const op = prepared[remint.op_index];
+        if (op.op !== 'insert' || findBlockById(op.blocks as BlockNode[], remint.from)) {
+          idRemints.push(remint);
+        }
+      },
+      onInsert: ({ op_index, ids }) => inserted.set(op_index, ids),
+      onStructureRepair: repair => structureRepairs.push(repair),
+    });
   } catch (error) {
-    if (error instanceof Error && error.name === 'BlockOpError') {
-      throw new ToolError(
-        'invalid_params',
-        liveRead && (error as { code?: string }).code === 'UNKNOWN_BLOCK_ID'
-          ? `${error.message}. A preview starts from the last saved version, which may not ` +
-              "have blocks added in the last minute yet — retry shortly or use mode: 'live'."
-          : error.message
-      );
-    }
-    throw error;
+    throw blockOpRefusal(error, liveRead);
   }
 
   // Client-supplied blocks (insert/replace_all payloads) may lack ids —
@@ -1013,6 +1077,7 @@ async function applyPageEdits(args: PageContentApplyArgs, ctx: ToolContext): Pro
   }
 
   const applied = summarizeOps(args.ops);
+  for (const [i, ids] of inserted) applied[i].ids = ids;
   for (const remint of idRemints) {
     const entry = applied[remint.op_index];
     if (entry) {
@@ -1053,6 +1118,7 @@ async function applyPageEdits(args: PageContentApplyArgs, ctx: ToolContext): Pro
     committed_to: committedTo,
     ...(previewUrl ? { preview_url: previewUrl } : {}),
     applied,
+    ...exerciseWarnings(exercises, page.classroom),
     ...(structureRepairs.length > 0
       ? { structure_repairs: structureRepairs, note: STRUCTURE_REPAIR_NOTE }
       : {}),

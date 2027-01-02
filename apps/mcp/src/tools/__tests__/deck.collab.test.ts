@@ -331,6 +331,31 @@ describe('live apply', () => {
     expect(mocks.saveDeck).not.toHaveBeenCalled();
   });
 
+  it('a code exercise is sent whole, not as the starter the client named', async () => {
+    await deckApplyTool.handler(
+      {
+        classroom: 'org/x',
+        slide_id: SLIDE_ID,
+        expected_sha: 'live:1.4',
+        ops: [
+          {
+            op: 'block_add',
+            slide: 'bbb',
+            type: 'mojishell',
+            box: { left: 0, top: 0, width: 400, height: 300 },
+            exercise: { starter: 'python', title: 'Squares' },
+          },
+        ],
+      } as never,
+      CTX
+    );
+    const [op] = (calls.find(call => call.method === 'POST')?.body?.ops ?? []) as Array<
+      Record<string, string>
+    >;
+    expect(op).not.toHaveProperty('exercise');
+    expect(JSON.parse(op.source)).toMatchObject({ title: 'Squares', revision: 1 });
+  });
+
   it('does not report locally minted ids for inserted slides', async () => {
     const result = parse(
       await deckApplyTool.handler(
@@ -875,6 +900,28 @@ describe('block ops', () => {
     expect(result.committed_to).toBe('preview');
     expect(mocks.writeHtmlBlockFile.mock.calls[0][0]).toMatchObject({ mode: 'preview' });
     expect(mocks.deleteHtmlBlockFile).not.toHaveBeenCalled();
+  });
+
+  it('a preview edit of a block not in the last saved version yet names it, an exercise too', async () => {
+    mocks.slideFindById.mockResolvedValue(LIVE_SLIDE);
+    mocks.loadDeck.mockResolvedValue({
+      deck: deckWithBlock(),
+      sha: 'git-sha-1',
+      sha_source: 'deck',
+    });
+    serve(4, deckWithBlock());
+    await read();
+    for (const change of [{ box: { top: 1 } }, { exercise: { title: 'New' } }]) {
+      await expect(
+        apply([{ op: 'block_update', slide: 'bbb', block_id: 'new1', ...change }])
+      ).rejects.toMatchObject({
+        kind: 'invalid_params',
+        message: expect.stringMatching(
+          /^No block 'new1' on slide 'bbb'.*may not have recently added slides and blocks yet/
+        ),
+      });
+    }
+    expect(mocks.saveDeck).not.toHaveBeenCalled();
   });
 
   it('frame URLs made for display travel as the stored deck-relative references', async () => {

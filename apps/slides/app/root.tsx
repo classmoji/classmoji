@@ -12,6 +12,7 @@ import React, { useEffect } from 'react';
 import { ConfigProvider } from 'antd';
 
 import { CalloutProvider, CalloutSlot } from '@classmoji/ui-components';
+import { useSavedCodeOf } from '@classmoji/ui-components/code-exercise';
 import { SLIDES_ANTD_THEME } from '~/config/antdTheme';
 import {
   SENTRY_CONFIG_ELEMENT_ID,
@@ -86,6 +87,7 @@ const App = () => {
   useEffect(() => {
     setSentryUser(userId, viewingAs);
   }, [userId, viewingAs]);
+  useSavedCodeOf(viewingAs ? null : (userId ?? null));
 
   // A launch session inside the LMS page's frame: a new tab of ours would be
   // signed out (Canvas partitions its cookies), so our links open in the frame.

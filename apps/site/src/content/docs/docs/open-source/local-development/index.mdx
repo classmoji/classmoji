@@ -323,4 +323,4 @@ None of these are needed for most work. Install one when you touch the feature t
 ### What you cannot run as an outside contributor
 
 - **Quizzes and Ask Moji.** Their agents live in the private `apps/ai-agent` submodule. The rest of the app works without it, and the UI hides quizzes when the background jobs are not configured.
-- **`package-lock.json` changes.** Without the submodule, `npm install` rewrites the lockfile in a way that breaks the build after merge. Do not commit it; see the [contributing guide](/docs/open-source/contributing#2-leave-the-lockfile-alone).
+- **`package-lock.json` changes.** Without the two private submodules (`apps/ai-agent` and `vendor/mojishell`), `npm install` rewrites the lockfile in a way that breaks the build after merge. Do not commit it; see the [contributing guide](/docs/open-source/contributing#2-leave-the-lockfile-alone).

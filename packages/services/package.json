@@ -9,6 +9,8 @@
     ".": "./src/index.ts",
     "./content/extract": "./src/content/extract/index.ts",
     "./calendar-policy": "./src/classmoji/calendarPolicy.ts",
+    "./code-exercises": "./src/classmoji/codeExercises.ts",
+    "./code-exercise-check": "./src/content/codeExerciseCheck.ts",
     "./deck-thumbnail-contract": "./src/classmoji/deckThumbnail.contract.ts",
     "./flags": "./src/classmoji/repoAnalytics.flags.ts",
     "./form-contract": "./src/classmoji/formContract.ts",

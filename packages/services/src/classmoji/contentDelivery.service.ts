@@ -25,6 +25,7 @@ import {
   servedVariant,
   type MediaRecord,
 } from '../media/mediaLookup.ts';
+import { fragmentToKeep, LAST_FRAGMENT, VARIANT_AND_QUERY } from '../media/signedMediaUrl.ts';
 import { ContentService } from '../content/ContentService.ts';
 import {
   ensureContentAssetsOutcome,
@@ -1182,15 +1183,13 @@ export function parseMediaUrl(ctx: ResolveContext, ref: string): string | null {
  * A signed media URL anywhere in a text — a candidate only: whether it is OURS
  * is `parseMediaUrl`'s call, per match.
  *
- * Needs a scheme and host (ours are always absolute). The query stops at a
- * comma (a `srcset` or `data-background-video` list), at a backslash (a `\"`
- * inside JSON) and before an HTML-escaped quote (`&quot;`, `&#34;`, `&#39;`);
- * signed query values are base64url and numbers, so none of those occur inside
- * one. It runs through `&` and `;`, so an `&amp;`-escaped query is taken whole.
+ * Needs a scheme and host (ours are always absolute). Where it ends is
+ * `signedMediaUrl.ts`'s: an `&amp;`-escaped query is taken whole, and what the
+ * author wrote after the URL is never part of it.
  */
 const SIGNED_MEDIA_URL_IN_TEXT = new RegExp(
-  String.raw`https?:\/\/[^\s"'()<>\/\\]+\/c\/[0-9a-fA-F-]{36}\/media\/[0-9a-fA-F-]{36}\/[A-Za-z0-9._-]+` +
-    String.raw`(?:\?(?:(?!&(?:quot|#34|#39);)[^\s"'()<>,\\])*)?`,
+  String.raw`(https?:\/\/[^\s"'()<>\/\\]+\/c\/[0-9a-fA-F-]{36}\/media\/[0-9a-fA-F-]{36}\/` +
+    `${VARIANT_AND_QUERY})${LAST_FRAGMENT}`,
   'g'
 );
 
@@ -1202,12 +1201,15 @@ const SIGNED_MEDIA_URL_IN_TEXT = new RegExp(
  */
 export function stripSignedMediaUrls(ctx: ResolveContext, text: string): string {
   if (typeof text !== 'string' || text.length === 0) return text;
-  return text.replace(SIGNED_MEDIA_URL_IN_TEXT, url => {
-    // The anchored parse wants the URL alone; an `&amp;` in its query is
-    // still one URL.
-    const mediaId = parseMediaUrl(ctx, url.replace(/&amp;/g, '&'));
-    return mediaId !== null ? mediaRef(mediaId) : url;
-  });
+  return text.replace(
+    SIGNED_MEDIA_URL_IN_TEXT,
+    (match: string, url: string, fragment: string | undefined, at: number) => {
+      // The anchored parse wants the URL alone; an `&amp;` in its query is
+      // still one URL.
+      const mediaId = parseMediaUrl(ctx, url.replace(/&amp;/g, '&'));
+      return mediaId !== null ? mediaRef(mediaId) + fragmentToKeep(text, at, fragment) : match;
+    }
+  );
 }
 
 /**

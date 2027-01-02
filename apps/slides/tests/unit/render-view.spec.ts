@@ -9,13 +9,20 @@ import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { test, expect } from '@playwright/test';
-import type { DeckJson } from '@classmoji/services/slides';
+import { prepareCodeExercise } from '@classmoji/services/code-exercise-check';
+import { generateDeckHtml, type DeckJson } from '@classmoji/services/slides';
 import {
   VIEW_API_GLOBAL,
   VIEW_META_ELEMENT_ID,
   VIEW_READY_ATTRIBUTE,
 } from '@classmoji/services/render-contract';
-import { deckViewSlides, viewRefusal, viewScript } from '../../app/utils/deckView.server.ts';
+import { CODE_EXERCISE_WORDS } from '@classmoji/utils/code-exercise';
+import {
+  deckViewSlides,
+  viewRefusal,
+  viewScript,
+  withExerciseFaults,
+} from '../../app/utils/deckView.server.ts';
 import * as route from '../../app/routes/$slideId_.render-view/route.tsx';
 
 const deck = {
@@ -74,6 +81,25 @@ test.describe('render-view', () => {
       'utf8'
     );
     expect(source).toMatch(/generateDeckHtml\(deck, \{[^}]*standalone: true/);
+  });
+
+  test('an exercise readers cannot run says so, in stacks too', () => {
+    const exercise = (change: object) => {
+      const json = { ...JSON.parse(prepareCodeExercise({ starter: 'javascript' })), ...change };
+      return `<div class="mojishell-embed"><script type="application/json" data-mojishell-exercise>${JSON.stringify(json).replaceAll('<', '\\u003c')}</script></div>`;
+    };
+    const drawn = generateDeckHtml(
+      withExerciseFaults({
+        ...deck,
+        slides: [
+          { id: 'ok', html: exercise({ title: 'Fine' }) },
+          { id: 's', children: [{ id: 'bad', html: exercise({ entry: 'nope.js' }) }] },
+        ],
+      } as DeckJson),
+      { title: 'T', includeNotes: false, standalone: true }
+    );
+    expect(drawn.split(CODE_EXERCISE_WORDS.invalid)).toHaveLength(3); // the stand-in and its text
+    expect(drawn.indexOf(CODE_EXERCISE_WORDS.invalid)).toBeGreaterThan(drawn.indexOf('Fine'));
   });
 
   test('the route module exports only its loader', () => {
@@ -193,6 +219,42 @@ ${viewScript()}
     );
     const { ms } = await timedShow(page);
     expect(ms).toBeLessThan(1000);
+  });
+
+  test('code an exercise scrolls to is not reported as clipped; other hidden content is', async ({
+    page,
+  }) => {
+    const tall = (cls: string) =>
+      `<div class="${cls}" style="height:100px;width:200px;overflow:hidden"><div style="height:900px">x</div></div>`;
+    await open(page, tall('mojishell-embed') + tall('other'), 0);
+    const { result } = await timedShow(page);
+    expect((result as { clipped: Array<{ element: string }> }).clipped).toEqual([
+      expect.objectContaining({ element: expect.stringContaining('div.other') }),
+    ]);
+  });
+
+  test('an exercise past the slide is named by its title', async ({ page }) => {
+    const exercise = prepareCodeExercise({ starter: 'web', title: 'Tags' });
+    const drawn = generateDeckHtml(
+      {
+        ...deck,
+        slides: [
+          {
+            id: 'a',
+            html:
+              '<div class="sl-block" data-block-type="mojishell"><div class="sl-block-content">' +
+              `<div class="mojishell-embed"><script type="application/json" data-mojishell-exercise>${exercise.replaceAll('<', '\\u003c')}</script></div></div></div>`,
+          },
+        ],
+      } as DeckJson,
+      { title: 'T', includeNotes: false, standalone: true }
+    );
+    const block = drawn.match(/<div class="sl-block"[\s\S]*?(?=<\/section>)/)![0];
+    // Drawn with a border, as a deck draws it.
+    const wide = '<style>.mojishell-embed{width:2000px;border:1px solid}</style>';
+    await open(page, `${wide}${block}`, 0);
+    const { result } = await timedShow(page);
+    expect(result).toMatchObject({ element: 'div.mojishell-embed "Tags"' });
   });
 
   test('a frame that never loads holds the slide only up to the cap', async ({ page }) => {

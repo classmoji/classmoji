@@ -17,8 +17,8 @@
  *   `content` array and a table's `content.rows[].cells[].content`.
  * - a block's `props.url` (embed, video, image, file, …).
  *
- * `codeBlock` and `terminal` blocks are skipped whole: their text is code,
- * never a link. Children are walked at every depth (list items, columns,
+ * `codeBlock`, `terminal` and `codeExercise` blocks are skipped whole: their
+ * text is code, never a link. Children are walked at every depth (list items, columns,
  * locked sections). Nothing is rewritten unless a mapper returns a new string.
  *
  * Copy-on-write: an untouched block (or document) comes back as the SAME
@@ -39,7 +39,7 @@ export interface RemapPageReferencesResult<T> {
 }
 
 /** Blocks whose content is code: never walked. */
-const CODE_BLOCK_TYPES = new Set(['codeBlock', 'terminal']);
+const CODE_BLOCK_TYPES = new Set(['codeBlock', 'terminal', 'codeExercise']);
 
 type Obj = Record<string, unknown>;
 

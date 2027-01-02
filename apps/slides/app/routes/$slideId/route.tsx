@@ -89,6 +89,13 @@ import { diffDeckSnapshots, extractDeckSnapshot, type DeckSnapshot } from '~/uti
 import { getThemeUrls } from '~/utils/themeService.server';
 import { loadUploadCapability } from '~/utils/uploadCapability.server';
 import { askMojiHostData } from '~/utils/askMoji.server';
+import { deckCodeExercises } from '~/utils/codeExercises.server';
+import {
+  deckSaveExerciseFault,
+  exercisesOfOps,
+  exercisesOfSlides,
+} from '~/utils/codeExerciseSaveCheck.server';
+import CodeExerciseMounts from '~/components/blocks/CodeExerciseMounts';
 import {
   appFrameHosts,
   deckAccessFor,
@@ -155,7 +162,8 @@ import {
   mayAutoReloadStale,
   rejectionNotice,
 } from '~/utils/collab/collab';
-import { BRIDGE_ORIGIN, type DeckBridge } from '~/utils/collab/DeckBridge';
+import { BRIDGE_ORIGIN, NOT_SAVED_MESSAGE, type DeckBridge } from '~/utils/collab/DeckBridge';
+import type { EditLiveSlide } from '~/utils/codeExerciseSave';
 import { PREVIEW_CHANGED_CLASS } from '~/utils/collab/previewHighlight';
 import type { CollabNotesBinding } from '~/components/SlideNotesPanel';
 import SlideToolbar from '~/components/SlideToolbar';
@@ -719,6 +727,7 @@ export const loader = async ({
     // origin (legacy html blocks are shown through its preview frame).
     editorFrames,
     contentOrigin,
+    codeExercises: await deckCodeExercises(request, slide),
     // The deck folder, for the html block panel's file paths (editors only).
     deckFolder: canEdit ? canonicalStoredPath(slide.content_path) : null,
     slideContent,
@@ -2316,6 +2325,11 @@ export const action = async ({
     }
 
     try {
+      const fault = await deckSaveExerciseFault(
+        exercisesOfOps(ops),
+        async () => (await loadDeck(slide, { skipCache: true })).deck.slides
+      );
+      if (fault) return data({ error: fault }, { status: 422 });
       const result = await saveDeckFromOps({
         slide,
         ops,
@@ -2465,6 +2479,11 @@ export const action = async ({
         { status: 400 }
       );
     }
+    const fault = await deckSaveExerciseFault(
+      exercisesOfSlides(slides),
+      async () => currentDeck?.slides ?? []
+    );
+    if (fault) return data({ error: fault }, { status: 422 });
 
     // Resolve shared-theme URLs (stays in the action — the engine never calls
     // services; URLs are caller-resolved, plan §2).
@@ -2694,6 +2713,7 @@ export default function SlideViewer() {
     askMojiEnabled,
     askMojiOrigin,
     classroomSlug,
+    codeExercises,
   } = useLoaderData<typeof loader>();
   // Live editing: the deck is edited on the collab server, slide by slide.
   // The git save machinery below stays exactly as it was for every other
@@ -3758,6 +3778,11 @@ export default function SlideViewer() {
     []
   );
 
+  const editLiveSlide = useCallback<EditLiveSlide>(
+    async (slideId, edit) => bridgeRef.current?.editSlide(slideId, edit) ?? NOT_SAVED_MESSAGE,
+    []
+  );
+
   const handleTakeOver = useCallback((slideId: string) => {
     bridgeRef.current?.takeOver(slideId);
   }, []);
@@ -4283,6 +4308,8 @@ export default function SlideViewer() {
       contentOrigin={contentOrigin}
       deckFolder={deckFolder}
       pendingFileDeletes={collabMode ? null : pendingFileDeletes}
+      codeExercises={codeExercises}
+      editLiveSlide={collabMode ? editLiveSlide : null}
     >
       <div className="min-h-screen bg-gray-50 dark:bg-gray-900">
         {/* Navbar - uses grid layout to center toolbar when editing */}
@@ -4685,6 +4712,12 @@ export default function SlideViewer() {
                 slideTheme={currentSlideTheme}
                 onContentChange={isEditing ? handleContentChange : undefined}
                 isEditing={isEditing}
+              />
+              {/* Code exercises: run in the viewer; in the editor, their dialog runs them. */}
+              <CodeExerciseMounts
+                deckId={slide.id}
+                runner={isEditing ? null : codeExercises}
+                slideTheme={currentSlideTheme}
               />
             </div>
 

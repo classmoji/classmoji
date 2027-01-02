@@ -2,9 +2,12 @@ import { useCallback, useState, useEffect, useRef } from 'react';
 import { Popconfirm, Popover, Tooltip, Dropdown } from 'antd';
 
 import { blockMarkup, mintBlockId, type BlockBox } from '@classmoji/services/slides/runtime-attrs';
+import { CodeExercisePicker } from '@classmoji/ui-components/code-exercise';
 
 import { useToast } from '~/hooks';
+import { newExerciseBlock } from '~/utils/codeExerciseBlocks';
 import { lockHolderOf, safeInnerHtml } from '~/utils/collab/bridgeDom';
+import { freeSpot, takenOn } from '~/utils/freeSpot';
 import { addSlideLeftOf, slideBeside, syncShowing } from '~/utils/revealSync';
 import ImageUploadModal from './ImageUploadModal';
 import { useElementSelection } from './properties/ElementSelectionContext';
@@ -199,11 +202,19 @@ export default function SlideToolbar({
   const toast = useToast();
   const [isImageModalOpen, setIsImageModalOpen] = useState(false);
   const [popoverOpen, setPopoverOpen] = useState(false);
+  const [exercisePickerOpen, setExercisePickerOpen] = useState(false);
   const toolbarRef = useRef<HTMLDivElement>(null);
 
   // Get snippets from context
-  const { snippets, selectElement, openBlockSource, afterBlocksRemoved, frames, contentOrigin } =
-    useElementSelection();
+  const {
+    snippets,
+    selectElement,
+    openBlockSource,
+    editCodeExercise,
+    afterBlocksRemoved,
+    frames,
+    contentOrigin,
+  } = useElementSelection();
 
   // Overflow detection - progressively hide groups when toolbar doesn't fit
   // Note: Themes moved to SlideProperties panel, Insert Content group was removed (only draggable blocks remain)
@@ -507,6 +518,22 @@ document.querySelector('h1').addEventListener('click', () => {
       onContentChange?.();
     });
   }, [revealInstance, onContentChange]);
+
+  // Insert a code exercise, made by the starter picked in the popover
+  const insertCodeExercise = useCallback(
+    (exercise: string) => {
+      setExercisePickerOpen(false);
+      const section = revealInstance?.getCurrentSlide();
+      if (!section) return;
+      const spot = freeSpot(takenOn(section));
+      const block = newExerciseBlock(document, mintBlockId(), exercise, spot);
+      block.querySelector('.sl-block-content')?.setAttribute('contenteditable', 'false');
+      section.appendChild(block);
+      onContentChange?.();
+      selectElement(block);
+    },
+    [revealInstance, onContentChange, selectElement]
+  );
 
   // ─────────────────────────────────────────────────────────────
   // SL-Block Insertion (absolutely positioned blocks)
@@ -991,6 +1018,48 @@ document.querySelector('h1').addEventListener('click', () => {
           />
         </svg>
       </ToolbarButton>
+      {editCodeExercise && (
+        <Popover
+          content={<CodeExercisePicker onPick={insertCodeExercise} />}
+          trigger="click"
+          placement="bottom"
+          open={exercisePickerOpen}
+          onOpenChange={setExercisePickerOpen}
+          classNames={{ root: 'slides-code-exercise-popover' }}
+          arrow={false}
+          destroyOnHidden
+        >
+          <Tooltip
+            title={exercisePickerOpen ? '' : 'Add code exercise'}
+            mouseEnterDelay={0.1}
+            mouseLeaveDelay={0}
+          >
+            <button
+              type="button"
+              aria-label="Add code exercise"
+              className="px-2 py-1 text-sm font-medium text-gray-700 dark:text-gray-200 hover:bg-gray-200 dark:hover:bg-gray-600 rounded-sm transition-colors"
+            >
+              <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <rect x="3" y="4" width="18" height="16" rx="2" strokeWidth={2} />
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  strokeWidth={2}
+                  d="M7 9l3 3-3 3m6 0h4"
+                />
+              </svg>
+              <svg className="w-3 h-3 ml-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  strokeWidth={2}
+                  d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4"
+                />
+              </svg>
+            </button>
+          </Tooltip>
+        </Popover>
+      )}
       <ToolbarButton onClick={() => insertSourceBlock('svg')} title="Add SVG block">
         <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <circle cx="8" cy="8" r="4" strokeWidth={2} />

@@ -29,7 +29,7 @@ import {
   verifyStaffInviteToken,
   inviteTokenMatchesEmail,
 } from '@classmoji/auth/invite-token';
-import { signOut } from '@classmoji/auth/client';
+import { useSignOut } from '~/hooks';
 import { requestImpersonator } from '@classmoji/auth/request-impersonator';
 import { normalizeEmail, INVALID_EMAIL_MESSAGE } from '~/utils/email';
 import { ACCOUNT_DETAILS_IMPERSONATION_MESSAGE } from '~/utils/impersonationSession';
@@ -276,6 +276,7 @@ const RegistrationForm = ({
   const codeFetcher = useFetcher();
   const verifyFetcher = useFetcher();
   const navigate = useNavigate();
+  const { signOut, signingOut } = useSignOut();
   const [form] = Form.useForm();
   // An invite token pre-verifies the invited address. Choosing a different
   // address drops it, and the code flow takes over for the new one.
@@ -392,12 +393,7 @@ const RegistrationForm = ({
                     <Button type="primary" className="!text-white" onClick={onDifferentEmail}>
                       Use a different email
                     </Button>
-                    <Button
-                      onClick={async () => {
-                        await signOut();
-                        window.location.href = window.location.origin;
-                      }}
-                    >
+                    <Button loading={signingOut} onClick={() => void signOut()}>
                       Sign out
                     </Button>
                   </div>

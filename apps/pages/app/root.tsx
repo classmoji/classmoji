@@ -38,6 +38,8 @@ import {
   frameAncestorsMiddleware,
   keepInFrameContext,
 } from '~/utils/frameAncestors.server.ts';
+import { useSavedCodeOf } from '@classmoji/ui-components/code-exercise';
+import { SIGNED_OUT_PATH } from '@classmoji/ui-components/code-exercise-sign-out';
 import { originOf, ownHostOrigins } from '@classmoji/utils/lti-frame';
 import { keepOwnLinksInFrame } from '@classmoji/utils/lti-keep-in-frame';
 import { classifyFormsPath } from '~/utils/formsPaths.ts';
@@ -222,6 +224,9 @@ const loadRoot = async ({ request, url, pattern, params, context }: RootArgs) =>
   if (isSitePath(url.pathname)) {
     return { user: null, isSite: true };
   }
+
+  // What signing out opens; it reads its own session.
+  if (url.pathname === SIGNED_OUT_PATH) return { user: null, isSite: false };
 
   // The health check and the class picker at `/` don't require auth from
   // here. The user is read when there is one (non-blocking); a confined
@@ -522,6 +527,7 @@ const App = () => {
   useEffect(() => {
     setSentryUser(userId, impersonating);
   }, [userId, impersonating]);
+  useSavedCodeOf(impersonating ? null : (userId ?? null));
 
   // A launch session inside the LMS page's frame: a new tab of ours would be
   // signed out (Canvas partitions its cookies), so our links open in the frame.

@@ -17,10 +17,15 @@ import type { ReaderPayload, ReaderSurfaceKind } from '~/utils/readerPayload.ts'
 import { toastNotify, type ReaderNotify } from './notify.ts';
 import { pageWidthClass } from './pageWidth.ts';
 import { ReaderCover } from './ReaderCover.tsx';
-import { ReaderSurfaceContext, type ReaderSurfaceValue } from './readerSurface.ts';
+import {
+  ReaderSurfaceContext,
+  type PageCodeExercises,
+  type ReaderSurfaceValue,
+} from './readerSurface.ts';
 
 import '~/styles/page-reader.css';
 import '~/styles/lexicon.css';
+import '@classmoji/ui-components/styles/code-exercise.css';
 
 /** A payload without `terms` (a hand-written fixture): no cards, one stable object. */
 const NO_TERMS: LexiconCards = Object.freeze({}) as LexiconCards;
@@ -101,6 +106,8 @@ export interface PageReaderProps {
    */
   embedParentOrigin?: string | null;
   viewportTracking?: boolean;
+  /** Where the page's code exercises run; omitted, they show their code. */
+  codeExercises?: PageCodeExercises | null;
 }
 
 const NO_REFRESH = () => Promise.reject(new Error('This page cannot be loaded again here.'));
@@ -139,6 +146,7 @@ export function PageReader({
   bodyOnly = false,
   embedParentOrigin = null,
   viewportTracking = false,
+  codeExercises = null,
 }: PageReaderProps) {
   // A refresh that came back with a payload (a host with no router) replaces
   // content AND section state in one update — the unlock settles on a new
@@ -256,6 +264,7 @@ export function PageReader({
       classroomSlug,
       navigatePage,
       frameHosts: current.frameHosts ?? null,
+      codeExercises,
     }),
     [
       surface,
@@ -266,6 +275,7 @@ export function PageReader({
       classroomSlug,
       navigatePage,
       current.frameHosts,
+      codeExercises,
     ]
   );
 

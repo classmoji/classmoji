@@ -18,6 +18,12 @@
  *   - generate(parse(generate(d))) === generate(d) byte-equal on the parse image
  */
 
+import {
+  CODE_EXERCISE_FALLBACK_TITLE,
+  CODE_EXERCISE_UNREADABLE,
+  mayHoldCodeExercise,
+  readCodeExercise,
+} from '@classmoji/utils/code-exercise';
 import * as cheerio from 'cheerio';
 import type { Cheerio, CheerioAPI } from 'cheerio';
 import type { AnyNode, Element } from 'domhandler';
@@ -38,6 +44,7 @@ import {
   INERT_ATTR_PREFIX,
   SVG_BLOCK_SELECTOR,
   SVG_SCOPE_ATTR,
+  codeExerciseEmbedMarkup,
   cssPx,
   htmlBlockFileFrameMarkup,
   htmlBlockSource,
@@ -232,7 +239,8 @@ export interface GenerateDeckOptions {
   includeNotes?: boolean;
   /**
    * true → also emit {@link SL_BLOCK_CSS}, for a document a browser opens ON
-   * ITS OWN (the thumbnail and render-view routes). The stored index.html
+   * ITS OWN (the thumbnail and render-view routes), and code exercises become
+   * their title and code there. The stored index.html
    * never carries it: the viewer, presenter and editor lift `.slides` into the
    * slides app, whose global.css already positions blocks.
    */
@@ -251,7 +259,43 @@ export const SL_BLOCK_CSS =
   '.reveal section{position:relative}' +
   '.sl-block{position:absolute;box-sizing:border-box;contain:layout}' +
   '.sl-block-content{width:100%;height:100%;overflow:visible}' +
-  ".reveal .sl-block[data-block-type='image'] .sl-block-content img{max-width:none}";
+  ".reveal .sl-block[data-block-type='image'] .sl-block-content img{max-width:none}" +
+  '.mojishell-embed{height:100%;box-sizing:border-box;overflow:hidden;text-align:left;font-size:14px;' +
+  'line-height:1.5;border:1px solid #d8dee4;border-radius:8px;background:#fff;color:#1f2328}' +
+  '.mojishell-embed>div{padding:8px 12px}' +
+  '.mojishell-embed>.code-exercise-path{padding:4px 12px;background:#f6f8fa;color:#59636e;font-size:12px}' +
+  '.reveal .mojishell-embed pre{margin:0;padding:10px 12px;width:auto;box-shadow:none;font-size:13px}' +
+  '.reveal .mojishell-embed code{padding:0;max-height:none;overflow:hidden}';
+
+/**
+ * A slide's code exercises as their title and code. For a standalone document:
+ * it runs none, and a script tag draws nothing. The slides app draws the same
+ * from the stored exercise (components/blocks/CodeExerciseMounts.tsx).
+ */
+function codeExercisesAsCode(html: string): string {
+  if (!mayHoldCodeExercise(html)) return html;
+  const $ = cheerio.load(html, null, false);
+  const embeds = $('.mojishell-embed').has('> script[data-mojishell-exercise]');
+  if (embeds.length === 0) return html;
+  embeds.each((_, el) => {
+    const script = $(el).children('script[data-mojishell-exercise]').first();
+    const view = readCodeExercise(script.text());
+    const notice = view ? view.notice : CODE_EXERCISE_UNREADABLE;
+    $(el).append(
+      `<div>${escapeHtml(view?.title ?? CODE_EXERCISE_FALLBACK_TITLE)}</div>` +
+        (view?.instructions ? `<div>${escapeHtml(view.instructions)}</div>` : '') +
+        (notice ? `<div>${escapeHtml(notice)}</div>` : '') +
+        (view?.files ?? [])
+          .map(
+            file =>
+              `<div class="code-exercise-path">${escapeHtml(file.path)}</div>` +
+              `<pre><code class="nohighlight">${escapeHtml(file.content)}</code></pre>`
+          )
+          .join('')
+    );
+  });
+  return serializeBrowserForm($);
+}
 
 function builtinThemeName(theme: string): string {
   return (BUILTIN_THEMES as readonly string[]).includes(theme) ? theme : 'white';
@@ -414,7 +458,8 @@ export function generateDeckHtml(deck: DeckJson, opts: GenerateDeckOptions): str
   const bodyClasses = themeUrls?.bodyClasses ?? '';
   const bodyTag = bodyClasses ? `<body class="${escapeAttr(bodyClasses)}">` : '<body>';
 
-  const sections = deck.slides.map(slide => renderSection(slide, includeNotes)).join('\n');
+  const stored = deck.slides.map(slide => renderSection(slide, includeNotes)).join('\n');
+  const sections = standalone ? codeExercisesAsCode(stored) : stored;
 
   // Reveal.initialize config, as data the constant init script reads:
   // canonical defaults are not stored in deck.json, so fill them back in here;
@@ -1348,7 +1393,14 @@ export interface SlideBlockInfo {
   src?: string;
   /** html blocks: the blob sha the file was written at (`data-cm-rev`), when known. */
   rev?: string;
+  /** mojishell blocks (code exercises): the exercise's title. */
+  title?: string;
+  /** mojishell blocks: the exercise as stored, JSON text ('' when it has none). */
+  exercise?: string;
 }
+
+/** A code exercise block's stored text. */
+const EXERCISE_SCRIPT = 'script[data-mojishell-exercise]';
 
 const BOX_KEYS = ['left', 'top', 'width', 'height'] as const;
 
@@ -1373,13 +1425,17 @@ function blockFrame($: CheerioAPI, block: Element): Element | undefined {
   return $(block).find('iframe').toArray()[0] as Element | undefined;
 }
 
+/** Whether html is worth parsing for blocks; a class can be written with character references. */
+export const mayHoldSlideBlocks = (html: string): boolean => /sl-block|&/.test(html);
+
 /**
  * The draggable blocks of a slide's html, top-level `.sl-block`s in document
- * order. `content: false` leaves out sources, svg and iframe URLs; an html
- * block's file ref (`src`, `rev`) is always listed.
+ * order. `content: false` leaves out sources, svg, iframe URLs and exercises;
+ * an html block's file ref (`src`, `rev`) and an exercise's title are always
+ * listed.
  */
 export function readSlideBlocks(html: string, opts: { content?: boolean } = {}): SlideBlockInfo[] {
-  if (!html.includes('sl-block')) return [];
+  if (!mayHoldSlideBlocks(html)) return [];
   const $ = cheerio.load(html, null, false);
   return $('.sl-block')
     .toArray()
@@ -1401,6 +1457,10 @@ export function readSlideBlocks(html: string, opts: { content?: boolean } = {}):
         if (opts.content === false || src != null) return info;
         const srcdoc = frame?.attribs['srcdoc'] ?? frame?.attribs[`${INERT_ATTR_PREFIX}srcdoc`];
         if (srcdoc != null) info.source = htmlBlockSource(srcdoc);
+      } else if (type === 'mojishell') {
+        const json = $(el).find(EXERCISE_SCRIPT).first().text();
+        info.title = readCodeExercise(json)?.title ?? CODE_EXERCISE_FALLBACK_TITLE;
+        if (opts.content !== false) info.exercise = json;
       } else if (opts.content === false) {
         return info;
       } else if (type === 'svg') {
@@ -1428,6 +1488,8 @@ export interface SlideBlockEdit {
   src?: string;
   /** html blocks, with `src`: the blob sha the file was written at. */
   rev?: string;
+  /** mojishell blocks: the new exercise, JSON text. */
+  exercise?: string;
 }
 
 /** Typed failure for a block edit (unknown block id, field that does not fit the type). */
@@ -1438,6 +1500,60 @@ export class SlideBlockError extends Error {
     super(message);
     this.name = 'SlideBlockError';
   }
+}
+
+/**
+ * A code exercise as a block holds it: the inside of the block, with nothing
+ * in the exercise able to end its script element. Only that it is a JSON
+ * object is checked here: this runs where Mojishell is not (the live editing
+ * server); `@classmoji/services/code-exercise-check` judges the exercise.
+ *
+ * @throws {SlideBlockError} text that is not a JSON object.
+ */
+export function codeExerciseEmbed(json: string): string {
+  const exercise = jsonObject(json);
+  if (!exercise) {
+    throw new SlideBlockError("A mojishell block's exercise must be a JSON object");
+  }
+  return codeExerciseEmbedMarkup(jsonForScript(exercise));
+}
+
+function jsonObject(json: string): object | null {
+  try {
+    const value: unknown = JSON.parse(json);
+    return typeof value === 'object' && value !== null && !Array.isArray(value) ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The text of every code exercise in a slide's html. */
+function exerciseTexts(html: string | undefined): string[] {
+  if (!mayHoldCodeExercise(html)) return [];
+  const $ = cheerio.load(html, null, false);
+  return $(EXERCISE_SCRIPT)
+    .toArray()
+    .map(script => $(script).text());
+}
+
+/**
+ * Refuse slide html that brings a code exercise whose JSON cannot be read (it
+ * was cut by a `</script>` in its code, or is no JSON). One that `slides` hold
+ * already passes, so such a slide can still be edited and moved.
+ *
+ * @throws {SlideBlockError}
+ */
+export function assertCodeExercisesParse(html: string, slides: readonly DeckSlide[]): void {
+  const broken = exerciseTexts(html).filter(text => !jsonObject(text));
+  if (broken.length === 0) return;
+  const held = new Set(
+    slides.flatMap(slide => [slide, ...(slide.children ?? [])]).flatMap(s => exerciseTexts(s.html))
+  );
+  if (broken.every(text => held.has(text))) return;
+  throw new SlideBlockError(
+    "A code exercise's JSON in the slide html could not be read. Write every < in it as " +
+      '\\u003c: a </script> in the code ends the exercise early'
+  );
 }
 
 /** A top-level block by id (the blocks readSlideBlocks lists). */
@@ -1493,8 +1609,15 @@ export function updateSlideBlock(html: string, blockId: string, edit: SlideBlock
   const type = block.attribs['data-block-type'] ?? 'text';
   const content = $(block).children('.sl-block-content').first();
   const htmlSrc = type === 'html' && edit.src !== undefined;
-  if ((htmlSrc || edit.svg !== undefined) && content.length === 0) {
+  const replaces = htmlSrc || edit.svg !== undefined || edit.exercise !== undefined;
+  if (replaces && content.length === 0) {
     throw new SlideBlockError(`Block '${blockId}' has no content to replace`);
+  }
+  if (edit.exercise !== undefined) {
+    if (type !== 'mojishell') {
+      throw new SlideBlockError(`Block '${blockId}' is ${type}, not mojishell`);
+    }
+    content.empty().append(codeExerciseEmbed(edit.exercise));
   }
   if (edit.rev !== undefined && !htmlSrc) {
     throw new SlideBlockError(`Block '${blockId}': rev goes with an html block's src`);

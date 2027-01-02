@@ -68,6 +68,33 @@ export const isCalendarMeetingLinkError = (error: unknown): boolean =>
     (error as { reason?: unknown }).reason === 'invalid_meeting_link');
 
 /**
+ * An edit of ONE date of a repeating event that cannot be stored on that date:
+ * the date was cancelled, the event does not happen on it, or the edit would
+ * leave it without the location or meeting link its series has. Nothing is
+ * written. The message is for the person who made the edit.
+ */
+export class CalendarDateEditError extends Error {
+  readonly reason = 'date_edit_refused';
+
+  constructor(message: string) {
+    super(message);
+    this.name = 'CalendarDateEditError';
+  }
+}
+
+/**
+ * Is this one of the calendar's own refusals, whose message the caller shows
+ * as the answer, rather than a fault?
+ */
+export const isCalendarWriteRefusal = (error: unknown): error is Error =>
+  isCalendarTimeRangeError(error) ||
+  isCalendarMeetingLinkError(error) ||
+  error instanceof CalendarDateEditError ||
+  (typeof error === 'object' &&
+    error !== null &&
+    (error as { reason?: unknown }).reason === 'date_edit_refused');
+
+/**
  * Characters pasted text can carry invisibly: zero-width spaces and joiners,
  * the word joiner, soft hyphens, byte-order marks and direction marks. They
  * are removed where a link is checked or picked out of text, never from text
@@ -386,6 +413,103 @@ export const assistantMayChangeEventType = (
 
 /** The edit scope that owns ONE occurrence, and therefore its links. */
 export const EDIT_SCOPE_THIS_ONLY = 'this_only';
+
+/** What one date of a repeating event holds instead of its series' values; null: as the series. */
+export interface DateOverride {
+  date: Date | string;
+  new_start_time: Date | string | null;
+  new_end_time: Date | string | null;
+  new_title: string | null;
+  /** Empty: this date has no description. */
+  new_description: string | null;
+  new_event_type: string | null;
+  new_location: string | null;
+  new_meeting_link: string | null;
+}
+
+/** The stored override for an occurrence's date: the same UTC day, as the calendar reads it. */
+export const overrideForDate = <T extends { date: Date | string }>(
+  overrides: readonly T[] | null | undefined,
+  occurrence: Date | string
+): T | undefined => {
+  const day = (value: Date | string) => Math.floor(new Date(value).getTime() / 86_400_000);
+  return overrides?.find(o => day(o.date) === day(occurrence));
+};
+
+/**
+ * `assistantMayChangeEventType` for an edit at a scope. An edit of one date
+ * changes that date's own type. A series edit changes the series' type and
+ * replaces the date's own, so it has to be allowed against both.
+ */
+export const assistantMayEditEventType = (
+  requested: string | null | undefined,
+  event: { event_type: string; overrides?: readonly DateOverride[] | null },
+  editScope?: string | null,
+  occurrence?: Date | string | null
+): boolean => {
+  const own =
+    editScope && occurrence
+      ? overrideForDate(event.overrides, occurrence)?.new_event_type
+      : undefined;
+  if (own && editScope === EDIT_SCOPE_THIS_ONLY) return assistantMayChangeEventType(requested, own);
+  return (
+    assistantMayChangeEventType(requested, event.event_type) &&
+    (!own || assistantMayChangeEventType(requested, own))
+  );
+};
+
+/**
+ * The fields a form saved from one date means for the whole series.
+ *
+ * The edit form is filled in with what the date shows and sends every field
+ * back. For a series scope, a value that is the date's own and comes back
+ * untouched is not an edit: it is left out, so it stays on its date. Not when
+ * the event stops repeating, which leaves only what the form shows. Not for the
+ * MCP tool, whose callers send only the fields they mean.
+ */
+export const withoutDateOwnValues = <T extends Record<string, unknown>>(
+  sent: T,
+  event: {
+    start_time: Date | string;
+    end_time: Date | string;
+    overrides?: readonly DateOverride[] | null;
+  },
+  editScope?: string | null,
+  occurrence?: Date | string | null
+): Partial<T> => {
+  const own =
+    editScope && editScope !== EDIT_SCOPE_THIS_ONLY && occurrence && sent.is_recurring !== false
+      ? overrideForDate(event.overrides, occurrence)
+      : undefined;
+  if (!own) return sent;
+
+  // The times are one value: a start with its end, as the date shows them.
+  const ms = (value: unknown) => new Date(value as string).getTime();
+  const shownStart = ms(own.new_start_time ?? occurrence);
+  const shownEnd = own.new_end_time
+    ? ms(own.new_end_time)
+    : shownStart + ms(event.end_time) - ms(event.start_time);
+  const ownTimesSent =
+    Boolean(own.new_start_time || own.new_end_time) &&
+    ms(sent.start_time) === shownStart &&
+    ms(sent.end_time) === shownEnd;
+
+  const ownValues: Record<string, string | null> = {
+    title: own.new_title,
+    description: own.new_description,
+    event_type: own.new_event_type,
+    // An empty one shows the series' value, so it is not the date's own.
+    location: own.new_location || null,
+    meeting_link: own.new_meeting_link || null,
+  };
+  return Object.fromEntries(
+    Object.entries(sent).filter(([field, value]) => {
+      if (field === 'start_time' || field === 'end_time') return !ownTimesSent;
+      const ownValue = ownValues[field] ?? null;
+      return ownValue === null || (value ?? '') !== ownValue;
+    })
+  ) as Partial<T>;
+};
 
 /**
  * Does an edit at this scope have an occurrence to save links — and the star —

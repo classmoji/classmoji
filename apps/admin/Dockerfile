@@ -39,6 +39,10 @@ COPY packages/tasks/package.json packages/tasks/
 COPY packages/ui-components/package.json packages/ui-components/
 COPY packages/utils/package.json packages/utils/
 COPY packages/workers/package.json packages/workers/
+# Optional: the brackets let an empty submodule match nothing.
+COPY vendo[r]/mojishell/packages/contract/package.json vendor/mojishell/packages/contract/
+COPY vendo[r]/mojishell/packages/core/package.json vendor/mojishell/packages/core/
+COPY vendo[r]/mojishell/packages/react/package.json vendor/mojishell/packages/react/
 
 # Keep the Docker install layer cached, but use a fresh npm download cache on
 # a cache miss. Unpacking the populated cache exhausted the 4 GB build host.

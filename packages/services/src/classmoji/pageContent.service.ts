@@ -1854,7 +1854,8 @@ export function normalizeBlockStructure<T = unknown>(
  * Client-supplied blocks (insert / replace_all payloads, and an update's
  * children) whose ids collide with existing ids — or with each other — are
  * re-minted deterministically (matching deck_apply's insert behavior); each
- * re-mint is reported through `onIdRemint`.
+ * re-mint is reported through `onIdRemint`, and the ids an insert's top-level
+ * blocks end up with through `onInsert` (null for one sent without an id).
  *
  * Unknown ids throw a BlockOpError naming the id (code UNKNOWN_BLOCK_ID).
  */
@@ -1863,9 +1864,11 @@ export function applyBlockOps(
   ops: BlockOp[],
   {
     onIdRemint,
+    onInsert,
     onStructureRepair,
   }: {
     onIdRemint?: (remint: BlockIdRemint) => void;
+    onInsert?: (insert: { op_index: number; ids: Array<string | null> }) => void;
     onStructureRepair?: (repair: BlockStructureRepair) => void;
   } = {}
 ): unknown[] {
@@ -1898,6 +1901,7 @@ export function applyBlockOps(
       case 'insert': {
         const inserted = structuredClone(op.blocks) as BlockNode[];
         sanitizeIncomingIds(inserted, collectBlockIds(doc), `op${opIndex}`, remintReporter);
+        onInsert?.({ op_index: opIndex, ids: inserted.map(block => block.id ?? null) });
         insertBlocksAt(doc, inserted, op.position, 'insert');
         break;
       }

@@ -78,6 +78,8 @@ npm run fly:hooks
 npm run fly:site
 ```
 
+Slides, pages and the MCP server do not build without the private `vendor/mojishell` submodule: it holds the runnable code exercises and the rules those three check them with. Fetch it first with `git submodule update --init vendor/mojishell`.
+
 The webapp's release command runs database migrations on each deploy.
 
 ### Configuration

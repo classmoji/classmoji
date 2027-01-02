@@ -57,7 +57,8 @@ Apps: [webapp](../apps/webapp/README.md) ([routes](../apps/webapp/ROUTES.md),
 [errors](../apps/errors/README.md),
 [backup-monitor](../apps/backup-monitor/README.md),
 [site](../apps/site/README.md), [hook-station](../apps/hook-station/README.md).
-`apps/ai-agent` is a private submodule with its own documentation.
+`apps/ai-agent` and `vendor/mojishell` are private submodules with their own
+documentation.
 
 Packages: [services](../packages/services/README.md),
 [database](../packages/database/README.md), [auth](../packages/auth/README.md),

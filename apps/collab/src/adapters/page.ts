@@ -24,6 +24,7 @@ import { pageContentToYDoc, yDocToBlocks } from '@classmoji/page-schema/server';
 import type { PageSnapshotContent } from '@classmoji/collab';
 import { itemHash, pageView } from '@classmoji/collab/hash';
 import { AGENT_TOUCHED_MAX } from '@classmoji/collab';
+import { codeExerciseProblem, pageCodeExercises } from '@classmoji/utils/code-exercise';
 import { reportError } from '@classmoji/utils/error-report';
 
 import {
@@ -219,6 +220,26 @@ function asHttpError(err: unknown): never {
     throw new CollabHttpError(422, { error: 'invalid-op', code: err.code, message: err.message });
   }
   throw err;
+}
+
+/**
+ * Refuses ops that bring a code exercise that cannot be read. Only its outer
+ * shape is checked: this server does not hold Mojishell, and the caller (the
+ * MCP server) has run its full check. One the page already holds passes, so
+ * the rest of that page stays editable.
+ */
+function assertCodeExercises(current: PageBlock[], next: PageBlock[]): void {
+  const held = new Set(pageCodeExercises(current).map(({ exercise }) => exercise));
+  for (const { blockId, exercise } of pageCodeExercises(next)) {
+    if (exercise === '' || held.has(exercise)) continue;
+    const problem = codeExerciseProblem(exercise);
+    if (!problem) continue;
+    throw new CollabHttpError(422, {
+      error: 'invalid-op',
+      code: 'INVALID_EXERCISE',
+      message: `Code exercise block ${blockId}: ${problem}`,
+    });
+  }
 }
 
 type PageContentRaw = { blocks: PageBlock[]; cover: PageCoverImage | null };
@@ -430,6 +451,7 @@ export function createPageAdapter(
         Object.assign(result, touchedBlocks(ops, remints, next));
         // Presence shows at the block written last (a delete leaves it where it was).
         if (result.cursorBlockId) result.touchedId = result.cursorBlockId;
+        assertCodeExercises(current, next);
         // Every node is built once BEFORE the first write: a bad block is a
         // 422 with nothing written, never half a reconcile.
         assertConvertible(next, 'ops');

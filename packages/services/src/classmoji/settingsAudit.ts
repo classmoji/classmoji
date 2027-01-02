@@ -133,6 +133,7 @@ export const SETTINGS_AUDIT_FIELDS: Readonly<
     content_key_version: value(),
     content_delivery_enabled: value(),
     collab_enabled: value(),
+    code_exercises_enabled: value(),
     content_assets_synced_at: value(),
     content_assets_synced_commit: value(/^[0-9a-f]{7,64}$/),
     join_code: SECRET,

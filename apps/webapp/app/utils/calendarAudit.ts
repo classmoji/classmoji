@@ -30,7 +30,7 @@ export const calendarCreateAudit = (
 
 /** CALENDAR / UPDATE on the event that was edited. */
 export const calendarUpdateAudit = (
-  updateData: Record<string, unknown>,
+  updatedFields: string[],
   {
     editScope,
     occurrenceDate,
@@ -40,7 +40,7 @@ export const calendarUpdateAudit = (
 ): AuditMetadata => ({
   tool: 'web:calendar.update_event',
   // Which fields moved, not their contents — descriptions can be long.
-  fields: Object.keys(updateData),
+  fields: updatedFields,
   // A recurring edit changes a different number of occurrences depending on
   // scope, so the scope is part of what was done.
   edit_scope: editScope ?? null,

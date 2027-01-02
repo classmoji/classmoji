@@ -183,6 +183,32 @@ const avatars = () => container.querySelector('[data-recent-viewers]');
 
 const LEXICON_NAV = { type: 'classmoji:lexicon-nav', classroomSlug: 'cs52', title: 'Lexicon' };
 
+it('lets the page, and a deck opened in its frame, go full screen', async () => {
+  await mount();
+  expect(frame().getAttribute('allow')).toBe(
+    `clipboard-write; fullscreen ${PAGES_URL} https://slides.test`
+  );
+});
+
+// MUTATION: no height on the window's card, or take every report → this fails.
+it('keeps its height while the frame has the whole screen', async () => {
+  await mount();
+  const report = (height: number) =>
+    send({ type: 'classmoji:page-height', classroomSlug: 'cs52', height });
+  const heights = () => [frame().parentElement?.style.minHeight, frame().style.height];
+  report(5000);
+  expect(heights()).toEqual(['5000px', '5000px']);
+  Object.defineProperty(document, 'fullscreenElement', { configurable: true, value: frame() });
+  try {
+    report(4000);
+    expect(heights()).toEqual(['5000px', '5000px']);
+  } finally {
+    Reflect.deleteProperty(document, 'fullscreenElement');
+  }
+  report(300);
+  expect(heights()).toEqual(['420px', '300px']);
+});
+
 describe('the page editor window on the Lexicon page', () => {
   it("names the Lexicon and drops the page's controls until the frame is on a page again", async () => {
     await mount();

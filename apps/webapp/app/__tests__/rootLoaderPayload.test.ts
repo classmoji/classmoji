@@ -355,6 +355,7 @@ describe('root loader payload', () => {
         'memberships',
         'organizations',
         'quizzesAvailable',
+        'savedCodeUrls',
         'sentry',
         'session',
         'user',

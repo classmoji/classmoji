@@ -31,6 +31,7 @@ import {
   type PageLayout,
   type PageRenderResult,
 } from '../render/pageRender.ts';
+import { pageExerciseProblems } from './codeExercises.ts';
 import { readLivePage, resolveReadRef } from './pageContent.ts';
 import { loadPageWithRepoInClassroom, OWNER_TEACHER, type PageWithRepoRecord } from './shared.ts';
 import { pagesOrigin } from '../links.ts';
@@ -256,6 +257,7 @@ export async function pageRenderResult(
         }
       : {}),
     ...(missing.length ? { not_rendered: missing } : {}),
+    ...pageExerciseProblems(read.blocks),
     ...(layout.clipped.length ? { clipped: layout.clipped } : {}),
     ...(layout.overflowX > 0 ? { overflow_x_px: layout.overflowX } : {}),
     ...(degraded ? { drawn: layout.drawn } : {}),

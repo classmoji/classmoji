@@ -8,6 +8,8 @@ import type { ToolContext } from '../../mcp/registry.ts';
 
 const learnerNameMode = vi.hoisted(() => vi.fn(async (_id: string) => 'first_initial'));
 vi.mock('@classmoji/services/learner-name', () => ({ learnerNameMode }));
+const codeExercisesConfigured = vi.hoisted(() => vi.fn(() => true));
+vi.mock('@classmoji/services/code-exercises', () => ({ codeExercisesConfigured }));
 
 const { classroomInfoResource } = await import('../classroomInfo.ts');
 
@@ -42,5 +44,28 @@ describe('classroom-info', () => {
     expect(learnerNameMode).toHaveBeenCalledWith('class-1');
     expect(out.learner_names).toBe('first_initial');
     expect((out.settings as Record<string, unknown>).learner_name_display).toBeNull();
+  });
+
+  it.each([
+    [true, true],
+    [true, false],
+    [false, true],
+    [undefined, false],
+  ])('tells the code exercises switch (%s) and whether code can run (%s)', async (on, can) => {
+    codeExercisesConfigured.mockReturnValue(can);
+    const { classroom } = ctx as unknown as { classroom: { classroom: object } };
+    const out = (await classroomInfoResource.handler(
+      { org: 'org', slug: 'w26' },
+      {
+        ...ctx,
+        classroom: {
+          ...classroom,
+          classroom: { ...classroom.classroom, code_exercises_enabled: on },
+        },
+      } as unknown as ToolContext,
+      new URL('classmoji://classroom/org/w26/info')
+    )) as Record<string, unknown>;
+    expect(out.code_exercises_enabled).toBe(on === true);
+    expect(out.code_exercises_available).toBe(can);
   });
 });

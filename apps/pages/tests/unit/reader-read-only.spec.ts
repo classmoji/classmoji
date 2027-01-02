@@ -14,6 +14,7 @@ import { test, expect, type Page } from '@playwright/test';
 
 import { viewerSchema } from '~/components/viewer/viewerBlocks.tsx';
 import { mountReader, siteIslandData } from '../helpers/readerHarness.ts';
+import { codeExercise } from '../matrix/blocks.ts';
 
 const text = (value: string) => [{ type: 'text', text: value, styles: {} }];
 const IMAGE =
@@ -60,6 +61,7 @@ const SAMPLES: Record<string, unknown> = {
   column: null,
   callout: { type: 'callout', props: { emoji: '💡' }, content: text('callout body') },
   terminal: { type: 'terminal', props: { code: 'npm run dev', title: 'Terminal' } },
+  codeExercise: codeExercise('console.log(1);'),
   profile: { type: 'profile', props: { name: 'Ada', title: 'Instructor', imageUrl: IMAGE } },
   divider: { type: 'divider' },
   embed: { type: 'embed', props: { url: 'https://example.test/embed', type: '' } },
@@ -89,6 +91,7 @@ const EMPTY_SAMPLES = [
   { type: 'video', props: { url: '' } },
   { type: 'embed', props: { url: '' } },
   { type: 'terminal', props: { code: '' } },
+  { type: 'codeExercise', props: { exercise: '' } },
   // What the reader payload leaves of a profile whose photo did not resolve.
   { type: 'profile', props: { name: 'Ada', title: 'Instructor', imageUrl: '' } },
   {
@@ -161,6 +164,20 @@ test.describe('every block, read-only in the reader', () => {
     ]);
     expect(await editingAffordances(page)).toEqual(NONE);
   });
+});
+
+test('a code exercise is its title and code, as text', async ({ page }) => {
+  const source = 'print("<b>x</b>")\nprint("a & b")';
+  await mountReader(page, [
+    codeExercise(source),
+    { type: 'codeExercise', props: { exercise: 'not an exercise' } },
+  ]);
+  const cards = page.locator('.code-exercise-code');
+  await expect(cards).toHaveCount(2);
+  await expect(cards.first().locator('.code-exercise-title')).toHaveText('Greet a friend');
+  await expect(cards.first().locator('.code-exercise-path')).toHaveText('main.js');
+  expect(await cards.first().locator('pre').textContent()).toBe(source);
+  await expect(cards.nth(1)).toContainText('can’t be shown');
 });
 
 test.describe('terminal code is text, as typed', () => {

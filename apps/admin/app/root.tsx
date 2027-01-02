@@ -11,6 +11,8 @@ import {
   type LoaderFunctionArgs,
 } from 'react-router';
 import { signOut } from '@classmoji/auth/client';
+import { savedCodeUrls } from '@classmoji/services/code-exercises';
+import { clearSavedCodeAt } from '@classmoji/ui-components/code-exercise-sign-out';
 import { installClickBurst } from '@classmoji/ui-components/click-burst';
 import {
   SENTRY_CONFIG_ELEMENT_ID,
@@ -41,6 +43,8 @@ export const loader = ({ context }: LoaderFunctionArgs) => ({
   webappUrl: process.env.WEBAPP_URL ?? 'http://localhost:3000',
   now: Date.now(),
   sentry: browserSentryConfig(context),
+  // What signing out opens, to delete the exercise code kept on the device.
+  savedCodeUrls: savedCodeUrls(),
 });
 
 /** The browser's Sentry settings as a JSON data block (not a script that runs). */
@@ -105,6 +109,7 @@ export const ErrorBoundary = () => {
     setSigningOut(true);
     try {
       await signOut();
+      await clearSavedCodeAt(rootData?.savedCodeUrls);
     } finally {
       window.location.href = webappUrl;
     }

@@ -64,6 +64,9 @@ jobs:
               - '.github/workflows/deploy-fly-prod.yml'
               - 'apps/mcp/**'
               - 'packages/**'
+              # Holds the code exercise validator (a pointer bump redeploys).
+              - 'vendor/mojishell'
+              - 'vendor/mojishell/**'
             site:
               - '.github/workflows/deploy-fly-prod.yml'
               - 'apps/site/**'
@@ -77,6 +80,9 @@ jobs:
               - '.github/workflows/deploy-fly-prod.yml'
               - 'apps/slides/**'
               - 'packages/**'
+              # Bundled in the browser build (a pointer bump redeploys).
+              - 'vendor/mojishell'
+              - 'vendor/mojishell/**'
             pages:
               - 'package.json'
               - 'package-lock.json'
@@ -87,6 +93,9 @@ jobs:
               - '.github/workflows/deploy-fly-prod.yml'
               - 'apps/pages/**'
               - 'packages/**'
+              # Bundled in the browser build (a pointer bump redeploys).
+              - 'vendor/mojishell'
+              - 'vendor/mojishell/**'
             admin:
               - 'package.json'
               - 'package-lock.json'
@@ -488,6 +497,9 @@ jobs:
         with:
           submodules: true
           token: ${{ secrets.PERSONAL_ACCESS_TOKEN }}
+      # Fails early; REQUIRE_MOJISHELL below checks the image's own copy.
+      - name: Check that vendor/mojishell was fetched
+        run: test -f vendor/mojishell/packages/react/package.json || { echo "::error::vendor/mojishell is empty."; exit 1; }
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
@@ -509,7 +521,7 @@ jobs:
             set -- --build-secret "SENTRY_AUTH_TOKEN=$SENTRY_AUTH_TOKEN"
           fi
           flyctl deploy --config apps/slides/fly.toml --dockerfile apps/slides/Dockerfile --remote-only \
-            --build-arg "ACTION_ORIGIN_HOSTS=slides.classmoji.io" "$@"
+            --build-arg "ACTION_ORIGIN_HOSTS=slides.classmoji.io" --build-arg "REQUIRE_MOJISHELL=1" "$@"
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
           SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
@@ -524,6 +536,9 @@ jobs:
         with:
           submodules: true
           token: ${{ secrets.PERSONAL_ACCESS_TOKEN }}
+      # Fails early; REQUIRE_MOJISHELL below checks the image's own copy.
+      - name: Check that vendor/mojishell was fetched
+        run: test -f vendor/mojishell/packages/react/package.json || { echo "::error::vendor/mojishell is empty."; exit 1; }
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
@@ -544,7 +559,8 @@ jobs:
           if [ -n "$SENTRY_AUTH_TOKEN" ]; then
             set -- --build-secret "SENTRY_AUTH_TOKEN=$SENTRY_AUTH_TOKEN"
           fi
-          flyctl deploy --config apps/pages/fly.toml --dockerfile apps/pages/Dockerfile --remote-only "$@"
+          flyctl deploy --config apps/pages/fly.toml --dockerfile apps/pages/Dockerfile --remote-only \
+            --build-arg "REQUIRE_MOJISHELL=1" "$@"
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
           SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
@@ -693,6 +709,9 @@ jobs:
               // Sentry directly. A deploy never deletes a secret, so turning it
               // off means `wrangler secret delete SENTRY_TUNNEL_URL` too.
               "SENTRY_TUNNEL_URL",
+              // Signing out deletes the exercise code kept on the device, at
+              // the pages and slides apps. Nothing to delete without a runner.
+              "MOJISHELL_RUNNER_URL", "PAGES_URL", "SLIDES_URL",
             ];
             const allowed = [...required, ...optional];
 

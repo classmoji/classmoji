@@ -1072,7 +1072,7 @@ describe('tool input size limit (the SDK check)', () => {
 
   it('lets a large page through: 800 top-level blocks of the kitchen-sink fixture', async () => {
     const args = pageBatch(fixtureBlocks(KITCHEN_SINK), 2);
-    expect(countElements(args)).toBe(18_959);
+    expect(countElements(args)).toBe(18_612);
 
     const client = await connectClient(makeViewer(['write']));
     const result = await callTool(client, 't_bulk_ops', args);
@@ -1084,7 +1084,7 @@ describe('tool input size limit (the SDK check)', () => {
 
   it('refuses arguments over the limit before validation, naming the limit', async () => {
     const args = pageBatch(fixtureBlocks(KITCHEN_SINK), 3);
-    expect(countElements(args)).toBe(28_383);
+    expect(countElements(args)).toBe(27_736);
 
     const client = await connectClient(makeViewer(['write']));
     const result = await callTool(client, 't_bulk_ops', args);

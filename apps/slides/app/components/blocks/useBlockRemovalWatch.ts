@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 
+import { selectedExerciseBlocks } from '../../utils/codeExerciseBlocks.ts';
 import type { EditorFrames } from '../../utils/editorFrames.ts';
 import {
   clipboardHtml,
@@ -126,13 +127,43 @@ export function watchSlideInput(
     event.clipboardData.setData('text/plain', selection.toString());
     event.preventDefault();
     if (event.type === 'cut') {
+      const exercises = selectedExerciseBlocks(deck, range);
       cutting = true;
       try {
-        doc.execCommand('delete');
+        if (!endsIn(range, exercises.at(-1))) doc.execCommand('delete');
+        const left = exercises.filter(block => block.isConnected);
+        if (left.length > 0) cutExercises(left, range.cloneRange(), selection);
       } finally {
         cutting = false;
       }
     }
+  };
+
+  /** Whether nothing but white space follows `block` in the range. */
+  const endsIn = (range: Range, block: Element | undefined): boolean => {
+    if (!block) return false;
+    const after = range.cloneRange();
+    after.setStartAfter(block);
+    return !holdsContent(after);
+  };
+
+  const holdsContent = (range: Range): boolean =>
+    range.toString().trim() !== '' || range.cloneContents().firstElementChild !== null;
+
+  /**
+   * Takes out the exercises a cut selected, then what else it did. Their
+   * content is not editable, so a browser asked to delete a selection that
+   * ends in one leaves it, or deletes the letter before it.
+   */
+  const cutExercises = (blocks: Element[], rest: Range, selection: Selection) => {
+    const section = blocks[0].closest('section');
+    for (const block of blocks) block.remove();
+    selection.removeAllRanges();
+    selection.addRange(rest);
+    if (holdsContent(rest)) doc.execCommand('delete');
+    else selection.collapseToStart();
+    const { InputEvent } = doc.defaultView ?? window;
+    section?.dispatchEvent(new InputEvent('input', { inputType: 'deleteByCut', bubbles: true }));
   };
 
   doc.addEventListener('beforeinput', onBeforeInput, true);

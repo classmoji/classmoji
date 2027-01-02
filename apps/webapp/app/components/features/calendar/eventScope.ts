@@ -8,6 +8,7 @@
  * to that occurrence.
  */
 
+import dayjs from 'dayjs';
 import { scopeCarriesLinks } from '@classmoji/services/calendar-policy';
 
 /**
@@ -133,30 +134,22 @@ export const buildScopedEventData = <T extends object>(
 /**
  * The payload a drag-to-move submits.
  *
- * The meeting link and description are left out: a move changes neither, and
- * sending them back would put a stored value through the save rules on a drag.
+ * Only the times: a move changes nothing else, and a value sent back from a
+ * calendar opened a while ago could be one the series no longer has.
  * A recurring occurrence moves alone ('this_only'), named by its date as an ISO
  * string — `occurrence_date` can arrive as a Date over single fetch, and the
  * edit modal already sends a string, so the action sees one shape either way.
  */
 export const buildMovePayload = (
   event: {
-    title?: string | null;
-    event_type?: string | null;
-    location?: string | null;
-    recurrence_rule?: unknown;
     is_recurring?: boolean | null;
     occurrence_date?: string | Date | null;
   },
   newStartTime: Date,
   newEndTime: Date
 ): Record<string, unknown> => ({
-  title: event.title,
-  event_type: event.event_type,
   start_time: newStartTime.toISOString(),
   end_time: newEndTime.toISOString(),
-  location: event.location,
-  recurrence_rule: event.recurrence_rule,
   ...(event.is_recurring && event.occurrence_date
     ? {
         editScope: EDIT_SCOPES.THIS_ONLY,
@@ -164,3 +157,11 @@ export const buildMovePayload = (
       }
     : {}),
 });
+
+/**
+ * The end date the edit form sends for a series: as stored when it was not
+ * touched, otherwise the day picked, which the series runs through. The picker's
+ * instant is the start of that day, and would end the series before its class.
+ */
+export const seriesEnd = (picked: dayjs.Dayjs, stored: string | null | undefined): string =>
+  stored && picked.isSame(dayjs(stored)) ? stored : picked.format('YYYY-MM-DD');

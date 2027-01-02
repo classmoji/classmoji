@@ -8,11 +8,19 @@
     "./sandpack": "./src/Sandpack/index.ts",
     "./upload": "./src/upload/index.ts",
     "./media-options": "./src/mediaOptions/index.ts",
+    "./code-exercise": "./src/codeExercise/index.ts",
+    "./code-exercise-sign-out": "./src/codeExercise/signOut.ts",
     "./click-burst": "./src/clickBurst/index.ts",
     "./menu-key": "./src/menuKey/index.ts",
+    "./mojishell": {
+      "types": "./src/mojishell/index.d.ts",
+      "default": "./src/mojishell/unavailable.js"
+    },
+    "./mojishell/vite": "./src/mojishell/vite.js",
     "./styles/*": "./styles/*"
   },
   "scripts": {
+    "mojishell:ensure": "node ../../scripts/compile-mojishell.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },
@@ -22,6 +30,7 @@
     "framer-motion": "^14.12.0"
   },
   "dependencies": {
+    "@classmoji/utils": "*",
     "@codesandbox/sandpack-react": "^2.20.0",
     "@codesandbox/sandpack-themes": "^2.0.21"
   },

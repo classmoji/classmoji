@@ -24,7 +24,9 @@ import {
   scopeSvgStyles,
 } from '@classmoji/services/slides/runtime-attrs';
 
+import { markCopiedExercises, settlePastedExercises } from './codeExerciseBlocks.ts';
 import {
+  lockSourceBlockContent,
   restoreInertMarkup,
   stripUnsafeMarkup,
   toStoredMarkup,
@@ -124,6 +126,7 @@ export function clipboardHtml(contents: DocumentFragment, doc: Document): string
   for (const frame of Array.from(template.content.querySelectorAll(`[${FRAME_MISSING_ATTR}]`))) {
     frame.removeAttribute(FRAME_MISSING_ATTR);
   }
+  markCopiedExercises(template.content);
   return template.innerHTML;
 }
 
@@ -186,9 +189,12 @@ export function holdPastedMarkup(nodes: Element[]): void {
  * A slide a paste or drop went into, shown the editor's way again: svg-block
  * sheets scoped, html blocks copied from another deck adopted
  * (`adoptPastedHtmlBlocks`), frames shown, legacy html blocks through the
- * preview frame. Every step leaves what is already shown as it is.
+ * preview frame, code exercises back in their script tags
+ * (`settlePastedExercises`). Every step leaves what is already shown as it is.
  */
 export function showPastedMarkup(section: Element, frames: EditorFrames | null): void {
+  settlePastedExercises(section);
+  lockSourceBlockContent(section);
   for (const content of Array.from(
     section.querySelectorAll('.sl-block[data-block-type="svg"] > .sl-block-content')
   )) {

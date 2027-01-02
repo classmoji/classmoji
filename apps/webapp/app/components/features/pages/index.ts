@@ -3,7 +3,7 @@ export { default as PageFramePlaceholder } from './PageFramePlaceholder';
 export { default as PagePeekProvider, usePagePeek } from './PagePeekProvider';
 export { default as PageLink } from './PageLink';
 export { default as LexiconLink } from './LexiconLink';
-export { nearestScroller } from './domScroll';
+export { nearestScroller, nextFrameHeight } from './domScroll';
 export { useFrameJump } from './frameJump';
 export {
   buildEmbedUrl,
@@ -12,6 +12,7 @@ export {
   lexiconPageUrl,
   LEXICON_TITLE,
   originOf,
+  pageFrameAllow,
   readPagesMessage,
   resolveOpenTarget,
   sitePageUrl,

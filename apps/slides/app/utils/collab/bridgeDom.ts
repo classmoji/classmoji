@@ -391,10 +391,11 @@ export function safeInnerHtml(
 /** Block contents edited through the inspector, never by typing into the slide. */
 const SOURCE_BLOCK_CONTENT =
   '.sl-block[data-block-type="svg"] > .sl-block-content, ' +
-  '.sl-block[data-block-type="html"] > .sl-block-content';
+  '.sl-block[data-block-type="html"] > .sl-block-content, ' +
+  '.sl-block[data-block-type="mojishell"] > .sl-block-content';
 
 /**
- * Display time: svg and html block content is not part of the slide's
+ * Display time: svg, html and code exercise block content is not part of the slide's
  * editable text (contenteditable=false). Editor chrome only — serialization
  * strips contenteditable (`cleanupEditorContainer`).
  */

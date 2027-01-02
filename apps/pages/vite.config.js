@@ -1,6 +1,7 @@
 import { reactRouter } from '@react-router/dev/vite';
 import { defaultClientConditions, defaultServerConditions, defineConfig } from 'vite';
 import tailwindcss from '@tailwindcss/vite';
+import { mojishellPlugin } from '@classmoji/ui-components/mojishell/vite';
 import path from 'node:path';
 import { READER_ISLAND_ENTRY, readerIslandAssetsPlugin } from './readerIslandAssets.js';
 
@@ -126,17 +127,28 @@ export default async ({ command, mode }) => {
       ],
       // The files the dependency scan starts from (React Router's own list is
       // empty: `future.unstable_optimizeDeps` is off). Client-only graphs on
-      // purpose: the app's client entry, and the reader island, whose
-      // BlockNote/Mantine graph would otherwise be found on its first load and
-      // re-optimized mid-session. NOT root.tsx (the old `./app/root.jsx`
+      // purpose: the app's client entry, the components (the editor among
+      // them), and the reader island, whose BlockNote/Mantine graph would
+      // otherwise be found on its first load and re-optimized mid-session.
+      // NOT root.tsx (the old `./app/root.jsx`
       // named no file, so nothing was scanned): the scanner follows its
       // `.server.ts` imports and pre-bundles better-auth and other server-only
       // packages for the browser.
-      entries: ['./app/entry.client.tsx', `./${READER_ISLAND_ENTRY}`],
+      entries: [
+        './app/entry.client.tsx',
+        './app/components/**/*.{ts,tsx}',
+        `./${READER_ISLAND_ENTRY}`,
+      ],
       // @prisma/client: the generated client's browser entry imports its runtime from it.
       exclude: ['@classmoji/database', '@classmoji/services', '@prisma/client', 'octokit'],
     },
-    plugins: [tailwindcss(), reactRouter(), readerIslandAssetsPlugin(), ...sentryPlugins],
+    plugins: [
+      tailwindcss(),
+      reactRouter(),
+      readerIslandAssetsPlugin(),
+      mojishellPlugin(),
+      ...sentryPlugins,
+    ],
     server: {
       port: process.env.PORT ? Number(process.env.PORT) : 7100,
       host: '0.0.0.0',

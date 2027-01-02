@@ -11,6 +11,7 @@ import QRCodeOverlay from './QRCodeOverlay';
 import { Spinner } from '~/components/Spinner';
 import { deckSlidesFragment, hasVisibleSlides, renderSpeakerNotes } from '~/utils/presenterMarkup';
 import { mountLegacyHtmlBlocks } from '~/utils/legacyHtmlBlocks';
+import { isKeyOfContent } from '~/utils/presenterKeys';
 import { keepRefusedAutoplayPaused } from '~/utils/previewMedia';
 import {
   REVEAL_LOCKED_OPTIONS,
@@ -539,15 +540,14 @@ export default function RevealPresenter({
   // Uses capture phase to intercept 'S' before Reveal.js's built-in speaker view handler
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      // Don't handle shortcuts while typing. The Sandpack code editor (CodeMirror) is a
-      // contenteditable div, not an input, so check isContentEditable too — the same
-      // rule Reveal.js's own keyboard handler uses.
-      const target = e.target as HTMLElement | null;
-      if (target?.isContentEditable || target?.matches?.('input, textarea, select')) return;
+      // Don't handle shortcuts while typing or in a code exercise; Escape still
+      // closes an overlay that is in front of it.
+      const overlay = showFollowQR || showControlQR;
+      if (isKeyOfContent(e.target) && !(e.key === 'Escape' && overlay)) return;
 
       if (e.key === 'Escape') {
         // Close QR overlay if open, otherwise exit presentation
-        if (showFollowQR || showControlQR) {
+        if (overlay) {
           setShowFollowQR(false);
           setShowControlQR(false);
         } else if (!document.fullscreenElement) {

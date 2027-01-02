@@ -705,6 +705,17 @@
   cursor: default;
 }
 
+/* Code exercises fill their block. In the editor a click selects the block. */
+.mojishell-embed,
+.mojishell-mount {
+  height: 100%;
+}
+
+.reveal.editing-mode .mojishell-embed,
+.reveal-thumbnail .mojishell-embed {
+  pointer-events: none;
+}
+
 /* Overview thumbnails never run an html block: a placeholder stands in. */
 .reveal-thumbnail .sl-block[data-block-type='html'] > .sl-block-content {
   position: relative;

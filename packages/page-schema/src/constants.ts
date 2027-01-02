@@ -5,7 +5,7 @@
  * whose schema version differs: a participant with a different schema deletes
  * the blocks it does not know, for everyone in the room.
  */
-export const SCHEMA_VERSION = 8;
+export const SCHEMA_VERSION = 9;
 
 /**
  * The lexicon's term style: a text run's `styles.term` is the term's id. The

@@ -16,12 +16,14 @@
  * visibility and release, the default page, theme, time zone and Ask Moji
  * instructions, as the schema below lists them) and passes that. API keys,
  * models and any column not in the schema are never among them (keys and
- * models are set on the web AI settings tab). The classroom row gets `name`
- * only, mirroring the web route's PROFILE_FIELDS, which keeps `slug` and
- * `git_org_id` out of reach. The GitHub organization settings go through the
- * same `ClassmojiService.orgRepoSettings.updateOrgRepoSettings` as the web
- * route and run with the caller's own GitHub account. The services write the
- * audit rows (`serviceActor`); the tools write none of their own.
+ * models are set on the web AI settings tab). The classroom row gets `name`,
+ * mirroring the web route's PROFILE_FIELDS, and `code_exercises_enabled`, as
+ * the Content settings tab does, which keeps `slug` and `git_org_id` out of
+ * reach. The GitHub organization settings go through the same
+ * `ClassmojiService.orgRepoSettings.updateOrgRepoSettings` as the web route
+ * and run with the caller's own GitHub account. The services write the audit
+ * rows (`serviceActor`), except the code exercises switch: this tool writes
+ * that one, as the web action writes its own.
  *
  * Responses echo only the fields the tool itself set — never the service
  * return, which carries the raw settings row (API keys included).
@@ -33,6 +35,7 @@ import {
   ClassroomSettingsValidationError,
   OrgRepoSettingsError,
 } from '@classmoji/services';
+import { codeExercisesConfigured } from '@classmoji/services/code-exercises';
 import { INSTRUCTIONS_MAX_CHARS } from '@classmoji/utils/ask-moji/limits';
 import { z } from 'zod';
 import { ToolError } from '../mcp/errors.ts';
@@ -45,6 +48,7 @@ import {
   requireClassroomCtx,
   serviceActor,
   viewingAs,
+  writeAudit,
 } from './shared.ts';
 
 /**
@@ -104,6 +108,7 @@ interface ClassroomSettingsUpdateArgs {
   timezone?: string | null;
   syllabus_bot_instructions?: string | null;
   learner_name_display?: 'full' | 'first_initial';
+  code_exercises_enabled?: boolean;
 }
 
 export const classroomSettingsUpdateTool: ToolDefinition<ClassroomSettingsUpdateArgs> = {
@@ -112,7 +117,7 @@ export const classroomSettingsUpdateTool: ToolDefinition<ClassroomSettingsUpdate
   title: 'Update classroom settings',
   description:
     'Updates classroom settings: the display name, feature toggles (modules, pages, repos, ' +
-    'slides, Ask Moji, quizzes, recent viewers, recently viewed), token and late-penalty defaults, the student ' +
+    'slides, Ask Moji, quizzes, code exercises, recent viewers, recently viewed), token and late-penalty defaults, the student ' +
     'landing page, the theme, the Ask Moji instructions, and how learner names show. Owner only. Provide at least one ' +
     'field; omitted fields are left alone. Turning a feature off hides it from students but ' +
     'deletes nothing. show_grades_to_students shows each student an estimated grade from ' +
@@ -195,6 +200,13 @@ export const classroomSettingsUpdateTool: ToolDefinition<ClassroomSettingsUpdate
       .enum(['full', 'first_initial'])
       .optional()
       .describe("Learner names shown to other learners: 'full' or 'first_initial'"),
+    code_exercises_enabled: z
+      .boolean()
+      .optional()
+      .describe(
+        'Let readers run the code exercises on pages and slides; false shows the code only. ' +
+          'Turning it on is refused where the server has no place to run code'
+      ),
   },
   handler: async (args, ctx) => {
     const classroom = requireClassroomCtx(ctx);
@@ -282,10 +294,21 @@ export const classroomSettingsUpdateTool: ToolDefinition<ClassroomSettingsUpdate
       }
     }
 
-    const changed = Object.keys(settings);
-    if (args.name !== undefined) changed.push('name');
+    const saves = Object.keys(settings);
+    if (args.name !== undefined) saves.push('name');
+    const exercises = args.code_exercises_enabled;
+    const changed = exercises === undefined ? saves : [...saves, 'code_exercises_enabled'];
     if (changed.length === 0) {
       throw new ToolError('invalid_params', 'Provide at least one setting to update');
+    }
+    // As the Content settings tab: off always, on only where code can run.
+    // Asked before anything is saved.
+    if (exercises && !codeExercisesConfigured()) {
+      throw new ToolError(
+        'invalid_params',
+        'Code exercises are not available on this server.',
+        'CODE_EXERCISES_UNAVAILABLE'
+      );
     }
 
     // One save, recorded by the service as one row when something changed:
@@ -295,15 +318,17 @@ export const classroomSettingsUpdateTool: ToolDefinition<ClassroomSettingsUpdate
     // every URL and two HMAC credentials; git_org_id would move the classroom
     // to another org).
     try {
-      const { audit } = await ClassmojiService.classroom.updateClassroomSettings(
-        classroom.classroomId,
-        {
-          ...(Object.keys(settings).length > 0 ? { settings } : {}),
-          ...(args.name !== undefined ? { classroom: { name: args.name } } : {}),
-        },
-        serviceActor(ctx, 'classroom_settings_update')
-      );
-      noteServiceAudit(ctx, audit);
+      if (saves.length > 0) {
+        const { audit } = await ClassmojiService.classroom.updateClassroomSettings(
+          classroom.classroomId,
+          {
+            ...(Object.keys(settings).length > 0 ? { settings } : {}),
+            ...(args.name !== undefined ? { classroom: { name: args.name } } : {}),
+          },
+          serviceActor(ctx, 'classroom_settings_update')
+        );
+        noteServiceAudit(ctx, audit);
+      }
     } catch (error: unknown) {
       if (error instanceof ClassroomSettingsEntitlementError) {
         throw new ToolError('forbidden', error.message, 'PRO_REQUIRED');
@@ -316,12 +341,36 @@ export const classroomSettingsUpdateTool: ToolDefinition<ClassroomSettingsUpdate
       throw error;
     }
 
+    // The switch is a column of the classroom row, with the web action's row:
+    // the same resource and fields, and nothing when it is already so.
+    const wasOn = classroom.classroom?.code_exercises_enabled === true;
+    if (exercises !== undefined && exercises !== wasOn) {
+      await ClassmojiService.classroom.update(classroom.classroomId, {
+        code_exercises_enabled: exercises,
+      });
+      await writeAudit(ctx, {
+        resource_type: 'CONTENT_SETTINGS',
+        resource_id: classroom.classroomId,
+        action: 'UPDATE',
+        data: {
+          tool: 'classroom_settings_update',
+          field: 'code_exercises_enabled',
+          from: wasOn,
+          value: exercises,
+        },
+      });
+    }
+
     // Echo the validated values we just wrote — never the service return, which
     // carries the raw settings row (API keys included).
     return ok({
       success: true,
       updated_fields: changed,
-      settings: { ...settings, ...(args.name !== undefined ? { name: args.name } : {}) },
+      settings: {
+        ...settings,
+        ...(args.name !== undefined ? { name: args.name } : {}),
+        ...(exercises !== undefined ? { code_exercises_enabled: exercises } : {}),
+      },
     });
   },
 };

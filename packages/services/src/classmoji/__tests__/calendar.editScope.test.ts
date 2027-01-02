@@ -198,6 +198,12 @@ describe('deleteEventWithScope — this and future', () => {
 describe('this and future — where the old series ends', () => {
   /** A Monday-evening meeting: 21:00 in New York is already Tuesday in UTC. */
   const EVENING_OCCURRENCE = new Date('2026-09-29T01:00:00Z');
+  const eveningSeries = (days: string[]) => ({
+    ...STORED_EVENT,
+    start_time: new Date('2026-09-08T01:00:00Z'),
+    end_time: new Date('2026-09-08T02:00:00Z'),
+    recurrence_rule: { days },
+  });
 
   const untilOfOldSeries = () => {
     const call = calendarEvent.update.mock.calls.find(
@@ -212,6 +218,7 @@ describe('this and future — where the old series ends', () => {
     ['delete', () => deleteEventWithScope('event-1', 'this_and_future', EVENING_OCCURRENCE)],
   ])('%s: ends it on the classroom’s day before, as a date', async (_name, run) => {
     classroomSettings.findUnique.mockResolvedValue({ timezone: 'America/New_York' });
+    calendarEvent.findUnique.mockResolvedValue(eveningSeries(['monday']));
 
     await run();
 
@@ -222,6 +229,8 @@ describe('this and future — where the old series ends', () => {
   });
 
   it('uses the UTC day when the classroom has no zone', async () => {
+    calendarEvent.findUnique.mockResolvedValue(eveningSeries(['tuesday']));
+
     await updateEventWithScope('event-1', {}, 'this_and_future', EVENING_OCCURRENCE);
 
     expect(untilOfOldSeries()).toBe('2026-09-28');

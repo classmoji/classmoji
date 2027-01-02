@@ -76,6 +76,7 @@ import { appFrameHosts } from '@classmoji/services/slides/frame-refs';
 import { auditResolutions } from '@classmoji/services/audit-label';
 import { ClassmojiService, ContentService } from '@classmoji/services';
 import { z } from 'zod';
+import { capKeys } from '@classmoji/utils/input-caps';
 import { uuidString } from '@classmoji/utils/zod-formats';
 import {
   CollabRequestError,
@@ -97,6 +98,14 @@ import {
 import { assertLivePin, expectSinceFor, splitInsertedIds } from '../collab/liveCheck.ts';
 import { ToolError } from '../mcp/errors.ts';
 import type { ToolContext, ToolDefinition, ToolResult } from '../mcp/registry.ts';
+import {
+  EXERCISE_HELP,
+  deckExerciseProblems,
+  exerciseWarnings,
+  prepareExerciseDeckOps,
+  slideExerciseTitles,
+  type AgentDeckOp,
+} from './codeExercises.ts';
 import { renderAfterDeckApply } from './render.ts';
 import { attachBlockSources, deleteUnusedBlockFiles, writeBlockSources } from './deckBlockFiles.ts';
 import {
@@ -316,6 +325,8 @@ function slideTextPreview(html: string | undefined): string {
     .replace(/<(script|style)\b[\s\S]*?<\/\1>/gi, ' ')
     .replace(/<[^>]*>/g, ' ')
     .replace(/&(amp|lt|gt|quot|#39|nbsp);/g, m => ENTITY_MAP[m] ?? m)
+    // A code exercise is all payload: its title tells it apart.
+    .concat(' ', slideExerciseTitles(html).join(' '))
     .replace(/\s+/g, ' ')
     .trim();
   return text.length > 80 ? `${text.slice(0, 79)}…` : text;
@@ -324,18 +335,20 @@ function slideTextPreview(html: string | undefined): string {
 // ─── Blocks ──────────────────────────────────────────────────────────────────
 
 /** Block types the block ops build and agents edit by id. */
-const AGENT_BLOCK_TYPES = new Set(['html', 'svg', 'iframe']);
+const AGENT_BLOCK_TYPES = new Set(['html', 'svg', 'iframe', 'mojishell']);
 
 /**
- * A slide's blocks as agents see them: html, svg and iframe blocks, and any
- * block with an id. `content` adds each one's decoded source / svg / src.
+ * A slide's blocks as agents see them: html, svg, iframe and mojishell blocks,
+ * and any block with an id. `content` adds each one's decoded source / svg /
+ * src / exercise.
  * A block made before block ids is listed under the id the op engine derives
  * for it (ensureSlideBlockIds), so block_update / block_delete can name it;
  * the write then stores that id.
  */
 function agentBlocks(html: string | undefined, content: boolean): SlideBlockInfo[] {
-  if (!html || !html.includes('sl-block')) return [];
+  if (!html) return [];
   const stored = readSlideBlocks(html, { content: false });
+  if (stored.length === 0) return [];
   let withIds: SlideBlockInfo[];
   try {
     withIds = readSlideBlocks(ensureSlideBlockIds(html), { content });
@@ -386,7 +399,7 @@ interface DeckOutlineEntry {
   /** Hidden from students by either flag (`slideHiddenFromStudents`). */
   hidden: boolean;
   has_notes: boolean;
-  /** html / svg / iframe blocks (and any block with an id): id, type, box. */
+  /** html / svg / iframe / mojishell blocks (and any block with an id): id, type, box. */
   blocks?: SlideBlockInfo[];
   /** The slide in the deck's view (null: viewers don't see it). */
   url?: string | null;
@@ -469,7 +482,7 @@ export const deckOutlineTool: ToolDefinition<DeckOutlineArgs> = {
     "'4.2' for vertical stacks, ≤80-char text preview, hidden (true when students don't see the " +
     "slide: data-hidden, or reveal.js's data-visibility 'hidden' in attrs), has_notes, blocks: " +
     'id/type/box of ' +
-    'html, svg and iframe blocks, html with src/rev) plus theme info, the ' +
+    'html, svg, iframe and mojishell (code exercise) blocks, html with src/rev) plus theme info, the ' +
     'content sha + sha_source, and pending-preview status. Start here, then fetch only the ' +
     'slides you need with deck_get (slide_ids) and edit them with deck_apply — never ' +
     "round-trip whole decks. Pass at: 'preview' to outline the pending preview instead of main. " +
@@ -512,6 +525,7 @@ export const deckOutlineTool: ToolDefinition<DeckOutlineArgs> = {
           ...head,
           preview: previewPayload(status),
           slides: outlineSlides(slides, slideLinksFor(deckLinks, slides)),
+          ...deckExerciseProblems(live.snapshot.content),
         });
       }
       if (live.fallbackNote) fallback = { live_unavailable: true, note: live.fallbackNote };
@@ -551,6 +565,7 @@ export const deckOutlineTool: ToolDefinition<DeckOutlineArgs> = {
       preview: previewPayload(status),
       // Per-slide links name positions on main; a preview has no view of its own.
       slides: outlineSlides(deck.slides, ref ? undefined : slideLinksFor(deckLinks, deck.slides)),
+      ...deckExerciseProblems(deck),
       ...(loaded.warnings?.length ? { warnings: loaded.warnings } : {}),
       ...fallback,
     });
@@ -578,8 +593,8 @@ export const deckGetTool: ToolDefinition<DeckGetArgs> = {
     'returned sha + sha_source are the expected_sha/sha_source for a subsequent deck_apply. ' +
     "Pass at: 'preview' to read the pending preview branch. In a classroom with live editing, " +
     "main is the live deck and sha is its version ('live:E.V', sha_source 'live'). A slide's " +
-    'blocks list its html/svg/iframe blocks: svg decoded, iframe src, html src + rev (its file) ' +
-    'and source (the code of a blocks/ file). The deck-level links are as in deck_outline (no per-slide links here).',
+    'blocks list its html/svg/iframe/mojishell blocks: svg decoded, iframe src, html src + rev (its ' +
+    'file) and source (the code of a blocks/ file), mojishell exercise (JSON). The deck-level links are as in deck_outline (no per-slide links here).',
   scope: 'read',
   roles: TEACHING_TEAM,
   inputSchema: {
@@ -673,10 +688,15 @@ function selectSlides(
       }
       selected.push(found.slide);
     }
-    return { ...head, slides: selected.map(slideWithBlocks) };
+    return {
+      ...head,
+      ...deckExerciseProblems({ ...deck, slides: selected }),
+      slides: selected.map(slideWithBlocks),
+    };
   }
   return {
     ...head,
+    ...deckExerciseProblems(deck),
     ...(deck.config ? { config: deck.config } : {}),
     ...(deck.customCss != null ? { custom_css: deck.customCss } : {}),
     slides: deck.slides.map(slideWithBlocks),
@@ -685,12 +705,36 @@ function selectSlides(
 
 // ─── deck_apply ──────────────────────────────────────────────────────────────
 
+const exerciseSchema = z
+  .union([
+    capKeys(z.record(z.string(), z.unknown()), 32, 'An exercise has at most 32 fields'),
+    z.string(),
+  ])
+  .optional();
+
+/** The engine's ops, with `exercise` on the two that write a code exercise. */
+const [updateOp, insertOp, moveOp, deleteOp, reorderOp, themeOp, addOp, editOp, removeOp] =
+  deckOpSchema.options;
+const agentDeckOpSchema = z.discriminatedUnion('op', [
+  updateOp,
+  insertOp,
+  moveOp,
+  deleteOp,
+  reorderOp,
+  themeOp,
+  addOp.extend({ exercise: exerciseSchema.describe(`mojishell: ${EXERCISE_HELP}`) }),
+  editOp.extend({
+    exercise: exerciseSchema.describe('mojishell: what changes, or all of it, as for block_add'),
+  }),
+  removeOp,
+]);
+
 interface DeckApplyArgs {
   classroom: string;
   slide_id: string;
   expected_sha?: string;
   sha_source?: DeckShaSource | 'live';
-  ops: DeckOp[];
+  ops: AgentDeckOp[];
   commit?: 'preview' | 'direct';
   mode?: 'live' | 'preview';
   render?: boolean;
@@ -755,11 +799,13 @@ async function applyDeckLive(
   // The ops judged on the live deck, then html block code written to files
   // (the ops that travel carry the files' src + rev).
   let ops: DeckOp[];
+  let exercises: string[];
   let files: Awaited<ReturnType<typeof writeBlockSources>>['outcome'];
   let newDeck: DeckJson;
   let applied: Array<Record<string, unknown>>;
   try {
-    ops = prepareDeckOps(args.ops, frameContext(slide), snapshot.content, frameBackstop(slide));
+    ({ ops, exercises } = prepareExerciseDeckOps(args.ops, snapshot.content));
+    ops = prepareDeckOps(ops, frameContext(slide), snapshot.content, frameBackstop(slide));
     ({ ops, outcome: files } = await writeBlockSources(ops, snapshot.content, {
       slide,
       ctx,
@@ -839,6 +885,7 @@ async function applyDeckLive(
     ...(hasInsert && !insertedIds
       ? { note: 'The live deck named the inserted slides; call deck_outline for their ids.' }
       : {}),
+    ...exerciseWarnings(exercises, slide.classroom),
   });
 }
 
@@ -897,12 +944,13 @@ export const deckApplyTool: ToolDefinition<DeckApplyArgs> = {
       .optional()
       .describe("Where the sha came from, as reported by deck_get/outline (default 'deck')"),
     ops: z
-      .array(deckOpSchema)
+      .array(agentDeckOpSchema)
       .min(1)
       .max(25)
       .describe(
         'Slide operations, applied sequentially (later ops see earlier effects). ' +
-          'block_add / block_update / block_delete edit one html, svg or iframe block of a slide'
+          'block_add / block_update / block_delete edit one html, svg, iframe or mojishell (code ' +
+          'exercise) block of a slide'
       ),
     mode: z
       .enum(['live', 'preview'])
@@ -1025,11 +1073,14 @@ async function applyDeckEdits(args: DeckApplyArgs, ctx: ToolContext): Promise<To
 
   // Judged on the loaded deck, then html block code written to files (only
   // after the sha check above: a stale read writes nothing).
+  let exercises: string[];
   let files: Awaited<ReturnType<typeof writeBlockSources>>['outcome'];
   let newDeck: DeckJson;
   let applied: Array<Record<string, unknown>>;
   try {
-    let ops = prepareDeckOps(args.ops, frameContext(slide), loaded.deck, frameBackstop(slide));
+    let ops: DeckOp[];
+    ({ ops, exercises } = prepareExerciseDeckOps(args.ops, loaded.deck));
+    ops = prepareDeckOps(ops, frameContext(slide), loaded.deck, frameBackstop(slide));
     ({ ops, outcome: files } = await writeBlockSources(ops, loaded.deck, {
       slide,
       ctx,
@@ -1044,8 +1095,8 @@ async function applyDeckEdits(args: DeckApplyArgs, ctx: ToolContext): Promise<To
       throw new ToolError(
         'invalid_params',
         liveRead && error instanceof DeckOpError
-          ? `${error.message}. A preview starts from the last saved version, which may not ` +
-              "have slides added in the last minute yet — retry shortly or use mode: 'live'."
+          ? `${error.message}. A preview starts from the last saved version, which may not have ` +
+              "recently added slides and blocks yet — retry shortly or use mode: 'live'."
           : error.message
       );
     }
@@ -1147,6 +1198,7 @@ async function applyDeckEdits(args: DeckApplyArgs, ctx: ToolContext): Promise<To
     ...(previewUrl ? { preview_url: previewUrl } : {}),
     slide_count: countSlides(newDeck.slides),
     applied,
+    ...exerciseWarnings(exercises, slide.classroom),
   });
 }
 

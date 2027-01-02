@@ -321,6 +321,33 @@ describe('generateDeckHtml specifics', () => {
     expect(back.customCss).toBe(deck.customCss);
   });
 
+  it('a standalone document shows a code exercise as its title and code; the stored one does not', () => {
+    const json = JSON.stringify({
+      format: 'mojishell.exercise',
+      formatVersion: 1,
+      title: 'Compare <numbers>',
+      instructions: 'Fix the loop.',
+      files: [
+        { path: 'main.js', content: 'if (a < b) log("</p>");', role: 'starter' },
+        { path: 'check.js', content: 'SECRET', role: 'hidden' },
+      ],
+    }).replace(/</g, '\\u003c');
+    const embed = `<div class="mojishell-embed"><script type="application/json" data-mojishell-exercise="">${json}</script></div>`;
+    const deck = baseDeck({ slides: [s('exer0001', embed)] });
+
+    const alone = cheerio.load(generateDeckHtml(deck, { title: 'T', standalone: true }));
+    const shown = alone('.mojishell-embed');
+    expect(shown.find('div').first().text()).toBe('Compare <numbers>');
+    expect(shown.text()).toContain('Fix the loop.');
+    expect(shown.find('pre code').text()).toBe('if (a < b) log("</p>");');
+    shown.find('script').remove();
+    expect(shown.html()).not.toContain('SECRET');
+
+    const stored = generateDeckHtml(deck, { title: 'T' });
+    expect(stored).toContain(embed);
+    expect(parseDeckHtml(stored).deck.slides[0].html).toBe(embed);
+  });
+
   it('emits data-cm-id on every section, including stack children', () => {
     const html = generateDeckHtml(
       baseDeck({

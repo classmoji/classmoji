@@ -217,6 +217,25 @@ describe('convertMarkdown', () => {
     });
   });
 
+  it('refuses a code exercise that cannot be read, and keeps one that can', async () => {
+    const convertWith = (exercise: string) => {
+      const blocks = [
+        { type: 'column', children: [{ type: 'codeExercise', props: { exercise } }] },
+      ];
+      mocks.wait.mockResolvedValue({ outcome: 'completed', output: { ok: true, blocks } });
+      return pageImport.convertMarkdown({ markdown: 'x', imageNames: [], options });
+    };
+    const error = await reasonOf(convertWith('{not json'));
+    expect(error.message).toBe(PAGE_IMPORT_MESSAGES.bad_exercise);
+    const good = JSON.stringify({
+      format: 'mojishell.exercise',
+      formatVersion: 1,
+      language: 'python',
+      files: [{ path: 'main.py', content: 'print(1)' }],
+    });
+    expect(JSON.stringify((await convertWith(good)).blocks)).toContain('main.py');
+  });
+
   it('markdown has no character cap of its own: a ~1 MB data: image is sent', async () => {
     mocks.wait.mockResolvedValue({ outcome: 'completed', output: { ok: true, blocks: [] } });
     const markdown = `# Doc\n\n![shot](data:image/png;base64,${'A'.repeat(1_000_000)})\n`;

@@ -40,6 +40,10 @@ COPY packages/tasks/package.json packages/tasks/
 COPY packages/ui-components/package.json packages/ui-components/
 COPY packages/utils/package.json packages/utils/
 COPY packages/workers/package.json packages/workers/
+# Optional: the brackets let an empty submodule match nothing.
+COPY vendo[r]/mojishell/packages/contract/package.json vendor/mojishell/packages/contract/
+COPY vendo[r]/mojishell/packages/core/package.json vendor/mojishell/packages/core/
+COPY vendo[r]/mojishell/packages/react/package.json vendor/mojishell/packages/react/
 
 # Keep the Docker install layer cached, but use a fresh npm download cache on
 # a cache miss. Unpacking the populated cache exhausted the 4 GB build host.
@@ -53,6 +57,10 @@ COPY packages/database/schema.prisma packages/database/
 RUN ./node_modules/.bin/prisma generate --schema packages/database/schema.prisma --generator client
 
 COPY . .
+
+# The tools check code exercises with Mojishell's validator, so this server
+# does not start without it: an empty vendor/mojishell always fails the build.
+RUN REQUIRE_MOJISHELL=1 node scripts/compile-mojishell.mjs
 
 
 # ======================
@@ -70,6 +78,10 @@ COPY --from=build /app/package-lock.json ./
 COPY --from=build /app/turbo.json ./
 COPY --from=build /app/packages ./packages
 COPY --from=build /app/apps/mcp ./apps/mcp
+# node_modules/@mojishell/contract links here. The build fails, not the
+# server's start, if the link and the compiled package do not resolve.
+COPY --from=build /app/vendor/mojishell/packages/contract ./vendor/mojishell/packages/contract
+RUN node -e "import('@mojishell/contract/authoring').catch(e => { console.error(e); process.exit(1); })"
 
 # S8: ENABLE_TEST_LOGIN must NEVER be set in deploy config — the dev
 # token-mint endpoint is double-gated on NODE_ENV=development AND

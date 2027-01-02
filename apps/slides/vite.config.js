@@ -1,6 +1,7 @@
 import { reactRouter } from '@react-router/dev/vite';
 import { defineConfig } from 'vite';
 import tailwindcss from '@tailwindcss/vite';
+import { mojishellPlugin } from '@classmoji/ui-components/mojishell/vite';
 
 // The Sentry plugins a build keeps: the config `buildEnd` reads, hidden source
 // maps and Sentry's bundler plugin. The others add a tunnel route and a hook to
@@ -89,11 +90,15 @@ export default async ({ command, mode }) => {
         'y-protocols/awareness',
         '@hocuspocus/provider',
       ],
-      entries: ['./app/root.jsx'],
+      // The files the dependency scan starts from: browser code only, so not
+      // root.tsx or the routes, whose `.server.ts` imports the scanner would
+      // follow into server-only packages. A dependency the scan misses is found
+      // on its first load, which bundles everything again and reloads the page.
+      entries: ['./app/entry.client.tsx', './app/components/**/*.{ts,tsx}'],
       // @prisma/client: the generated client's browser entry imports its runtime from it.
       exclude: ['@classmoji/database', '@classmoji/services', '@prisma/client', 'octokit'],
     },
-    plugins: [tailwindcss(), reactRouter(), ...sentryPlugins],
+    plugins: [tailwindcss(), reactRouter(), mojishellPlugin(), ...sentryPlugins],
     server: {
       port: process.env.PORT ? Number(process.env.PORT) : 6500,
       host: '0.0.0.0',

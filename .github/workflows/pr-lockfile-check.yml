@@ -1,21 +1,21 @@
 name: PR Lockfile Check
 
 # Catches a specific failure mode: external contributors who clone without the
-# private ai-agent submodule can accidentally strip ai-agent's deps from
-# package-lock.json when they run `npm install`. When their PR merges to
-# staging, CI's `npm ci` then fails. This workflow runs BEFORE merge, against
-# a workspace tree that includes ai-agent's package.json, and fails the PR if
-# the committed lockfile is out of sync with it.
+# private submodules (apps/ai-agent, vendor/mojishell) can accidentally strip
+# their deps from package-lock.json when they run `npm install`. When their PR
+# merges to staging, CI's `npm ci` then fails. This workflow runs BEFORE merge,
+# against a workspace tree that includes the submodules' package.json files,
+# and fails the PR if the committed lockfile is out of sync with them.
 #
-# The submodule is never checked out. Only ai-agent's package.json is needed,
-# and it comes from one of two places:
+# The submodules are never checked out. Only the package.json of each workspace
+# in them is needed (WORKSPACES below), and it comes from one of two places:
 # - Pull requests from branches of this repository: the real package.json at
-#   the ai-agent commit recorded at the PR head, read with a token that can
-#   see the private ai-agent repository.
+#   the submodule commit recorded at the PR head, read with a token that can
+#   see the private repositories.
 # - Pull requests from forks, which get no secrets: a package.json rebuilt
-#   from the apps/ai-agent entry of the base branch's package-lock.json. A
-#   fork can't move the private submodule, so its PR must record the same
-#   ai-agent commit as the base branch.
+#   from the workspace's entry in the base branch's package-lock.json. A fork
+#   can't move a private submodule, so its PR must record the same submodule
+#   commits as the base branch.
 #
 # Under pull_request this workflow runs from the PR's own copy of it, so the
 # check is advisory: in fork PRs, reviewers should look at any change to this
@@ -35,6 +35,7 @@ on:
       - 'apps/*/package.json'
       - 'packages/*/package.json'
       - 'apps/ai-agent'
+      - 'vendor/mojishell'
 
 permissions: {}
 
@@ -48,6 +49,15 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
+    env:
+      # One line per workspace that lives in a submodule: the submodule's path,
+      # its repository, and the workspace's directory inside it. Keep in step
+      # with .gitmodules and the root package.json's `workspaces`.
+      WORKSPACES: |
+        apps/ai-agent classmoji/ai-agent .
+        vendor/mojishell classmoji/mojishell packages/contract
+        vendor/mojishell classmoji/mojishell packages/core
+        vendor/mojishell classmoji/mojishell packages/react
     steps:
       - name: Checkout PR head without submodules
         uses: actions/checkout@v4
@@ -56,28 +66,37 @@ jobs:
           submodules: false
           persist-credentials: false
 
-      - name: Fetch ai-agent package.json (pull request from this repository)
+      - name: Fetch the submodules' package.json files (pull request from this repository)
         if: github.event.pull_request.head.repo.full_name == github.repository
         env:
           GH_TOKEN: ${{ secrets.PERSONAL_ACCESS_TOKEN }}
         run: |
           set -euo pipefail
-          SUBMODULE_SHA=$(git ls-tree HEAD -- apps/ai-agent | awk '$1 == "160000" && $2 == "commit" { print $3 }')
-          if ! [[ "$SUBMODULE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "::error::apps/ai-agent is not a submodule at the PR head."
-            exit 1
-          fi
           if [ -z "$GH_TOKEN" ]; then
             echo "::error::PERSONAL_ACCESS_TOKEN is not available to this run."
             exit 1
           fi
-          echo "ai-agent submodule commit: $SUBMODULE_SHA"
-          mkdir -p apps/ai-agent
-          gh api -H "Accept: application/vnd.github.raw+json" \
-            "repos/classmoji/ai-agent/contents/package.json?ref=${SUBMODULE_SHA}" > apps/ai-agent/package.json
-          jq -e 'type == "object"' apps/ai-agent/package.json > /dev/null
+          while read -r SUBMODULE REPO DIR; do
+            [ -n "$SUBMODULE" ] || continue
+            SUBMODULE_SHA=$(git ls-tree HEAD -- "$SUBMODULE" | awk '$1 == "160000" && $2 == "commit" { print $3 }')
+            if ! [[ "$SUBMODULE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "::error::$SUBMODULE is not a submodule at the PR head."
+              echo "::error::If the base branch has added it since this branch was created, merge the base branch into this one."
+              exit 1
+            fi
+            MANIFEST="$DIR/package.json"
+            MANIFEST="${MANIFEST#./}"
+            echo "$SUBMODULE/$MANIFEST at $SUBMODULE_SHA"
+            mkdir -p "$SUBMODULE/$DIR"
+            if ! gh api -H "Accept: application/vnd.github.raw+json" \
+              "repos/$REPO/contents/$MANIFEST?ref=${SUBMODULE_SHA}" < /dev/null > "$SUBMODULE/$MANIFEST"; then
+              echo "::error::Could not read $MANIFEST from $REPO at $SUBMODULE_SHA. Check that the commit is pushed and that PERSONAL_ACCESS_TOKEN can read $REPO. The deploys fetch the submodule with the same token."
+              exit 1
+            fi
+            jq -e 'type == "object"' "$SUBMODULE/$MANIFEST" > /dev/null
+          done <<< "$WORKSPACES"
 
-      - name: Rebuild ai-agent package.json from the base branch (pull request from a fork)
+      - name: Rebuild the submodules' package.json files from the base branch (pull request from a fork)
         if: github.event.pull_request.head.repo.full_name != github.repository
         env:
           BASE_REF: ${{ github.base_ref }}
@@ -88,16 +107,26 @@ jobs:
             exit 1
           fi
           git fetch --no-tags --depth=1 origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
-          if [ "$(git ls-tree HEAD -- apps/ai-agent)" != "$(git ls-tree "origin/${BASE_REF}" -- apps/ai-agent)" ]; then
-            echo "::error::apps/ai-agent records a different ai-agent commit than ${BASE_REF}. Pull requests from forks can't change the private ai-agent submodule."
-            echo "::error::If ${BASE_REF} has moved it since this branch was created, merge ${BASE_REF} into this branch and keep its apps/ai-agent commit."
-            exit 1
-          fi
-          mkdir -p apps/ai-agent
-          git show "origin/${BASE_REF}:package-lock.json" | jq -e '
-            .packages["apps/ai-agent"] // error("no apps/ai-agent entry in the base lockfile")
-            | del(.resolved, .link, .extraneous, .dev, .optional, .devOptional, .peer, .inBundle, .integrity)
-          ' > apps/ai-agent/package.json
+          while read -r SUBMODULE REPO DIR; do
+            [ -n "$SUBMODULE" ] || continue
+            BASE_ENTRY=$(git ls-tree "origin/${BASE_REF}" -- "$SUBMODULE")
+            if [ "$(git ls-tree HEAD -- "$SUBMODULE")" != "$BASE_ENTRY" ]; then
+              echo "::error::$SUBMODULE records a different commit than ${BASE_REF}. Pull requests from forks can't change a private submodule."
+              echo "::error::If ${BASE_REF} has moved it since this branch was created, merge ${BASE_REF} into this branch and keep its $SUBMODULE commit."
+              exit 1
+            fi
+            if [ -z "$BASE_ENTRY" ]; then
+              echo "$SUBMODULE is not in ${BASE_REF}; skipping $DIR."
+              continue
+            fi
+            WORKSPACE="$SUBMODULE/$DIR"
+            WORKSPACE="${WORKSPACE%/.}"
+            mkdir -p "$WORKSPACE"
+            git show "origin/${BASE_REF}:package-lock.json" | jq -e --arg workspace "$WORKSPACE" '
+              .packages[$workspace] // error("no \($workspace) entry in the base lockfile")
+              | del(.resolved, .link, .extraneous, .dev, .optional, .devOptional, .peer, .inBundle, .integrity)
+            ' > "$WORKSPACE/package.json"
+          done <<< "$WORKSPACES"
 
       - uses: actions/setup-node@v4
         with:
@@ -120,8 +149,8 @@ jobs:
           if ! git diff --exit-code -- package-lock.json; then
             echo ""
             echo "::error::package-lock.json is out of sync with the workspace tree."
-            echo "::error::This usually means the PR was generated without the ai-agent submodule populated."
-            echo "::error::A maintainer needs to regenerate the lockfile with the submodule initialized before this PR can merge."
+            echo "::error::This usually means the PR was generated without the ai-agent and mojishell submodules populated."
+            echo "::error::A maintainer needs to regenerate the lockfile with the submodules initialized before this PR can merge."
             exit 1
           fi
           echo "Lockfile is in sync."

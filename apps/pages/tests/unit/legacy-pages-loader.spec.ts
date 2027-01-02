@@ -15,6 +15,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { test, expect } from '@playwright/test';
 
+import { restoreRunner, withRunner } from '../helpers/codeExerciseEnv.helpers.ts';
 import { importWithStubs, routerArgs, stubModule } from '../helpers/dataRequest.helpers.ts';
 
 type Role = 'OWNER' | 'TEACHER' | 'ASSISTANT' | 'STUDENT';
@@ -83,7 +84,7 @@ export const ClassmojiService = {
       is_public: f().isPublic, content_path: 'pages/week-1', classroom_id: 'class-1',
       header_image_url: null, header_image_position: null,
       classroom: { id: 'class-1', slug: 'cs1', name: 'CS1', status: 'ACTIVE',
-        collab_enabled: f().collabEnabled, content_repo: 'content-cs1',
+        collab_enabled: f().collabEnabled, code_exercises_enabled: true, content_repo: 'content-cs1',
         git_organization: { provider: 'GITHUB', login: 'org' } },
     }),
   },
@@ -187,6 +188,7 @@ interface LoaderData {
   canEdit: boolean;
   legacyNotice: boolean;
   legacyReadOnly: boolean;
+  codeExercises: unknown;
 }
 
 let loader: (args: unknown) => Promise<LoaderData>;
@@ -487,6 +489,18 @@ test.describe('in-app page loader, a confined session', () => {
     expect(fakes.viewerCalls).toEqual([]);
     expect(data.canEdit).toBe(false);
     expect(data.shipped).toBe('reader');
+  });
+
+  test('its code exercises show their code only, on its own and another class’s page', async () => {
+    withRunner();
+    try {
+      const student = { userId: 'u', role: 'STUDENT' as const, gitFormat: 'json' as const };
+      expect((await view(student)).codeExercises).toMatchObject({ pageId: 'page-1' });
+      expect((await view({ ...student, confinedTo: 'class-1' })).codeExercises).toBeNull();
+      expect((await view({ ...student, confinedTo: 'class-2' })).codeExercises).toBeNull();
+    } finally {
+      restoreRunner();
+    }
   });
 
   test('a full session passes no confinement', async () => {

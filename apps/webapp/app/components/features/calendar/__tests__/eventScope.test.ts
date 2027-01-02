@@ -6,6 +6,7 @@
  * none of that makes these rules any clearer.
  */
 
+import dayjs from 'dayjs';
 import { describe, it, expect } from 'vitest';
 import {
   buildMovePayload,
@@ -15,6 +16,7 @@ import {
   isExpandedOccurrence,
   scopeCarriesLinks,
   linkSelectionChanged,
+  seriesEnd,
 } from '../eventScope';
 
 const BASE = { title: 'Lecture 3', start_time: '2026-09-21T14:00:00.000Z' };
@@ -176,6 +178,20 @@ describe('has the user touched the links or the star?', () => {
   });
 });
 
+describe('the end date the edit form sends', () => {
+  it.each(['2026-10-05', '2026-10-05T17:20:00.000Z'])(
+    'untouched, goes back as stored: %s',
+    stored => {
+      expect(seriesEnd(dayjs(stored), stored)).toBe(stored);
+    }
+  );
+
+  it('picked, is that day', () => {
+    expect(seriesEnd(dayjs('2026-10-12'), '2026-10-05')).toBe('2026-10-12');
+    expect(seriesEnd(dayjs('2026-10-12'), null)).toBe('2026-10-12');
+  });
+});
+
 describe('what a drag-to-move submits', () => {
   const START = new Date('2026-09-21T15:00:00.000Z');
   const END = new Date('2026-09-21T16:00:00.000Z');
@@ -189,35 +205,34 @@ describe('what a drag-to-move submits', () => {
     is_recurring: false,
   };
 
-  it('sends the new times and leaves the meeting link and description out', () => {
+  it('sends the new times and nothing else the event shows', () => {
     const payload = buildMovePayload(EVENT, START, END);
 
     expect(payload).toEqual({
-      title: 'Office hours',
-      event_type: 'OFFICE_HOURS',
       start_time: START.toISOString(),
       end_time: END.toISOString(),
-      location: 'Room 101',
-      recurrence_rule: null,
     });
-    expect(payload).not.toHaveProperty('meeting_link');
-    expect(payload).not.toHaveProperty('description');
   });
 
   it('moves a recurring occurrence on its own, named by an ISO date', () => {
-    const payload = buildMovePayload(
-      {
-        ...EVENT,
-        is_recurring: true,
-        recurrence_rule: { days: ['monday'] },
-        occurrence_date: new Date(OCCURRENCE),
-      },
-      START,
-      END
-    );
+    const occurrence = {
+      ...EVENT,
+      is_recurring: true,
+      recurrence_rule: { days: ['monday'] },
+      occurrence_date: new Date(OCCURRENCE),
+    };
+    const payload = buildMovePayload(occurrence, START, END);
 
     expect(payload).toMatchObject({ editScope: 'this_only', occurrenceDate: OCCURRENCE });
-    expect(payload).not.toHaveProperty('meeting_link');
-    expect(payload).not.toHaveProperty('description');
+    for (const field of [
+      'recurrence_rule',
+      'title',
+      'event_type',
+      'location',
+      'meeting_link',
+      'description',
+    ]) {
+      expect(payload).not.toHaveProperty(field);
+    }
   });
 });

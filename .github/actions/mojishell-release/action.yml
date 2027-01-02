@@ -1,0 +1,37 @@
+name: Build the Mojishell runner release
+description: Builds the staging runner release from vendor/mojishell and fails unless release-record.json is its record. Uploads nothing.
+
+# The caller checks out the repository with its submodules first, and must not
+# install anything at the root: a changed or new file in the submodule is
+# refused. Takes about 3 minutes and needs no credentials; the steps are the
+# ones in vendor/mojishell/deployments/README.md.
+#
+# The build and its plan (upload.json) are left in
+# vendor/mojishell/packages/runner-host/dist/deployments/classmoji-staging.
+
+runs:
+  using: composite
+  steps:
+    # Mojishell's own Node version, not the 24 the rest of this repository uses.
+    - name: Setup Node.js
+      uses: actions/setup-node@v4
+      with:
+        node-version-file: vendor/mojishell/.nvmrc
+
+    - name: Install Mojishell's dependencies
+      shell: bash
+      working-directory: vendor/mojishell
+      run: npm ci --ignore-scripts
+
+    - name: Build the release (dry run)
+      shell: bash
+      working-directory: vendor/mojishell
+      run: npm run deploy -- classmoji-staging --only-this-release
+
+    - name: Compare the committed record with the build
+      shell: bash
+      working-directory: vendor/mojishell
+      run: |
+        node scripts/release-record.mjs check \
+          --record "$GITHUB_WORKSPACE/packages/ui-components/src/mojishell/release-record.json" \
+          --against-plan packages/runner-host/dist/deployments/classmoji-staging/upload.json

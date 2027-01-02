@@ -1,5 +1,6 @@
 import { createContext, useContext } from 'react';
 
+import type { CodeExerciseRunner } from '@classmoji/ui-components/code-exercise';
 import type { FrameHosts } from '~/components/editor/blocks/safeFrame.ts';
 import { buildEmbeddedPageHref } from '~/routes/$classroomSlug/embedBridge.ts';
 import type { ReaderLinks, ReaderSurfaceKind } from '~/utils/readerPayload.ts';
@@ -47,6 +48,22 @@ export interface ReaderSurfaceValue {
    * is refused, and nothing is framed unsandboxed.
    */
   frameHosts: FrameHosts | null;
+  /**
+   * Where this page's code exercises run, or null where they only show their
+   * code: the class has them off, a class site, an LMS learner, a page render.
+   */
+  codeExercises: PageCodeExercises | null;
+}
+
+export interface PageCodeExercises {
+  runner: CodeExerciseRunner;
+  /** The page: a reader's own code is kept per page and block. */
+  pageId: string;
+  /**
+   * On a page being written: opens the author's dialog on a block. Exercises
+   * then show their code in the page and run only in that dialog.
+   */
+  edit?: (blockId: string, exercise: string) => void;
 }
 
 export const DEFAULT_READER_SURFACE: ReaderSurfaceValue = Object.freeze({
@@ -58,6 +75,7 @@ export const DEFAULT_READER_SURFACE: ReaderSurfaceValue = Object.freeze({
   classroomSlug: null,
   navigatePage: null,
   frameHosts: null,
+  codeExercises: null,
 }) as ReaderSurfaceValue;
 
 export const ReaderSurfaceContext = createContext<ReaderSurfaceValue>(DEFAULT_READER_SURFACE);

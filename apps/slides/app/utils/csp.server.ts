@@ -21,6 +21,7 @@
 
 import { createHash } from 'node:crypto';
 import { resolveCollabUrls } from '@classmoji/collab/env';
+import { resolveCodeExerciseRunner } from '@classmoji/services/code-exercises';
 import { GENERATED_DOC_SCRIPT_HASHES } from '@classmoji/services/slides';
 import { frameAncestorsSources } from '@classmoji/utils/lti-frame';
 import { sentryTunnelOrigin } from '@classmoji/utils/sentry';
@@ -72,6 +73,15 @@ export function framedBySelfOnly(url: URL): boolean {
 const DEV_HTTP = 'http://localhost:*';
 const DEV_WS = 'ws://localhost:*';
 
+/**
+ * A local code exercise runner's sites, which are not on `localhost`. A policy
+ * cannot name an IPv6 address, which its preview site is on: any host there.
+ */
+function localRunner(env: Env): string[] {
+  const runner = resolveCodeExerciseRunner(env);
+  return runner ? [runner.site, `http://*:${new URL(runner.preview).port}`] : [];
+}
+
 function directives(entries: Array<[string, Array<string | null | false>]>): string {
   return entries
     .map(([name, sources]) => {
@@ -113,7 +123,10 @@ export function appContentSecurityPolicy({
     ['object-src', ["'none'"]],
     ['base-uri', ["'none'"]],
     ['form-action', ["'self'", webapp]],
-    ['frame-src', ["'self'", 'https:', content, webapp, dev && DEV_HTTP]],
+    [
+      'frame-src',
+      ["'self'", 'https:', content, webapp, dev && DEV_HTTP, ...(dev ? localRunner(env) : [])],
+    ],
     ['worker-src', ["'self'", 'blob:']],
     [
       'connect-src',

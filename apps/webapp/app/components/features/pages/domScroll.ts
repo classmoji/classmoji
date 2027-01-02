@@ -16,3 +16,19 @@ export function nearestScroller(el: HTMLElement): HTMLElement {
   }
   return (document.scrollingElement ?? document.documentElement) as HTMLElement;
 }
+
+/**
+ * The height an `autoHeight` frame takes at a `classmoji:page-height` report.
+ * While something in the frame has the screen (a Code exercise, a video, a
+ * deck), the frame is as wide as the screen and its page may be shorter for
+ * it. It keeps its height then, so the scroll box around it stays tall enough
+ * for where the reader was; the page reports again when it is back.
+ */
+export function nextFrameHeight(
+  frame: HTMLIFrameElement | null,
+  current: number | null,
+  reported: number
+): number {
+  const fullScreen = frame !== null && document.fullscreenElement === frame;
+  return fullScreen ? Math.max(current ?? 0, reported) : reported;
+}

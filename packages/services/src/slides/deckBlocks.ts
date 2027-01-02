@@ -28,7 +28,12 @@
 
 // ─── Shared names ────────────────────────────────────────────────────────────
 
-export type DeckBlockType = 'svg' | 'html' | 'iframe';
+export type DeckBlockType = 'svg' | 'html' | 'iframe' | 'mojishell';
+
+/** The inside of a code exercise block (`data-block-type="mojishell"`); `script` as `jsonForScript` writes it. */
+export const codeExerciseEmbedMarkup = (script: string): string =>
+  '<div class="mojishell-embed"><script type="application/json" data-mojishell-exercise="">' +
+  `${script}</script></div>`;
 
 export const HTML_BLOCK_SELECTOR = '.sl-block[data-block-type="html"]';
 export const SVG_BLOCK_SELECTOR = '.sl-block[data-block-type="svg"]';

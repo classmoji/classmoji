@@ -169,6 +169,7 @@ A form's `responses_per_person` says how many times one person can respond to a 
 - Page comments: `page_comments_list`, `page_comment_create`, `page_comment_update`, `page_comment_delete`, `page_comment_react`, `page_comment_resolve`
 - Lexicon: `lexicon_list`, `lexicon_term_create`, `lexicon_term_update`, `lexicon_term_delete`, `lexicon_know_set`
 - Slide decks: `list_slides`, `slide_create`, `slide_update`, `slide_delete`, and a deck's slides with `deck_outline`, `deck_get`, `deck_apply`, `deck_render`, `deck_preview_accept`, `deck_preview_discard`
+- [Code exercises](/docs/instructors/pages#code-exercises) in both: `page_content_apply` takes a `codeExercise` block and `deck_apply` a `mojishell` block, each with the same `exercise`: a starter, a title and the files. For example `{ "starter": "python", "title": "Squares", "files": [{ "path": "main.py", "content": "print(1)" }] }`. An exercise that could not run is refused with the reason
 - Showing where you are in a page or deck people are editing live: `page_cursor_set`, `deck_cursor_set`
 - Media files: `media_list`, `media_delete`, `file_upload_start`, `file_upload_finish`, `file_upload_status`, `file_import_url`, `file_download_url`
 - Searching and reading course content: `content_search`, `content_list`, `content_get`
@@ -187,7 +188,7 @@ A form's `responses_per_person` says how many times one person can respond to a 
 
 **Classroom settings**
 
-- `classroom_settings_update`, `classroom_status_update`, `org_repo_settings_update`
+- `classroom_settings_update` (also turns code exercises on or off), `classroom_status_update`, `org_repo_settings_update`
 
 **The Classmoji feedback board**
 

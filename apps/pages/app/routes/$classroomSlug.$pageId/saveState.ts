@@ -62,6 +62,8 @@ export interface SaveFetcherData {
    * sent with a `code`.
    */
   notWritable?: boolean;
+  /** The save was refused for a code exercise; `error` is the sentence to show. */
+  badExercise?: boolean;
 }
 
 export interface SaveMergeReport {
@@ -132,14 +134,13 @@ export function isTermMarkRefusal(data: SaveFetcherData | undefined): boolean {
 
 /**
  * The sentence to show beside the failed status when a save was refused for
- * its size (`tooLarge`) or for what it carries (`notWritable`): the server's
- * own. Null for any other answer, whose text comes from wherever the save
- * failed, so the header's status is all it shows.
+ * its size (`tooLarge`) or for what it carries (`notWritable`, `badExercise`):
+ * the server's own. Null for any other answer, whose text comes from wherever
+ * the save failed, so the header's status is all it shows.
  */
 export function saveRefusalNotice(data: SaveFetcherData | undefined): string | null {
-  return (data?.tooLarge || data?.notWritable) && typeof data.error === 'string' && data.error
-    ? data.error
-    : null;
+  const says = data?.tooLarge || data?.notWritable || data?.badExercise;
+  return says && typeof data.error === 'string' && data.error ? data.error : null;
 }
 
 /**

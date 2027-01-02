@@ -6,6 +6,7 @@ import { IconExternalLink } from '@tabler/icons-react';
 import { namedAction } from '~/utils/namedAction.server';
 
 import { ClassmojiService, ClassroomSettingsEntitlementError } from '@classmoji/services';
+import { codeExercisesConfigured } from '@classmoji/services/code-exercises';
 import getPrisma from '@classmoji/database';
 import { getContentRepoName } from '@classmoji/utils';
 import { SettingSection, TextLink } from '~/components';
@@ -20,6 +21,7 @@ import {
 import { collabServerEnv, notifyCollabFlag } from '~/utils/collab.server';
 import { pickSettings } from '~/utils/pickSettings';
 import { classroomForClient } from '~/utils/classroomForClient';
+import { setCodeExercises } from './codeExercises.server';
 import { setLiveEditing } from './liveEditing.server';
 import { auditActor } from '~/utils/auditActor.server';
 import type { Route } from './+types/route';
@@ -44,11 +46,13 @@ export const loader = async ({ params, request }: Route.LoaderArgs) => {
     // Whether this deployment has a live editing server at all; without one
     // the switch can only be turned off.
     liveEditingAvailable: collabServerEnv() !== null,
+    // Without a runner on this deployment the code exercise switch is not shown.
+    codeExercisesAvailable: codeExercisesConfigured(),
   };
 };
 
 const SettingsContent = ({ loaderData }: Route.ComponentProps) => {
-  const { organization, liveEditingAvailable } = loaderData;
+  const { organization, liveEditingAvailable, codeExercisesAvailable } = loaderData;
   const { class: classSlug } = useParams();
   const { modal } = App.useApp();
 
@@ -98,6 +102,17 @@ const SettingsContent = ({ loaderData }: Route.ComponentProps) => {
   const handleLiveEditingToggle = (checked: boolean) => {
     fetcher!.submit(
       { _action: 'saveLiveEditing', enabled: checked },
+      {
+        method: 'POST',
+        encType: 'application/json',
+        action: `/admin/${classSlug}/settings/content`,
+      }
+    );
+  };
+
+  const handleCodeExercisesToggle = (checked: boolean) => {
+    fetcher!.submit(
+      { _action: 'saveCodeExercises', enabled: checked },
       {
         method: 'POST',
         encType: 'application/json',
@@ -241,6 +256,24 @@ const SettingsContent = ({ loaderData }: Route.ComponentProps) => {
         </Form>
       </SettingSection>
 
+      {/* Code exercises (Classroom.code_exercises_enabled) */}
+      {codeExercisesAvailable && (
+        <SettingSection
+          title="Code exercises"
+          description="Add code to pages and slides that students can edit and run. When this is off, exercises show their code only."
+        >
+          <Form layout="vertical" className="w-3/4">
+            <Form.Item label="Enable code exercises" htmlFor="code-exercises-switch">
+              <Switch
+                id="code-exercises-switch"
+                checked={organization.code_exercises_enabled === true}
+                onChange={handleCodeExercisesToggle}
+              />
+            </Form.Item>
+          </Form>
+        </SettingSection>
+      )}
+
       {/* Slides Section */}
       <SettingSection
         title="Slides"
@@ -332,6 +365,24 @@ export const action = async ({ params, request }: Route.ActionArgs) => {
               select: { id: true },
             }),
           notifyCollab: (classroomId, enabled) => notifyCollabFlag(classroomId, enabled),
+          audit: entry => addClassroomAuditLog({ request, ...entry }),
+        }
+      );
+    },
+
+    // Whether pages and decks run code exercises. Same gate as the rest of
+    // this action; the write and the audit row are in codeExercises.server.ts.
+    async saveCodeExercises() {
+      return setCodeExercises(
+        { classroom, userId, role: membership?.role, enabled: data.enabled },
+        {
+          configured: () => codeExercisesConfigured(),
+          writeFlag: (classroomId, enabled) =>
+            getPrisma().classroom.update({
+              where: { id: classroomId },
+              data: { code_exercises_enabled: enabled },
+              select: { id: true },
+            }),
           audit: entry => addClassroomAuditLog({ request, ...entry }),
         }
       );

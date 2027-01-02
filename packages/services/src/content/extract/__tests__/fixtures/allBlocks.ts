@@ -241,6 +241,23 @@ export const ALL_BLOCKS: unknown[] = [
     children: [],
   },
   {
+    id: 'b-code-exercise',
+    type: 'codeExercise',
+    props: {
+      exercise: JSON.stringify({
+        format: 'NOISE_EXERCISE_FORMAT',
+        title: 'EXERCISE_TITLE',
+        instructions: 'EXERCISE_INSTRUCTIONS',
+        files: [
+          { path: 'main.js', content: 'EXERCISE_CODE();', role: 'starter' },
+          { path: 'check.js', content: 'NOISE_HIDDEN_CODE();', role: 'hidden' },
+        ],
+        entry: 'main.js',
+      }),
+    },
+    children: [],
+  },
+  {
     id: 'b-profile',
     type: 'profile',
     props: {
@@ -342,6 +359,9 @@ export const EXPECTED_TEXT = [
   'COLUMN_PARAGRAPH_TEXT',
   'TERMINAL_CODE npm run dev',
   'TERMINAL_TITLE',
+  'EXERCISE_TITLE',
+  'EXERCISE_INSTRUCTIONS',
+  'EXERCISE_CODE();',
   'PROFILE_NAME',
   'PROFILE_TITLE',
   'PROFILE_LINKS',
@@ -377,6 +397,8 @@ export const EXPECTED_ABSENT = [
   'NOISE_EMBED_TYPE',
   'NOISE_PROFILE_IMAGE',
   'NOISE_BLOCKED_ENTRY',
+  'NOISE_EXERCISE_FORMAT',
+  'NOISE_HIDDEN_CODE',
   // A locked section's body: titles of nested locks included.
   'LOCKED_BODY_TEXT',
   'LOCKED_PAGELINK_TARGET_ID',

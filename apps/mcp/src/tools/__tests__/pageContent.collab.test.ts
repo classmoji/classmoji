@@ -520,6 +520,32 @@ describe('live apply', () => {
     });
   });
 
+  it('a code exercise is sent whole, not as the starter the client named', async () => {
+    const exercise = { starter: 'python', title: 'Squares' };
+    await pageContentApplyTool.handler(
+      {
+        classroom: 'org/x',
+        page_id: PAGE_ID,
+        expected_sha: 'live:1.7',
+        ops: [
+          {
+            op: 'insert',
+            blocks: [{ type: 'codeExercise', props: { exercise } }],
+            position: { at: 'end' },
+          },
+        ],
+      } as never,
+      CTX
+    );
+    const [op] = (calls.find(call => call.method === 'POST')?.body?.ops ?? []) as Array<{
+      blocks: Array<{ props: { exercise: string } }>;
+    }>;
+    expect(JSON.parse(op.blocks[0].props.exercise)).toMatchObject({
+      title: 'Squares',
+      revision: 1,
+    });
+  });
+
   it('accepts a bare version number as expected_sha', async () => {
     const result = parse(
       await pageContentApplyTool.handler(
@@ -1014,6 +1040,30 @@ describe('preview mode with live editing', () => {
     });
     // Nothing goes into the live document (only the preview notice is posted).
     expect(calls.some(call => call.path.endsWith('/ops'))).toBe(false);
+  });
+
+  it('a block not in the last saved version yet is named, an exercise too', async () => {
+    mocks.pageFindById.mockResolvedValue(LIVE_PAGE);
+    const props = { exercise: { title: 'New' } };
+    for (const block of [UPDATE_OP.block, { type: 'codeExercise', props }]) {
+      await expect(
+        pageContentApplyTool.handler(
+          {
+            classroom: 'org/x',
+            page_id: PAGE_ID,
+            expected_sha: 'live:1.7',
+            ops: [{ op: 'update', id: 'new1', block }],
+          },
+          CTX
+        )
+      ).rejects.toMatchObject({
+        kind: 'invalid_params',
+        message:
+          "Unknown block id 'new1' in update op. A preview starts from the last saved version, " +
+          "which may not have recently added blocks yet — retry shortly or use mode: 'live'.",
+      });
+    }
+    expect(mocks.savePageContent).not.toHaveBeenCalled();
   });
 
   it('stacking onto an existing preview needs the preview sha, not a live version', async () => {

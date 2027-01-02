@@ -47,6 +47,7 @@ The repository is an npm workspaces + Turbo monorepo (Node 24+).
 | `packages/content-signing` | Signing and verification of content URLs and render tokens |
 | `packages/content` | Re-export shim over `packages/services` |
 | `packages/workers` | Glue for running a React Router app on Cloudflare Workers |
+| `vendor/mojishell/packages/{contract,core,react}` | Private submodule: runnable code exercises, imported only through `@classmoji/ui-components/mojishell` (browser) and `@classmoji/services/code-exercise-check` (server) |
 
 ## How a request flows
 

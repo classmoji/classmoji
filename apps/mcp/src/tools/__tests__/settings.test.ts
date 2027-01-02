@@ -14,8 +14,8 @@
  * settings and name together, with the serviceActor), which writes the audit
  * row; the stand-in below hands its two halves to `updateSettings` and
  * `classroomUpdate`, so the payload assertions read what each half was given.
- * The tools write no row of their own: the rows are pinned in
- * packages/services settingsAudit.integration.test.ts.
+ * The tools write no row of their own, except for the code exercises switch:
+ * the rows are pinned in packages/services settingsAudit.integration.test.ts.
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -34,6 +34,11 @@ const mocks = vi.hoisted(() => ({
   clearRevokedTokenForUser: vi.fn(),
   getGitProvider: vi.fn(),
   auditCreate: vi.fn(),
+  codeExercisesConfigured: vi.fn(),
+}));
+
+vi.mock('@classmoji/services/code-exercises', () => ({
+  codeExercisesConfigured: () => mocks.codeExercisesConfigured(),
 }));
 
 // Stand-in with the service's contract (the real one is tested in services).
@@ -446,6 +451,7 @@ describe('classroom_settings_update', () => {
 
   it('keeps its description under the 1,500-byte cut', () => {
     expect(Buffer.byteLength(classroomSettingsUpdateTool.description, 'utf8')).toBeLessThan(1500);
+    expect(classroomSettingsUpdateTool.description).toContain('code exercises');
     expect(classroomSettingsUpdateTool.description).toContain('show_grades_to_students');
     expect(classroomSettingsUpdateTool.description).toContain('final_grades_released');
     // The estimate never shows the override; only the released final grade does.
@@ -460,6 +466,64 @@ describe('classroom_settings_update', () => {
     expect(schema.safeParse({ ...base, late_penalty_points_per_hour: -0.5 }).success).toBe(false);
     expect(schema.safeParse({ ...base, late_penalty_points_per_hour: 2.5 }).success).toBe(true);
     expect(schema.safeParse({ ...base, name: '   ' }).success).toBe(false);
+  });
+});
+
+describe('classroom_settings_update — code exercises', () => {
+  const ctxWith = (enabled: boolean) =>
+    ({
+      ...CTX,
+      classroom: { ...CTX.classroom, classroom: { settings: {}, code_exercises_enabled: enabled } },
+    }) as unknown as ToolContext;
+  const set = (args: Record<string, unknown>, ctx: ToolContext) =>
+    classroomSettingsUpdateTool.handler({ classroom: 'org/w26', ...args }, ctx);
+
+  beforeEach(() => mocks.codeExercisesConfigured.mockReturnValue(true));
+
+  it.each([true, false])('sets the switch to %s with the web action’s row', async enabled => {
+    const result = await set({ code_exercises_enabled: enabled }, ctxWith(!enabled));
+    expect(mocks.classroomUpdate).toHaveBeenCalledExactlyOnceWith('class-1', {
+      code_exercises_enabled: enabled,
+    });
+    expect(mocks.updateClassroomSettings).not.toHaveBeenCalled();
+    expect(mocks.auditCreate).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        classroom_id: 'class-1',
+        resource_type: 'CONTENT_SETTINGS',
+        resource_id: 'class-1',
+        action: 'UPDATE',
+        data: expect.objectContaining({
+          tool: 'classroom_settings_update',
+          field: 'code_exercises_enabled',
+          from: !enabled,
+          value: enabled,
+        }),
+      })
+    );
+    expect(parse(result)).toEqual({
+      success: true,
+      updated_fields: ['code_exercises_enabled'],
+      settings: { code_exercises_enabled: enabled },
+    });
+  });
+
+  it('writes nothing when it is so already', async () => {
+    await set({ code_exercises_enabled: true }, ctxWith(true));
+    expect(mocks.classroomUpdate).not.toHaveBeenCalled();
+    expect(mocks.auditCreate).not.toHaveBeenCalled();
+  });
+
+  it('where code cannot run: on is refused before anything is saved, off is not', async () => {
+    mocks.codeExercisesConfigured.mockReturnValue(false);
+    await expect(
+      set({ code_exercises_enabled: true, show_pages: false }, ctxWith(false))
+    ).rejects.toMatchObject({
+      kind: 'invalid_params',
+      message: 'Code exercises are not available on this server.',
+    });
+    expect(mocks.updateClassroomSettings).not.toHaveBeenCalled();
+    await set({ code_exercises_enabled: false }, ctxWith(true));
+    expect(mocks.classroomUpdate).toHaveBeenCalledTimes(1);
   });
 });
 
