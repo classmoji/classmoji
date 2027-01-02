@@ -121,6 +121,28 @@ it('lets the page, and a deck opened in its frame, go full screen', () => {
   expect(frame().getAttribute('allow')).toBe(`clipboard-write; fullscreen ${PAGES_URL} ${SLIDES}`);
 });
 
+// A full-screen frame is out of the flow, and the page in it may be shorter at
+// the screen's width. MUTATION: no height on the box, or take every report → this fails.
+it('keeps its height while the frame has the whole screen', () => {
+  mount({ autoHeight: true });
+  const report = (height: number) =>
+    send({ type: 'classmoji:page-height', classroomSlug: 'cs52', height });
+  const heights = () => [frame().parentElement?.style.minHeight, frame().style.height];
+  report(5000);
+  expect(heights()).toEqual(['5000px', '5000px']);
+  Object.defineProperty(document, 'fullscreenElement', { configurable: true, value: frame() });
+  try {
+    report(4000);
+    expect(heights()).toEqual(['5000px', '5000px']);
+    report(5200);
+    expect(heights()).toEqual(['5200px', '5200px']);
+  } finally {
+    Reflect.deleteProperty(document, 'fullscreenElement');
+  }
+  report(4000);
+  expect(heights()).toEqual(['4000px', '4000px']);
+});
+
 describe('PageViewPanel and a deck’s back arrow', () => {
   // MUTATION: drop the deck-back branch → the frame stays on the deck; this fails.
   it('shows again, in a new frame, the page the deck was opened from', () => {
