@@ -6,6 +6,7 @@ import { useFetcher } from 'react-router';
 import { Button, DatePicker, Drawer, Form, Input, InputNumber, Radio, Select, Spin } from 'antd';
 import WithAddon from '~/components/ui/inputs/WithAddon';
 import SectionRule from '~/components/ui/display/SectionRule';
+import SegmentedControl from '~/components/ui/SegmentedControl';
 import TextLink from '~/components/ui/links/TextLink';
 import { IconAlertTriangle, IconArrowRight } from '@tabler/icons-react';
 import dayjs, { type Dayjs } from 'dayjs';
@@ -14,17 +15,11 @@ import {
   DEFAULT_FEEDBACK_PLACE,
   isFeedbackPlace,
   isOfferedFeedbackPlace,
+  studentsWithoutGit,
   titleToIdentifier,
   type FeedbackPlace,
 } from '@classmoji/utils';
 import useStore from '~/store';
-import {
-  HANDIN_FILE_MAX_BYTES,
-  HANDIN_MAX_FILES,
-  HANDIN_SUBMISSION_MAX_BYTES,
-  studentsWithoutGit,
-} from '@classmoji/utils';
-import { formatBytes } from '~/components/features/media/mediaUploadOptions';
 
 import { type AssignmentRowData } from './AssignmentsTable';
 import { groupTemplateOptions, type TemplateRepository } from '~/utils/templateSearch';
@@ -236,6 +231,10 @@ const AssignmentFormModal = ({
   const noRepos = useStore(state => studentsWithoutGit(state.classroom));
   const [kind, setKind] = useState<AssignmentKind>('REPO');
   const [mode, setMode] = useState<SubmissionMode>('REPO');
+  // Hand-in only: the free-text "description" field becomes a supplementary
+  // note once a page is linked (see linkedPageIds below), collapsed by
+  // default unless it already holds text.
+  const [showSubmissionNotes, setShowSubmissionNotes] = useState(false);
   // Where feedback goes (REPO only). Null while editing an assignment whose
   // place this screen was not given: nothing is selected, and nothing is sent
   // unless one is picked.
@@ -413,6 +412,7 @@ const AssignmentFormModal = ({
     const nextSource: RepoSource = presetRepositoryId ? 'existing' : 'new';
     setRepoSource(nextSource);
     setTemplateQuery('');
+    setShowSubmissionNotes(Boolean(assignment?.type === 'SUBMISSION' && assignment?.description));
     form.setFieldsValue({
       repo_source: nextSource,
       repo_name: assignment?.title ?? '',
@@ -615,6 +615,44 @@ const AssignmentFormModal = ({
         </div>
       )}
       <Form form={form} layout="vertical" className="mt-2">
+        {/* Only a question when the caller has not already answered it (as
+            "Add item" does, one kind per menu entry). Nothing to pick when
+            the classroom has no repos either: every new assignment is then
+            a hand-in. */}
+        {!isEdit && !noRepos && !presetKind && (
+          <Form.Item label="Kind" className="mb-5">
+            <SegmentedControl
+              variant="toggle"
+              activeKey={kind}
+              onChange={next => {
+                setKind(next);
+                // Fields the old kind owned don't carry meaning for the new
+                // one — cleared so a stale value never reaches the create.
+                setRepoSource('new');
+                setMode('REPO');
+                setFeedbackPlace(DEFAULT_FEEDBACK_PLACE);
+                setShowSubmissionNotes(false);
+                form.setFieldsValue({
+                  type: next,
+                  target_id: undefined,
+                  template: undefined,
+                  repo_source: 'new',
+                  is_team: false,
+                  team_formation_mode: 'INSTRUCTOR',
+                  max_team_size: undefined,
+                  tag_id: undefined,
+                  submission_mode: 'REPO',
+                });
+              }}
+              items={[
+                { key: 'REPO', label: terms.Repo },
+                { key: 'SUBMISSION', label: 'File upload' },
+                { key: 'FORM', label: 'Form' },
+              ]}
+            />
+          </Form.Item>
+        )}
+
         <Form.Item
           name="title"
           label="Assignment title"
@@ -950,16 +988,6 @@ const AssignmentFormModal = ({
           </Form.Item>
         )}
 
-        {kind === 'SUBMISSION' && (
-          <Form.Item
-            name="description"
-            label="Instructions"
-            extra={`Shown to students once the assignment opens. They upload up to ${HANDIN_MAX_FILES} files (${formatBytes(HANDIN_FILE_MAX_BYTES)} each, ${formatBytes(HANDIN_SUBMISSION_MAX_BYTES)} in all; a zip for a project), with optional notes, and may submit again until it is graded. Work submitted after the deadline is marked late.`}
-          >
-            <Input.TextArea rows={5} />
-          </Form.Item>
-        )}
-
         <div className="grid grid-cols-1 md:grid-cols-2 gap-x-4">
           <Form.Item name="page_ids" label="Linked pages">
             <Select
@@ -979,7 +1007,7 @@ const AssignmentFormModal = ({
           </Form.Item>
         </div>
 
-        {kind === 'REPO' && (
+        {(kind === 'REPO' || kind === 'SUBMISSION') && (
           <>
             <Form.Item
               name="instructions_page_id"
@@ -999,6 +1027,30 @@ const AssignmentFormModal = ({
                 <IconAlertTriangle size={14} className="shrink-0" />
                 This page is still a draft — students won&apos;t see it until it&apos;s published.
               </div>
+            )}
+          </>
+        )}
+
+        {kind === 'SUBMISSION' && (
+          <>
+            {showSubmissionNotes ? (
+              <Form.Item
+                name="description"
+                label="Submission notes (optional)"
+                extra="For something the instructions page doesn't cover — e.g. file naming or packaging – or full instructions if they don't warrant a full page (just one or two lines)."
+              >
+                <Input.TextArea
+                  rows={3}
+                  placeholder="Do not submit any binaries. Do not include your build folder in the zip file."
+                />
+              </Form.Item>
+            ) : (
+              <TextLink
+                className="-mt-2 mb-4 inline-block"
+                onClick={() => setShowSubmissionNotes(true)}
+              >
+                + Add submission notes
+              </TextLink>
             )}
           </>
         )}

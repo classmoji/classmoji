@@ -423,8 +423,9 @@ export const assignmentUpdateTool: ToolDefinition<AssignmentUpdateArgs> = {
       .nullable()
       .optional()
       .describe(
-        "Repo assignments only: pins a linked page (must already be linked) as this assignment's " +
-          'instructions page. null clears the pin, falling back to the first linked page. Owner only'
+        "Repo and hand-in (submission) assignments only: pins a linked page (must already be " +
+          "linked) as this assignment's instructions page. null clears the pin, falling back to " +
+          'the first linked page. Owner only'
       ),
   },
   handler: async (args, ctx) => {
@@ -520,9 +521,18 @@ export const assignmentUpdateTool: ToolDefinition<AssignmentUpdateArgs> = {
     if (assignment.type !== 'REPO' && args.feedback_place !== undefined) {
       throw new ToolError('invalid_params', feedbackPlaceMessage('not_repo'));
     }
-    // Only a repo assignment has an instructions page (student.$class.assignments_.$id is REPO only).
-    if (assignment.type !== 'REPO' && args.instructions_page_id !== undefined) {
-      throw new ToolError('invalid_params', 'instructions_page_id is for repo assignments only');
+    // Only REPO and SUBMISSION assignments have an instructions page
+    // (student.$class.assignments_.$id and student.$class.handins.$id); QUIZ
+    // and FORM keep their own dedicated screens untouched.
+    if (
+      assignment.type !== 'REPO' &&
+      assignment.type !== 'SUBMISSION' &&
+      args.instructions_page_id !== undefined
+    ) {
+      throw new ToolError(
+        'invalid_params',
+        'instructions_page_id is for repo and hand-in (submission) assignments only'
+      );
     }
 
     // Per-field tier: OWNER-only fields for this type need an OWNER membership

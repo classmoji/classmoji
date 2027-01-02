@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useFetcher, useNavigate, useSearchParams } from 'react-router';
-import { Input, Select, Switch } from 'antd';
+import { Input, Select, Switch, Tooltip } from 'antd';
 import dayjs from 'dayjs';
 import {
   IconChevronLeft,
   IconChevronRight,
   IconDownload,
+  IconEyeOff,
   IconMessage,
   IconX,
 } from '@tabler/icons-react';
@@ -28,10 +29,13 @@ import Emoji from '~/components/ui/display/Emoji';
 import { formatBytes } from '~/components/features/media/mediaUploadOptions';
 import { HandInFilePreview } from '~/components/features/handins/HandInFileViewer';
 import BreadcrumbTrail from '~/components/ui/links/BreadcrumbTrail';
+import TextLink from '~/components/ui/links/TextLink';
 import SearchInput from '~/components/ui/inputs/SearchInput';
 import SegmentedControl from '~/components/ui/SegmentedControl';
 import FileTypeIcon from '~/components/features/handins/FileTypeIcon';
 import SubmissionComments from '~/components/features/handins/SubmissionComments';
+import AssignmentFormModal from '~/components/features/assignments/AssignmentFormModal';
+import type { AssignmentRowData } from '~/components/features/assignments/AssignmentsTable';
 import { readLimitedJson } from '~/utils/limitedJson.server';
 import type { Route } from './+types/route';
 
@@ -62,6 +66,22 @@ export const loader = async ({ params, request, url }: Route.LoaderArgs) => {
     viewerId: userId,
   });
   if (!listed) throw new Response('Assignment not found', { status: 404 });
+
+  const [primaryPages, editAssignment, modules, candidates, tags] = await Promise.all([
+    // Draft-inclusive, unlike the student instructions screen: the teaching
+    // team still needs to reach a not-yet-published instructions page from here.
+    ClassmojiService.page.findFirstLinkedByAssignmentIds([listed.assignment.id], {
+      classroomId: classroom.id,
+    }),
+    // The same shape REPO's assignment page edits, for the same "Edit
+    // assignment" modal (AssignmentFormModal reads it as AssignmentRowData).
+    ClassmojiService.assignment.findByIdInClassroom(listed.assignment.id, classroom.id),
+    ClassmojiService.module.findByClassroomSlug(classSlug),
+    ClassmojiService.module.getCandidateContent(classroom.id),
+    ClassmojiService.organizationTag.findByClassroomId(classroom.id),
+  ]);
+  if (!editAssignment) throw new Response('Assignment not found', { status: 404 });
+  const instructionsPage = primaryPages[listed.assignment.id] ?? null;
 
   const selectedId = url.searchParams.get('s');
   const detail = selectedId
@@ -100,12 +120,16 @@ export const loader = async ({ params, request, url }: Route.LoaderArgs) => {
     assignment: {
       id: listed.assignment.id,
       title: listed.assignment.title,
+      weight: listed.assignment.weight,
+      isExtraCredit: listed.assignment.is_extra_credit,
       studentDeadline: listed.assignment.student_deadline,
+      graderDeadline: listed.assignment.grader_deadline,
       gradesReleased: listed.assignment.grades_released,
       isPublished: listed.assignment.is_published,
       // A team assignment: one row and one submission per team.
       isTeam: listed.assignment.team_tag_id !== null,
     },
+    instructionsPage,
     rows: listed.rows,
     viewerId: userId,
     selected,
@@ -115,6 +139,13 @@ export const loader = async ({ params, request, url }: Route.LoaderArgs) => {
       .map(([emoji]) => emoji),
     canGrade: writable,
     canRelease: writable && (role === 'OWNER' || role === 'TEACHER'),
+    // Same gate REPO's assignment page uses for its own "Edit assignment".
+    canEdit: rolePrefix === 'admin' || rolePrefix === 'teacher',
+    editAssignment,
+    modules: modules.map(m => ({ id: m.id, title: m.title })),
+    candidatePages: candidates.pages,
+    candidateSlides: candidates.slides,
+    tags: tags.map(t => ({ id: t.id, name: t.name })),
   };
 };
 
@@ -338,9 +369,28 @@ const memberNames = (team: { members: { name: string | null }[] } | null): strin
  * and next along the roster. No drawer and no pop-up.
  */
 const HandInsPage = ({ loaderData }: Route.ComponentProps) => {
-  const { classSlug, rolePrefix, assignment, rows, selected, scale, canGrade, canRelease } =
-    loaderData;
+  const {
+    classSlug,
+    rolePrefix,
+    assignment,
+    instructionsPage,
+    rows,
+    selected,
+    scale,
+    canGrade,
+    canRelease,
+    canEdit,
+    editAssignment,
+    modules,
+    candidatePages,
+    candidateSlides,
+    tags,
+  } = loaderData;
   const [searchParams, setSearchParams] = useSearchParams();
+  const [editing, setEditing] = useState(canEdit && searchParams.get('edit') === '1');
+  // Where the instructions-page link sends its own `&from=`, same lookup the
+  // breadcrumb's backTo/backLabel used in the loader.
+  const navFrom = navFromItem(searchParams.toString());
   const navigate = useNavigate();
   const callout = useCallout();
   const fetcher = useFetcher<ActionResult>();
@@ -481,17 +531,59 @@ const HandInsPage = ({ loaderData }: Route.ComponentProps) => {
         />
         <div className="flex flex-wrap items-start justify-between gap-3 mb-4">
           <div className="min-w-0">
-            <h1 className="text-xl font-semibold text-ink-1 truncate">{assignment.title}</h1>
-            <div className="mt-1 flex flex-wrap items-center gap-2 text-sm text-ink-3">
-              <Pill hue="teal">File upload</Pill>
-              {!assignment.isPublished && <Pill hue="neutral">Draft</Pill>}
-              {assignment.studentDeadline && <span>Due {fmt(assignment.studentDeadline)}</span>}
+            <h1 className="text-2xl font-bold text-ink-1 truncate">{assignment.title}</h1>
+            <div className="mt-1 flex flex-wrap items-center gap-x-5 gap-y-1 text-sm text-ink-3">
+              <span className="flex items-center gap-2">
+                <Pill hue="teal">File upload</Pill>
+                {!assignment.isPublished && <Pill hue="neutral">Draft</Pill>}
+              </span>
+              <span className="inline-flex items-center gap-1">
+                Instructions{' '}
+                {instructionsPage ? (
+                  <>
+                    <TextLink
+                      to={`/${rolePrefix}/${classSlug}/pages/${instructionsPage.id}?assignmentId=${assignment.id}${navFrom ? `&from=${navFrom.section}` : ''}`}
+                      important
+                    >
+                      {instructionsPage.title}
+                    </TextLink>
+                    {instructionsPage.is_draft && (
+                      <Tooltip title="Draft — not visible to students yet">
+                        <IconEyeOff size={14} className="text-ink-4 shrink-0" />
+                      </Tooltip>
+                    )}
+                  </>
+                ) : (
+                  <span className="text-ink-1 font-medium">No instructions yet</span>
+                )}
+              </span>
+              <span>
+                Due{' '}
+                <span className="text-ink-1 font-medium">
+                  {fmt(assignment.studentDeadline) ?? 'No deadline'}
+                </span>
+              </span>
+              <span>
+                Grading due{' '}
+                <span className="text-ink-1 font-medium">
+                  {fmt(assignment.graderDeadline) ?? 'No deadline'}
+                </span>
+              </span>
+              <span>
+                Weight <span className="text-ink-1 font-medium">{assignment.weight}%</span>
+                {assignment.isExtraCredit && (
+                  <Pill hue="mint" className="ml-1">
+                    EC
+                  </Pill>
+                )}
+              </span>
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             {releaseControl}
+            {canEdit && <Button onClick={() => setEditing(true)}>Edit assignment</Button>}
             <Button
-              variant="primary"
+              variant={first?.submission ? 'primary' : 'ghost'}
               disabled={!first?.submission}
               onClick={() => first?.submission && open(first.submission.id)}
             >
@@ -672,6 +764,20 @@ const HandInsPage = ({ loaderData }: Route.ComponentProps) => {
             />
           </Panel>
         )}
+
+        <AssignmentFormModal
+          open={editing}
+          onClose={() => setEditing(false)}
+          classSlug={classSlug}
+          modules={modules}
+          repositories={[]}
+          forms={[]}
+          pages={candidatePages}
+          slides={candidateSlides}
+          boundFormIds={new Set()}
+          tags={tags}
+          assignment={editAssignment as unknown as AssignmentRowData}
+        />
       </div>
     );
   }

@@ -1,5 +1,13 @@
 import type { LinkedMaterial } from '@classmoji/services';
-import type { CourseworkMaterial } from '~/components/features/assignments/CourseworkMaterials';
+
+/** A published page or slide deck linked to a coursework row's assignment, with where it opens. */
+export interface CourseworkMaterial {
+  kind: 'PAGE' | 'SLIDE';
+  id: string;
+  title: string;
+  /** The pages app for a page, the slides app for a deck. */
+  href: string;
+}
 
 /**
  * Where each linked page and deck opens, built the way the Modules page builds

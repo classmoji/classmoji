@@ -153,15 +153,17 @@ const SubmissionComments = ({
       className={`rounded-2xl bg-panel ring-1 ring-line p-4 flex flex-col gap-4 ${className ?? ''}`}
     >
       <div>
-        <h2 className="text-sm font-semibold text-ink-1">Comments</h2>
+        <h2 className="text-sm font-semibold text-ink-1">
+          {studentId && studentId !== viewerId ? 'Comments' : 'Have a question about this assignment?'}
+        </h2>
         <p className="text-xs text-ink-3">
           {studentId && studentId !== viewerId
             ? team
-              ? 'Only this team and the teaching team see these.'
-              : 'Only this student and the teaching team see these.'
+              ? 'Asked anytime, separate from the notes submitted with the work. Only this team and the teaching team see these.'
+              : 'Asked anytime, separate from the notes submitted with the work. Only this student and the teaching team see these.'
             : team
-              ? 'Only your team and your teaching team see these.'
-              : 'Only you and your teaching team see these.'}
+              ? 'Ask anytime, even before submitting — separate from the notes your team submits with its work. Only your team and your teaching team see these.'
+              : 'Ask anytime, even before submitting — separate from the notes you submit with your work. Only you and your teaching team see these.'}
         </p>
       </div>
 
@@ -174,7 +176,6 @@ const SubmissionComments = ({
       ) : comments.length === 0 ? (
         <div className="py-6 text-center text-ink-3">
           <div className="text-sm font-medium">No comments yet</div>
-          {writable && <div className="text-xs">Ask a question or leave a note.</div>}
         </div>
       ) : (
         <ul ref={list} className="flex flex-col gap-4 max-h-[28rem] overflow-y-auto">

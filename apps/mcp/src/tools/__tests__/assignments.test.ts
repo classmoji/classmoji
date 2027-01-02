@@ -2366,6 +2366,13 @@ describe('instructions_page_id (which linked page is the instructions page stude
     repository: { classroom_id: 'class-1' },
   };
   const QUIZ_ROW = { ...ROW, type: 'QUIZ', feedback_place: 'IN_APP', repository: null };
+  const SUBMISSION_ROW = {
+    ...ROW,
+    type: 'SUBMISSION',
+    submission_mode: 'ISSUE',
+    feedback_place: 'IN_APP',
+    repository: null,
+  };
 
   /** The ASSIGNMENT rows the tool wrote. */
   const assignmentRows = () =>
@@ -2398,7 +2405,18 @@ describe('instructions_page_id (which linked page is the instructions page stude
     expect(mocks.pinInstructionsPage).toHaveBeenCalledWith('asg-1', null);
   });
 
-  it('refuses it on a non-repo assignment, before pinning', async () => {
+  it('pins it (owner, hand-in/SUBMISSION assignment) too', async () => {
+    mocks.assignmentFindById.mockResolvedValue(SUBMISSION_ROW);
+
+    const payload = parse(
+      await assignmentUpdateTool.handler({ ...UPDATE_ARGS, instructions_page_id: 'page-b' }, CTX)
+    );
+
+    expect(payload.success).toBe(true);
+    expect(mocks.pinInstructionsPage).toHaveBeenCalledWith('asg-1', 'page-b');
+  });
+
+  it('refuses it on a quiz assignment, before pinning', async () => {
     mocks.assignmentFindById.mockResolvedValue(QUIZ_ROW);
     mocks.quizzesVisible.mockResolvedValue(true);
 
@@ -2406,7 +2424,7 @@ describe('instructions_page_id (which linked page is the instructions page stude
       assignmentUpdateTool.handler({ ...UPDATE_ARGS, instructions_page_id: 'page-b' }, CTX)
     ).rejects.toMatchObject({
       kind: 'invalid_params',
-      message: expect.stringMatching(/instructions_page_id is for repo assignments/),
+      message: expect.stringMatching(/instructions_page_id is for repo and hand-in/),
     });
     expect(mocks.pinInstructionsPage).not.toHaveBeenCalled();
   });
